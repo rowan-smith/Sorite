@@ -1269,3 +1269,85 @@ fn rust_analyzer_and_cargo_check_answer_for_files_changed_by_an_agent() {
     assert_eq!(ask(&mut ide, "sorite.diagnostics", main), "No problems.");
     assert_eq!(ide.editor_documents().count(), 0);
 }
+
+/// A Rust compiler chosen for a project builds it and answers for
+/// rust-analyzer, whose standard library then is that toolchain's (P4-037).
+#[test]
+#[ignore = "requires rustup with two toolchains, each with rust-src, and rust-analyzer"]
+fn a_chosen_rust_compiler_reaches_builds_and_rust_analyzer() {
+    // `cargo test` makes its own toolchain's libraries load first, and a
+    // compiler takes its sysroot from them. Sorite is not started so.
+    let loader = ["LD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"];
+    if loader.iter().any(|v| std::env::var_os(v).is_some()) {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["a_chosen_rust_compiler_reaches", "--ignored", "--nocapture"]);
+        for variable in loader {
+            again.env_remove(variable);
+        }
+        assert!(again.status().unwrap().success());
+        return;
+    }
+    let f = fixture();
+    f.write(
+        "app/build.rs",
+        "fn main() {\n    let rustc = std::env::var(\"RUSTC\").unwrap();\n    let out = std::process::Command::new(rustc).args([\"--print\", \"sysroot\"]).output().unwrap();\n    println!(\"cargo:rustc-env=BUILT_BY={}\", String::from_utf8(out.stdout).unwrap().trim());\n}\n",
+    );
+    f.write(
+        "app/src/main.rs",
+        "fn main() {\n    let name = String::new();\n    println!(\"built by {}{name}\", env!(\"BUILT_BY\"));\n}\n",
+    );
+    let mut ide = ide(&f, true);
+    discover(&mut ide);
+    wait(&mut ide, "the toolchains", Duration::from_secs(60), |ide| {
+        ide.toolchains()
+            .is_some_and(|s| !s.of("rustc").is_empty() && !ide.toolchains_discovering())
+    });
+    let compilers: Vec<PathBuf> = ide
+        .toolchains()
+        .unwrap()
+        .of("rustc")
+        .iter()
+        .map(|i| i.executable.clone())
+        .filter(|p| p.components().any(|c| c.as_os_str() == "toolchains"))
+        .collect();
+    assert!(compilers.len() > 1, "two toolchains: {compilers:?}");
+    let main = ide.open_file(&f.root.join("app/src/main.rs")).unwrap();
+    for rustc in compilers[..2].iter().rev() {
+        // The build wrote Cargo.lock, which is read again. Toolchains of
+        // one version would reuse each other's output.
+        discover(&mut ide);
+        let _ = fs::remove_dir_all(f.root.join("target"));
+        ide.select_project_tool("sorite.rust/project#.", "rustc", Some(rustc))
+            .unwrap();
+        let home = rustc.parent().unwrap().parent().unwrap();
+        let (id, state) = run(&mut ide, "run:app/app");
+        assert!(succeeded(&state), "{state:?}\n{}", stdout(&ide, id));
+        let text = stdout(&ide, id);
+        assert!(
+            text.contains(&format!("built by {}", home.display())),
+            "{home:?}: {text}"
+        );
+        caret(&mut ide, main, 1, 17);
+        let mut library = None;
+        poll_for(&mut ide, "the library source", |ide| {
+            let _ = ide.goto_definition(main);
+            for _ in 0..40 {
+                for event in ide.poll(Instant::now()) {
+                    if let IdeEvent::Navigate(doc) = event
+                        && doc != main
+                    {
+                        library = ide.document(doc).map(|d| d.path.clone());
+                    }
+                }
+                if library.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            library.is_some()
+        });
+        let library = library.unwrap();
+        eprintln!("{home:?}: {library:?}");
+        assert!(library.starts_with(home), "{home:?}: {library:?}");
+    }
+}

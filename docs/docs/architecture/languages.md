@@ -359,6 +359,17 @@ A project's explicit selections (`project.configuration`, `project.variant`, cho
 | Roslyn (C#, experimental) | `project.variant` | Every request about a file names the server's own context for that target framework. Nothing restarts |
 | Roslyn (C#, experimental) | `project.configuration` | The `Configuration` environment variable at launch, so a change restarts the server |
 
+**What is offered.** A variant is a choice only when its target has more than one, such as two target frameworks. A Gradle module, a Maven module or a TypeScript project reference is its target's only variant: it describes a part of the project and no server can follow it, so it is not listed. An earlier choice stays listed until it is cleared.
+
+**Compilers and runtimes** are chosen as the project's [toolchain](./toolchains.md#project-toolchain), not as a build selection:
+
+| Language | What the choice reaches |
+| --- | --- |
+| Rust | `cargo`, `rustc` and `rustfmt` of tasks; `RUSTC` and `CARGO` of rust-analyzer |
+| C and C++ | CMake, Meson, Make (`CC`, `CXX`), single files and the evaluated model. A build folder made with another compiler is set up again with the settings of the task, because CMake drops them when the compiler changes and Meson keeps the old compiler |
+| Java | Programs, Maven and Gradle (`JAVA_HOME`), and the evaluated Gradle model, which reports the JDK it ran on |
+| JavaScript and TypeScript | Files and package scripts. The TypeScript service runs on its own Node.js and takes the nearest `tsconfig.json`, so it has nothing to select |
+
 Everything else is not honoured and labelled so. Inactive code reaches the editor two ways: diagnostics tagged `Unnecessary` (`DocumentDiagnostic.unnecessary`) and clangd's `textDocument/inactiveRegions` notification (the client capability is offered at `initialize`; `ManagerEvent::InactiveRegions`, kept as `OpenDocument.inactive`, version-checked and moved through edits). Both draw as `DecorationKind::Inactive` on decoration layer 5.
 
 **Several builds of one file** (contract 3.38, `ServerStartup::context`, `crates/ide-languages/src/lsp/contexts.rs`). A provider can name the server's request that lists a file's builds, and the build that is wanted. The host asks once for each open file, and again after the server reloads its projects. Requests about the file wait for that answer and then carry the server's own entry unchanged. A file that is not in the wanted build is answered with the server's default.

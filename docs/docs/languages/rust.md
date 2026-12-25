@@ -39,6 +39,16 @@ Sorite never runs `rustup` to install anything; the Setup view links to rustup's
   }}
 />
 
+## Choose the toolchain {#toolchain}
+
+Without a choice, rustup picks the toolchain from `rust-toolchain.toml` or its default. To use another installed one for this project, open the **Run** window and pick a compiler under **Use:**.
+
+![The Run window of a Rust project with a compiler chosen under Use.](/img/docs/languages/rust/choose-toolchain-dark.png)
+
+- Builds, runs, tests and rust-analyzer then use that toolchain's `rustc` and `cargo`. rust-analyzer restarts for this project only.
+- rust-analyzer needs the toolchain's `rust-src` component for the standard library (`rustup component add rust-src --toolchain <name>`).
+- If the chosen toolchain is removed, Sorite says so and asks for another one. It never switches by itself.
+
 ## More
 
 - **Coverage:** run tests with coverage (cargo-llvm-cov); covered and missed lines are marked in the gutter, and results from an older revision are marked stale.

@@ -619,7 +619,11 @@ fn language_acceptance(lang: &'static Lang) {
         assert_eq!(h.state().tasks.model.selected.as_ref(), Some(&config.id));
         h.get_by_label("Use:").click();
         frames(&mut h, 2);
-        h.get_by_label_contains(".venv (Python").click();
+        // The environment itself, not "Automatic: .venv (Python …)".
+        let venv = |n: &egui_kittest::kittest::AccessKitNode<'_>| {
+            n.label().is_some_and(|l| l.starts_with(".venv (Python"))
+        };
+        h.get(egui_kittest::kittest::by().predicate(venv)).click();
         frames(&mut h, 3);
         let project = match h.state().ide.projects() {
             ide_core::ProjectsState::Ready(report) => report

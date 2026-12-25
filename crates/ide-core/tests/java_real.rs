@@ -1030,3 +1030,94 @@ fn gradle_evaluates_the_project_model_only_when_trusted() {
     );
     assert!(!f.root.join("app/build").exists(), "something was built");
 }
+
+/// Two JDKs of different versions on this machine: the hosted runners name
+/// theirs in `JAVA_HOME_<version>_<arch>`; Linux keeps them in one folder.
+fn two_jdks() -> Vec<(u32, PathBuf)> {
+    let named = std::env::vars_os()
+        .filter(|(k, _)| k.to_string_lossy().starts_with("JAVA_HOME_"))
+        .map(|(_, v)| PathBuf::from(v));
+    let system = fs::read_dir("/usr/lib/jvm").into_iter().flatten().flatten();
+    let mut found = std::collections::BTreeMap::new();
+    for home in named.chain(system.map(|e| e.path())) {
+        // `JAVA_VERSION="21.0.5"`.
+        let release = fs::read_to_string(home.join("release")).unwrap_or_default();
+        let version = release
+            .lines()
+            .find_map(|l| l.strip_prefix("JAVA_VERSION=\""))
+            .and_then(|v| v.split(['.', '"']).next()?.parse::<u32>().ok());
+        let javac = home.join(format!("bin/javac{}", std::env::consts::EXE_SUFFIX));
+        if let Some(version) = version.filter(|_| javac.is_file()) {
+            found
+                .entry(version)
+                .or_insert_with(|| fs::canonicalize(&home).unwrap());
+        }
+    }
+    let mut found: Vec<_> = found.into_iter().filter(|(v, _)| *v >= 17).collect();
+    assert!(found.len() > 1, "needs two JDKs from 17 on: {found:?}");
+    found.truncate(2);
+    found
+}
+
+/// The chosen JDK runs the program, is `JAVA_HOME` and `java` on PATH for
+/// what it starts, and runs Gradle, which reports it (P4-037).
+#[test]
+#[ignore = "requires two JDKs and Gradle"]
+fn another_jdk_reaches_programs_and_gradle() {
+    use ide_core::ToolchainReach;
+    use ide_core::project_model::EvaluationStatus;
+    let f = Fixture::new("two");
+    f.write(
+        "scripts/Hello.java",
+        "public class Hello {
+    public static void main(String[] args) throws Exception {
+        System.out.println(\"runtime=\" + Runtime.version().feature());
+        System.out.println(\"home=\" + System.getenv(\"JAVA_HOME\"));
+        new ProcessBuilder(\"java\", \"-version\").inheritIO().start().waitFor();
+    }
+}
+",
+    );
+    f.write("demo/settings.gradle.kts", "rootProject.name = \"demo\"\n");
+    f.write("demo/build.gradle.kts", "plugins { java }\n");
+    f.write("demo/src/main/java/A.java", "class A {}\n");
+    let (scripts, demo) = ("sorite.java/project#scripts", "sorite.java/project#demo");
+    let jdks = two_jdks();
+    println!("JDKs: {jdks:?}");
+    let mut verified = 0;
+    let mut ide = ide(&f, true);
+    for (version, home) in &jdks {
+        for project in [scripts, demo] {
+            ide.select_toolchain(project, Some(home)).unwrap();
+        }
+        let (id, state) = run(&mut ide, "java:run:.:Hello");
+        let text = output(&ide, id);
+        assert!(succeeded(&state), "{state:?}\n{text}");
+        assert!(text.contains(&format!("runtime={version}")), "{text}");
+        let named = text.lines().find_map(|l| l.strip_prefix("home=")).unwrap();
+        assert_eq!(fs::canonicalize(named).unwrap(), *home);
+        // `java -version` of the program's own child.
+        let child = ide.task_output(id, OutputStream::Stderr).unwrap();
+        assert!(child.contains(&format!("version \"{version}")), "{child}");
+
+        ide.evaluate_project(demo).unwrap();
+        wait(&mut ide, "Gradle", Duration::from_secs(300), |ide| {
+            !matches!(
+                ide.project_evaluation(demo),
+                EvaluationStatus::Running { .. }
+            )
+        });
+        let used = ide.toolchain_use(demo).unwrap();
+        let status = ide.project_evaluation(demo);
+        if matches!(status, EvaluationStatus::Ready { .. }) {
+            assert_eq!(used.model, ToolchainReach::Verified, "{used:?}");
+            verified += 1;
+        } else {
+            // A Gradle that does not know this JDK yet says so; another
+            // JDK is not used in its place.
+            println!("Gradle on JDK {version}: {status:?}");
+            assert!(*version > 24, "{status:?}");
+        }
+    }
+    assert!(verified > 0, "Gradle ran on none of them");
+}

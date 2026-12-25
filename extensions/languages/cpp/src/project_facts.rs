@@ -22,12 +22,13 @@ use std::path::{Path, PathBuf};
 use ide_language_api::prelude::{Invocation, ProjectDescriptor};
 use ide_language_api::project_model::{
     EvaluatedModel, Evaluation, EvaluationOutput, EvaluationStep, FactOrigin, GroupKind,
-    MAX_EVALUATION_INPUTS, MAX_VARIANTS, ProjectFacts, ProjectGroup, ReferenceKind, SourceSet,
-    SourceSetKind, Variant, normalize,
+    MAX_EVALUATION_INPUTS, MAX_VARIANTS, ProjectFacts, ProjectGroup, REPORTED_TOOLCHAIN,
+    ReferenceKind, SourceSet, SourceSetKind, Variant, normalize,
 };
 use serde_json::Value;
 
 use crate::model::{CmakeProject, MesonProject, Presets};
+use crate::providers::cxx_for;
 
 /// Build folders inside a project, excluded from its sources.
 const BUILD_FOLDERS: &[&str] = &[
@@ -193,13 +194,20 @@ pub(crate) fn next_step(
     let build = private_build(project);
     let build_arg = build.to_string_lossy().into_owned();
     let root_arg = project.root.to_string_lossy().into_owned();
+    // The compiler chosen for the project, as its tasks use it. MSVC needs a
+    // whole environment that only the tasks set up.
+    let compiler = project
+        .toolchain
+        .as_deref()
+        .filter(|c| !crate::msvc::is_cl(c));
+    let mut env = std::collections::BTreeMap::new();
     let (program, args, label) = match (kind_of(project), done.len()) {
         (Kind::Cmake, 0) => {
             // Ask for the codemodel and the list of files the configure
             // read (CMake 3.14+ writes the replies at configure time).
             let query = build.join(".cmake").join("api").join("v1").join("query");
             std::fs::create_dir_all(&query).map_err(|e| format!("{}: {e}", query.display()))?;
-            for name in ["codemodel-v2", "cmakeFiles-v1"] {
+            for name in ["codemodel-v2", "cmakeFiles-v1", "toolchains-v1"] {
                 std::fs::write(query.join(name), b"")
                     .map_err(|e| format!("{}: {e}", query.display()))?;
             }
@@ -221,6 +229,11 @@ pub(crate) fn next_step(
                 build_arg,
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON".to_owned(),
             ]);
+            if let Some(c) = compiler {
+                let value = |p: &Path| p.to_string_lossy().replace('\\', "/");
+                args.push(format!("-DCMAKE_C_COMPILER={}", value(c)));
+                args.push(format!("-DCMAKE_CXX_COMPILER={}", value(&cxx_for(c))));
+            }
             ("cmake", args, "cmake (configure)")
         }
         (Kind::Meson, 0) => {
@@ -229,6 +242,10 @@ pub(crate) fn next_step(
                 args.push("--reconfigure".to_owned());
             }
             args.extend([build_arg, root_arg]);
+            if let Some(c) = compiler {
+                env.insert("CC".into(), c.to_string_lossy().into_owned());
+                env.insert("CXX".into(), cxx_for(c).to_string_lossy().into_owned());
+            }
             ("meson", args, "meson setup")
         }
         (Kind::Meson, 1) if done[0].success => (
@@ -249,7 +266,7 @@ pub(crate) fn next_step(
             program: PathBuf::from(program),
             args,
             cwd: project.root.clone(),
-            env: Default::default(),
+            env,
         },
         label: label.to_owned(),
     }))
@@ -273,7 +290,7 @@ pub(crate) fn read_evaluation(
     outputs: &[EvaluationOutput],
 ) -> Result<EvaluatedModel, String> {
     let build = private_build(project);
-    let result = if let Some(bad) = outputs.iter().find(|o| !o.success) {
+    let mut result = if let Some(bad) = outputs.iter().find(|o| !o.success) {
         Err(failure(bad))
     } else {
         match kind_of(project) {
@@ -285,10 +302,50 @@ pub(crate) fn read_evaluation(
             Kind::Other => Err("this project's build system cannot be evaluated".into()),
         }
     };
+    if let Ok(model) = &mut result
+        && let Some(compiler) = used_compiler(project, &build)
+    {
+        model
+            .facts
+            .metadata
+            .push((REPORTED_TOOLCHAIN.into(), compiler));
+    }
     // The private build folder is not kept: the next evaluation configures
     // afresh, and nothing accumulates in the temporary folder.
     let _ = std::fs::remove_dir_all(&build);
     result
+}
+
+/// The compiler the build tool says it used: the chosen one when its C or
+/// C++ program is among them.
+fn used_compiler(project: &ProjectDescriptor, build: &Path) -> Option<String> {
+    let used: Vec<PathBuf> = match kind_of(project) {
+        Kind::Meson => crate::model::meson_compilers(build),
+        // CMake 3.20 or later.
+        _ => {
+            let reply = build.join(".cmake").join("api").join("v1").join("reply");
+            let file = std::fs::read_dir(&reply)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| {
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                    name.starts_with("toolchains-v1") && name.ends_with(".json")
+                })?;
+            let json = read_json(&file).ok()?;
+            let toolchains = json.get("toolchains")?.as_array()?;
+            toolchains
+                .iter()
+                .filter_map(|t| t.pointer("/compiler/path")?.as_str())
+                .map(PathBuf::from)
+                .collect()
+        }
+    };
+    let chosen = project
+        .toolchain
+        .as_ref()
+        .filter(|c| used.contains(c) || used.contains(&cxx_for(c)));
+    Some(chosen.or(used.first())?.to_string_lossy().into_owned())
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {

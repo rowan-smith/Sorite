@@ -288,6 +288,15 @@ fn make_and_standalone_tasks() {
         .resolve_task(&make, find(&tasks, "make:all"))
         .unwrap();
     assert_eq!(plan.invocation.args, ["all"]);
+    assert!(plan.invocation.env.is_empty());
+    let chosen = ProjectDescriptor {
+        toolchain: Some(PathBuf::from("/opt/x/clang")),
+        ..make.clone()
+    };
+    let plan = provider
+        .resolve_task(&chosen, find(&tasks, "make:all"))
+        .unwrap();
+    assert_eq!(plan.invocation.env["CC"], "/opt/x/clang");
 
     std::fs::write(root.join("hello.c"), "int main(void) { return 0; }\n").unwrap();
     let loose = project(
@@ -444,4 +453,59 @@ fn cmake_values_use_forward_slashes() {
         "C:/Program Files (x86)/Windows Kits/10/bin/x64/rc.exe"
     );
     assert_eq!(super::cmake_path(Path::new("/usr/bin/cc")), "/usr/bin/cc");
+}
+
+/// Another compiler than the build folder was set up with (P4-037): CMake
+/// would lose this command's settings, and Meson would keep the old one.
+#[test]
+fn another_compiler_starts_a_build_folder_over_with_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |rel: &str, text: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("CMakeLists.txt", "project(x)\n");
+    let provider = CppTasks::new();
+    let mut cmake = project(root, vec![package(System::Cmake)]);
+    let mut configure = |toolchain: &str, config: &str| {
+        cmake.toolchain = Some(PathBuf::from(toolchain));
+        let tasks = provider.tasks(&cmake).unwrap();
+        let task = find(&tasks, &format!("cmake:configure:{config}"));
+        provider.resolve_task(&cmake, task).unwrap().invocation
+    };
+    let cache = "CMAKE_CXX_COMPILER:STRING=/usr/bin/g++\nCMAKE_C_COMPILER:STRING=/usr/bin/gcc\n";
+    write("build-release/CMakeCache.txt", cache);
+    write("build-asan/CMakeCache.txt", cache);
+    assert!(configure("/usr/bin/gcc", "Release").env.is_empty(), "same");
+    let env = configure("/usr/bin/clang", "Release").env;
+    assert_eq!(env["CMAKE_BUILD_TYPE"], "Release");
+    assert_eq!(env["CMAKE_EXPORT_COMPILE_COMMANDS"], "ON");
+    let env = configure("/usr/bin/clang", "ASan").env;
+    assert!(env["CXXFLAGS"].contains(SANITIZE) && env["LDFLAGS"].contains(SANITIZE));
+    assert!(configure("/usr/bin/clang", "Debug").env.is_empty(), "fresh");
+
+    let mut meson = project(root, vec![package(System::Meson)]);
+    let mut setup = |toolchain: &str| {
+        meson.toolchain = Some(PathBuf::from(toolchain));
+        let tasks = provider.tasks(&meson).unwrap();
+        let plan = provider.resolve_task(&meson, find(&tasks, "meson:setup"));
+        plan.unwrap().invocation
+    };
+    assert_eq!(setup("/opt/x/gcc").args, ["setup", "build"]);
+    write(
+        "build/meson-info/intro-compilers.json",
+        r#"{"host":{"cpp":{"id":"gcc","exelist":["ccache","/opt/x/g++"]}},"build":{}}"#,
+    );
+    assert_eq!(
+        setup("/opt/x/gcc").args,
+        ["setup", "--reconfigure", "build"]
+    );
+    let other = setup("/opt/x/clang");
+    assert_eq!(other.args, ["setup", "--wipe", "build"]);
+    assert_eq!(
+        other.env["CXX"],
+        Path::new("/opt/x/clang++").to_string_lossy()
+    );
 }

@@ -21,10 +21,10 @@ use crate::read_small_toml;
 use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
-    ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestDebug, TestItem,
-    TestOutcome, TestRequest, TestResult, TestSelection, ToolchainRequest, ToolchainStatus,
-    WorkspaceSnapshot,
+    ProjectTarget, ProviderError, ProviderId, ProviderRole, ResolvedTools, RootMarker, TargetKind,
+    TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestDebug,
+    TestItem, TestOutcome, TestRequest, TestResult, TestSelection, ToolchainCandidate,
+    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Tasks offered per project at most.
@@ -632,12 +632,79 @@ impl LanguageProvider for RustToolchain {
     fn roles(&self) -> &[ProviderRole] {
         &[ProviderRole::Toolchain]
     }
+    fn selection_tool(&self) -> Option<&'static str> {
+        Some("rustc")
+    }
+    /// Cargo runs the compiler beside it only when it is that toolchain's
+    /// own: rustup's `cargo` picks a toolchain itself.
+    fn toolchain_tools(&self) -> &[&'static str] {
+        &["cargo", "rustfmt"]
+    }
+
+    fn toolchain_candidates(
+        &self,
+        _project: &ProjectDescriptor,
+        tools: &ResolvedTools,
+    ) -> Vec<ToolchainCandidate> {
+        let found = tools.all("rustc").iter();
+        found
+            .map(|t| ToolchainCandidate {
+                label: format!("Rust ({})", t.label),
+                path: t.path.clone(),
+                problem: None,
+            })
+            .collect()
+    }
+
+    fn validate_toolchain(
+        &self,
+        project: &ProjectDescriptor,
+        path: &Path,
+    ) -> Result<PathBuf, ProviderError> {
+        let name = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+        // An absolute path stays as it is.
+        let path = project.root.join(path);
+        // A toolchain's folder is accepted for its `bin/rustc`.
+        let path = if path.is_dir() {
+            path.join("bin").join(&name)
+        } else {
+            path
+        };
+        let named = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&name));
+        if !path.is_file() || !named {
+            return Err(ProviderError::Invalid(format!(
+                "{} is not a Rust compiler or toolchain folder",
+                path.display()
+            )));
+        }
+        Ok(path)
+    }
+
     fn discover_toolchain(
         &self,
         request: &ToolchainRequest,
         cancel: &CancelToken,
     ) -> Result<ToolchainStatus, ProviderError> {
         cancel.check()?;
+        if let Some(chosen) = request.project.as_ref().and_then(|p| p.toolchain.clone()) {
+            return Ok(if chosen.is_file() {
+                ToolchainStatus::Found {
+                    name: "rustc".into(),
+                    version: Some(request.tools.describe_selected("rustc", &chosen)),
+                    path: chosen,
+                }
+            } else {
+                ToolchainStatus::Missing {
+                    name: "rustc".into(),
+                    guidance: format!(
+                        "The selected Rust compiler {} no longer exists. Select another one.",
+                        chosen.display()
+                    ),
+                }
+            });
+        }
         let selected = request
             .project
             .as_ref()
@@ -1894,5 +1961,61 @@ log = { version = "0.4", optional = true }
         });
         // No adapter was resolved.
         assert!(plan.is_err());
+    }
+
+    /// P4-037: a compiler, or the folder of its toolchain, is one choice for
+    /// builds and rust-analyzer; one that is gone is not replaced.
+    #[test]
+    fn a_chosen_compiler_is_checked_and_reaches_rust_analyzer() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("1.90/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = |name: &str| bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(exe("rustc"), "").unwrap();
+        std::fs::write(exe("cargo"), "").unwrap();
+        let mut project = ProjectDescriptor {
+            id: "sorite.rust/project#.".into(),
+            provider: id("sorite.rust/project"),
+            root: dir.path().to_path_buf(),
+            language: LanguageId::new("rust"),
+            targets: Vec::new(),
+            toolchain: None,
+            model: Default::default(),
+        };
+        let provider = RustToolchain::new();
+        for picked in [dir.path().join("1.90"), exe("rustc")] {
+            let chosen = provider.validate_toolchain(&project, &picked).unwrap();
+            assert_eq!(chosen, exe("rustc"));
+        }
+        assert!(
+            provider
+                .validate_toolchain(&project, &exe("cargo"))
+                .is_err()
+        );
+
+        let mut server = crate::rust_analyzer();
+        crate::use_toolchain(&project, &mut server);
+        assert!(server.env.is_empty(), "rustup decides");
+        project.toolchain = Some(exe("rustc"));
+        for _ in 0..2 {
+            crate::use_toolchain(&project, &mut server);
+            let named =
+                |n: &str, tool: &str| (n.to_owned(), exe(tool).to_string_lossy().into_owned());
+            assert_eq!(
+                server.env,
+                [named("RUSTC", "rustc"), named("CARGO", "cargo")]
+            );
+        }
+
+        std::fs::remove_file(exe("rustc")).unwrap();
+        let request = ToolchainRequest {
+            project: Some(project),
+            tools: ResolvedTools::new(),
+        };
+        let status = provider.discover_toolchain(&request, &CancelToken::new());
+        assert!(matches!(
+            status,
+            Ok(ToolchainStatus::Missing { guidance, .. }) if guidance.contains("no longer exists")
+        ));
     }
 }

@@ -76,6 +76,14 @@ impl TaskEnvironment {
     }
 }
 
+/// "1.97.0, rustup".
+fn label_of(installation: &ide_toolchains::Installation) -> String {
+    match &installation.version {
+        Some(v) => format!("{v}, {}", installation.origin.describe()),
+        None => installation.origin.describe(),
+    }
+}
+
 impl Ide {
     /// The ecosystems (probe sets) that serve `language`.
     fn ecosystems_of(&self, language: &str) -> Vec<String> {
@@ -148,10 +156,7 @@ impl Ide {
     ) -> ResolvedTools {
         let mut tools = ResolvedTools::new();
         for installation in snapshot.installations.iter().filter(|i| i.health.usable()) {
-            let label = match &installation.version {
-                Some(v) => format!("{v}, {}", installation.origin.describe()),
-                None => installation.origin.describe(),
-            };
+            let label = label_of(installation);
             tools.push(&installation.tool, installation.executable.clone(), label);
             // Only a version the binary or its metadata confirmed: a version
             // read from path text can be anything a folder is named
@@ -193,7 +198,20 @@ impl Ide {
                 Some(_) => "chosen for this project",
                 None => "the project's own environment",
             };
-            tools.prefer(tool, path, why);
+            let provider = self.language_provider(&project.language, ProviderRole::Toolchain);
+            for other in provider.iter().flat_map(|p| p.toolchain_tools()) {
+                let own = path.with_file_name(format!("{other}{}", std::env::consts::EXE_SUFFIX));
+                if self.tool_selection(project, other).is_none() && own.is_file() {
+                    tools.prefer(other, own, format!("comes with the {tool} {why}"));
+                }
+            }
+            // Which one it is, where discovery knows it.
+            let known = snapshot
+                .installations
+                .iter()
+                .find(|i| i.tool == tool && i.executable == path);
+            let label = known.map_or(why.to_owned(), |i| format!("{}, {why}", label_of(i)));
+            tools.prefer(tool, path, label);
         }
         tools
     }

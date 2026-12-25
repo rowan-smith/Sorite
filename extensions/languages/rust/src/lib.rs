@@ -72,6 +72,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
                 .with_refactorings(refactorings::TABLE)
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED)
+                .with_open_project(use_toolchain)
                 .with_selection(apply_selection),
         ),
         Arc::new(ide_language_api::embedded::LiteralsProvider::new(
@@ -79,6 +80,28 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
             Arc::new(literals::RustLiterals),
         )),
     ]
+}
+
+/// rust-analyzer runs the compiler and Cargo of the toolchain chosen for the
+/// project: it reads both from its environment before it looks on `PATH`,
+/// and takes the standard library's sources from that compiler. Without a
+/// choice rustup decides, as in a terminal.
+pub fn use_toolchain(
+    project: &ide_language_api::provider::ProjectDescriptor,
+    server: &mut ServerConfig,
+) {
+    let Some(rustc) = &project.toolchain else {
+        return;
+    };
+    let cargo = rustc.with_file_name(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+    server.env.retain(|(n, _)| n != "RUSTC" && n != "CARGO");
+    for (name, tool) in [("RUSTC", rustc), ("CARGO", &cargo)] {
+        if tool.is_file() {
+            server
+                .env
+                .push((name.to_owned(), tool.to_string_lossy().into_owned()));
+        }
+    }
 }
 
 /// rust-analyzer follows a selected feature variant (`project.variant =

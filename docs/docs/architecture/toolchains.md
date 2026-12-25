@@ -143,10 +143,11 @@ Nothing outside `ide-toolchains` (discovery) and `ide-process` (which builds a c
 
 ### One toolchain per project {#project-toolchain}
 
-Built in P4-037. A language whose toolchain provider has a `selection_tool` (`python`, `java`, `node`) has one choice per project, whichever page it is made on; `select_toolchain` and `select_project_tool` write the same choice to both lists of `toolchains.toml`.
+Built in P4-037. A language whose toolchain provider has a `selection_tool` (`python`, `java`, `node`, `rustc`) has one choice per project, whichever page it is made on; `select_toolchain` and `select_project_tool` write the same choice to both lists of `toolchains.toml`.
 
 - **One rule.** `effective_toolchain` is the person's choice, else `default_toolchain` (contract 3.38: what the project's own files give, such as `.venv`), else nothing, which leaves it to the resolved tools. It comes first in `ResolvedTools`, so `PATH`, home variables (`JAVA_HOME`) and providers follow it. `toolchain_folders` adds what activation would put on `PATH`; activation scripts never run.
 - **No silent replacement.** Every launch goes through `launch_toolchain`. A choice that is missing or broken is an error that asks for another one, even where the project has a healthy environment of its own.
+- **Tools of one installation.** `LanguageProvider::toolchain_tools` (contract 3.39) names the tools that come with a chosen toolchain. For Rust these are `cargo` and `rustfmt`: they are taken from the chosen compiler's folder, unless the person chose them separately.
 - **A change** marks the evaluated model and a resolved dependency graph out of date, stops an evaluation in progress, drops previewed package plans, and restarts only that project's language service when its launch differs.
 - **States** (`toolchain_use`): not used, from the next start, out of date, applied (the process was started with it), verified (the tool itself reported it, `REPORTED_TOOLCHAIN`). Whether a language service follows the toolchain is asked of its launch, not assumed: Node.js for the TypeScript service is the service's own.
 

@@ -822,12 +822,16 @@ fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
 fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut Vec<Act>) {
     let c = style::colors(ui.ctx());
     let sizes = style::sizes(ui.ctx());
-    subheading(ui, model::section(Category::Build).map_or("", |s| s.0));
-    error_line(ui, t);
     let view = &t.requirements;
-    if view.reading {
-        ui.weak("Reading project files…");
-    }
+    // Beside the heading: a line of its own would move the buttons below
+    // it away from the pointer each time files are read again.
+    ui.horizontal(|ui| {
+        subheading(ui, model::section(Category::Build).map_or("", |s| s.0));
+        if view.reading {
+            ui.weak("Reading project files…");
+        }
+    });
+    error_line(ui, t);
     if view.projects.is_empty() && !view.reading {
         ui.weak("No projects found.");
     }

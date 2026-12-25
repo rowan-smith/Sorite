@@ -320,6 +320,42 @@ fn a_projects_variables_are_set_in_the_settings() {
     assert!(h.state().ide.run_secret_names().is_empty());
 }
 
+/// Reading the project files again says so without moving the buttons
+/// below, or a click under way misses them.
+#[test]
+fn reading_project_files_again_moves_no_button() {
+    let ws = Workspace::new().file(
+        "Cargo.toml",
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_until(&mut h, "discovery to settle", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => {
+            !s.toolchains.environments.is_empty()
+                && !s.toolchains.requirements.reading
+                && !app.ide.toolchains_discovering()
+        }
+        _ => false,
+    });
+    let mut at = |reading: bool| {
+        let Some(Dialog::Settings(s)) = &mut h.state_mut().dialog else {
+            panic!("the settings are open");
+        };
+        s.toolchains.requirements.reading = reading;
+        frames(&mut h, 3);
+        assert_eq!(
+            h.query_by_label("Reading project files…").is_some(),
+            reading
+        );
+        h.get_by_label_contains("Edit variables of").rect()
+    };
+    assert_eq!(at(false), at(true));
+}
+
 /// Discovery can end while a variable is being typed, and the page above
 /// the field then changes. The field keeps the focus and what is typed
 /// (found by CI run 51811399533).

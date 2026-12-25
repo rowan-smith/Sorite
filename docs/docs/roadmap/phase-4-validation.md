@@ -3758,7 +3758,7 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 | 1. Build and Test ask once when several tasks fit | Done |
 | 2. Health checks: components, tools that fail, a server's missing runtime | Done |
 | 3. Run configuration settings that did nothing; environment per project | Done |
-| 4. Runtime selection applied by every consumer, Python first | Python and .NET done; the other languages open |
+| 4. Runtime selection applied by every consumer, Python first | Done |
 | 5. One summary for an unfamiliar repository, against expectation files | Open |
 | 6. Managed store, dependency and licence inventory, debugger items | Open |
 
@@ -3845,9 +3845,39 @@ Two findings from running the real test many times (it failed about half the tim
 
 The requests are Visual Studio's additions to the protocol, not a documented contract. A server version without them answers with its default, and the selection is then not reported as verified. Not verified: Windows and macOS (CI), and solutions larger than the test's.
 
+### Part 4: Java, Node.js, Rust, C and C++ {#p4-037-other-languages}
+
+Each language was measured first: choose another compiler or runtime, then look at what really ran. Real tools on the Linux VM; the tests are opt-in and run in CI's real toolchain jobs.
+
+| Language | Found | Evidence |
+|---|---|---|
+| Rust | **Product defect, fixed:** a chosen `rustc` reached neither builds nor rust-analyzer | `a_chosen_rust_compiler_reaches_builds_and_rust_analyzer` (two rustup toolchains, both 1.97.0; told apart by their folders) |
+| C and C++ | **Product defects, fixed:** in a build folder made with another compiler, CMake lost the build type, the compile database and ASan's flags; Meson kept the old compiler; Make never got the choice | `another_compiler_reaches_every_build_system` (GCC 13, Clang 18), `another_compiler_starts_a_build_folder_over_with_its_settings` |
+| Java | Programs and Gradle already followed it; the evaluated model did not say which JDK it ran on, now it does | `another_jdk_reaches_programs_and_gradle` (JDK 21 and 25) |
+| Node.js | Files and scripts already followed it | `another_node_reaches_files_and_scripts` (22 and 24) |
+| TypeScript | Nothing to select: the service takes the nearest `tsconfig.json` | |
+
+**Product defect, fixed:** Gradle and Maven modules and TypeScript references were offered under **Select Build Configuration…**, although no server can follow them (`modules_are_not_offered_as_build_variants`).
+
+- Gradle 8.14.3 refuses to run on JDK 25 and says so; Sorite does not pick another JDK for it.
+- `cargo test` sets `LD_LIBRARY_PATH`, which changes what `rustc --print sysroot` answers. The Rust test runs itself again without it.
+- Not verified: two Rust versions (the VM has one), MSVC beside Clang on Windows, JDT LS with a chosen JDK. The C++ test runs on Linux only, because `gcc` is Clang on macOS.
+
 ### A variable lost while typing {#p4-037-typing}
 
 The extended run [51811399533](https://github.com/rowan-smith/Sorite/actions/runs/51811399533) failed on Linux in `a_projects_variables_are_set_in_the_settings`: the variable was saved with an empty value. **Product defect:** the text fields of that page had no ids of their own, so a line that appeared above them, for example when tool discovery ended, took the focus away and the text typed next was lost. The fields of the settings pages, run configurations and tasks now keep their id. `a_variable_being_typed_survives_a_change_above_it` changes the page between the click and the typing.
+
+Everything else that ran passed: Rust on Windows and macOS, all eleven real toolchain slices including `debug-acceptance`, both .NET SDKs, the preview host and WebView candidate on three systems. **Not verified:** the native build for Apple silicon and the WebView build for Intel Macs, cancelled without a runner.
+
+The same test failed again later, on the VM, in a different way: a click on **Edit Variables…** did nothing. **Product defect:** "Reading project files…" was a line of its own above the buttons, so each re-read moved them away from the pointer. It now stands beside the heading. Six copies at once failed 8 of 72 times before and 0 of 120 after; `reading_project_files_again_moves_no_button` checks it.
+
+### CI: run 51819457410 (extended, `298139c6`) {#p4-037-ci-298139c6}
+
+| Finding | Cause |
+|---|---|
+| Linux, `a_projects_variables_are_set_in_the_settings` | Product defect: the moving buttons [above](#p4-037-typing), fixed |
+| Linux, `a_log_follows_pauses_searches_and_stops_with_the_window` | **Harness:** the test wrote a line before its click on **Pause** was handled. It now waits until the log is paused; six copies at once passed 120 of 120 |
+| `debug-acceptance`, `python_through_the_desktop_app` | **Harness:** since the project's own environment is the default, two entries name `.venv`, and the test matched both. With debugpy 1.8.22 it now passes on the VM to the end |
 
 ### CI: Maven Central {#p4-037-ci}
 

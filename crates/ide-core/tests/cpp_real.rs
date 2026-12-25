@@ -898,3 +898,86 @@ fn clangd_follows_the_selected_configuration() {
         .unwrap();
     assert!(!ide.semantic_context(&project).applied);
 }
+
+/// GCC and Clang one after the other in the same folders (P4-037): each
+/// build system really changes to the chosen compiler, also in a build
+/// folder that was set up with the other one, and the evaluated model
+/// reports it.
+// On macOS `gcc` is Clang under another name.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires GCC, Clang, CMake, Meson, Ninja and Make"]
+fn another_compiler_reaches_every_build_system() {
+    use ide_core::ToolchainReach;
+    use ide_core::project_model::EvaluationStatus;
+    let compilers: Vec<PathBuf> = ["gcc", "clang"]
+        .iter()
+        .map(|name| {
+            let path = std::env::var_os("PATH").unwrap();
+            let mut found = std::env::split_paths(&path).map(|d| d.join(name));
+            found.find(|p| p.is_file()).expect("both are on PATH")
+        })
+        .collect();
+    let who = "#include <stdio.h>\nint main(void) {\n#ifdef __clang__\n    puts(\"by clang\");\n#else\n    puts(\"by gcc\");\n#endif\n#ifdef NDEBUG\n    puts(\"optimised\");\n#endif\n    return 0;\n}\n";
+    let f = Fixture::new("who");
+    f.write(
+        "cm/CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.21)\nproject(cm C)\nadd_executable(cm main.c)\n",
+    );
+    f.write("cm/main.c", who);
+    f.write(
+        "mes/meson.build",
+        "project('mes', 'c')\nexecutable('mes', 'main.c')\n",
+    );
+    f.write("mes/main.c", who);
+    f.write(
+        "mk/Makefile",
+        "check:\n\trm -f main\n\t$(MAKE) main\n\t./main\n",
+    );
+    f.write("mk/main.c", who);
+    let projects = ["cm", "mes", "mk"].map(|p| format!("sorite.cpp/project#{p}"));
+    let mut ide = ide(&f, true);
+    // There and back: the second and third round change a build folder.
+    for (compiler, name) in [(0, "gcc"), (1, "clang"), (0, "gcc")] {
+        for project in &projects {
+            ide.select_toolchain(project, Some(&compilers[compiler]))
+                .unwrap();
+        }
+        let by = format!("by {name}");
+        ok(&mut ide, "cmake:configure:Release");
+        let database = fs::read_to_string(f.root.join("cm/build-release/compile_commands.json"));
+        let database = database.expect("still written after a change");
+        assert!(database.contains(name), "clangd reads this: {database}");
+        ok(&mut ide, "cmake:build:Release");
+        let program = f.root.join("cm/build-release/cm");
+        let out = std::process::Command::new(program).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.contains(&by) && out.contains("optimised"), "{out}");
+
+        ok(&mut ide, "meson:setup");
+        discovered(&mut ide);
+        ok(&mut ide, "meson:compile");
+        let main = ok(&mut ide, "meson:run:mes");
+        assert!(output(&ide, main).contains(&by), "{}", output(&ide, main));
+
+        let check = ok(&mut ide, "make:check");
+        assert!(output(&ide, check).contains(&by), "{}", output(&ide, check));
+
+        for project in &projects[..2] {
+            ide.evaluate_project(project).unwrap();
+            wait(
+                &mut ide,
+                "the evaluation",
+                Duration::from_secs(120),
+                |ide| {
+                    !matches!(
+                        ide.project_evaluation(project),
+                        EvaluationStatus::Running { .. }
+                    )
+                },
+            );
+            let used = ide.toolchain_use(project).unwrap();
+            assert_eq!(used.model, ToolchainReach::Verified, "{used:?}");
+        }
+    }
+}

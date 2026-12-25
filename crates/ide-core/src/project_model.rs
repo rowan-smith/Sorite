@@ -32,6 +32,7 @@ use std::sync::Arc;
 use ide_languages::LanguageId;
 use ide_languages::project_model::{
     FactOrigin, GroupKind, ProjectFacts, ProjectGroup, ReferenceKind, SourceSet, SourceSetKind,
+    Variant,
 };
 use ide_languages::provider::{DiscoveryReport, ProjectDescriptor, ProviderId};
 
@@ -749,6 +750,16 @@ pub enum SettingLayer {
     User,
 }
 
+/// The variants that are a choice: those of a target built in several ways
+/// (two target frameworks, two feature sets). A module or package that is
+/// its target's only variant describes a part of the project, and nothing
+/// can be asked to follow it.
+fn alternatives(variants: &[Variant]) -> Vec<String> {
+    let several = |v: &Variant| variants.iter().filter(|o| o.target == v.target).count() > 1;
+    let choices = variants.iter().filter(|v| several(v));
+    choices.map(|v| v.name.clone()).collect()
+}
+
 impl crate::Ide {
     /// The logical project model (an immutable snapshot).
     pub fn project_model(&self) -> Arc<ProjectModel> {
@@ -900,8 +911,7 @@ impl crate::Ide {
     /// declares, for choosing which one its language server follows
     /// (P4-022): its id and the choices, each `(key, value, current)`,
     /// with a `(key, None, ..)` entry per key for the server's default.
-    /// `None` when the file is in no project or the project declares
-    /// neither.
+    /// `None` when the file is in no project or there is nothing to choose.
     #[allow(clippy::type_complexity)]
     pub fn build_context_choices(
         &self,
@@ -912,17 +922,13 @@ impl crate::Ide {
         for key in PROJECT_SETTING_KEYS {
             let declared: Vec<String> = match *key {
                 "project.configuration" => project.model.configurations.clone(),
-                _ => project
-                    .model
-                    .variants
-                    .iter()
-                    .map(|v| v.name.clone())
-                    .collect(),
+                _ => alternatives(&project.model.variants),
             };
-            if declared.is_empty() {
+            let current = self.project_setting(&project.id, key).map(|(v, _)| v);
+            // A choice made before stays visible, so it can be taken back.
+            if declared.is_empty() && current.is_none() {
                 continue;
             }
-            let current = self.project_setting(&project.id, key).map(|(v, _)| v);
             choices.push((*key, None, current.is_none()));
             for value in declared {
                 let selected = current.as_deref() == Some(value.as_str());

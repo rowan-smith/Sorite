@@ -105,7 +105,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// evaluation reports about it
 /// ([`crate::project_model::REPORTED_TOOLCHAIN`]), and how a server is asked
 /// for one build of a file that several compile
-/// ([`crate::DocumentContexts`]), P4-037.
+/// ([`crate::DocumentContexts`]), P4-037. 3.39 added the tools that belong
+/// to a chosen toolchain ([`LanguageProvider::toolchain_tools`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -484,6 +485,13 @@ impl ResolvedTools {
     /// Every usable installation of `tool`, the one to use first.
     pub fn all(&self, tool: &str) -> &[ResolvedTool] {
         self.tools.get(tool).map_or(&[], Vec::as_slice)
+    }
+
+    /// How a toolchain the person chose is described: its version and
+    /// where it comes from, when discovery knows it.
+    pub fn describe_selected(&self, tool: &str, path: &Path) -> String {
+        let known = self.all(tool).iter().find(|t| t.path == path);
+        known.map_or_else(|| "selected".into(), |t| t.label.clone())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -879,6 +887,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// Reads files; runs nothing. Contract 3.38.
     fn toolchain_folders(&self, _toolchain: &Path) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    /// Tools that belong to a chosen toolchain and lie in its folder, by
+    /// the toolchain service's ids: `cargo` with a Rust compiler. The
+    /// chosen toolchain's own are used for the project instead of the ones
+    /// found first. Contract 3.39.
+    fn toolchain_tools(&self) -> &[&'static str] {
+        &[]
     }
 
     /// Variables a task of this tasks provider gets that name the home

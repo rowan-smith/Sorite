@@ -109,7 +109,7 @@ sequenceDiagram
 
 Evaluated inputs are watched. The folders of the files an evaluation read are added to the watched folders (at most 1,024 inputs over all projects), so an edit to a member's `tsconfig.json` or a subproject's build file marks the result stale even when that folder is not open in the explorer.
 
-Environments are a Python project's variants: each environment found by its files (`.venv`, `venv`, `env`, uv's project environment) is a context the person can choose, with its Python version.
+Environments are a Python project's variants: each environment found by its files (`.venv`, `venv`, `env`, uv's project environment) is listed with its Python version. The one in use is the project's [toolchain](./toolchains.md#project-toolchain).
 
 ## The workspace dependency graph
 

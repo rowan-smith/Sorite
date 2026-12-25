@@ -689,8 +689,8 @@ impl LanguageProvider for NodeToolchain {
             }
             return Ok(ToolchainStatus::Found {
                 name: "node".into(),
+                version: Some(request.tools.describe_selected("node", &selected)),
                 path: selected,
-                version: Some("selected".into()),
             });
         }
         Ok(match request.tools.all("node").first() {

@@ -27,7 +27,8 @@ use std::path::{Path, PathBuf};
 use ide_language_api::prelude::{Invocation, ProjectDescriptor};
 use ide_language_api::project_model::{
     EvaluatedModel, Evaluation, EvaluationOutput, EvaluationStep, FactOrigin, GroupKind,
-    MAX_VARIANTS, ProjectFacts, ProjectGroup, ReferenceKind, SourceSet, SourceSetKind, Variant,
+    MAX_VARIANTS, ProjectFacts, ProjectGroup, REPORTED_TOOLCHAIN, ReferenceKind, SourceSet,
+    SourceSetKind, Variant,
 };
 use serde_json::Value;
 
@@ -36,13 +37,15 @@ use crate::providers::BuildKind;
 /// Prefix of the init script's lines.
 const MODEL_LINE: &str = "SORITE-MODEL ";
 const VERSION_LINE: &str = "SORITE-GRADLE ";
+const JAVA_LINE: &str = "SORITE-JAVA ";
 const INCLUDED_LINE: &str = "SORITE-INCLUDED ";
 /// The init script; a new version gets a new file name.
-const INIT_SCRIPT_NAME: &str = "sorite-gradle-model-v1.gradle";
+const INIT_SCRIPT_NAME: &str = "sorite-gradle-model-v2.gradle";
 const INIT_SCRIPT: &str = r#"// Written by Sorite (P4-009): prints the project model; changes nothing.
 import groovy.json.JsonOutput
 gradle.projectsEvaluated { g ->
   println('SORITE-GRADLE ' + g.gradleVersion)
+  println('SORITE-JAVA ' + System.getProperty('java.home'))
   g.rootProject.allprojects.each { p ->
     def m = [path: p.path, name: p.name, dir: p.projectDir.absolutePath,
              buildDir: p.layout.buildDirectory.get().asFile.absolutePath,
@@ -587,6 +590,19 @@ fn read_gradle(project: &ProjectDescriptor, stdout: &str) -> Result<EvaluatedMod
         }),
         ..ProjectFacts::default()
     };
+    // The JDK that answered, by its `java` program: what a choice names.
+    if let Some(home) = stdout
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix(JAVA_LINE))
+    {
+        let java = Path::new(home.trim())
+            .join("bin")
+            .join(format!("java{}", std::env::consts::EXE_SUFFIX));
+        facts.metadata.push((
+            REPORTED_TOOLCHAIN.into(),
+            java.to_string_lossy().into_owned(),
+        ));
+    }
     let dir_of_path: Vec<(String, PathBuf)> = projects
         .iter()
         .filter_map(|p| {
@@ -826,6 +842,7 @@ mod tests {
         let r = |p: &str| root.join(p).to_string_lossy().into_owned();
         let stdout = [
             format!("{VERSION_LINE}8.14.3"),
+            format!("{JAVA_LINE}/opt/jdk"),
             line(serde_json::json!({"path": ":", "name": "demo", "dir": r(""), "buildDir": r("build"), "sourceSets": [], "deps": []})),
             line(serde_json::json!({"path": ":app", "name": "app", "dir": r("app"), "buildDir": r("app/build"), "release": "21",
                 "sourceSets": [
@@ -859,6 +876,8 @@ mod tests {
                 .iter()
                 .any(|s| s.kind == SourceSetKind::Resources)
         );
+        let java = f.metadata.iter().find(|(k, _)| k == REPORTED_TOOLCHAIN);
+        assert!(java.unwrap().1.contains("jdk"), "the JDK that ran it");
         let app = f.variants.iter().find(|v| v.name == "app").unwrap();
         assert_eq!(app.references, [root.join("lib")]);
         assert_eq!(app.defines, ["java.release=21"]);

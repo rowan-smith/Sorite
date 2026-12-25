@@ -451,6 +451,9 @@ fn a_log_follows_pauses_searches_and_stops_with_the_window() {
     assert!(!h.state().services.log.view.follow);
 
     h.get_by_label("Pause").click();
+    // A line that arrives before the click is handled is read as usual.
+    frames(&mut h, 3);
+    assert!(h.state().services.log.view.paused);
     control.write("line 43 of it");
     wait_until(&mut h, "the note", |app| {
         let s = app.services.view.stream(&app.ide).unwrap();

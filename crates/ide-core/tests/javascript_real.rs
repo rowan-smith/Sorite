@@ -911,3 +911,46 @@ fn tsc_evaluates_the_project_model_only_when_trusted() {
         },
     );
 }
+
+/// The chosen Node runs files, npm's scripts and what they start (P4-037).
+/// A machine with one version tests a copy of it in another folder.
+#[test]
+#[ignore = "requires Node.js and npm"]
+fn another_node_reaches_files_and_scripts() {
+    let f = Fixture::new("two");
+    let script = "import { execSync } from 'node:child_process';\nconsole.log(`ran=${process.execPath} ${process.version}`);\nconsole.log('child=' + execSync('node -p process.execPath'));\n";
+    f.write("loose/which.mjs", script);
+    f.write("pkg/which.mjs", script);
+    f.write(
+        "pkg/package.json",
+        "{ \"name\": \"two\", \"private\": true, \"scripts\": { \"which\": \"node which.mjs\" } }",
+    );
+    let exe = format!("node{}", std::env::consts::EXE_SUFFIX);
+    let first = fs::canonicalize(which_node()).unwrap();
+    let other = std::env::var_os("SORITE_OTHER_NODE").map_or_else(
+        || {
+            let bin = f.config.parent().unwrap().join("other-node/bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::copy(&first, bin.join(&exe)).unwrap();
+            fs::canonicalize(bin.join(&exe)).unwrap()
+        },
+        PathBuf::from,
+    );
+    let mut ide = ide(&f, true);
+    for node in [&first, &other, &first] {
+        for project in ["loose", "pkg"] {
+            let project = format!("sorite.javascript/project#{project}");
+            ide.select_toolchain(&project, Some(node)).unwrap();
+        }
+        for task in ["node:run:which.mjs", "script:.:which"] {
+            let (id, state) = run(&mut ide, task);
+            let text = output(&ide, id);
+            assert!(succeeded(&state), "{task}: {state:?}\n{text}");
+            for what in ["ran=", "child="] {
+                let used = text.lines().find_map(|l| l.strip_prefix(what)).unwrap();
+                let used = used.split(" v").next().unwrap().trim();
+                assert_eq!(fs::canonicalize(used).unwrap(), *node, "{task}: {text}");
+            }
+        }
+    }
+}

@@ -907,6 +907,29 @@ fn choose_interpreter(theme: &str) {
     shoot(&mut h, "languages/python/choose-interpreter", theme);
 }
 
+/// A Rust project with two toolchains, one of them chosen.
+fn choose_rust_toolchain(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::U,
+    );
+    let project = "sorite.rust/project#.";
+    wait_long(&mut h, "a compiler to choose", |app| {
+        !app.ide.toolchains_discovering() && !app.ide.toolchain_candidates(project).is_empty()
+    });
+    let ide = &mut h.state_mut().ide;
+    let compiler = ide.toolchain_candidates(project)[0].path.clone();
+    ide.select_toolchain(project, Some(&compiler)).unwrap();
+    wait_for_server(&mut h);
+    h.state_mut().tasks.refresh_toolchain();
+    settle(&mut h);
+    shoot(&mut h, "languages/rust/choose-toolchain", theme);
+}
+
 /// The variables of a project, being edited.
 fn project_variables(theme: &str) {
     use ide_core::runconfig::EnvEntry;
@@ -3912,6 +3935,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/dependencies/dependencies", dependencies_view, DARK),
     ("languages/rust/editor", rust_editor, BOTH),
+    (
+        "languages/rust/choose-toolchain",
+        choose_rust_toolchain,
+        DARK,
+    ),
     ("languages/csharp/editor", csharp_editor, DARK),
     ("languages/python/editor", python_editor, DARK),
     (

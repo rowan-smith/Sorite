@@ -422,7 +422,10 @@ jobs:
         run: rustup toolchain install
       - name: Install rust-analyzer
         if: ${{ contains(matrix.tools, ' ra ') }}
-        run: rustup component add rust-analyzer
+        # A second toolchain, for the test that chooses one.
+        run: |
+          rustup component add rust-analyzer rust-src
+          rustup toolchain install stable --profile minimal --component rust-src --no-self-update
       - name: Install cargo-llvm-cov 0.9.4 and llvm-tools (coverage, Phase 3 027)
         if: ${{ contains(matrix.tools, ' llvmcov ') }}
         run: |
@@ -1136,7 +1139,12 @@ jobs:
           cache-on-failure: true
       - name: Rust against real Cargo and rust-analyzer
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
-        run: cargo test --locked -p ide-core --test rust_real -- --ignored
+        shell: bash
+        run: |
+          # A second toolchain, for the test that chooses one.
+          rustup component add rust-src
+          rustup toolchain install stable --profile minimal --component rust-src --no-self-update
+          cargo test --locked -p ide-core --test rust_real -- --ignored
       - name: .NET against the real SDK and csharp-ls
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash

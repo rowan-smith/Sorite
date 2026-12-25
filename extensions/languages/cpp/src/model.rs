@@ -234,6 +234,21 @@ const LINK_FRAMEWORKS: &[(&str, &str)] = &[
     ("boost::unit_test", "Boost.Test"),
 ];
 
+/// The compilers a Meson build folder was set up with, as Meson names them
+/// (`meson-info/intro-compilers.json`; the last part when a launcher such
+/// as ccache comes first).
+pub(crate) fn meson_compilers(build: &Path) -> Vec<PathBuf> {
+    let file = build.join("meson-info").join("intro-compilers.json");
+    let json: Option<serde_json::Value> =
+        crate::read_small(&file).and_then(|t| serde_json::from_str(&t).ok());
+    let host = json.as_ref().and_then(|j| j.get("host")?.as_object());
+    host.into_iter()
+        .flat_map(|languages| languages.values())
+        .filter_map(|c| c.get("exelist")?.as_array()?.last()?.as_str())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Read `CMakeLists.txt` at `root` and every literal `add_subdirectory`
 /// inside the project (depth and count bounded).
 pub(crate) fn read_cmake(root: &Path) -> CmakeProject {

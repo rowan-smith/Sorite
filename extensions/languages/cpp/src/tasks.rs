@@ -395,6 +395,20 @@ impl LanguageProvider for CppTasks {
             } else if let Some(c) = &selected {
                 args.push(format!("-DCMAKE_C_COMPILER={}", cmake_path(c)));
                 args.push(format!("-DCMAKE_CXX_COMPILER={}", cmake_path(&cxx_for(c))));
+                if other_cmake_compiler(&build, c) {
+                    // For another compiler CMake deletes its cache and
+                    // starts over without this command's `-D` values. New
+                    // caches start from these variables, so the build type
+                    // and the compile database are kept.
+                    env.insert("CMAKE_BUILD_TYPE".into(), cmake_build_type(config).into());
+                    env.insert("CMAKE_EXPORT_COMPILE_COMMANDS".into(), "ON".into());
+                    if config == "ASan" {
+                        let flags = format!("{SANITIZE} -fno-omit-frame-pointer");
+                        env.insert("CFLAGS".into(), flags.clone());
+                        env.insert("CXXFLAGS".into(), flags);
+                        env.insert("LDFLAGS".into(), SANITIZE.into());
+                    }
+                }
             }
             if config == "ASan" && msvc.is_some() {
                 // MSVC's AddressSanitizer: no UBSan, and not with /RTC1,
@@ -566,7 +580,13 @@ impl LanguageProvider for CppTasks {
             let build = root.join("build");
             let mut args = vec!["setup".to_owned()];
             if build.join("meson-info").is_dir() {
-                args.push("--reconfigure".into());
+                // Reconfiguring keeps the compiler the folder was set up
+                // with, whatever is asked for; `--wipe` starts over with
+                // the same options.
+                let other = selected
+                    .as_deref()
+                    .is_some_and(|c| other_meson_compiler(&build, c));
+                args.push(if other { "--wipe" } else { "--reconfigure" }.into());
             }
             args.push("build".into());
             if let Some(c) = &selected {
@@ -628,6 +648,12 @@ impl LanguageProvider for CppTasks {
                 return Err(unknown());
             }
             parser.cwd = root.clone();
+            if let Some(c) = selected.as_ref().filter(|_| msvc.is_none()) {
+                // Make's own rules use these; a Makefile that names its
+                // compiler still wins.
+                env.insert("CC".into(), c.to_string_lossy().into_owned());
+                env.insert("CXX".into(), cxx_for(c).to_string_lossy().into_owned());
+            }
             (PathBuf::from("make"), vec![target.to_owned()], root.clone())
         } else if let Some(file) = task
             .id
@@ -773,6 +799,36 @@ fn macos_sdk(developer_dir: Option<PathBuf>, select_link: &Path) -> Option<PathB
             ]
         })
         .find(|sdk| sdk.is_dir())
+}
+
+/// Whether the CMake build folder `build` was configured with a compiler
+/// other than `c`, compared as CMake does: by its text.
+fn other_cmake_compiler(build: &Path, c: &Path) -> bool {
+    let Some(cache) = read_small(&build.join("CMakeCache.txt")) else {
+        return false;
+    };
+    [
+        ("CMAKE_C_COMPILER:", cmake_path(c)),
+        ("CMAKE_CXX_COMPILER:", cmake_path(&cxx_for(c))),
+    ]
+    .iter()
+    .any(|(key, wanted)| {
+        let entry = cache.lines().find_map(|l| l.strip_prefix(key));
+        entry
+            .and_then(|e| e.split_once('='))
+            .is_some_and(|(_, used)| used != wanted)
+    })
+}
+
+/// Whether the Meson build folder `build` was set up with a compiler other
+/// than `c` (links followed: `cc` is often `gcc`).
+fn other_meson_compiler(build: &Path, c: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let used = crate::model::meson_compilers(build);
+    !used.is_empty()
+        && !used
+            .iter()
+            .any(|u| [real(c), real(&cxx_for(c))].contains(&real(u)))
 }
 
 /// The build folder of a configured CMake configuration.

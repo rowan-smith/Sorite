@@ -428,3 +428,37 @@ fn a_pulling_servers_diagnostics_are_pulled_and_merged_with_pushed_ones() {
         .collect();
     assert_eq!(pushed, ["fake error"]);
 }
+
+/// A module or package is part of a project, not a way of building it: it
+/// is not offered as a choice no server could follow (P4-037).
+#[test]
+fn modules_are_not_offered_as_build_variants() {
+    let files = [
+        (
+            "pom.xml",
+            "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging><modules><module>core</module><module>app</module></modules></project>",
+        ),
+        (
+            "core/pom.xml",
+            "<project><parent><groupId>g</groupId><artifactId>shop</artifactId><version>1</version></parent><artifactId>core</artifactId></project>",
+        ),
+        (
+            "app/pom.xml",
+            "<project><parent><groupId>g</groupId><artifactId>shop</artifactId><version>1</version></parent><artifactId>app</artifactId></project>",
+        ),
+        ("core/src/main/java/C.java", "class C {}\n"),
+    ];
+    let mut f = fixture(&["java"], &[], &files);
+    open(&mut f, "core/src/main/java/C.java");
+    let path = native(&f.root, "core/src/main/java/C.java");
+    let project = f.ide.projects_of(&path).remove(0);
+    let model = f.ide.project_model();
+    assert!(model.project(&project).unwrap().facts().variants.len() > 1);
+    assert_eq!(f.ide.build_context_choices(&path), None);
+    // One chosen by an earlier version can still be taken back.
+    f.ide
+        .set_project_setting(&project, "project.variant", Some("core"))
+        .unwrap();
+    let (_, choices) = f.ide.build_context_choices(&path).unwrap();
+    assert_eq!(choices, [("project.variant", None, false)]);
+}

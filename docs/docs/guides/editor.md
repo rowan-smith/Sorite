@@ -208,7 +208,7 @@ Exact results from a language server are listed apart from approximate or textua
 
 ### Build configuration
 
-**Select Build Configuration…** (palette) chooses which configuration or variant of the current file's project the language server follows. The list shows the project's configurations (CMake presets, or Debug, Release and ASan) and variants (each Cargo feature after the project model is evaluated), plus **server default**. Choosing one restarts only that project's language server.
+**Select Build Configuration…** (palette) chooses which configuration or variant of the current file's project the language server follows. The list shows the project's configurations (CMake presets, or Debug, Release and ASan) and variants where there are several to choose from (each target framework, or each Cargo feature after the project model is evaluated), plus **server default**. Choosing one restarts only that project's language server.
 
 | Server | What it follows |
 | --- | --- |
