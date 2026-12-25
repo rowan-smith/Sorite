@@ -58,6 +58,8 @@ pub enum RunKind {
     Launch,
     /// Attach the debugger to a running process.
     Attach,
+    /// Open a page of this computer in a browser under the debugger.
+    Page,
     Build,
     Test,
     Benchmark,
@@ -79,6 +81,7 @@ impl RunKind {
         Some(match text {
             "launch" => Self::Launch,
             "attach" => Self::Attach,
+            "page" => Self::Page,
             "build" => Self::Build,
             "test" => Self::Test,
             "benchmark" => Self::Benchmark,
@@ -100,6 +103,7 @@ impl RunKind {
         match self {
             Self::Launch => "launch".into(),
             Self::Attach => "attach".into(),
+            Self::Page => "page".into(),
             Self::Build => "build".into(),
             Self::Test => "test".into(),
             Self::Benchmark => "benchmark".into(),
@@ -111,16 +115,16 @@ impl RunKind {
         }
     }
 
-    /// Whether Debug applies (Run applies to every kind but attach).
+    /// Whether Debug applies (Run applies to every kind but attach and page).
     pub fn debuggable(&self) -> bool {
         matches!(
             self,
-            Self::Launch | Self::Attach | Self::Test | Self::Compound
+            Self::Launch | Self::Attach | Self::Page | Self::Test | Self::Compound
         )
     }
 
     pub fn runnable(&self) -> bool {
-        !matches!(self, Self::Attach)
+        !matches!(self, Self::Attach | Self::Page)
     }
 }
 
@@ -397,6 +401,7 @@ pub struct RunConfiguration {
     #[serde(default)]
     pub console: Console,
     /// A page to open once started (the person's browser; never fetched).
+    /// Page: the page to debug, on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser: Option<String>,
     /// Attach: the process id.
@@ -471,7 +476,7 @@ impl RunConfiguration {
                 "the terminal",
             ),
             (
-                self.browser.is_some() && !starts && self.kind != K::Service,
+                self.browser.is_some() && !starts && !matches!(self.kind, K::Service | K::Page),
                 "the browser page",
             ),
         ]
@@ -1288,6 +1293,19 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
                 ));
             }
         }
+        RunKind::Page => match &config.browser {
+            None => issues.push(Issue::error(
+                Some(id),
+                "debugging a page needs its address, such as http://localhost:5173",
+            )),
+            // An address that is no address was reported above.
+            Some(url) if crate::run_pages::page_address(url).is_ok() => {
+                if let Err(e) = crate::run_pages::local_page(url) {
+                    issues.push(Issue::error(Some(id), e));
+                }
+            }
+            Some(_) => {}
+        },
         RunKind::Custom => match &config.program {
             None => issues.push(Issue::error(
                 Some(id),

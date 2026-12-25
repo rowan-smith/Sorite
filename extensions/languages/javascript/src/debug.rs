@@ -1,10 +1,8 @@
 //! Node.js and browser debug launch plans: how a program is started
-//! paused with the inspector listening on loopback, how a browser is
-//! started with its debugging port on loopback for a development server,
-//! and how the address they print is read. A debug adapter speaking the
-//! Debug Adapter Protocol (for example `js-debug`) attaches to these
-//! endpoints. Never listens on another interface; never attaches to a
-//! remote address.
+//! paused with the inspector listening on loopback, and how the address it
+//! prints is read. A debug adapter speaking the Debug Adapter Protocol
+//! (for example `js-debug`) attaches to these endpoints. Never listens on
+//! another interface; never attaches to a remote address.
 //!
 //! [`NodeDebug`] (019) is the shared debugger's Node.js provider:
 //! Microsoft's JavaScript debugger (`js-debug`, MIT) runs as a Debug
@@ -14,7 +12,9 @@
 //! (`startDebugging`), which the host joins on the same server. The
 //! adapter is installed by the user (the `js-debug-dap` release, unpacked
 //! in `$JS_DEBUG_HOME` or the usual folders below); Sorite does not
-//! download it.
+//! download it. The same adapter debugs a page of a development server
+//! (P4-037, contract 3.43) in an installed Chromium-based browser with a
+//! throw-away profile.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -108,42 +108,6 @@ pub fn attach(url: &str) -> Result<String, ProviderError> {
         Err(ProviderError::Invalid(format!(
             "`{url}` is not an inspector on this computer's loopback interface; attaching elsewhere is not supported"
         )))
-    }
-}
-
-/// A browser opened on a development server, with its debugging port on
-/// loopback and a throw-away profile (never the person's own profile).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrowserLaunch {
-    /// A Chromium-based browser program.
-    pub browser: PathBuf,
-    /// The development server's page, on loopback.
-    pub url: String,
-    /// The temporary profile folder.
-    pub profile: PathBuf,
-}
-
-impl BrowserLaunch {
-    pub fn invocation(&self) -> Result<Invocation, ProviderError> {
-        if !loopback_http(&self.url) {
-            return Err(ProviderError::Invalid(format!(
-                "`{}` is not a development server on this computer",
-                self.url
-            )));
-        }
-        Ok(Invocation {
-            program: self.browser.clone(),
-            args: vec![
-                "--remote-debugging-address=127.0.0.1".into(),
-                "--remote-debugging-port=0".into(),
-                format!("--user-data-dir={}", self.profile.display()),
-                "--no-first-run".into(),
-                "--no-default-browser-check".into(),
-                self.url.clone(),
-            ],
-            cwd: self.profile.clone(),
-            env: BTreeMap::new(),
-        })
     }
 }
 
@@ -255,6 +219,95 @@ pub fn find_server() -> Option<PathBuf> {
     find_server_in(&js_debug_folders())
 }
 
+/// Programs of Chromium-based browsers looked for on `PATH`.
+fn browser_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["chrome.exe", "msedge.exe", "chromium.exe", "brave.exe"]
+    } else {
+        &[
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+            "microsoft-edge-stable",
+            "brave-browser",
+        ]
+    }
+}
+
+/// Where installers put them when `PATH` does not say.
+fn browser_programs() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let folders = [
+            Some(PathBuf::from("/Applications")),
+            home.map(|h| h.join("Applications")),
+        ];
+        folders
+            .into_iter()
+            .flatten()
+            .flat_map(|folder| {
+                [
+                    "Google Chrome",
+                    "Chromium",
+                    "Microsoft Edge",
+                    "Brave Browser",
+                ]
+                .map(|name| folder.join(format!("{name}.app/Contents/MacOS/{name}")))
+            })
+            .collect()
+    } else if cfg!(windows) {
+        ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .flat_map(|folder| {
+                [
+                    "Google/Chrome/Application/chrome.exe",
+                    "Chromium/Application/chrome.exe",
+                    "Microsoft/Edge/Application/msedge.exe",
+                    "BraveSoftware/Brave-Browser/Application/brave.exe",
+                ]
+                .map(|program| Path::new(&folder).join(program))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The browser `named` (never another when it is missing), else the first
+/// found in `folders`, else the first of `programs` that exists. Only files
+/// are looked at: some browsers open a window when asked for a version.
+fn find_browser_in(
+    named: Option<PathBuf>,
+    folders: &[PathBuf],
+    programs: &[PathBuf],
+) -> Option<PathBuf> {
+    if let Some(named) = named {
+        return (named.is_absolute() && named.is_file()).then_some(named);
+    }
+    // A relative `PATH` entry would find programs of the open folder.
+    let folders = || folders.iter().filter(|f| f.is_absolute());
+    browser_names()
+        .iter()
+        .flat_map(|name| folders().map(move |f| f.join(name)))
+        .chain(programs.iter().cloned())
+        .find(|p| p.is_file())
+}
+
+/// An installed Chromium-based browser: `$CHROME_PATH` when set.
+pub fn find_browser() -> Option<PathBuf> {
+    let folders: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    find_browser_in(
+        std::env::var_os("CHROME_PATH").map(PathBuf::from),
+        &folders,
+        &browser_programs(),
+    )
+}
+
 /// Files Node runs directly: JavaScript, and TypeScript through Node's
 /// type stripping.
 fn runnable(program: &Path) -> bool {
@@ -297,6 +350,11 @@ impl NodeDebug {
     ) -> Result<LaunchPlan, ProviderError> {
         if matches!(config.request, DebugRequest::Module { .. }) {
             return Err(DebugRequest::module_refused("JavaScript"));
+        }
+        if matches!(config.request, DebugRequest::Page { .. }) {
+            let browser =
+                find_browser().ok_or_else(|| ProviderError::Failed(NEEDS_BROWSER.into()))?;
+            return self.page_with(config, server, &browser);
         }
         if let DebugRequest::Connect { host, port } = &config.request {
             return self.attach_with(config, server, host, *port);
@@ -353,6 +411,55 @@ impl NodeDebug {
         })
     }
 
+    /// Open a page under the debugger in `browser`: js-debug starts it
+    /// with the host's throw-away profile and talks to it over a pipe, so
+    /// nothing listens on the network. Pure, for tests.
+    pub fn page_with(
+        &self,
+        config: &DebugConfig,
+        server: &Path,
+        browser: &Path,
+    ) -> Result<LaunchPlan, ProviderError> {
+        let DebugRequest::Page { url, root, profile } = &config.request else {
+            return Err(ProviderError::Invalid("not a page to debug".into()));
+        };
+        if !loopback_http(url) {
+            return Err(ProviderError::Invalid(format!(
+                "`{url}` is not a page served on this computer"
+            )));
+        }
+        if !config.env.is_empty() {
+            return Err(ProviderError::Invalid(
+                "a page in a browser takes no environment variables".into(),
+            ));
+        }
+        let arguments = json!({
+            "type": "pwa-chrome",
+            "name": config.name,
+            "request": "launch",
+            "url": url,
+            "webRoot": root,
+            "runtimeExecutable": browser,
+            "userDataDir": profile,
+            // 0 is js-debug's pipe to the browser it starts.
+            "port": 0,
+            "cleanUp": "wholeBrowser",
+            "sourceMaps": true,
+            "skipFiles": ["<node_internals>/**"],
+        });
+        Ok(LaunchPlan {
+            adapter: adapter(node_of(config)?, server, root.clone()),
+            adapter_id: "pwa-chrome".into(),
+            adapter_version: None,
+            request: config.request.clone(),
+            arguments,
+            cwd: root.clone(),
+            // Previews can call getters.
+            locals_without_side_effects: false,
+            transport: AdapterTransport::Server,
+        })
+    }
+
     /// Attach to a program the person started with `node --inspect`: the
     /// adapter connects to the inspector at `host:port`, which the host
     /// checked (loopback, the person's own program). Ending the session
@@ -401,6 +508,8 @@ impl NodeDebug {
 /// Why a process number is not enough: Node.js opens its inspector only
 /// when told to.
 const ATTACH_NEEDS_INSPECTOR: &str = "Node.js accepts a debugger only through its inspector: start the program with `node --inspect=127.0.0.1:9229`, then attach to the endpoint 127.0.0.1:9229 instead of the process";
+
+const NEEDS_BROWSER: &str = "Debugging a page needs a Chromium-based browser (Chrome, Chromium, Edge or Brave). Install one, or name its program in $CHROME_PATH; Firefox and Safari are not supported.";
 
 /// Run and Debug use the same Node: the project's. It runs the adapter
 /// too.
@@ -497,25 +606,67 @@ mod tests {
         assert!(attach("ws://localhost.evil.com:9229/x").is_err());
     }
 
+    fn page(url: &str) -> DebugConfig {
+        DebugConfig {
+            request: DebugRequest::Page {
+                url: url.into(),
+                root: "/work/web".into(),
+                profile: "/tmp/profile".into(),
+            },
+            env: BTreeMap::new(),
+            ..config("/unused".into(), &[])
+        }
+    }
+
     #[test]
-    fn browser_opens_a_loopback_dev_server_with_its_own_profile() {
+    fn a_page_on_this_computer_opens_in_a_browser_with_its_own_profile() {
+        let server = Path::new("/opt/js-debug/src/dapDebugServer.js");
+        let browser = Path::new("/usr/bin/chromium");
+        let debug = NodeDebug::new();
+        let plan = debug
+            .page_with(&page("http://localhost:5173/"), server, browser)
+            .unwrap();
+        assert_eq!(plan.adapter_id, "pwa-chrome");
+        assert_eq!(plan.transport, AdapterTransport::Server);
+        let args = &plan.arguments;
+        assert_eq!(args["request"], "launch");
+        assert_eq!(args["url"], "http://localhost:5173/");
+        assert_eq!(args["webRoot"], "/work/web");
+        assert_eq!(args["userDataDir"], "/tmp/profile");
+        assert_eq!(args["runtimeExecutable"], "/usr/bin/chromium");
+        for elsewhere in ["https://example.com", "http://localhost:80@example.com/"] {
+            assert!(debug.page_with(&page(elsewhere), server, browser).is_err());
+        }
+        let mut with_env = page("http://localhost:5173/");
+        with_env.env.insert("A".into(), "1".into());
+        assert!(debug.page_with(&with_env, server, browser).is_err());
+    }
+
+    #[test]
+    fn a_browser_is_found_by_name_and_a_relative_folder_is_not_searched() {
         let dir = tempfile::tempdir().unwrap();
-        let launch = BrowserLaunch {
-            browser: "chromium".into(),
-            url: "http://localhost:5173/".into(),
-            profile: dir.path().into(),
-        };
-        let inv = launch.invocation().unwrap();
-        assert!(
-            inv.args
-                .contains(&"--remote-debugging-address=127.0.0.1".to_owned())
+        let name = browser_names()[0];
+        let program = dir.path().join(name);
+        assert_eq!(find_browser_in(None, &[dir.path().into()], &[]), None);
+        std::fs::write(&program, "").unwrap();
+        let folders = [PathBuf::from("."), dir.path().into()];
+        assert_eq!(find_browser_in(None, &folders, &[]), Some(program.clone()));
+        // The named one wins, and is never replaced by another.
+        let other = dir.path().join("other");
+        assert_eq!(
+            find_browser_in(Some(other.clone()), &folders, &[]),
+            None,
+            "the named browser is not there"
         );
-        assert!(inv.args.iter().any(|a| a.starts_with("--user-data-dir=")));
-        let remote = BrowserLaunch {
-            url: "https://example.com".into(),
-            ..launch
-        };
-        assert!(remote.invocation().is_err());
+        std::fs::write(&other, "").unwrap();
+        assert_eq!(
+            find_browser_in(Some(other.clone()), &folders, &[]),
+            Some(other)
+        );
+        assert_eq!(
+            find_browser_in(None, &[], std::slice::from_ref(&program)),
+            Some(program)
+        );
     }
 
     #[test]

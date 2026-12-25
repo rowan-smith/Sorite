@@ -318,7 +318,9 @@ impl Ide {
                     "Under the debugger its output goes to the debug console, and it cannot read input. Run it to use the terminal.".to_owned(),
                 );
             }
-            if let Some(page) = &config.browser {
+            if config.kind == RunKind::Page {
+                notes.push(PAGE_NOTICE.to_owned());
+            } else if let Some(page) = &config.browser {
                 notes.push(format!(
                     "Opens {page} in your browser once the program listens there."
                 ));
@@ -444,6 +446,10 @@ impl Ide {
                     )
                 }
                 (RunKind::Attach, _, _, Some(pid)) => format!("attach to process {pid}"),
+                (RunKind::Page, _, _, _) => format!(
+                    "open {} in a browser",
+                    config.browser.as_deref().unwrap_or_default()
+                ),
                 _ if config.module.is_some() => {
                     format!("module `{}`", config.module.as_deref().unwrap_or_default())
                 }
@@ -514,6 +520,9 @@ impl Ide {
         // sets (the preview lists the same reasons).
         for c in components.iter().filter(|c| c.debugger) {
             self.debug_options_supported(&c.config)?;
+            if c.config.kind == RunKind::Page && holder != ide_process::Holder::Person {
+                return Err("only you can open a page in a browser".into());
+            }
             if c.config.kind == RunKind::Attach && c.config.endpoint.is_some() {
                 // Attaching is the person's own action (019 attach policy).
                 if holder != ide_process::Holder::Person {
@@ -559,7 +568,9 @@ impl Ide {
                     step_started: None,
                     reached: 0,
                     launched: false,
-                    page: p.config.browser.clone(),
+                    page: (p.config.kind != RunKind::Page)
+                        .then(|| p.config.browser.clone())
+                        .flatten(),
                     config: p.config,
                     holder,
                 })
@@ -922,6 +933,9 @@ impl Ide {
         if config.kind == RunKind::Attach {
             return attach_takes_nothing(config);
         }
+        if config.kind == RunKind::Page {
+            return page_takes_nothing(config);
+        }
         let wants = !config.env.is_empty() || config.cwd.is_some() || config.toolchain.is_some();
         let provider = config
             .project
@@ -1279,7 +1293,10 @@ impl Ide {
         let config = entry
             .config
             .for_platform(crate::runconfig::current_platform());
-        if config.kind == RunKind::Compound || config.kind == RunKind::Attach {
+        if matches!(
+            config.kind,
+            RunKind::Compound | RunKind::Attach | RunKind::Page
+        ) {
             return Err(format!("`{step}` cannot run as a step before"));
         }
         let folder = self.configuration_folder(&config)?;
@@ -1488,6 +1505,18 @@ impl Ide {
                     attach_takes_nothing(&c.config)?;
                     c.debug =
                         Some(self.debug_attach_with(&project, pid, c.config.adapter.clone())?);
+                }
+                (RunKind::Page, _, _) => {
+                    let project = project.ok_or("a page needs a project (its debugger)")?;
+                    page_takes_nothing(&c.config)?;
+                    let url = c.config.browser.clone().unwrap_or_default();
+                    let root = match &c.config.cwd {
+                        Some(cwd) => folder.join(cwd),
+                        None => (self.project(&project))
+                            .map(|p| p.root.clone())
+                            .ok_or_else(|| format!("unknown project `{project}`"))?,
+                    };
+                    c.debug = Some(self.debug_page(&project, &url, &root)?);
                 }
                 (RunKind::Launch, _, _) if c.config.module.is_some() => {
                     let project = project.ok_or("debugging a module needs its project")?;
@@ -1812,6 +1841,30 @@ fn attach_takes_nothing(config: &RunConfiguration) -> Result<(), String> {
             "{} attaches to a running process, which cannot take {}",
             config.name,
             set.join(", ")
+        ))
+    }
+}
+
+/// Said in the preview of every page that is debugged.
+const PAGE_NOTICE: &str = "Starts a Chromium-based browser with an empty temporary profile: you are not signed in there, and what it saves is deleted afterwards. The page's program must already be listening.";
+
+/// A page runs in a browser Sorite starts: it takes no arguments or
+/// variables, and its folder says where its files are served from.
+fn page_takes_nothing(config: &RunConfiguration) -> Result<(), String> {
+    let set: Vec<&str> = [
+        (!config.args.is_empty()).then_some("arguments"),
+        (!config.env.is_empty()).then_some("environment variables"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if set.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} opens a page in a browser, which cannot take {}",
+            config.name,
+            set.join(" or ")
         ))
     }
 }

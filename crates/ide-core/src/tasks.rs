@@ -1644,6 +1644,58 @@ impl Ide {
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
 
+    /// A debugger plan to open the page `url` of this computer in a
+    /// browser with the debug provider of `project` (P4-037). Needs
+    /// workspace execution trust.
+    pub(crate) fn debug_page_plan(
+        &self,
+        project: &str,
+        url: &str,
+        root: &Path,
+        profile: &Path,
+    ) -> Result<LaunchPlan, String> {
+        crate::run_pages::local_page(url)?;
+        if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
+            return Err("projects have not been discovered yet".into());
+        }
+        let project = self
+            .project(project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let owner = self
+            .owner_root(&project.root)
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the project is outside the open folders")?;
+        self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        if provider.contract() < ide_contracts::ContractVersion::new(3, 43) {
+            return Err(format!(
+                "the debugger of {} cannot debug a page (it was written for provider contract {})",
+                provider.id(),
+                provider.contract()
+            ));
+        }
+        let config = DebugConfig {
+            toolchain: self.launch_toolchain(project)?,
+            tools: self.resolved_tools(&project.language, Some(project)),
+            name: url.to_owned(),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Page {
+                url: url.to_owned(),
+                root: root.to_path_buf(),
+                profile: profile.to_path_buf(),
+            },
+            env: Default::default(),
+            cwd: None,
+            adapter: None,
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
     /// The kept output of one stream, with a marker for dropped bytes.
     pub fn task_output(&self, run: RunId, stream: OutputStream) -> Option<String> {
         let shared = self.tasks.run(run)?;

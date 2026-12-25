@@ -217,6 +217,15 @@ impl LanguageProvider for FakeLang {
             ),
             DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("Fake")),
             DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused("Fake")),
+            DebugRequest::Page { url, root, profile } => {
+                // As a browser would: its profile is in use.
+                fs::write(profile.join("Cookies"), "in use").unwrap();
+                (
+                    PathBuf::new(),
+                    root.clone(),
+                    serde_json::json!({ "args": [url, profile], "cwd": root }),
+                )
+            }
         };
         let _ = program;
         let mut arguments = arguments;
@@ -1387,4 +1396,131 @@ fn a_provider_says_what_threads_wait_for_and_reads_the_tasks() {
     let tasks = f.ide.debug_tasks().unwrap().unwrap().unwrap();
     assert_eq!(tasks.tasks[0].name, "value of tasks()");
     f.ide.debug_stop();
+}
+
+/// P4-037 (contract 3.43): a page of this computer opens under the debugger
+/// with an empty profile that is gone once the session ends; nothing else
+/// is ever opened, and only the person opens it.
+#[test]
+fn a_page_is_debugged_with_a_profile_that_is_deleted_afterwards() {
+    let mut f = fixture_with(&["apia", "olda"]);
+    let mut page = RunConfiguration::new("page", "Shop page", RunKind::Page);
+    page.project = Some(project_of(&f.ide, "apia"));
+    page.browser = Some("http://localhost:5173/shop".into());
+    f.ide
+        .save_run_configuration(page.clone(), Scope::Private, None)
+        .unwrap();
+
+    let preview = f
+        .ide
+        .run_configuration_preview("page", RunMode::Debug)
+        .unwrap();
+    let c = &preview.components[0];
+    assert_eq!(c.program, "open http://localhost:5173/shop in a browser");
+    assert!(
+        c.notes
+            .iter()
+            .any(|n| n.contains("empty temporary profile")),
+        "{:?}",
+        c.notes
+    );
+    let why = f
+        .ide
+        .start_run_configuration("page", RunMode::Run)
+        .unwrap_err();
+    assert!(why.contains("debug"), "{why}");
+
+    let session = f
+        .ide
+        .start_run_configuration("page", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "the browser", |ide| {
+        ide.debug_sessions().len() == 1
+    });
+    let id = debug_id(&f.ide, &session, 0);
+    let root = project_root(&f.ide, "apia");
+    let console = wait_console(&mut f.ide, id, "CWD ");
+    assert!(console.contains("REQUEST launch"), "{console}");
+    assert!(
+        console.contains(&format!("CWD {}", root.display())),
+        "{console}"
+    );
+    let profile = console
+        .split("ARGS http://localhost:5173/shop ")
+        .nth(1)
+        .and_then(|rest| rest.split("CWD ").next())
+        .map(|p| PathBuf::from(p.trim()))
+        .unwrap_or_else(|| panic!("{console}"));
+    assert!(profile.join("Cookies").is_file(), "{}", profile.display());
+    assert!(
+        f.ide.take_run_pages().is_empty(),
+        "never opened in the person's own browser too"
+    );
+    f.ide.debug_stop_session(id);
+    wait(
+        &mut f.ide,
+        "the end of the browser and its profile",
+        |ide| ide.debug_sessions().iter().all(|s| !s.state.is_live()) && !profile.exists(),
+    );
+
+    // The folder its files are served from can be another one.
+    fs::create_dir_all(f.ide.workspace().unwrap().root().join("public")).unwrap();
+    let mut served = page.clone();
+    served.cwd = Some("public".into());
+    f.ide
+        .save_run_configuration(served, Scope::Private, Some("page"))
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("page", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "the browser again", |ide| {
+        ide.debug_sessions().iter().any(|s| s.state.is_live())
+    });
+    let id = debug_id(&f.ide, &session, 0);
+    wait_console(&mut f.ide, id, "public");
+    f.ide.debug_stop();
+
+    // Another computer's page, no page and arguments are refused.
+    for bad in [
+        None,
+        Some("https://example.com/"),
+        Some("file:///etc/passwd"),
+    ] {
+        let mut far = page.clone();
+        far.id = "far".into();
+        far.browser = bad.map(str::to_owned);
+        assert!(
+            f.ide
+                .save_run_configuration(far, Scope::Private, None)
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+    let project = page.project.clone().unwrap();
+    let why = f
+        .ide
+        .debug_page(&project, "http://192.168.1.2:5173/", &root)
+        .unwrap_err();
+    assert!(why.contains("not on this computer"), "{why}");
+    let mut args = page.clone();
+    args.id = "args".into();
+    args.args = vec!["--load-extension=x".into()];
+    f.ide
+        .save_run_configuration(args, Scope::Private, None)
+        .unwrap();
+    let why = f
+        .ide
+        .start_run_configuration("args", RunMode::Debug)
+        .unwrap_err();
+    assert!(why.contains("cannot take arguments"), "{why}");
+    // A debugger written before pages existed says so.
+    let mut old = page;
+    old.id = "old".into();
+    old.project = Some(project_of(&f.ide, "olda"));
+    f.ide
+        .save_run_configuration(old, Scope::Private, None)
+        .unwrap();
+    let why = debug_refusal(&mut f.ide, "old");
+    assert!(why.contains("cannot debug a page"), "{why}");
 }

@@ -330,6 +330,25 @@ fn stops(ide: &mut Ide, id: u64) -> Vec<u32> {
     }
 }
 
+/// P4-037: a page under the debugger is the person's own action, even with
+/// its configuration in the charter.
+#[test]
+fn an_agent_opens_no_page_in_a_browser() {
+    let mut f = fixture();
+    let mut page = f.ide.run_configuration("script").unwrap().config.clone();
+    page.kind = RunKind::Page;
+    page.program = None;
+    page.args = Vec::new();
+    page.browser = Some("http://localhost:5173/".into());
+    f.ide
+        .save_run_configuration(page, Scope::Private, Some("script"))
+        .unwrap();
+    let cx = approve(&mut f.ide, None);
+    let why = reason(f.ide.agent_debug_launch(&cx, "script"));
+    assert!(why.contains("only the person may do"), "{why}");
+    assert!(f.ide.debug_sessions().is_empty());
+}
+
 fn person_breakpoints(f: &mut Fixture) {
     f.ide
         .set_breakpoint(

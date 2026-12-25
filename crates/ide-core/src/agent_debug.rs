@@ -334,6 +334,11 @@ impl Ide {
                     "the component `{id}` attaches to a process; agents never attach"
                 )));
             }
+            if c.config.kind == crate::runconfig::RunKind::Page {
+                return Err(refused(format!(
+                    "the component `{id}` opens a page in a browser, which only the person may do"
+                )));
+            }
             // P4-026 module launches have no ADR 0077 class yet: person
             // only until the owner approves one.
             if c.config.module.is_some() {

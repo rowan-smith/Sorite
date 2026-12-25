@@ -14,6 +14,7 @@ A **run configuration** is a named, saved way to run or debug something: an API 
 | `test`, `benchmark`, `profile`, `build` | The project's test, test, run or build task | `test` only | Provider tasks |
 | `custom` | A program and arguments, in the first folder | No | Tasks (custom command) |
 | `attach` | No | Attach to a `process` (019), or to a program listening for a debugger at an `endpoint` on this computer (P4-026; endpoints from shared files need confirming) | Debug plans |
+| `page` | No | Open a page of this computer (`browser`) in a browser with a throw-away profile, under the debugger of a JavaScript or TypeScript project; `cwd` is the folder it is served from (P4-037). The person only | Debug plans |
 | `compound` | Its components, in order | At most one component under the debugger | Other configurations |
 | `provider:<task id>` | One named provider task, such as `provider:script:.:dev` | No | Provider tasks |
 
@@ -26,7 +27,7 @@ Every configuration also takes a description, folder, project, target, toolchain
 | `build_configuration` | `launch`, `test`, `benchmark`, `build` | Reaches the build system through the provider (`resolve_task_with`, contract 3.37): Cargo's `--profile`, `dotnet`'s `--configuration`, the CMake build folder. Debug builds with it too, and debugs what that build made |
 | `adapter` | `launch` and `attach` under Debug | The debug adapter, where a language works with several: `lldb-dap` or `gdb` for C and C++. One that is not installed is refused, not replaced |
 | `console` | `launch`, `custom`, under Run | `terminal` runs the program in a terminal of its own, so it can read input |
-| `browser` | `launch`, `custom`, `service` | Opens the page in the person's browser once the program listens |
+| `browser` | `launch`, `custom`, `service`, `page` | Opens the page in the person's browser once the program listens. For `page`: the page to debug |
 
 - **Never ignored.** A build system without build configurations refuses one. A setting that a type does not use is a warning in the checks (`unused_settings`), and the form does not offer it.
 - **CMake presets** already name their configuration, so they refuse another.

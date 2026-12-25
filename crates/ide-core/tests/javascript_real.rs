@@ -711,6 +711,115 @@ const timer = setInterval(() => {
     assert!(out.contains("svc done"), "{out}");
 }
 
+/// Serves `root`'s files as a development server would, until the test ends.
+fn serve(root: PathBuf) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let root = root.clone();
+            // The browser opens connections it does not use at once.
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let Some(Ok(first)) = lines.next() else {
+                    return;
+                };
+                lines
+                    .by_ref()
+                    .take_while(|l| l.as_ref().is_ok_and(|l| !l.is_empty()))
+                    .for_each(drop);
+                let path = first.split(' ').nth(1).unwrap_or("/");
+                let (file, kind) = match path {
+                    "/" => ("index.html", "text/html"),
+                    other => (&other[1..], "text/javascript"),
+                };
+                let (status, body) = match fs::read(root.join(file)) {
+                    Ok(body) => ("200 OK", body),
+                    Err(_) => ("404 Not Found", Vec::new()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            });
+        }
+    });
+    port
+}
+
+/// P4-037: a page of this computer stops at a breakpoint in the file it was
+/// served from, in a real browser with a profile of its own.
+#[test]
+#[ignore = "requires Node.js 22, a Chromium-based browser, a display and js-debug (the js-debug-dap release) in $JS_DEBUG_HOME"]
+fn js_debug_stops_in_a_page_of_a_real_browser() {
+    use ide_core::debug::{Children, SessionState};
+    let profiles = || {
+        fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("sorite-page-"))
+            .count()
+    };
+    let before = profiles();
+    let f = Fixture::new("site");
+    f.write("package.json", "{ \"name\": \"site\" }\n");
+    f.write(
+        "index.html",
+        "<!doctype html><title>site</title><script src=\"/app.js\"></script>\n",
+    );
+    f.write(
+        "app.js",
+        "let n = 0;
+function tick() {
+  const doubled = n * 2;
+  n += 1;
+  return doubled;
+}
+setInterval(tick, 50);
+",
+    );
+    let script = f.root.join("app.js");
+    let port = serve(f.root.clone());
+    let mut ide = ide(&f, true);
+    ide.toggle_breakpoint(&script, 5).unwrap();
+    let id = ide
+        .debug_page(PROJECT, &format!("http://127.0.0.1:{port}/"), &f.root)
+        .unwrap();
+    assert_eq!(profiles(), before + 1);
+    poll_for(&mut ide, "the breakpoint", |ide| {
+        let sessions = ide.debug_sessions();
+        assert!(
+            sessions
+                .iter()
+                .all(|s| !matches!(s.state, SessionState::Failed(_))),
+            "{sessions:?}"
+        );
+        let s = ide.debug_session().unwrap();
+        *s.state() == SessionState::Stopped
+            && s.frames()
+                .first()
+                .is_some_and(|f| f.line == 5 && f.path.as_deref() == Some(script.as_path()))
+            && !s.scopes().is_empty()
+    });
+    let locals = ide.debug_session().unwrap().scopes()[0].reference;
+    ide.debug_expand(locals).unwrap();
+    poll_for(&mut ide, "the locals", |ide| {
+        matches!(
+            ide.debug_session().unwrap().children(locals),
+            Some(Children::Loaded { items, .. }) if items.iter().any(|v| v.name == "doubled")
+        )
+    });
+    // Ending the session closes the browser and deletes its profile.
+    ide.debug_stop_session(id);
+    poll_for(&mut ide, "the end of the browser", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live()) && profiles() == before
+    });
+}
+
 const JS_PREDICT: &str = "function classify(a, b) {
   const c = a * 2 - b;
   if (c > 10) {

@@ -1472,6 +1472,7 @@ impl LanguageProvider for PythonDebug {
             DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => {
                 return self.attach_plan(config);
             }
+            DebugRequest::Page { .. } => return Err(DebugRequest::page_refused("Python")),
             DebugRequest::Launch { program, args } => {
                 let script = program
                     .extension()

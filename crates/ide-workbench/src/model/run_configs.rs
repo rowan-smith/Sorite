@@ -61,6 +61,7 @@ impl Field {
             Field::Program => "Program",
             Field::Module => "Module",
             Field::Arguments => "Arguments",
+            Field::Folder if *kind == RunKind::Page => "Served folder",
             Field::Folder => "Working folder",
             Field::Environment => "Environment",
             Field::Toolchain => "Runtime or SDK",
@@ -69,6 +70,7 @@ impl Field {
             Field::Measure => "Measure",
             Field::Adapter => "Debug adapter",
             Field::Console => "Console",
+            Field::Browser if *kind == RunKind::Page => "Page",
             Field::Browser => "Open in browser",
             Field::Process => "Process id",
             Field::Endpoint => "Or endpoint",
@@ -87,11 +89,17 @@ impl Field {
             Field::Program => "a file inside the folder (relative)",
             Field::Module => "a module run by name, as python -m pkg.cli",
             Field::Arguments => "one per line, passed exactly as written",
+            Field::Folder if *kind == RunKind::Page => {
+                "relative to the folder (empty: the project)"
+            }
             Field::Folder => "relative to the folder (empty: the folder)",
             Field::Toolchain => "a requirement such as dotnet>=8 or node",
             Field::BuildConfiguration => "Debug, release…",
             Field::LaunchProfile => "a profile the project defines",
             Field::Adapter => "one the language module offers",
+            Field::Browser if *kind == RunKind::Page => {
+                "http://localhost:5173 (this computer only)"
+            }
             Field::Browser => "https://localhost:5001",
             Field::Process => "the running process's number",
             Field::Endpoint => "127.0.0.1:5678 (this computer only)",
@@ -123,6 +131,7 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Before,
         ],
         RunKind::Attach => &[Project, Process, Endpoint, Adapter],
+        RunKind::Page => &[Project, Browser, Folder, Before],
         RunKind::Custom => &[
             Program,
             Arguments,
@@ -163,6 +172,7 @@ pub fn kind_label(kind: &RunKind) -> String {
     match kind {
         RunKind::Launch => "Launch".into(),
         RunKind::Attach => "Attach to Process".into(),
+        RunKind::Page => "Web Page".into(),
         RunKind::Build => "Build".into(),
         RunKind::Test => "Test".into(),
         RunKind::Benchmark => "Benchmark".into(),
@@ -176,7 +186,7 @@ pub fn kind_label(kind: &RunKind) -> String {
 
 /// The types a new configuration can have (provider types arrive with
 /// suggestions and files: only their provider knows their fields).
-pub const NEW_KINDS: [RunKind; 9] = [
+pub const NEW_KINDS: [RunKind; 10] = [
     RunKind::Launch,
     RunKind::Test,
     RunKind::Build,
@@ -184,6 +194,7 @@ pub const NEW_KINDS: [RunKind; 9] = [
     RunKind::Profile,
     RunKind::Custom,
     RunKind::Attach,
+    RunKind::Page,
     RunKind::Compound,
     RunKind::Service,
 ];
@@ -1224,6 +1235,7 @@ mod tests {
             match kind {
                 RunKind::Compound => assert_eq!(f, [Field::Components]),
                 RunKind::Attach => assert!(f.contains(&Field::Process)),
+                RunKind::Page => assert!(f.contains(&Field::Browser)),
                 RunKind::Custom => assert!(f.contains(&Field::Program)),
                 RunKind::Service => assert!(f.contains(&Field::Service)),
                 _ => assert!(f.contains(&Field::Project)),

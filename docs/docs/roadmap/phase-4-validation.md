@@ -3950,6 +3950,15 @@ The **Threads** tab says where every thread is and what blocked ones wait for, a
 - **Found by the screenshot:** Rust's locks do not enter the C library, so its threads had no wait at first. The Rust names and test were added.
 - **Not verified:** the macOS and Windows function names, which come from the systems' documentation.
 
+### Part 6: debugging a web page {#p4-037-page}
+
+A **Web Page** run configuration opens a page of this computer in a Chromium-based browser under js-debug ([guide](../guides/debugging.md#debug-a-web-page), [design](../architecture/debugging.md)). Provider contract 3.43.
+
+- **Limits that hold everywhere:** loopback pages only, checked by the core when the configuration is saved and again when the session starts; a new empty profile each time, deleted afterwards; no arguments for the browser; never by an agent, even when its charter names the configuration.
+- **Tests:** `a_page_is_debugged_with_a_profile_that_is_deleted_afterwards` (fake adapter), `an_agent_opens_no_page_in_a_browser`, and four checks of the plan and of finding a browser.
+- **With a real browser:** `js_debug_stops_in_a_page_of_a_real_browser` stops in a served file, reads a local, ends the browser and checks that its profile is gone. It runs in CI only, because js-debug is not on the development machine; **it had not run when this was written**.
+- **Not verified:** browsers on Windows and macOS, Edge and Brave, and a page of a bundler such as Vite.
+
 ### Runs on part 6 {#p4-037-ci-part-6}
 
 Extended run 51833709404 on `a155b20d`:

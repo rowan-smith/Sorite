@@ -113,7 +113,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// a task changes nothing on disk, P4-037. 3.42 added what a debugger can say
 /// about blocked threads and tasks ([`LanguageProvider::thread_waits`],
 /// [`LanguageProvider::task_query`], [`LanguageProvider::read_tasks`]),
-/// P4-037.
+/// P4-037. 3.43 added debugging a page in a browser
+/// ([`DebugRequest::Page`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -122,7 +123,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 42);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 43);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -641,6 +642,17 @@ pub enum DebugRequest {
         host: String,
         port: u16,
     },
+    /// Open a page in a browser under the debugger (contract 3.43). The
+    /// host checks that `url` is an `http` or `https` page on this computer
+    /// and makes `profile`, an empty folder it deletes afterwards: the
+    /// browser never uses the person's own profile. `root` is the folder
+    /// the page's files are served from. A provider that debugs no browser
+    /// refuses it with [`DebugRequest::page_refused`].
+    Page {
+        url: String,
+        root: PathBuf,
+        profile: PathBuf,
+    },
 }
 
 impl DebugRequest {
@@ -655,6 +667,13 @@ impl DebugRequest {
     pub fn connect_refused(language: &str) -> ProviderError {
         ProviderError::Invalid(format!(
             "the {language} debugger does not attach to a network endpoint; attach to a process instead"
+        ))
+    }
+
+    /// The refusal of a page by a provider that debugs no browser.
+    pub fn page_refused(language: &str) -> ProviderError {
+        ProviderError::Invalid(format!(
+            "the {language} debugger does not debug pages in a browser; choose a JavaScript or TypeScript project"
         ))
     }
 

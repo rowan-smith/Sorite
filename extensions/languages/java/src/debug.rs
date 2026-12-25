@@ -206,6 +206,9 @@ impl LanguageProvider for JavaDebug {
         if matches!(config.request, DebugRequest::Connect { .. }) {
             return Err(DebugRequest::connect_refused("Java"));
         }
+        if matches!(config.request, DebugRequest::Page { .. }) {
+            return Err(DebugRequest::page_refused("Java"));
+        }
         let DebugRequest::Launch { program, args } = &config.request else {
             return Err(ProviderError::Failed(
                 "Attaching to a running JVM is not supported yet; start it from Sorite instead."

@@ -5,8 +5,12 @@
 //! reads nothing from the page: for an address on this computer it waits
 //! until the port accepts a connection, and any other address is opened
 //! as soon as the program started.
+//!
+//! Also what a page needs to be debugged in a browser: only an address of
+//! this computer, and a throw-away profile ([`PageProfile`]).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -98,6 +102,59 @@ fn on_this_computer(host: &str, port: u16) -> Vec<SocketAddr> {
     match host.parse::<IpAddr>() {
         Ok(ip) if ip.is_loopback() => vec![(ip, port).into()],
         _ => Vec::new(),
+    }
+}
+
+/// Checks that `url` is a page of this computer: the only kind a browser
+/// is debugged on.
+pub(crate) fn local_page(url: &str) -> Result<(), String> {
+    let (host, port) = page_address(url)?;
+    if on_this_computer(&host, port).is_empty() {
+        return Err(format!(
+            "`{url}` is not on this computer: only pages of localhost, 127.0.0.1 or [::1] can be debugged"
+        ));
+    }
+    Ok(())
+}
+
+/// The empty profile of a browser that is debugged: a private temporary
+/// folder, deleted with everything the browser wrote once the session ends.
+#[derive(Debug)]
+pub(crate) struct PageProfile(PathBuf);
+
+impl PageProfile {
+    pub(crate) fn new() -> Result<Self, String> {
+        tempfile::Builder::new()
+            .prefix("sorite-page-")
+            .tempdir()
+            .map(|dir| Self(dir.keep()))
+            .map_err(|e| format!("no folder for the browser's profile could be made: {e}"))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// How often and for how long a profile the browser still holds is tried.
+const DELETES: u32 = 40;
+
+impl Drop for PageProfile {
+    fn drop(&mut self) {
+        let path = std::mem::take(&mut self.0);
+        let deleted = move || std::fs::remove_dir_all(&path).is_ok() || !path.exists();
+        // A browser that is just ending still holds or writes files.
+        let _ = std::thread::Builder::new()
+            .name("page-profile".into())
+            .spawn(move || {
+                for _ in 0..DELETES {
+                    if deleted() {
+                        return;
+                    }
+                    std::thread::sleep(BETWEEN);
+                }
+                log::warn!("a debugged browser's temporary profile could not be deleted");
+            });
     }
 }
 

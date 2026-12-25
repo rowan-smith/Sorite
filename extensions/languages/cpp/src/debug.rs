@@ -103,6 +103,7 @@ impl LanguageProvider for NativeDebug {
         let cwd = match &config.request {
             DebugRequest::Module { .. } => return Err(DebugRequest::module_refused("C and C++")),
             DebugRequest::Connect { .. } => return Err(DebugRequest::connect_refused("C and C++")),
+            DebugRequest::Page { .. } => return Err(DebugRequest::page_refused("C and C++")),
             DebugRequest::Launch { program, .. } => {
                 if !program.is_absolute() || !program.is_file() {
                     return Err(ProviderError::Invalid(format!(
@@ -137,8 +138,10 @@ impl LanguageProvider for NativeDebug {
                         "stopOnEntry": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
-                    DebugRequest::Module { .. } | DebugRequest::Connect { .. } => {
-                        unreachable!("module launches are refused above")
+                    DebugRequest::Module { .. }
+                    | DebugRequest::Connect { .. }
+                    | DebugRequest::Page { .. } => {
+                        unreachable!("modules, endpoints and pages are refused above")
                     }
                 },
             ),
@@ -157,8 +160,10 @@ impl LanguageProvider for NativeDebug {
                         "stopAtBeginningOfMainSubprogram": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
-                    DebugRequest::Module { .. } | DebugRequest::Connect { .. } => {
-                        unreachable!("module launches are refused above")
+                    DebugRequest::Module { .. }
+                    | DebugRequest::Connect { .. }
+                    | DebugRequest::Page { .. } => {
+                        unreachable!("modules, endpoints and pages are refused above")
                     }
                 },
             ),

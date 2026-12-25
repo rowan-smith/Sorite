@@ -76,7 +76,7 @@ What exists for each kind of help, and where it does not work whatever is instal
 |---|---|---|---|---|---|
 | C# | csharp-ls or Roslyn | netcoredbg | dotnet-trace | ilspycmd | coverlet |
 | Java | JDT LS | none usable: the published java-debug listens on every network interface | the JDK's Flight Recorder | Vineflower; `javap` for bytecode | JaCoCo |
-| JavaScript, TypeScript | typescript-language-server | js-debug, Node.js only | Node.js's own (V8) | not needed | Jest's own; not wired for Vitest |
+| JavaScript, TypeScript | typescript-language-server | js-debug | Node.js's own (V8) | not needed | Jest's own; not wired for Vitest |
 | Python | Pyright | debugpy | py-spy | not needed | coverage.py |
 | Rust | rust-analyzer | lldb-dap | `perf`, Linux only | disassembly built into Sorite | cargo-llvm-cov |
 | C, C++ | clangd | lldb-dap or GDB 14+ | `perf`, Linux only | disassembly built into Sorite | gcovr |

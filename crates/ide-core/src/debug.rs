@@ -215,6 +215,9 @@ pub(crate) struct Active {
     /// program's threads and tasks.
     provider: Option<ProviderId>,
     attached: bool,
+    /// The throw-away profile of a debugged browser, deleted when the
+    /// session has ended.
+    profile: Option<crate::run_pages::PageProfile>,
     /// The session whose adapter asked for this one; stopping that one
     /// stops this one too.
     parent: Option<u64>,
@@ -878,6 +881,10 @@ impl Ide {
                 crate::attach::check_endpoint(host, *port)?;
                 None
             }
+            DebugRequest::Page { url, .. } => {
+                crate::run_pages::local_page(url)?;
+                None
+            }
         };
         let id = self.debug.next_id;
         self.debug.next_id += 1;
@@ -890,7 +897,9 @@ impl Ide {
             },
             adapter_id: plan.adapter_id.clone(),
             request: match plan.request {
-                DebugRequest::Launch { .. } | DebugRequest::Module { .. } => RequestKind::Launch,
+                DebugRequest::Launch { .. }
+                | DebugRequest::Module { .. }
+                | DebugRequest::Page { .. } => RequestKind::Launch,
                 DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => RequestKind::Attach,
             },
             arguments: plan.arguments.clone(),
@@ -922,7 +931,8 @@ impl Ide {
                     DebugRequest::Launch { program, .. } => program.clone(),
                     DebugRequest::Attach { .. }
                     | DebugRequest::Module { .. }
-                    | DebugRequest::Connect { .. } => plan.cwd.clone(),
+                    | DebugRequest::Connect { .. }
+                    | DebugRequest::Page { .. } => plan.cwd.clone(),
                 };
                 let (key, config) = self.debug_language_server(&folder, language)?;
                 self.services
@@ -978,13 +988,16 @@ impl Ide {
         };
         session.mask_values(secret_values);
         // What the program was built from, for checking stops later. An
-        // attached process has no known build: its sources stay unknown.
+        // attached process has no known build: its sources stay unknown. A
+        // page loads its sources again whenever they change.
         let evidence = Arc::new(Mutex::new(Evidence::default()));
         let program = match &plan.request {
             DebugRequest::Launch { program, .. } => program.clone(),
             // A module runs from its project's folder (checked above).
             DebugRequest::Module { .. } => plan.cwd.clone(),
-            DebugRequest::Attach { .. } | DebugRequest::Connect { .. } => {
+            DebugRequest::Attach { .. }
+            | DebugRequest::Connect { .. }
+            | DebugRequest::Page { .. } => {
                 evidence.lock().unwrap_or_else(|p| p.into_inner()).done = true;
                 let owner = project
                     .and_then(|id| self.project(id))
@@ -1000,7 +1013,8 @@ impl Ide {
                     adapter_version: plan.adapter_version.clone(),
                     locals_without_side_effects: plan.locals_without_side_effects,
                     provider: project.and_then(|p| self.debug_provider_of(p)),
-                    attached: true,
+                    attached: !matches!(plan.request, DebugRequest::Page { .. }),
+                    profile: None,
                     parent: None,
                     position: None,
                     seen_version: 0,
@@ -1064,6 +1078,7 @@ impl Ide {
             locals_without_side_effects: plan.locals_without_side_effects,
             provider: project.and_then(|p| self.debug_provider_of(p)),
             attached: false,
+            profile: None,
             parent: None,
             position: None,
             seen_version: 0,
@@ -1320,6 +1335,25 @@ impl Ide {
             _ => endpoint.to_owned(),
         };
         self.start_debugging(plan, &label)
+    }
+
+    /// Open the page `url` of this computer in a browser under the
+    /// debugger of `project` (P4-037). `root` holds the files the page is
+    /// served from. The person's action only. The browser starts with an
+    /// empty profile, deleted when the session ends; ending the session
+    /// closes it.
+    pub fn debug_page(&mut self, project: &str, url: &str, root: &Path) -> Result<u64, String> {
+        let profile = crate::run_pages::PageProfile::new()?;
+        let mut plan = self.debug_page_plan(project, url, root, profile.path())?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        let id =
+            self.start_debugging_masked(plan, url, Vec::new(), Some(project), Holder::Person)?;
+        if let Some(active) = self.debug.get_mut(id) {
+            active.profile = Some(profile);
+        }
+        Ok(id)
     }
 
     /// Debug a source program with arguments (run configurations).
@@ -2127,9 +2161,11 @@ impl Ide {
             self.debug_prepare_step(id);
             if let Some(active) = self.debug.get_mut(id)
                 && !active.session.state().is_live()
-                && let Some(key) = active.held.take()
             {
-                self.services.release(&key);
+                active.profile = None;
+                if let Some(key) = active.held.take() {
+                    self.services.release(&key);
+                }
             }
         }
         if self.prediction_tick() {
@@ -2357,6 +2393,7 @@ impl Ide {
             locals_without_side_effects,
             provider,
             attached,
+            profile: None,
             parent: Some(parent),
             position: None,
             seen_version: 0,

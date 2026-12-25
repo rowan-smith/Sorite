@@ -2780,6 +2780,33 @@ fn run_configurations(theme: &str) {
     shoot(&mut h, "guides/debugging/run-configurations", theme);
 }
 
+/// A page of the project's development server, to debug in a browser.
+fn web_page(theme: &str) {
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let ws = example(theme, "typescript");
+    let mut h = launch_trusted(&ws);
+    wait_until(&mut h, "the project", |app| {
+        matches!(app.ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    let ide = &mut h.state_mut().ide;
+    let ide_core::ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    let mut page = RunConfiguration::new("shop-page", "Shop page", RunKind::Page);
+    page.project = Some(report.projects[0].id.clone());
+    page.browser = Some("http://localhost:5173/".into());
+    ide.save_run_configuration(page, Scope::Private, None)
+        .unwrap();
+    ide.select_run_configuration("shop-page").unwrap();
+    command(&mut h, ids::EDIT_CONFIGURATIONS);
+    frames(&mut h, 3);
+    h.get_by_label("What Run starts").click();
+    settle(&mut h);
+    h.get_by_label("What Debug starts").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/debugging/web-page", theme);
+}
+
 /// How a configuration builds and where its program runs: the form's
 /// settings, and a program that asks for something in a terminal.
 fn run_settings(theme: &str) {
@@ -4163,6 +4190,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         run_configurations,
         DARK,
     ),
+    ("guides/debugging/web-page", web_page, DARK),
     ("guides/tasks/run-settings", run_settings, DARK),
     ("guides/local-history/local-history", local_history, DARK),
     ("guides/editor-appearance/appearance", appearance, BOTH),

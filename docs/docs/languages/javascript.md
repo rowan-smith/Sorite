@@ -13,7 +13,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 | Node.js | everything | nvm, fnm, Volta, asdf, mise and PATH; `.nvmrc`, `.node-version` and `engines` say which version |
 | npm, pnpm or Yarn | installs and scripts | `packageManager` in `package.json`, then the lock file. Bun is recognised but not run: [the folder's summary](../guides/setup-and-capabilities.md#folder-needs) says what is used instead |
 | typescript-language-server and TypeScript | completion, diagnostics, navigation | PATH and npm prefixes; the workspace's own TypeScript is used when it has one |
-| js-debug (VS Code's JavaScript debugger, standalone build) | debugging Node.js | `JS_DEBUG_HOME` |
+| js-debug (VS Code's JavaScript debugger, standalone build) | debugging Node.js and web pages | `JS_DEBUG_HOME` |
 | Vitest or Jest | tests | the project's `node_modules` |
 
 ## Work with a project
@@ -37,7 +37,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 
 - The evaluated model reads `tsconfig` files; conditional package exports and bundler settings are not evaluated.
 - Attaching works for a program started with `node --inspect`, by its [address](../guides/debugging.md#tracepoints-modules-and-attaching-to-a-listening-program). Node.js accepts no debugger by process number alone.
-- Browser debugging is planned only (launch plans exist).
+- Pages are [debugged](../guides/debugging.md#debug-a-web-page) in Chrome, Chromium, Edge and Brave, not in Firefox or Safari.
 - ESLint and `tsc` output become problems; rename and code actions come from the server.
 
 Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

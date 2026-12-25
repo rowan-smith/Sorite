@@ -14,7 +14,7 @@ Sorite debugs through the Debug Adapter Protocol with the adapter you install:
 | Rust, C and C++ | lldb-dap (GDB 14+ for C and C++ as a fallback) |
 | C# and .NET | netcoredbg (none for macOS on Apple silicon) |
 | Python | debugpy, in the chosen environment |
-| JavaScript and TypeScript (Node.js) | js-debug |
+| JavaScript and TypeScript (Node.js, and pages in a browser) | js-debug |
 | Java | not yet: planned in Phase 4 ([why](../languages/java.md)) |
 
 Which adapters were found is shown in [Setup and capabilities](./setup-and-capabilities.md). Platform results: [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).
@@ -101,6 +101,24 @@ For Python programs that use asyncio, press **Read Tasks** to list the unfinishe
 ![A paused Python program with its asyncio tasks: "notify 1041" waits for "deliver 1041", which waits for sleep.](/img/docs/guides/debugging/tasks-dark.png)
 
 What a blocked thread waits for is not shown for Python, .NET, JavaScript and Java. Tasks of other languages and runtimes, such as .NET's `Task` and Rust's tokio, are not listed.
+
+## Debug a web page
+
+Breakpoints in your JavaScript and TypeScript files stop the page in a real browser.
+
+1. Start your development server, for example with **Run** on the project's `dev` script.
+2. Add a **Web Page** configuration: choose the JavaScript or TypeScript project and set **Page** to the server's address, for example `http://localhost:5173`.
+3. Set a breakpoint in a file the page loads and press **Debug**. A browser window opens with the page.
+
+![The Run/Debug Configurations dialog for a Web Page configuration: project, page http://localhost:5173/, served folder and steps before. Below, "What Debug starts" says that a Chromium-based browser starts with an empty temporary profile.](/img/docs/guides/debugging/web-page-dark.png)
+
+- **Browser:** the first Chrome, Chromium, Edge or Brave that Sorite finds. To choose one, set the environment variable `CHROME_PATH` to its program. Firefox and Safari are not supported.
+- **Its own profile:** the browser does not see your sign-ins, extensions or history. Everything it stores is deleted when the session ends. Ending the session closes it.
+- **Only pages of this computer:** `localhost`, `127.0.0.1` or `[::1]`.
+- **Served folder:** set it when the server serves files from another folder than the project's, for example `public`.
+- **Server and page together:** put both in a **Compound** configuration, with the page after the server.
+
+You need js-debug, as for Node.js. Agents cannot open a page.
 
 ## Tracepoints, modules and attaching to a listening program
 
