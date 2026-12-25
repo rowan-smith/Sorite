@@ -107,6 +107,8 @@ Implement the discovery-first optional dependency policy in /docs/docs/architect
 
 ## Amendment 2026-12-23: carried from ADR 0108 stages 1 and 2 (.NET build context)
 
+**Done 2026-12-25** ([evidence](../../docs/docs/roadmap/phase-4-validation.md#p4-037-dotnet)).
+
 The Roslyn server can follow a selected target framework for each request (`_vs_projectContext`, checked with `textDocument/_vs_getProjectContexts`), and a configuration at launch through the `Configuration` environment variable ([evidence](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#stage-1-context)). Only the LINQ Inspector uses a selected framework so far, and it verifies the one that answered. For everything else a selection is still labelled as not followed. Wire it with this package's selected, requested, applied and verified states, pinned to tested server versions. csharp-ls has no equivalent, so there the label stays.
 
 ## Amendment 2026-12-23: carried from ADR 0108 stage 2 (extension provisioning)
@@ -126,7 +128,7 @@ Placed here by the owner at the 023–027 checkpoint, beside debugger provisioni
 
 ## Amendment 2026-12-25: carried from P4-035 (part F)
 
-- **Build selections for the other language servers.** Only clangd and rust-analyzer apply a selected build context (ADR 0110). Write `apply_selection` for each other server once its settings are measured, with this package's selected, requested, applied and verified states.
+- **Build selections for the other language servers.** Only clangd, rust-analyzer and (since 2026-12-25) the Roslyn server apply a selected build context (ADR 0110). Write `apply_selection` for each other server once its settings are measured, with this package's selected, requested, applied and verified states.
 - **Environment files as configuration.** `.env` files and `process.env` names are not configuration keys in Sorite, because `.env` files usually hold secrets. Decide with this package's environment work whether their names (never values) may be read, and under which consent. **Decided 2026-12-25: neither names nor values are read** ([record](../../docs/docs/architecture/run-configurations.md#project-variables)).
 - **Typed settings of a provider** with a preview, for example an analyser's own options.
 - **Run configuration settings that do nothing.** `build_configuration`, `adapter`, `console` and `browser` are saved and checked, but Run and Debug ignore them (found 2026-12-25). Make each work, or remove it from the format with a migration: the build configuration through the provider's tasks and debug plans; the adapter from those a provider offers; a terminal for programs that read input, with `runInTerminal` still refused; the page opened in the person's browser by their own start only, never by an agent. Then drop the setting from `RunConfiguration::unused_settings` and offer it in the form again.

@@ -610,6 +610,10 @@ fn hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
 }
 
 /// Variables: name, value or secret; a secret's value is never shown.
+///
+/// The fields have ids of their own. egui otherwise counts the widgets
+/// before them, so a line that appears above (discovery ending) would take
+/// the focus away and what is typed next would be lost.
 pub(super) fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[String]) {
     let s = style::sizes(ui.ctx());
     labelled(ui, "Environment", |ui| {
@@ -620,6 +624,7 @@ pub(super) fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[S
                     named(
                         ui.add(
                             egui::TextEdit::singleline(&mut row.name)
+                                .id_salt(("variable name", i))
                                 .hint_text("NAME")
                                 .desired_width(s.field_narrow * 0.6), // not a size: a share of the narrow field
                         ),
@@ -641,6 +646,7 @@ pub(super) fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[S
                     named(
                         ui.add(
                             egui::TextEdit::singleline(&mut row.value)
+                                .id_salt(("variable value", i))
                                 .password(row.secret)
                                 .hint_text(hint)
                                 .desired_width(s.field_narrow * 0.8), // not a size: a share of the narrow field

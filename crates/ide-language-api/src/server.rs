@@ -165,9 +165,42 @@ pub struct ServerStartup {
     /// its process the first time something needs it. `None` for servers
     /// without one.
     pub extension: Option<ServerExtension>,
+    /// Answer for one build of a file that several builds compile
+    /// (contract 3.38): a C# file under two target frameworks. `None`
+    /// leaves the server's default. A change needs no restart.
+    pub context: Option<DocumentContexts>,
+}
+
+/// How a server that loads a file in several builds is asked for one of
+/// them. The names are the server's own, so a provider sets this only for
+/// a server it was measured with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentContexts {
+    /// The request that lists a file's builds, and the parameter that names
+    /// the file.
+    pub list: String,
+    pub parameter: String,
+    /// Where the answer holds the list, and each build's name in it.
+    pub items: String,
+    pub label: String,
+    /// The member of a request's `textDocument` that carries a listed
+    /// build, unchanged.
+    pub member: String,
+    /// The name of the build to answer for. A file that has no build of
+    /// this name is answered with the server's default.
+    pub wanted: String,
 }
 
 impl ServerConfig {
+    /// This configuration without what can change while the process runs.
+    pub fn launch_only(&self) -> ServerConfig {
+        let mut config = self.clone();
+        if let Some(startup) = &mut config.startup {
+            startup.context = None;
+        }
+        config
+    }
+
     /// A server started as `command args...`, with no settings. Named
     /// configurations (rust-analyzer, csharp-ls, Pyright) live in their
     /// ecosystem crates.

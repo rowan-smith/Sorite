@@ -177,11 +177,14 @@ impl Ide {
         }
         let requested = self.requested_selections(project);
         let launched = self.launched_selections(project, &selected);
+        let verified = self.verified_selections(project);
         let states: Vec<ContextState> = selected
             .iter()
             .map(|(key, _)| {
                 if !requested.contains(key) {
                     ContextState::Selected
+                } else if launched.contains(key) && verified.contains(key) {
+                    ContextState::Verified
                 } else if launched.contains(key) {
                     ContextState::Applied
                 } else {

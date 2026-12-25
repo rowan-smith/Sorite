@@ -952,6 +952,7 @@ fn text_line(
         ui.label(title);
         let r = ui.add(
             egui::TextEdit::singleline(text)
+                .id_salt(title)
                 .char_limit(max_len)
                 .desired_width(style::sizes(ui.ctx()).field),
         );

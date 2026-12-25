@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use ide_language_api::DocumentContexts;
 use ide_language_api::prelude::{
     ExperimentalServer, ProjectDescriptor, ServerConfig, ServerExtension, ServerStartup, TargetKind,
 };
@@ -131,6 +132,55 @@ pub fn open_project(project: &ProjectDescriptor, server: &mut ServerConfig) {
     let startup = server.startup.get_or_insert_default();
     startup.notify = vec![open];
     startup.ready = Some("workspace/projectInitializationComplete".into());
+}
+
+/// Follow the selected target framework and configuration (P4-037).
+///
+/// - **Target framework** (`App net10.0`): each request names the project
+///   context of that framework. The server has every framework loaded, so
+///   nothing restarts. Measured with [`EXTENSION_SERVERS`]; the requests are
+///   Visual Studio's additions to the protocol, not a documented contract,
+///   and a server without them answers with its default, which is reported.
+/// - **Configuration** (`Release`): MSBuild reads it from the server's
+///   environment when it loads the projects.
+pub fn apply_selection(
+    project: &ProjectDescriptor,
+    selected: &[(String, String)],
+    server: &mut ServerConfig,
+) -> Vec<String> {
+    let mut honoured = Vec::new();
+    for (key, value) in selected {
+        match key.as_str() {
+            "project.variant" => {
+                let Some(wanted) = context_label(project, value) else {
+                    continue;
+                };
+                server.startup.get_or_insert_default().context = Some(DocumentContexts {
+                    list: "textDocument/_vs_getProjectContexts".into(),
+                    parameter: "_vs_textDocument".into(),
+                    items: "_vs_projectContexts".into(),
+                    label: "_vs_label".into(),
+                    member: "_vs_projectContext".into(),
+                    wanted,
+                });
+            }
+            "project.configuration" => {
+                server.env.retain(|(name, _)| name != "Configuration");
+                server.env.push(("Configuration".into(), value.clone()));
+            }
+            _ => continue,
+        }
+        honoured.push(key.clone());
+    }
+    honoured
+}
+
+/// The server's name for a variant: `App net10.0` is `App (net10.0)`.
+fn context_label(project: &ProjectDescriptor, variant: &str) -> Option<String> {
+    let known = project.model.variants.iter().find(|v| v.name == variant)?;
+    let target = known.target.as_deref()?;
+    let framework = variant.strip_prefix(target)?.trim();
+    (!framework.is_empty()).then(|| format!("{target} ({framework})"))
 }
 
 /// The commands the server gives entries whose menu its client opens.
@@ -463,5 +513,42 @@ mod tests {
         let mut all = entry("Fix All: x", &["x"]);
         all["FixAllFlavors"] = json!(["Document", "Universe"]);
         assert!(inner_actions(FIX_ALL, &[all]).is_err());
+    }
+
+    #[test]
+    fn a_selected_framework_and_configuration_reach_the_server() {
+        let mut project = ProjectDescriptor {
+            id: "x".into(),
+            provider: builtin_id("sorite.csharp/project"),
+            root: std::env::temp_dir(),
+            language: LanguageId::new("csharp"),
+            targets: Vec::new(),
+            toolchain: None,
+            model: Default::default(),
+        };
+        project.model.variants = vec![ide_language_api::project_model::Variant {
+            name: "Shop.App net10.0".into(),
+            target: Some("Shop.App".into()),
+            ..Default::default()
+        }];
+        let pick = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+        let selected = [
+            pick("project.variant", "Shop.App net10.0"),
+            pick("project.configuration", "Release"),
+        ];
+        let mut config = server();
+        let honoured = apply_selection(&project, &selected, &mut config);
+        assert_eq!(honoured, ["project.variant", "project.configuration"]);
+        let context = config.startup.as_ref().unwrap().context.as_ref().unwrap();
+        assert_eq!(context.wanted, "Shop.App (net10.0)");
+        assert_eq!(config.env, [pick("Configuration", "Release")]);
+        // Applying it again changes nothing, which is how the host sees
+        // that a process was started with it.
+        let once = config.clone();
+        apply_selection(&project, &selected, &mut config);
+        assert_eq!(config, once);
+        // A framework no longer declared is not claimed as followed.
+        let gone = [pick("project.variant", "Shop.App net7.0")];
+        assert!(apply_selection(&project, &gone, &mut server()).is_empty());
     }
 }

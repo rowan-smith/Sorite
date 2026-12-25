@@ -882,10 +882,13 @@ pub fn labelled<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egu
 }
 
 /// A line of text with a hint shown while it is empty, named by its label.
+/// The label is also its id, so the focus stays when lines above change;
+/// one page has no two fields of the same name.
 pub fn hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) -> egui::Response {
     labelled(ui, label, |ui| {
         let r = ui.add(
             egui::TextEdit::singleline(value)
+                .id_salt(label)
                 .hint_text(hint)
                 .desired_width(style::sizes(ui.ctx()).field),
         );
@@ -901,6 +904,7 @@ pub fn lines_field(ui: &mut egui::Ui, label: &str, value: &mut String) -> egui::
     labelled(ui, label, |ui| {
         let r = ui.add(
             egui::TextEdit::multiline(value)
+                .id_salt(label)
                 .desired_rows(3)
                 .desired_width(style::sizes(ui.ctx()).field)
                 .font(egui::TextStyle::Monospace),

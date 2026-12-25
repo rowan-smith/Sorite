@@ -348,18 +348,22 @@ Java modules (`extensions/languages/java/src/frameworks/`, P4-021): Spring Boot 
 
 Python modules (`extensions/languages/python/src/frameworks/`, P4-022): Django 6, Flask 3, FastAPI 0.168 and SQLAlchemy 2, read from tree-sitter syntax; detection reads `pyproject.toml`, `requirements.txt`, `setup.cfg`, `Pipfile` and `setup.py` as text. Rust module (`extensions/languages/rust/src/frameworks/`): Axum 0.8. A package folder is a unit of its own only when it holds a build file a module reads, so a Python import package belongs to the distribution around it.
 
-## Build selection
+## Build selection {#build-selection}
 
-A project's explicit selections (`project.configuration`, `project.variant`, chosen with **Select Build Configuration…**) reach its language server through `LanguageProvider::apply_selection(project, selected, &mut ServerConfig) -> Vec<String>` (provider contract 3.21, P4-022, [ADR 0110](../adr/0110-build-selection-reaches-language-servers.md)). The provider changes the launch and returns the keys it honoured; the core uses the same answer for `semantic_context`, so a selection is never reported as applied without the launch changing. A changed selection restarts only that project's service (`selection_changed`).
+A project's explicit selections (`project.configuration`, `project.variant`, chosen with **Select Build Configuration…**) reach its language server through `LanguageProvider::apply_selection(project, selected, &mut ServerConfig) -> Vec<String>` (provider contract 3.21, P4-022, [ADR 0110](../adr/0110-build-selection-reaches-language-servers.md)). The provider changes the launch and returns the keys it honoured; the core uses the same answer for `semantic_context`, so a selection is never reported as applied without the launch changing. A changed selection reaches only that project's service (`selection_changed`), which restarts when its launch changed.
 
 | Provider | Honours | How |
 | --- | --- | --- |
 | clangd (C/C++) | `project.configuration` | `--compile-commands-dir` set to the preset's `binaryDir` (inherits and `${sourceDir}`-style macros expanded; other macros not guessed) or the built-in `build`, `build-release`, `build-asan`, only when `compile_commands.json` exists there |
 | rust-analyzer | `project.variant` | `cargo.features` set to the selected feature (in initialization options and `workspace/configuration`) |
+| Roslyn (C#, experimental) | `project.variant` | Every request about a file names the server's own context for that target framework. Nothing restarts |
+| Roslyn (C#, experimental) | `project.configuration` | The `Configuration` environment variable at launch, so a change restarts the server |
 
 Everything else is not honoured and labelled so. Inactive code reaches the editor two ways: diagnostics tagged `Unnecessary` (`DocumentDiagnostic.unnecessary`) and clangd's `textDocument/inactiveRegions` notification (the client capability is offered at `initialize`; `ManagerEvent::InactiveRegions`, kept as `OpenDocument.inactive`, version-checked and moved through edits). Both draw as `DecorationKind::Inactive` on decoration layer 5.
 
-No provider reports *verified* yet. The Roslyn language server could, for the target framework ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#stage-1-context)).
+**Several builds of one file** (contract 3.38, `ServerStartup::context`, `crates/ide-languages/src/lsp/contexts.rs`). A provider can name the server's request that lists a file's builds, and the build that is wanted. The host asks once for each open file, and again after the server reloads its projects. Requests about the file wait for that answer and then carry the server's own entry unchanged. A file that is not in the wanted build is answered with the server's default.
+
+Only the Roslyn server reports *verified*, and only for the target framework: at least one open file is in the selected build according to the server ([measurements](../adr/0108-dotnet-intelligence-architecture.md#stage-1-context)). csharp-ls has no way to select either, so both stay labelled there.
 
 **Pull diagnostics.** rust-analyzer reports its own diagnostics (type errors, inactive code) only on `textDocument/diagnostic`, and the Roslyn language server reports all of its diagnostics that way. For servers in `PULL_DIAGNOSTICS_SERVERS` (these two) the client offers pull diagnostics, pulls after each open and change and on `workspace/diagnostic/refresh`, keeps at most one pull in flight per document (a change meanwhile asks again on the answer; a pull unanswered after 30 s is given up) and merges the pulled report with the server's pushed diagnostics (`cargo check`) into one event, so neither replaces the other. Other servers keep pushing; offering pull to them is a separate change.
 

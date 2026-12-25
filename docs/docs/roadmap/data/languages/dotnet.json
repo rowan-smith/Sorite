@@ -43,7 +43,7 @@
     },
     "targets-runtimes": {
       "status": "partial",
-      "summary": "One variant per target framework; evaluation gives each its own references, packages and defines. Runtime identifiers are not modelled.",
+      "summary": "One evaluated variant per target framework. Roslyn (experimental) follows the selected one; csharp-ls does not. Runtime identifiers are not modelled.",
       "evidence": [
         "test:crates/ide-core/tests/dotnet_real.rs::msbuild_evaluates_each_target_framework_only_when_trusted",
         "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each"

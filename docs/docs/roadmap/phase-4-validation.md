@@ -3758,7 +3758,7 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 | 1. Build and Test ask once when several tasks fit | Done |
 | 2. Health checks: components, tools that fail, a server's missing runtime | Done |
 | 3. Run configuration settings that did nothing; environment per project | Done |
-| 4. Runtime selection applied by every consumer, Python first | Open |
+| 4. Runtime selection applied by every consumer, Python first | Python and .NET done; the other languages open |
 | 5. One summary for an unfamiliar repository, against expectation files | Open |
 | 6. Managed store, dependency and licence inventory, debugger items | Open |
 
@@ -3825,6 +3825,29 @@ Two defects found on the way and fixed:
 A third finding was in a test, not in Sorite: `a_full_outbound_queue_restarts_and_resynchronises_instead_of_dropping_edits` failed once in the full local run. Eight copies at once reproduced it (5 of 24 failed): the first fake server could be replaced before it stopped reading, and then its replacement was the one that stopped. The test now waits for the first server to have stopped; 80 of 80 passed under more load. No time limit changed.
 
 Not verified: Windows and macOS (CI), real conda and pyenv installations, and debugging with debugpy in the chosen environment beyond the plan (debugpy is not on the VM).
+
+### Part 4: .NET target framework and configuration {#p4-037-dotnet}
+
+The experimental Roslyn server now follows both ([design](../architecture/languages.md#build-selection), [first measurements](../adr/0108-dotnet-intelligence-architecture.md#stage-1-context)). csharp-ls stays the default, has no way to follow either, and keeps its label.
+
+| Requirement | Evidence |
+|---|---|
+| Diagnostics are those of the selected `#if` branch | `roslyn_language_server_follows_the_selected_framework_and_configuration` (`dotnet_real`; Linux VM, .NET 10, roslyn-language-server 5.13.0-1.26514.10): `net10.0` to `netstandard2.0`, then Release |
+| Another framework restarts nothing; a configuration restarts once | the number of started services in the same test |
+| Requested, applied and verified are told apart | the same test: the framework is verified by the server's own list, the configuration only applied, because no request reports it |
+| Nothing is answered for the wrong build | `requests_name_the_chosen_build_and_another_one_needs_no_restart` (scripted server): requests wait for the list; a build the file is not in is reported and gets the default |
+| A framework that is no longer declared is not claimed | `a_selected_framework_and_configuration_reach_the_server` |
+
+Two findings from running the real test many times (it failed about half the time at first):
+
+- With nothing selected, the Roslyn server answers for the framework it loaded first, and that differs from start to start. A project with several frameworks therefore needs a selection for repeatable answers.
+- **Product defect, fixed:** when a server restarted while it still owed diagnostics, the new process was not asked until something else changed. The old ones stayed on screen. This could happen with rust-analyzer too. `diagnostics_are_asked_again_when_the_server_restarts_before_answering` fails without the fix. The real test then passed 12 of 12.
+
+The requests are Visual Studio's additions to the protocol, not a documented contract. A server version without them answers with its default, and the selection is then not reported as verified. Not verified: Windows and macOS (CI), and solutions larger than the test's.
+
+### A variable lost while typing {#p4-037-typing}
+
+The extended run [51811399533](https://github.com/rowan-smith/Sorite/actions/runs/51811399533) failed on Linux in `a_projects_variables_are_set_in_the_settings`: the variable was saved with an empty value. **Product defect:** the text fields of that page had no ids of their own, so a line that appeared above them, for example when tool discovery ended, took the focus away and the text typed next was lost. The fields of the settings pages, run configurations and tasks now keep their id. `a_variable_being_typed_survives_a_change_above_it` changes the page between the click and the typing.
 
 ### CI: Maven Central {#p4-037-ci}
 

@@ -1519,6 +1519,7 @@ fn loading_server(delay_ms: u64, record: &Path) -> ServerConfig {
         )],
         ready: Some("workspace/projectInitializationComplete".into()),
         extension: None,
+        context: None,
     });
     config
 }
@@ -1727,4 +1728,113 @@ fn process_readiness_and_semantic_readiness_are_separate_and_reset_by_restarts_a
     assert!(!manager.semantic_readiness(&key).unwrap().state.is_ready());
     let _ = ready;
     manager.stop_all();
+}
+
+/// A file two builds compile: requests wait for the server's list and then
+/// name the chosen build; choosing another one restarts nothing; a build the
+/// file is not in is reported and answered with the default (P4-037).
+#[test]
+fn requests_name_the_chosen_build_and_another_one_needs_no_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("record.jsonl");
+    let config = |wanted: Option<&str>| {
+        let mut config = fake_server(&["--record", record.to_str().unwrap()]);
+        config.startup = Some(ide_languages::lsp::ServerStartup {
+            context: wanted.map(|wanted| ide_languages::lsp::DocumentContexts {
+                list: "fake/builds".into(),
+                parameter: "file".into(),
+                items: "builds".into(),
+                label: "name".into(),
+                member: "build".into(),
+                wanted: wanted.into(),
+            }),
+            ..Default::default()
+        });
+        config
+    };
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let (k, u) = (key(dir.path()), uri(dir.path(), "a.rs"));
+    let doc = Document::from_text("fn a() {}\n");
+    manager
+        .open_document(&k, &config(Some("two")), u.clone(), "rust", 0, || {
+            doc.text()
+        })
+        .unwrap();
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    // What the server got as the build of each definition request.
+    let asked = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|m| m["method"] == "textDocument/definition")
+            .map(|m| m["params"]["textDocument"]["build"]["id"].clone())
+            .collect()
+    };
+    let at = Utf16Position {
+        line: 0,
+        character: 3,
+    };
+    let mut tag = 0;
+    let mut ask = |manager: &mut LanguageServiceManager| {
+        tag += 1;
+        definition(manager, &k, &u, at, tag).unwrap();
+        wait_for(manager, &[], |e| match e {
+            ManagerEvent::Semantic { tag: t, .. } if *t == tag => Some(()),
+            _ => None,
+        });
+    };
+    // Sent before the list arrived: held, not answered for the default.
+    ask(&mut manager);
+    assert_eq!(asked(), [2]);
+    assert_eq!(manager.context_counts(&k), (1, 0));
+
+    manager.reconfigure(&k, &config(Some("one"))).unwrap();
+    ask(&mut manager);
+    manager.reconfigure(&k, &config(Some("three"))).unwrap();
+    ask(&mut manager);
+    assert_eq!(manager.context_counts(&k), (0, 1), "not in that build");
+    manager.reconfigure(&k, &config(None)).unwrap();
+    ask(&mut manager);
+    let null = serde_json::Value::Null;
+    assert_eq!(asked(), [2.into(), 1.into(), null.clone(), null]);
+    assert_eq!(manager.spawn_count(), 1, "nothing restarted");
+    manager.shutdown_all(Duration::from_secs(2));
+}
+
+/// A restart while the server owes diagnostics: the new process is asked
+/// again at once, instead of waiting for the old one's answer (P4-037).
+#[test]
+fn diagnostics_are_asked_again_when_the_server_restarts_before_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first process never gets to answer; the second is given time.
+    let config = |delay: &str| {
+        let mut config = fake_server(&["--pull-diagnostics", "--delay", delay]);
+        config.id = "rust-analyzer".into();
+        config
+    };
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let (k, u) = (key(dir.path()), uri(dir.path(), "a.rs"));
+    let doc = Document::from_text("fn a() { UNUSED }\n");
+    let slow = config("textDocument/diagnostic=600000");
+    manager
+        .open_document(&k, &slow, u.clone(), "rust", 0, || doc.text())
+        .unwrap();
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| {
+        matches!(e, ManagerEvent::Ready { .. }).then_some(())
+    });
+    assert!(manager.awaits_diagnostics(&k, &u), "asked, not answered");
+    let quick = config("textDocument/diagnostic=0");
+    manager.reconfigure(&k, &quick).unwrap();
+    wait_for(&mut manager, &[(u.clone(), &doc)], |e| match e {
+        ManagerEvent::Diagnostics { diagnostics, .. }
+            if diagnostics.iter().any(|d| d.tags.is_some()) =>
+        {
+            Some(())
+        }
+        _ => None,
+    });
+    manager.shutdown_all(Duration::from_secs(2));
 }

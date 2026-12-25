@@ -83,6 +83,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED)
                 .with_open_project(roslyn::open_project)
+                .with_selection(roslyn::apply_selection)
                 .experimental(roslyn::EXPERIMENT),
         ),
     ]

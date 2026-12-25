@@ -310,6 +310,8 @@ struct TrackedDocument {
     /// pushes `cargo check`'s).
     pulled: Vec<Diagnostic>,
     pushed: Vec<Diagnostic>,
+    /// The build it is answered for ([`super::DocumentContexts`]).
+    context: super::contexts::State,
 }
 
 /// Servers that report their own diagnostics only when the client pulls
@@ -397,6 +399,7 @@ fn unanswered(
         PendingKind::Initialize
         | PendingKind::Shutdown
         | PendingKind::PullDiagnostics { .. }
+        | PendingKind::Contexts { .. }
         | PendingKind::Extension(_) => None,
     }
 }
@@ -781,6 +784,7 @@ impl LanguageServiceManager {
                 pull_again: false,
                 pulled: Vec::new(),
                 pushed: Vec::new(),
+                context: Default::default(),
             },
         );
         if service.state == ServiceState::Running {
@@ -828,6 +832,12 @@ impl LanguageServiceManager {
         )?;
         document.version = version;
         document.opened_on_server = true;
+        document.context = Default::default();
+        // A pull that the previous process never answered is not pending in
+        // this one; waiting for it would keep the old diagnostics.
+        document.pulling = None;
+        document.pull_again = false;
+        service.ask_context(uri.as_str());
         service.pull(uri.as_str());
         self.dispatch_queued();
         Ok(())
@@ -886,6 +896,11 @@ impl LanguageServiceManager {
                         self.queued.push(q);
                         continue;
                     }
+                    let mut params = q.params;
+                    if !service.with_context(q.op, &q.uri, &mut params) {
+                        self.queued.push(QueuedRequest { params, ..q });
+                        continue;
+                    }
                     let supported = service
                         .capabilities
                         .as_ref()
@@ -895,7 +910,7 @@ impl LanguageServiceManager {
                         client
                             .request(
                                 q.op.method(),
-                                q.params,
+                                params,
                                 PendingKind::Semantic {
                                     tag: q.tag,
                                     op: q.op,
@@ -1242,12 +1257,24 @@ impl LanguageServiceManager {
             });
             return Ok(service.generation);
         }
+        let mut params = request.params(uri);
+        if !service.with_context(op, uri.as_str(), &mut params) {
+            // Held until the server says which builds the file is in.
+            if self.queued.len() >= MAX_QUEUED_REQUESTS {
+                return Err(ServiceError::NotReady);
+            }
+            self.queued.push(QueuedRequest {
+                key: key.clone(),
+                generation: service.generation,
+                uri: uri.as_str().to_owned(),
+                op,
+                params,
+                tag,
+            });
+            return Ok(service.generation);
+        }
         let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
-        client.request(
-            op.method(),
-            request.params(uri),
-            PendingKind::Semantic { tag, op },
-        )?;
+        client.request(op.method(), params, PendingKind::Semantic { tag, op })?;
         Ok(service.generation)
     }
 
@@ -1365,8 +1392,30 @@ impl LanguageServiceManager {
         if &service.config == config {
             return Ok(());
         }
+        let same_launch = service.config.launch_only() == config.launch_only();
         service.config = config.clone();
+        if same_launch && service.state == ServiceState::Running {
+            // Another build of the same files: the server has it loaded.
+            service.contexts_changed();
+            return Ok(());
+        }
         self.restart(key)
+    }
+
+    /// The documents open on the server at `key` that are answered for the
+    /// wanted build ([`super::DocumentContexts`]), and those that are not in
+    /// it. Documents the server has not placed yet are in neither count.
+    pub fn context_counts(&self, key: &ServiceKey) -> (usize, usize) {
+        let states = self
+            .services
+            .get(key)
+            .into_iter()
+            .flat_map(|s| s.documents.values().map(|d| &d.context));
+        states.fold((0, 0), |(found, missing), s| match s.placed() {
+            Some(true) => (found + 1, missing),
+            Some(false) => (found, missing + 1),
+            None => (found, missing),
+        })
     }
 
     /// Restart a failed or crashed service on explicit user request.
@@ -1933,6 +1982,19 @@ impl LanguageServiceManager {
                         service.extension_answered(step, result.map_err(|e| e.message));
                         self.dispatch_queued();
                     }
+                    PendingKind::Contexts { tag } => {
+                        if service.context_answered(tag, result.ok()) {
+                            use super::client::RefreshKind::*;
+                            // What is on screen came from another build.
+                            for kind in [SemanticTokens, InlayHints, CodeLenses] {
+                                events.push(ManagerEvent::Refresh {
+                                    key: key.clone(),
+                                    kind,
+                                });
+                            }
+                        }
+                        self.dispatch_queued();
+                    }
                 }
             }
             TransportEvent::Semantic { tag, op, result } => {
@@ -1980,6 +2042,8 @@ impl LanguageServiceManager {
                 if kind == super::client::RefreshKind::Diagnostics {
                     let uris: Vec<String> = service.documents.keys().cloned().collect();
                     for uri in uris {
+                        // The projects may have been loaded again.
+                        service.ask_context(&uri);
                         service.pull(&uri);
                     }
                 }
@@ -2360,6 +2424,81 @@ fn with_extensions(params: InitializeParams, pull: bool) -> Value {
 }
 
 impl Service {
+    fn wanted_context(&self) -> Option<&super::DocumentContexts> {
+        self.config.startup.as_ref()?.context.as_ref()
+    }
+
+    /// Ask in which builds document `uri` is, when one was chosen.
+    fn ask_context(&mut self, uri: &str) {
+        let Some(contexts) = self.wanted_context().cloned() else {
+            return;
+        };
+        let (Some(document), Some(client)) = (self.documents.get_mut(uri), self.client.as_mut())
+        else {
+            return;
+        };
+        if !document.opened_on_server {
+            return;
+        }
+        self.next_pull += 1;
+        let tag = self.next_pull;
+        let params = serde_json::json!({ &contexts.parameter: { "uri": document.uri.as_str() } });
+        let sent = client.request(&contexts.list, params, PendingKind::Contexts { tag });
+        document.context.asked(sent.is_ok().then_some(tag));
+    }
+
+    /// Another build was chosen, or none.
+    fn contexts_changed(&mut self) {
+        let uris: Vec<String> = self.documents.keys().cloned().collect();
+        let wanted = self.wanted_context().is_some();
+        for uri in uris {
+            if let Some(document) = self.documents.get_mut(&uri) {
+                document.context = Default::default();
+            }
+            if wanted {
+                self.ask_context(&uri);
+            } else {
+                self.pull(&uri);
+            }
+        }
+    }
+
+    /// The builds of a document arrived (`None`: refused or lost). Whether
+    /// its answers now come from another build than before.
+    fn context_answered(&mut self, tag: u64, answer: Option<Value>) -> bool {
+        let Some(contexts) = self.wanted_context().cloned() else {
+            return false;
+        };
+        let Some((uri, document)) = self
+            .documents
+            .iter_mut()
+            .find(|(_, d)| d.context.waits_for(tag))
+        else {
+            return false;
+        };
+        let uri = uri.clone();
+        let changed = document.context.answered(&contexts, answer.as_ref());
+        if changed {
+            self.pull(&uri);
+        }
+        changed
+    }
+
+    /// Name the chosen build in the parameters of a request about `uri`.
+    /// `false` while the server has not said which builds the file is in.
+    fn with_context(&self, op: SemanticOp, uri: &str, params: &mut Value) -> bool {
+        // The query reader takes the framework in its own message.
+        let Some(contexts) = self
+            .wanted_context()
+            .filter(|_| op != SemanticOp::QueryFacts)
+        else {
+            return true;
+        };
+        self.documents
+            .get(uri)
+            .is_none_or(|d| d.context.add_to(contexts, params))
+    }
+
     /// Whether this server's own diagnostics are pulled.
     fn pulls_diagnostics(&self) -> bool {
         PULL_DIAGNOSTICS_SERVERS.contains(&self.config.id.as_str())
@@ -2388,9 +2527,19 @@ impl Service {
         let Some(client) = self.client.as_mut() else {
             return;
         };
+        let mut params = serde_json::json!({ "textDocument": { "uri": document.uri.as_str() } });
+        if self
+            .config
+            .startup
+            .as_ref()
+            .and_then(|s| s.context.as_ref())
+            .is_some_and(|c| !document.context.add_to(c, &mut params))
+        {
+            // Pulled when the server has said which builds the file is in.
+            return;
+        }
         self.next_pull += 1;
         let tag = self.next_pull;
-        let params = serde_json::json!({ "textDocument": { "uri": document.uri.as_str() } });
         if client
             .request(
                 "textDocument/diagnostic",

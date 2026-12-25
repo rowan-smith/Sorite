@@ -609,6 +609,90 @@ fn roslyn_language_server_serves_the_solution() {
     serves_the_solution(ROSLYN);
 }
 
+/// The selected target framework and configuration reach the server
+/// (P4-037): diagnostics are those of the chosen `#if` branch, another
+/// framework needs no restart, and a configuration does.
+#[test]
+#[ignore = "requires the .NET SDK, roslyn-language-server on PATH and nuget.org"]
+fn roslyn_language_server_follows_the_selected_framework_and_configuration() {
+    use ide_core::semantics::ContextState;
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("multi");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("App.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks></PropertyGroup></Project>",
+    )
+    .unwrap();
+    fs::write(
+        root.join("A.cs"),
+        "public class A\n{\n#if NET10_0\n    int Modern;\n#else\n    int Old;\n#endif\n#if RELEASE\n    int Shipped;\n#endif\n    int F() => Modern;\n    int G() => Old;\n    int H() => Shipped;\n}\n",
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    choose_server(&mut ide, ROSLYN);
+    discover(&mut ide);
+    let (restore, state) = run(&mut ide, "restore");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, restore));
+    let project = "sorite.csharp/project#.";
+    let doc = ide.open_file(&root.join("A.cs")).unwrap();
+    // The names the compiler does not know, in order.
+    let unknown = |ide: &Ide| -> Vec<String> {
+        let mut found: Vec<String> = ide
+            .document(doc)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("does not exist"))
+            .filter_map(|d| d.message.split('\'').nth(1).map(str::to_owned))
+            .collect();
+        found.sort();
+        found
+    };
+    // With nothing selected the server answers for the framework it loaded
+    // first, which differs from start to start.
+    poll_for(&mut ide, "the default's diagnostics", |ide| {
+        let found = unknown(ide);
+        found == ["Old", "Shipped"] || found == ["Modern", "Shipped"]
+    });
+    let spawned = ide.services_spawned();
+
+    let select = |ide: &mut Ide, key: &str, value: &str| {
+        ide.set_project_setting(project, key, Some(value)).unwrap();
+    };
+    select(&mut ide, "project.variant", "App net10.0");
+    poll_for(&mut ide, "the selected framework's diagnostics", |ide| {
+        unknown(ide) == ["Old", "Shipped"]
+            && ide.semantic_context(project).states == [ContextState::Verified]
+    });
+    select(&mut ide, "project.variant", "App netstandard2.0");
+    poll_for(&mut ide, "the other framework's diagnostics", |ide| {
+        unknown(ide) == ["Modern", "Shipped"]
+    });
+    assert_eq!(ide.services_spawned(), spawned, "no restart");
+    let context = ide.semantic_context(project);
+    assert!(context.applied);
+    assert_eq!(context.states, [ContextState::Verified], "{context:?}");
+
+    select(&mut ide, "project.configuration", "Release");
+    poll_for(&mut ide, "the configuration's diagnostics", |ide| {
+        unknown(ide) == ["Modern"]
+    });
+    assert_eq!(ide.services_spawned(), spawned + 1);
+    let context = ide.semantic_context(project);
+    let state = |key: &str| {
+        let at = context.selected.iter().position(|(k, _)| k == key).unwrap();
+        context.states[at]
+    };
+    // The server has no request that reports the configuration.
+    assert_eq!(state("project.configuration"), ContextState::Applied);
+    assert_eq!(state("project.variant"), ContextState::Verified);
+}
+
 const ROSLYN: &str = "roslyn-language-server";
 
 /// Use `server` for C#: the default, or the experiment turned on.

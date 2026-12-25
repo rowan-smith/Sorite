@@ -320,6 +320,54 @@ fn a_projects_variables_are_set_in_the_settings() {
     assert!(h.state().ide.run_secret_names().is_empty());
 }
 
+/// Discovery can end while a variable is being typed, and the page above
+/// the field then changes. The field keeps the focus and what is typed
+/// (found by CI run 51811399533).
+#[test]
+fn a_variable_being_typed_survives_a_change_above_it() {
+    use egui_kittest::kittest::by;
+    let ws = Workspace::new()
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_until(&mut h, "discovery to settle", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => {
+            !s.toolchains.environments.is_empty() && !app.ide.toolchains_discovering()
+        }
+        _ => false,
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Edit variables of").click();
+    frames(&mut h, 3);
+    h.get_by_label("Add variable").click();
+    frames(&mut h, 2);
+    for (field, text) in [("Variable 1 name", "REGION"), ("Variable 1 value", "north")] {
+        h.get(by().label(field).role(Role::TextInput)).click();
+        frames(&mut h, 2);
+        let Some(Dialog::Settings(s)) = &mut h.state_mut().dialog else {
+            panic!("the settings are open");
+        };
+        s.toolchains.requirements.projects[0]
+            .file_problems
+            .push(("rust-toolchain.toml".into(), "appeared meanwhile".into()));
+        frames(&mut h, 2);
+        h.event(eframe::egui::Event::Text(text.into()));
+        frames(&mut h, 2);
+    }
+    let Some(Dialog::Settings(s)) = &h.state().dialog else {
+        panic!("the settings are open");
+    };
+    let row = &s.toolchains.env_edit.as_ref().unwrap().rows[0];
+    assert_eq!((row.name.as_str(), row.value.as_str()), ("REGION", "north"));
+}
+
 /// The Languages page lists the settings file's language and schema
 /// associations and leads to the file to edit them.
 #[test]

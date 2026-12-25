@@ -92,6 +92,11 @@ pub enum PendingKind {
     /// Loading Sorite's extension into the server, or asking its versions
     /// (sent by the manager itself).
     Extension(super::extension::Step),
+    /// The builds of a document ([`super::DocumentContexts`]), asked by the
+    /// manager itself; `tag` finds the document.
+    Contexts {
+        tag: u64,
+    },
 }
 
 /// A message from the server. Payloads the UI applies are decoded into

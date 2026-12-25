@@ -14,7 +14,7 @@ Measurement against rust-analyzer 1.97 also showed that it reports its own diagn
 
 1. **Providers translate selections into the launch.** `LanguageProvider::apply_selection(project, selected, &mut ServerConfig) -> Vec<String>` (provider contract 3.21) changes the server's arguments, initialization options or settings and returns the selection keys it honoured. The default honours nothing.
 2. **One answer for launch and label.** The core computes the server launch and `semantic_context.applied` from the same call: a project is applied only when every selected key is honoured, so a selection is never claimed without the launch changing. Unhonoured selections keep the P4-013 labels and refusals.
-3. **Only the project's service restarts.** A changed selection restarts the language service of that project alone; other projects and servers keep running.
+3. **Only the project's service restarts.** A changed selection restarts the language service of that project alone; other projects and servers keep running. *Amended by P4-037:* a selection the server takes with each request restarts nothing.
 4. **No configuring on the person's behalf.** clangd follows a configuration only when that configuration's compile database already exists; Sorite does not run CMake to make one (evaluation keeps its own consent).
 5. **Pull diagnostics per server.** The client offers pull diagnostics only to servers named in a list (rust-analyzer now), keeps at most one pull in flight per document, and merges pulled and pushed diagnostics into one set. Other servers keep pushing until each is measured.
 6. **Inactive code is a decoration**, from `Unnecessary`-tagged diagnostics and clangd's `inactiveRegions`, version-checked and moved through edits.
@@ -23,7 +23,7 @@ Measurement against rust-analyzer 1.97 also showed that it reports its own diagn
 ## Consequences
 
 - Rust feature variants and C++ configurations change the server's view, with real-server tests (rust-analyzer 1.97, clangd 22) showing inactive code following the selection.
-- Python interpreters, .NET configurations and target frameworks, Java profiles and JavaScript conditions are still not honoured and stay labelled.
+- Java profiles and JavaScript conditions are not honoured and stay labelled, and so do .NET selections with csharp-ls. Since P4-037 the Roslyn server follows them, and the chosen Python interpreter is used everywhere.
 - The pull list grows only with measurement; a server that answers pulls badly cannot affect others.
 
 ## Alternatives considered
@@ -41,6 +41,6 @@ Required by the owner's acceptance of this ADR: a selection is reported at one o
 | Selected | The person chose it; the server cannot be told about it | The provider's `apply_selection` does not honour the key |
 | Requested | The server's launch would carry it, but the process answering now was not started from that launch | Honoured on a fresh launch, but the service is not starting or running, or its launch configuration lacks it (for example a compile database written after the selection, with the server still running the earlier launch) |
 | Applied | The process answering now was launched with it; Sorite changed the launch, the server has not confirmed it | The service is starting or running, and applying the selection to the launch configuration it was started from changes nothing (`apply_selection` is now documented as idempotent) |
-| Verified | The server reported evidence that it uses it | No server reports its build context today, so nothing is verified yet; a per-server probe (for example clangd's inactive regions or rust-analyzer's inactive-code diagnostics against the selection) is carried |
+| Verified | The server reported evidence that it uses it | The Roslyn server lists the selected target framework for an open file (P4-037). No other server reports its build context; a per-server probe (for example clangd's inactive regions or rust-analyzer's inactive-code diagnostics against the selection) is carried |
 
 This replaces decision 2's single answer: a project is applied only when every selection is at least *applied*, which now also needs the running process to have been started from the launch, not just the launch to follow the selection. Results and refusals keep the P4-013 behaviour and name the lowest state reached ("requested, but its language server has not restarted with it yet; results may still follow its previous configuration"). Stale-generation protection, cancellation and the refusal of code changes on an unapplied context are unchanged. Choosing a build context in the native picker reports where the choice reached. No contract version change: the provider method is unchanged and the idempotency it already had is now stated.

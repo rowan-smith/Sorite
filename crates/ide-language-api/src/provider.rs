@@ -103,7 +103,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LanguageProvider::default_toolchain`]), the folders a chosen one puts
 /// on `PATH` ([`LanguageProvider::toolchain_folders`]) and the fact an
 /// evaluation reports about it
-/// ([`crate::project_model::REPORTED_TOOLCHAIN`]), P4-037.
+/// ([`crate::project_model::REPORTED_TOOLCHAIN`]), and how a server is asked
+/// for one build of a file that several compile
+/// ([`crate::DocumentContexts`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its

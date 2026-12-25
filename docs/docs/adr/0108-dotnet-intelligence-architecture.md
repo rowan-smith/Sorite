@@ -192,7 +192,9 @@ Can the server answer for the framework and configuration the person selected? T
 - csharp-ls has no equivalent, so its selections stay labelled as not followed.
 - The two requests are Visual Studio extensions of the protocol. They answered without the client claiming to be Visual Studio, but they are not a documented public contract, so their use must be pinned to tested versions.
 - Setting `TargetFramework` in the environment also narrows the server to one framework, but it applies to every project of the solution and can break those that do not target it.
-- None of this is wired into Sorite. With either server, a selected .NET configuration or framework is still labelled as not followed, and the operations that depend on it are still refused.
+- **Used since P4-037** (2026-12-25) for the Roslyn server: requests about a file name the context of the selected framework, and a selected configuration starts the server with `Configuration` set. The framework is reported as *verified* when the server lists it for an open file, the configuration as *applied* ([build selection](../architecture/languages.md#build-selection)). A project with one framework is labelled the same way, `App (net10.0)`.
+- With nothing selected, the default context is the framework that loaded first; it differed between starts of the same project.
+- A list request that names the file as `textDocument` instead of `_vs_textDocument` ends the server process, so the names are never guessed.
 
 ### Limits of this evidence {#stage-1-limits}
 

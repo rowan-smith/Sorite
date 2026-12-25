@@ -48,6 +48,7 @@ What differs from csharp-ls:
 - Nothing is answered until the whole solution has loaded.
 - It uses more memory and starts slower ([measurements](../adr/0108-dotnet-intelligence-architecture.md#stage-1-results)).
 - **Extract Variable**, **Extract Constant** and **Introduce Parameter** ask which form you want (for example *this* occurrence or *all* of them) before the preview. **Fix All** asks for its scope.
+- It follows **Select Build Configuration…**. With another target framework selected, errors, completion and navigation are those of that framework's `#if` code, at once. Another configuration, for example Release, restarts the server. With nothing selected, the server picks the framework it loaded first, which can change from one start to the next. csharp-ls follows neither, and results say so.
 - A folder with several solutions opens all of its projects, not one of the solutions.
 - Sorite turns the server's telemetry off.
 - With Sorite's extension the [LINQ Inspector](../guides/linq-inspector.md) shows compiler facts. This is the only code Sorite adds to the server, and it only reads.

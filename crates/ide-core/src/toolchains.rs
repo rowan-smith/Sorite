@@ -875,6 +875,30 @@ impl Ide {
         keys
     }
 
+    /// The selections of `project` its running server confirmed: it said
+    /// that an open file is in the chosen build, and answers for it.
+    pub(crate) fn verified_selections(&self, project: &str) -> Vec<String> {
+        let Some(descriptor) = self.project_descriptor(project) else {
+            return Vec::new();
+        };
+        let server = self
+            .languages
+            .get(&descriptor.language)
+            .and_then(|l| l.server.as_ref());
+        let Some(server_id) = server.map(|s| s.id.clone()) else {
+            return Vec::new();
+        };
+        let key = ServiceKey {
+            root: descriptor.root.clone(),
+            server_id,
+            target: self.target_of(&descriptor.root),
+        };
+        match self.services.context_counts(&key) {
+            (1.., _) => vec!["project.variant".to_owned()],
+            _ => Vec::new(),
+        }
+    }
+
     /// `project`'s explicit selections as (key, value).
     pub(crate) fn project_selections(&self, project: &str) -> Vec<(String, String)> {
         crate::project_model::PROJECT_SETTING_KEYS

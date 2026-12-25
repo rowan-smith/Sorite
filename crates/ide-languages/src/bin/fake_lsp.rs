@@ -311,6 +311,12 @@ fn main() {
                             None => json!({ "kind": "full", "items": [] }),
                         }
                     }
+                    "fake/builds" => json!({
+                        "builds": [
+                            { "name": "one", "id": 1 },
+                            { "name": "two", "id": 2 },
+                        ]
+                    }),
                     "textDocument/documentLink" if document_links => {
                         document_link_answer(&documents, &request.params)
                     }
