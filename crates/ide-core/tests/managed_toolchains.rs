@@ -19,6 +19,7 @@ use ide_core::{Ide, IdeOptions};
 use ide_toolchains::install::Platform;
 use ide_toolchains::install::catalogue::Catalogue;
 use ide_toolchains::install::fetch::HttpFetcher;
+use ide_toolchains::install::store::Layout;
 use ide_toolchains::{Arch, Host, Origin, Os};
 use sha2::Digest;
 
@@ -77,7 +78,7 @@ fn serve(body: Vec<u8>) -> u16 {
 }
 
 fn ide(config: &Path, home: &Path, port: u16, archive: &[u8]) -> Ide {
-    ide_with(config, home, port, archive, Vec::new())
+    ide_with(config, home, port, archive, Vec::new(), None)
 }
 
 fn ide_with(
@@ -86,6 +87,7 @@ fn ide_with(
     port: u16,
     archive: &[u8],
     servers: Vec<(LanguageId, Option<ServerConfig>)>,
+    layout: Option<Layout>,
 ) -> Ide {
     let platform = Platform::current().unwrap();
     let arch = match platform.arch {
@@ -106,11 +108,10 @@ fn ide_with(
     ))
     .unwrap();
     std::fs::create_dir_all(config).unwrap();
-    std::fs::write(
-        config.join("settings.toml"),
-        "[toolchains]\nsources = [\"fixture\"]\n",
-    )
-    .unwrap();
+    let settings = config.join("settings.toml");
+    if !settings.exists() {
+        std::fs::write(settings, "[toolchains]\nsources = [\"fixture\"]\n").unwrap();
+    }
     let mut options = IdeOptions::new(ConfigPaths::at(config));
     let env = std::collections::BTreeMap::from([("PATH".to_owned(), String::new())]);
     let mut host = Host::new(
@@ -129,6 +130,7 @@ fn ide_with(
         )),
         platform: Some(platform),
         stall: Duration::from_secs(10),
+        layout,
     };
     Ide::new(options)
 }
@@ -235,6 +237,110 @@ fn approved_downloads_install_managed_tools_that_discovery_finds() {
             "{e:?}"
         );
     }
+}
+
+/// Tools an earlier Sorite kept beside its settings move at the next
+/// start, before anything runs; choices follow, also one written by hand,
+/// and nothing is downloaded again (the server is gone).
+#[test]
+fn tools_move_out_of_the_settings_folder_and_choices_follow() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let (config, home) = (base.join("config"), base.join("home"));
+    let archive = node_archive();
+    let mut ide = ide(&config, &home, serve(archive.clone()), &archive);
+    let id = ide.toolchain_install("node", None, false, true, false);
+    wait_job(&mut ide, id.unwrap()).unwrap();
+    ide.toolchains_activate(["javascript".to_owned()]);
+    managed_node(&mut ide).unwrap();
+    let was = ide.toolchains().unwrap().of("node")[0].executable.clone();
+    assert!(was.starts_with(config.join("toolchains")));
+    ide.set_tool_override("node", Some(&was)).unwrap();
+    drop(ide);
+
+    let layout = Layout::new(base.join("data/toolchains"), base.join("cache/downloads"))
+        .with_former(config.join("toolchains"), config.join("cache/toolchains"));
+    let again = || {
+        // No server listens on this port.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        ide_with(
+            &config,
+            &home,
+            port,
+            &archive,
+            Vec::new(),
+            Some(layout.clone()),
+        )
+    };
+    let mut ide = again();
+    let now = base
+        .join("data/toolchains")
+        .join(was.strip_prefix(config.join("toolchains")).unwrap());
+    let said: Vec<String> = ide
+        .take_notices()
+        .iter()
+        .map(|n| n.text().to_owned())
+        .collect();
+    assert!(said.iter().any(|t| t.contains("are now in")), "{said:?}");
+    assert!(now.is_file() && !was.exists());
+    assert_eq!(
+        ide.tool_overrides(),
+        [("node".to_owned(), now.clone(), true)]
+    );
+    ide.toolchains_activate(["javascript".to_owned()]);
+    managed_node(&mut ide);
+    let found = ide.toolchains().unwrap();
+    assert!(
+        found.of("node").iter().all(|i| i.executable == now),
+        "{found:#?}"
+    );
+    // Repaired from the kept download, then without one it cannot be.
+    let id = ide.toolchain_install("node", None, true, true, false);
+    assert_eq!(
+        wait_job(&mut ide, id.unwrap()).unwrap(),
+        "verified and replaced"
+    );
+    assert_eq!(ide.managed_toolchains().downloads, archive.len() as u64);
+    let version = ide.managed_version();
+    ide.toolchain_clear_downloads().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ide.managed_version() == version {
+        assert!(Instant::now() < deadline);
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ide.managed_toolchains().downloads, 0);
+    assert_eq!(ide.managed_toolchains().installed.len(), 1);
+    drop(ide);
+
+    // Said once. A hand-written override of the old path is followed
+    // where it is used; the person's file is not changed.
+    let settings = config.join("settings.toml");
+    let text = std::fs::read_to_string(&settings).unwrap()
+        + &format!(
+            "[[toolchains.override]]\ntool = \"node\"\npath = {:?}\n",
+            was.display().to_string()
+        );
+    std::fs::write(&settings, &text).unwrap();
+    let mut ide = again();
+    assert!(
+        ide.take_notices()
+            .iter()
+            .all(|n| !n.text().contains("are now in"))
+    );
+    ide.toolchains_activate(["javascript".to_owned()]);
+    managed_node(&mut ide);
+    let found = ide.toolchains().unwrap();
+    assert!(!found.of("node").is_empty());
+    assert!(
+        found.of("node").iter().all(|i| i.executable == now),
+        "{found:#?}"
+    );
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
 }
 
 #[test]
@@ -384,6 +490,7 @@ fn installing_a_missing_runtime_starts_the_language_service() {
         port,
         &archive,
         vec![(LanguageId::new("python"), Some(server))],
+        None,
     );
     ide.open_workspace(&ws).unwrap();
     ide.set_workspace_trust(true).unwrap();

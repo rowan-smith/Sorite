@@ -1009,6 +1009,7 @@ impl LanguageProvider for PythonTasks {
             _ => return Err(unknown()),
         };
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program,
                 args,

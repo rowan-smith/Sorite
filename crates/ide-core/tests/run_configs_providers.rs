@@ -116,6 +116,7 @@ impl LanguageProvider for FakeLang {
             _ => vec!["args".into(), format!("{}-test", self.lang)],
         };
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: self.proc.clone(),
                 args,

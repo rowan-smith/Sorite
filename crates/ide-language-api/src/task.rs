@@ -170,10 +170,25 @@ impl OutputParser for RawOutput {
     fn line(&mut self, _stream: OutputStream, _line: &str, _out: &mut Vec<ParsedItem>) {}
 }
 
-/// A resolved task: the command and the parser for its output.
+/// Something a task's program expects to find when it starts, and does not
+/// make itself (contract 3.41). It must lie inside the project's workspace
+/// folder or the system's temporary folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preparation {
+    /// A folder, with the ones above it.
+    Folder(PathBuf),
+    /// An empty file, with the folders above it.
+    EmptyFile(PathBuf),
+}
+
+/// A resolved task: the command and the parser for its output. Resolving
+/// changes nothing on disk: it also happens in folders nobody trusted, to
+/// learn which program a task needs.
 #[derive(Debug)]
 pub struct TaskPlan {
     pub invocation: Invocation,
+    /// Made by the host right before it starts the program.
+    pub prepare: Vec<Preparation>,
     pub parser: Box<dyn OutputParser>,
 }
 

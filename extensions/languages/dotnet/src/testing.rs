@@ -632,6 +632,7 @@ pub(crate) fn plan(
         (args, None)
     };
     Ok(TaskPlan {
+        prepare: Vec::new(),
         invocation: Invocation {
             program: PathBuf::from("dotnet"),
             args,

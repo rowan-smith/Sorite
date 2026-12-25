@@ -268,6 +268,7 @@ pub fn download(
     progress: &dyn Fn(Progress),
 ) -> Result<PathBuf, FetchError> {
     fs::create_dir_all(&layout.cache).map_err(io_err)?;
+    super::relocate::adopt_download(layout, want.sha256);
     let done = layout.cached(want.sha256);
     if done.is_file() {
         if verify_file(&done, want, cancel).is_ok() {

@@ -35,6 +35,8 @@ pub(super) enum Act {
     ConfirmInstall,
     KeepWithout,
     Remove(PathBuf),
+    Repair(PathBuf),
+    ClearDownloads,
     ConfirmRemove,
     KeepInstalled,
     OverrideTool(String),
@@ -174,6 +176,8 @@ impl SoriteApp {
                 Act::ConfirmInstall => s.toolchains.confirmed(&mut self.ide),
                 Act::KeepWithout => s.toolchains.confirm = None,
                 Act::Remove(dir) => s.toolchains.ask_remove(&dir),
+                Act::Repair(dir) => s.toolchains.repair(&mut self.ide, &dir),
+                Act::ClearDownloads => s.toolchains.clear_downloads(&mut self.ide),
                 Act::ConfirmRemove => s.toolchains.confirm_remove(&mut self.ide),
                 Act::KeepInstalled => s.toolchains.removing = None,
                 Act::OverrideTool(tool) => s.toolchains.override_tool = tool,
@@ -726,16 +730,35 @@ fn managed_section(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
     subheading(ui, "Installed by Sorite");
     if m.installed.is_empty() {
         ui.weak("Nothing yet.");
+    } else {
+        ui.weak(format!("In {}", m.root.display()));
     }
     for (dir, man) in &m.installed {
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{} {}", man.tool, man.version));
-            ui.weak(format!("from {}", man.source));
+            ui.weak(format!("from {}, {}", man.source, tc::mb(man.bytes)));
+            let r = ui.button("Repair…");
+            let name = format!("Repair {} {}", man.tool, man.version);
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if r.clicked() {
+                acts.push(Act::Repair(dir.clone()));
+            }
             let r = ui.button("Remove");
             let name = format!("Remove {} {}", man.tool, man.version);
             r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if r.clicked() {
                 acts.push(Act::Remove(dir.clone()));
+            }
+        });
+        if let Some((_, why)) = m.kept.iter().find(|(d, _)| d == dir) {
+            ui.weak(format!("Still in {}: {why}.", dir.display()));
+        }
+    }
+    if let Some(text) = tc::downloads_text(m) {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(text);
+            if ui.button("Delete Downloads").clicked() {
+                acts.push(Act::ClearDownloads);
             }
         });
     }

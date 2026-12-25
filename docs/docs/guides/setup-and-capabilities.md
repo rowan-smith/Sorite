@@ -30,7 +30,10 @@ The settings pages **Build, Execution and Deployment** (projects) and **Language
 - **Task environment.** Each project lists what its builds, tests, runs and debug launches get (in the WebView workbench under **Show task environment**): exactly the `PATH` a build, test, run or debug launch of that project gets: the resolved tools' folders first, then the environment Sorite was started with. Nothing runs to compute it.
 - **Found on this machine.** Every installation discovery found, by ecosystem, with health (broken, wrong architecture, confined to a folder that may not run programs). **Rediscover** looks again.
 - **Overrides.** An override names the executable (or its folder) to use for a tool, before anything discovery finds. **Set override…** opens your system's file picker; the choice is kept in your own configuration (`toolchains.toml` in the config folder), never in the workspace. Overrides written by hand in `settings.toml` (`[[toolchains.override]]`) are listed too and win. A path inside an open folder needs that folder's permission to run programs.
-- **Installed by Sorite.** Tools Sorite can download (Node.js, the .NET SDK) and the ones it installed. Every download needs your confirmation in a native dialog, and every download source is off until enabled in `settings.toml`; see [toolchains](../architecture/toolchains.md) for how discovery, resolution and installation work.
+- **Installed by Sorite.** Tools Sorite can download (Node.js, the .NET SDK) and the ones it installed. Every download needs your confirmation in a native dialog, and every download source is off until enabled in `settings.toml`; see [toolchains](../architecture/toolchains.md) for how discovery, resolution and installation work. They are kept in [a folder of this computer](../architecture/toolchains.md#managed-storage). **Repair…** checks a tool and installs it again; **Remove** is refused while a program uses it. Downloads are kept for repairs without the network; **Delete Downloads** frees their space.
+
+![The tools Sorite installed: Node.js with its size, Repair and Remove, and the kept downloads.](/img/docs/guides/setup/managed-tools-dark.png)
+
 
 The same text appears wherever a tool's state is shown.
 

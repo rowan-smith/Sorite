@@ -121,12 +121,12 @@ impl Ide {
         }
         let mut host = self.tools_host().unwrap_or_else(Host::current);
         host.path.retain(|dir| !lies_in(dir, without));
-        host.set_var(
-            ide_toolchains::install::MANAGED_VAR,
-            &self.managed_toolchains_root().to_string_lossy(),
+        ide_toolchains::install::set_probe_vars(&mut host, self.managed_layout());
+        let overrides: Vec<Override> = super::toolchains::user_overrides(
+            &self.settings,
+            &self.saved_overrides,
+            self.managed_layout(),
         );
-        let overrides: Vec<Override> =
-            super::toolchains::user_overrides(&self.settings, &self.saved_overrides);
         let options = Options {
             overrides: &overrides,
             may_run: &|_| false,

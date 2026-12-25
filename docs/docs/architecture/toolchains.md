@@ -111,9 +111,9 @@ flowchart LR
 
 - **Catalogue.** `crates/ide-toolchains/catalogue.toml` is data shipped with Sorite: tool, versions, platforms, URL, SHA-256 (and the vendor's SHA-512 for .NET), size, licence and a dated licence review. A workspace can never add entries or URLs. Updates arrive with Sorite releases; there is no network refresh yet.
 - **Sources are off by default.** `[toolchains] sources = ["nodejs", "dotnet"]` in the user's settings turns a source on. Which sources are on by default is an owner decision. Each download is still confirmed natively, naming the host, size, licence, destination and verification, unless the user ticked "Don't ask again" for that source. That choice is kept in `<config>/toolchain-consent.toml` and can be revoked in the Toolchains view.
-- **Layout.** Tools go to `<config>/toolchains/<tool>/<version>-<arch>[-libc]/`, downloads to `<config>/cache/toolchains/<sha256>`. Staging, trash, journal and lock folders sit beside the tools. Nothing else is written.
+- **Layout.** Tools go to `<data>/toolchains/<tool>/<version>-<arch>[-libc]/`, downloads to `<cache>/downloads/<sha256>`. Staging, trash, journal and lock folders sit beside the tools. Nothing else is written. [Where these folders are](#managed-storage).
 - **Discovery.** Probes reach managed tools through `$SORITE_TOOLCHAINS` with `origin = "managed"`. A folder counts only if its manifest is there. The manifest is written before the folder is renamed into place, so an interrupted install never appears.
-- **Jobs.** Install, repair (re-verify and replace) and remove run on worker threads, with progress, cancellation and at most four jobs. Removal is refused while a language service runs from the tool. On Windows, a running program also makes the move fail, which is reported as in use.
+- **Jobs.** Install, repair (re-verify and replace) and remove run on worker threads, with progress, cancellation and at most four jobs. Removal is refused while a program runs from the tool, whichever window or terminal started it. Linux tells this from the running programs' open files. On Windows the move fails. On macOS only this window's language services are checked.
 
 | Tool | Class | Source | Verified |
 |---|---|---|---|
@@ -125,6 +125,29 @@ flowchart LR
 | Java | Discover only | — | No distribution chosen yet (owner decision) |
 
 Licences were read on 2026-12-09. Every other tool stays discover-only until it is catalogued and reviewed.
+
+### Where managed tools are kept {#managed-storage}
+
+Changed in P4-037. Tools and downloads were first kept beside the settings, which follow a person to other machines on Windows and are often backed up on Linux.
+
+| System | Tools | Downloads |
+|---|---|---|
+| Linux | `$XDG_DATA_HOME/sorite/toolchains` (`~/.local/share/…`) | `$XDG_CACHE_HOME/sorite/downloads` (`~/.cache/…`) |
+| Windows | `%LOCALAPPDATA%\sorite\toolchains` | `%LOCALAPPDATA%\sorite\downloads` |
+| macOS | `~/Library/Application Support/sorite/toolchains` (unchanged) | `~/Library/Caches/sorite/downloads` |
+
+With a chosen configuration folder (`SORITE_CONFIG_DIR`), everything stays in that folder.
+
+**Moving earlier installations** (`install::relocate`):
+
+- It happens when Sorite starts, before anything can run from the old place. Each installation is moved with one rename, so it is always complete and in one place. Nothing is copied, unpacked or downloaded.
+- An installation stays where it is while a program runs from it, while another window changes it, when the new folder is on another disk, when the folder is a link the person made, or when the version is in both. The settings say why. Discovery, repair and removal work there, and the next start tries again.
+- Choices of a tool, and overrides set in Sorite, are changed to the new path. An override written by hand in `settings.toml` is followed where it is used; the file is not changed.
+- One notice names the new folder, because a program of the person's own may use the old one.
+- A kept download is taken over when a repair needs it, and checked against its hash as always.
+- An earlier Sorite does not look in the new folder. Going back to one means installing the tools again.
+
+**Kept downloads** let a tool be repaired without the network. They are never deleted on their own; the settings show their size and **Delete Downloads**. Files another window is downloading are spared.
 
 ## Launch environment
 

@@ -68,6 +68,18 @@ impl ConfigPaths {
         }
     }
 
+    /// Where data that belongs to this machine goes (tools Sorite
+    /// installed): the platform's local data folder + `sorite` for the
+    /// default configuration folder, else the configuration folder itself,
+    /// as for [`Self::cache_base`].
+    pub fn data_base(&self) -> PathBuf {
+        let default = dirs::config_dir().map(|base| base.join(CONFIG_DIR_NAME));
+        match dirs::data_local_dir() {
+            Some(data) if default.as_ref() == Some(&self.dir) => data.join(CONFIG_DIR_NAME),
+            _ => self.dir.clone(),
+        }
+    }
+
     /// Template sets (`templates/<set>.toml`), see [`crate::templates`].
     pub fn template_sets(&self) -> PathBuf {
         self.dir.join("templates")

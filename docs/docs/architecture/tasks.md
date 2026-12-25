@@ -10,7 +10,7 @@ Sorite runs build, check, restore, run and test commands as **tasks**, and opens
 
 | Source | Command | Output parsing |
 |---|---|---|
-| Language provider (Rust's Cargo, .NET's `dotnet` and Python's interpreter tasks) | Resolved by the provider when the task starts: program, arguments, folder, environment | The provider's parser: diagnostics and test results |
+| Language provider (Rust's Cargo, .NET's `dotnet` and Python's interpreter tasks) | Resolved by the provider when the task starts: program, arguments, folder, environment. Resolving writes nothing; folders the program expects are made right before it starts | The provider's parser: diagnostics and test results |
 | Custom command (Tasks panel, **+ Command…**) | A program (a name on `PATH` or a path) and arguments, one per line | None: raw output only |
 
 **Run Build Task** and **Run Test Task** choose the task of the innermost discovered project that contains the active file, so a folder with Rust, C# and Python projects builds the one you are editing; without an active file in a project they use the first configured task.

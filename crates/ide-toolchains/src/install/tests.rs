@@ -1093,11 +1093,258 @@ fn discovery_finds_completed_managed_installs_only() {
         vars,
     );
     host.system_root = Some(dir.path().join("system"));
-    host.set_var(MANAGED_VAR, &layout.root.to_string_lossy());
+    set_probe_vars(&mut host, &layout);
     let snap = discover(&[&probes], &host, &Options::default());
     assert_eq!(snap.installations.len(), 1, "{:?}", snap.installations);
     let i = &snap.installations[0];
     assert_eq!(i.origin, Origin::Managed);
     assert_eq!(i.version.as_deref(), Some("1.2.3"));
     assert_eq!(i.health, Health::Ok);
+    // One that is still in an earlier folder is found there.
+    let moved_on = Layout::new(dir.path().join("elsewhere"), dir.path().join("cache"))
+        .with_former(layout.root.clone(), layout.cache.clone());
+    set_probe_vars(&mut host, &moved_on);
+    let snap = discover(&[&probes], &host, &Options::default());
+    assert_eq!(snap.installations.len(), 1, "{:?}", snap.installations);
+    assert_eq!(snap.installations[0].origin, Origin::Managed);
+}
+
+// ---- installations of an earlier folder -------------------------------
+
+/// `demo` 1.2.3 as an earlier Sorite installed it, and the layout that
+/// finds it there.
+struct Earlier {
+    fx: Fixture,
+    /// Holds the folders; read where a program is run from them.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    dir: tempfile::TempDir,
+    old: Layout,
+    new: Layout,
+    plan: Plan,
+    bytes: Vec<u8>,
+}
+
+impl Earlier {
+    fn installed() -> Self {
+        let fx = Fixture::start();
+        let bytes = tool_archive();
+        fx.route("/demo-1.2.3.tar.gz", Route::Serve(bytes.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let old = Layout::new(
+            dir.path().join("config/toolchains"),
+            dir.path().join("config/cache/toolchains"),
+        );
+        let new = layout(dir.path()).with_former(old.root.clone(), old.cache.clone());
+        let cat = catalogue_for(&[("1.2.3", &bytes, false)]);
+        let cancel = AtomicBool::new(false);
+        let was = plan_demo(&cat, &old, "1.2.3");
+        install(&was, &old, &fx.fetcher(), &control(&cancel), false).unwrap();
+        let plan = plan_demo(&cat, &new, "1.2.3");
+        Self {
+            fx,
+            dir,
+            old,
+            new,
+            plan,
+            bytes,
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.fx.requests("/demo-1.2.3.tar.gz").len()
+    }
+}
+
+#[test]
+fn installed_tools_move_to_the_new_folder_whole_and_without_a_download() {
+    let e = Earlier::installed();
+    let was = e.old.install_dir(&e.plan.key);
+    let before = tree(&was);
+    let done = relocate::relocate(&e.new);
+    let now = e.new.install_dir(&e.plan.key);
+    assert_eq!(done.moved, [(was.clone(), now.clone())], "{done:?}");
+    assert!(done.kept.is_empty() && !was.exists());
+    assert_eq!(tree(&now), before);
+    assert_eq!(verify(&now).unwrap(), Vec::<String>::new());
+    assert_eq!(installed(&e.new).len(), 1);
+    // A choice of the old path means the same tool.
+    let chosen = was.join("bin/demo");
+    assert_eq!(
+        relocate::moved_to(&e.new, &chosen),
+        Some(now.join("bin/demo"))
+    );
+    assert_eq!(relocate::moved_to(&e.new, &was.join("bin/other")), None);
+    assert_eq!(relocate::moved_to(&e.new, Path::new("/usr/bin/demo")), None);
+    // Nothing is left to do, and nothing was fetched.
+    assert_eq!(relocate::relocate(&e.new), relocate::Relocation::default());
+    let cancel = AtomicBool::new(false);
+    let again = install(&e.plan, &e.new, &e.fx.fetcher(), &control(&cancel), false);
+    assert!(matches!(again, Ok(Outcome::AlreadyInstalled(_))));
+    assert_eq!(e.requests(), 1);
+}
+
+#[test]
+fn a_repair_uses_the_download_kept_in_the_earlier_folder() {
+    let e = Earlier::installed();
+    relocate::relocate(&e.new);
+    let now = e.new.install_dir(&e.plan.key);
+    std::fs::write(now.join("lib/data.txt"), b"broken!").unwrap();
+    e.fx.route(
+        "/demo-1.2.3.tar.gz",
+        Route::Redirect("https://gone.test/".into()),
+    );
+    let cancel = AtomicBool::new(false);
+    let done = install(&e.plan, &e.new, &e.fx.fetcher(), &control(&cancel), true).unwrap();
+    assert!(matches!(done, Outcome::Repaired { ref damaged, .. } if damaged.len() == 1));
+    assert_eq!(std::fs::read(now.join("lib/data.txt")).unwrap(), b"payload");
+    assert_eq!(e.requests(), 1, "no second download");
+}
+
+#[test]
+fn what_cannot_move_stays_and_keeps_working() {
+    // Being changed by another window.
+    let e = Earlier::installed();
+    let was = e.old.install_dir(&e.plan.key);
+    let stem = e.plan.key.file_stem();
+    let Ok(LockAttempt::Held(other)) = store::try_lock(&e.old, &stem) else {
+        panic!("the lock is free");
+    };
+    let kept = relocate::relocate(&e.new).kept;
+    assert!(kept[0].1.contains("another window"), "{kept:?}");
+    let cancel = AtomicBool::new(false);
+    let busy = remove(&e.new, &e.plan.key, &[], &control(&cancel));
+    assert!(matches!(busy, Err(InstallError::Busy)), "{busy:?}");
+    drop(other);
+    // Installed in both: neither is touched, and the new one is used.
+    let (now, m) = (
+        e.new.install_dir(&e.plan.key),
+        Manifest::read(&was).unwrap(),
+    );
+    std::fs::create_dir_all(&now).unwrap();
+    m.write(&now).unwrap();
+    let kept = relocate::relocate(&e.new).kept;
+    assert!(kept[0].1.contains("new folder too"), "{kept:?}");
+    assert_eq!(installed(&e.new).len(), 2);
+    std::fs::remove_dir_all(&now).unwrap();
+    // Not what the folder name says.
+    let odd = e.old.root.join("demo/9.9.9-odd");
+    std::fs::create_dir_all(&odd).unwrap();
+    m.write(&odd).unwrap();
+    let done = relocate::relocate(&e.new);
+    assert_eq!((done.moved.len(), done.kept.len()), (1, 1), "{done:?}");
+    assert!(done.kept[0].0 == odd && odd.exists());
+}
+
+/// The person keeps the folder elsewhere through a link: nothing is moved
+/// out of it, and its tools can still be repaired and removed.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_left_to_its_owner() {
+    let e = Earlier::installed();
+    let elsewhere = e.dir.path().join("big-disk");
+    std::fs::rename(&e.old.root, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &e.old.root).unwrap();
+    let done = relocate::relocate(&e.new);
+    assert!(
+        done.moved.is_empty() && done.kept[0].1.contains("link"),
+        "{done:?}"
+    );
+    let was = e.old.install_dir(&e.plan.key);
+    std::fs::write(was.join("lib/data.txt"), b"broken!").unwrap();
+    let cancel = AtomicBool::new(false);
+    let fixed = install(&e.plan, &e.new, &e.fx.fetcher(), &control(&cancel), true);
+    assert!(matches!(fixed, Ok(Outcome::Repaired { .. })), "{fixed:?}");
+    assert_eq!(std::fs::read(was.join("lib/data.txt")).unwrap(), b"payload");
+    assert!(!e.new.install_dir(&e.plan.key).exists(), "one copy");
+    remove(&e.new, &e.plan.key, &[], &control(&cancel)).unwrap();
+    assert!(installed(&e.new).is_empty() && !was.exists());
+}
+
+/// A running program holds its tool, whoever started it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_running_program_keeps_its_tool_in_place_until_it_ends() {
+    let e = Earlier::installed();
+    let was = e.old.install_dir(&e.plan.key);
+    let program = was.join("bin/waiter");
+    std::fs::copy("/bin/sleep", &program).unwrap();
+    // Another test's fork may hold the copy open for writing a moment.
+    let mut child = loop {
+        match std::process::Command::new(&program).arg("60").spawn() {
+            Ok(child) => break child,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::yield_now();
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    // It is mapped once it runs its own image.
+    while relocate::programs_in(&was).is_empty() {
+        assert!(child.try_wait().unwrap().is_none(), "it ended early");
+        std::thread::yield_now();
+    }
+    let kept = relocate::relocate(&e.new).kept;
+    assert!(kept[0].1.contains("in use by waiter ("), "{kept:?}");
+    let cancel = AtomicBool::new(false);
+    let refused = remove(&e.new, &e.plan.key, &[], &control(&cancel));
+    assert!(
+        matches!(refused, Err(InstallError::InUse(_))),
+        "{refused:?}"
+    );
+    assert!(program.exists());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(relocate::relocate(&e.new).moved.len(), 1);
+}
+
+/// A removal that stopped half way in the earlier folder is finished or
+/// undone there, not carried over.
+#[test]
+fn an_interrupted_change_in_the_earlier_folder_is_settled_there() {
+    let e = Earlier::installed();
+    let cancel = AtomicBool::new(false);
+    let at_removal = |s: Stage| s == Stage::Removing;
+    let mut stops = control(&cancel);
+    stops.crash = &at_removal;
+    assert!(remove(&e.old, &e.plan.key, &[], &stops).is_err());
+    recover(&e.new);
+    relocate::relocate(&e.new);
+    let all = installed(&e.new);
+    assert!(all.len() <= 1, "{all:?}");
+    for (dir, _) in &all {
+        assert_eq!(verify(dir).unwrap(), Vec::<String>::new());
+    }
+    assert!(store::entries(&e.old).is_empty());
+}
+
+#[test]
+fn deleting_kept_downloads_spares_tools_other_files_and_running_downloads() {
+    let e = Earlier::installed();
+    relocate::relocate(&e.new);
+    let size = e.bytes.len() as u64;
+    assert_eq!(relocate::downloads_size(&e.new), size);
+    std::fs::create_dir_all(&e.new.cache).unwrap();
+    let other = e.new.cache.join("notes.txt");
+    std::fs::write(&other, "mine").unwrap();
+    let writing = e.new.partial(&"a".repeat(64));
+    std::fs::write(&writing, "half").unwrap();
+    // Another window is fetching this one.
+    let theirs = e.new.cached(&"b".repeat(64));
+    std::fs::write(&theirs, "whole").unwrap();
+    let key = Key {
+        version: "2.0.0".into(),
+        ..e.plan.key.clone()
+    };
+    let Ok(LockAttempt::Held(_other)) = store::try_lock(&e.new, &key.file_stem()) else {
+        panic!("the lock is free");
+    };
+    let sha256 = "b".repeat(64);
+    store::record(&e.new, &key, Journal::Fetching { sha256 }).unwrap();
+    assert_eq!(relocate::clear_downloads(&e.new), size);
+    assert_eq!(relocate::downloads_size(&e.new), 0);
+    assert!(other.exists() && writing.exists() && theirs.exists());
+    assert_eq!(
+        verify(&e.new.install_dir(&e.plan.key)).unwrap(),
+        Vec::<String>::new()
+    );
 }

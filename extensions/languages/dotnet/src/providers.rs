@@ -24,9 +24,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, LaunchProfile, OutputParser, OutputStream, ParsedItem,
-    ProjectDescriptor, ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker,
-    TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity,
-    TestOutcome, TestResult, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
+    Preparation, ProjectDescriptor, ProjectTarget, ProviderError, ProviderId, ProviderRole,
+    RootMarker, TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan,
+    TaskSeverity, TestOutcome, TestResult, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Largest solution or project file read.
@@ -1337,11 +1337,7 @@ impl LanguageProvider for DotnetTasks {
             let output = dir.join(EVALUATION_FILE);
             // MSBuild does not create the folder it writes the result to;
             // `obj` is the project's own intermediate folder.
-            if let Some(parent) = output.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    ProviderError::Failed(format!("could not create {}: {e}", parent.display()))
-                })?;
-            }
+            let folder = output.parent().map(Path::to_owned);
             let mut args = vec!["msbuild".to_owned(), file, "-nologo".to_owned()];
             args.extend(
                 EVALUATED_PROPERTIES
@@ -1350,6 +1346,7 @@ impl LanguageProvider for DotnetTasks {
             );
             args.push(format!("-getResultOutputFile:{}", output.display()));
             return Ok(TaskPlan {
+                prepare: folder.map(Preparation::Folder).into_iter().collect(),
                 invocation: invocation(args),
                 parser: parser(None),
             });
@@ -1375,6 +1372,7 @@ impl LanguageProvider for DotnetTasks {
                     ]);
                 }
                 return Ok(TaskPlan {
+                    prepare: Vec::new(),
                     invocation: invocation(args),
                     parser: parser(csproj.trx_switch.map(|_| dir)),
                 });
@@ -1427,6 +1425,7 @@ impl LanguageProvider for DotnetTasks {
                 dir
             });
             return Ok(TaskPlan {
+                prepare: Vec::new(),
                 invocation: invocation(args),
                 parser: parser(results),
             });
@@ -1455,6 +1454,7 @@ impl LanguageProvider for DotnetTasks {
             args.push("-nologo".into());
         }
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: invocation(args),
             parser: parser(results),
         })

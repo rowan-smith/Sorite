@@ -548,6 +548,7 @@ pub(crate) fn plan(
         .map(|m| (m.clone(), report_dir(project, m, kind)))
         .collect();
     Ok(TaskPlan {
+        prepare: Vec::new(),
         invocation: Invocation {
             program,
             args,

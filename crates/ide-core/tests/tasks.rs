@@ -552,6 +552,7 @@ impl LanguageProvider for FakeTasks {
         let mut args = vec!["script".to_string()];
         args.extend(script.iter().map(|s| s.to_string()));
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: self.program.clone(),
                 args,

@@ -49,7 +49,7 @@ pub mod prelude {
     pub use crate::provider::*;
     pub use crate::snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
     pub use crate::task::{
-        BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction,
+        BuildArtifact, OutputParser, OutputStream, ParsedItem, Preparation, RawOutput, TaskAction,
         TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult,
     };
     pub use crate::testing::{

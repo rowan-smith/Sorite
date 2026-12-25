@@ -23,8 +23,8 @@ pub use bundled::{
 pub use ide_language_api::provider::*;
 pub use ide_language_api::snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
 pub use ide_language_api::task::{
-    self, BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction,
-    TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    self, BuildArtifact, OutputParser, OutputStream, ParsedItem, Preparation, RawOutput,
+    TaskAction, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult,
 };
 pub use toolchains::toolchain_probes;
 

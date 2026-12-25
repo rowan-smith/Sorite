@@ -376,6 +376,75 @@ fn the_notice_about_missing_tools_opens_what_the_folder_needs() {
     assert_every_control_named(h.root().accesskit_node());
 }
 
+/// A tool Sorite installed, as its files on the disk, with a download kept
+/// for repairing it.
+pub(super) fn installed_node(config: &std::path::Path) {
+    let platform = ide_core::toolchains::install::Platform::current().unwrap();
+    let key = ide_core::toolchains::install::store::Key {
+        tool: "node".into(),
+        version: "26.15.0".into(),
+        arch: platform.arch,
+        libc: platform.libc.clone(),
+    };
+    let dir = config.join("toolchains/node").join(key.folder());
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let libc = platform.libc.map(|l| format!("libc = \"{l}\"\n"));
+    let text = format!(
+        "format = 1\ntool = \"node\"\nversion = \"26.15.0\"\nos = \"{}\"\narch = \"{}\"\n{}\
+         source = \"nodejs\"\nurl = \"https://nodejs.org/\"\nsha256 = \"\"\nsize = 63894106\n\
+         licence = \"MIT\"\nverification = \"SHA-256\"\ninstalled_at = 1766600000\nbin = \"bin\"\n\
+         files = 5700\nbytes = 221000000\n",
+        platform.os.label(),
+        match platform.arch {
+            ide_core::toolchains::model::Arch::X86_64 => "x86-64",
+            _ => "aarch64",
+        },
+        libc.unwrap_or_default(),
+    );
+    std::fs::write(dir.join(".sorite-install.toml"), text).unwrap();
+    let kept = config.join("cache/toolchains");
+    std::fs::create_dir_all(&kept).unwrap();
+    // Sparse: its size counts, not its content.
+    let file = std::fs::File::create(kept.join("a".repeat(64))).unwrap();
+    file.set_len(63_894_106).unwrap();
+}
+
+/// What Sorite installed can be repaired, after a question, and the
+/// downloads kept for that can be deleted without touching the tool.
+#[test]
+fn installed_tools_are_repaired_and_their_downloads_deleted() {
+    let ws = Workspace::new().settings("[toolchains]\nsources = [\"nodejs\"]\n");
+    installed_node(&ws.config);
+    let mut h = ws.open();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Languages));
+    frames(&mut h, 3);
+    let press = |h: &mut Harness<'static, SoriteApp>, label: &str| {
+        into_view(h, egui_kittest::kittest::by().label(label));
+        h.get_by_label(label).click();
+        frames(h, 3);
+    };
+    press(&mut h, "Repair node 26.15.0");
+    h.get_by_label_contains("Check node 26.15.0 and install it again");
+    // Not without the answer.
+    assert!(h.state_mut().ide.managed_toolchains().jobs.is_empty());
+    press(&mut h, "Don't Install");
+    h.get_by_label_contains("63.9 MB of downloads are kept");
+    assert_every_control_named(h.root().accesskit_node());
+    press(&mut h, "Delete Downloads");
+    wait_until(&mut h, "the downloads to go", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => s
+            .toolchains
+            .managed
+            .as_ref()
+            .is_some_and(|m| m.downloads == 0),
+        _ => false,
+    });
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Delete Downloads").is_none());
+    h.get_by_label("Repair node 26.15.0");
+}
+
 /// Reading the project files again says so without moving the buttons
 /// below, or a click under way misses them.
 #[test]

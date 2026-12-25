@@ -107,6 +107,7 @@ impl LanguageProvider for SlowTasks {
         .map(str::to_owned)
         .to_vec();
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: self.program.clone(),
                 args,

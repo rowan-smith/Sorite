@@ -24,9 +24,9 @@ use std::time::{Duration, Instant};
 
 use ide_languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
-    OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderId, ProviderRole, RawOutput,
-    TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome,
-    TestResult, ToolchainRequest, ToolchainStatus,
+    OutputParser, OutputStream, ParsedItem, Preparation, ProjectDescriptor, ProviderId,
+    ProviderRole, RawOutput, TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan,
+    TaskSeverity, TestOutcome, TestResult, ToolchainRequest, ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
@@ -2129,6 +2129,7 @@ fn prepare(
 ) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
     let config = &run.config;
     let root = &run.root;
+    let mut before = Vec::new();
     let (program, mut args, mut cwd, mut env, parser): Command = match (&config.command, provider) {
         (TaskCommand::Custom { program, args }, _) => (
             program.clone(),
@@ -2160,7 +2161,12 @@ fn prepare(
                 }))
                 .map_err(|_| "the task provider panicked".to_string())?
                 .map_err(|e| e.to_string())?;
-            let TaskPlan { invocation, parser } = plan;
+            let TaskPlan {
+                invocation,
+                prepare,
+                parser,
+            } = plan;
+            before = prepare;
             (
                 invocation.program.to_string_lossy().into_owned(),
                 invocation.args,
@@ -2264,7 +2270,31 @@ fn prepare(
     } else {
         ErrorMode::Piped
     };
+    for step in before {
+        make(root, &step)?;
+    }
     Ok((spec, parser))
+}
+
+/// Make what a task's program expects to find, now that it is about to
+/// start: resolving a task changes nothing on disk.
+fn make(root: &Path, step: &Preparation) -> Result<(), String> {
+    let (Preparation::Folder(path) | Preparation::EmptyFile(path)) = step;
+    // The project's own folders, or a private output folder.
+    let known = path.starts_with(root) || path.starts_with(std::env::temp_dir());
+    if !known || path.components().any(|c| c == Component::ParentDir) {
+        return Err(format!("{} is outside the workspace", path.display()));
+    }
+    let failed = |e: std::io::Error| format!("could not create {}: {e}", path.display());
+    match step {
+        Preparation::Folder(path) => std::fs::create_dir_all(path).map_err(failed),
+        Preparation::EmptyFile(path) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            std::fs::write(path, b"").map_err(failed)
+        }
+    }
 }
 
 /// A service's command: every part was decided before. The environment is

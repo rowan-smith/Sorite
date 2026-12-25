@@ -135,4 +135,4 @@ Placed here by the owner at the 023–027 checkpoint, beside debugger provisioni
 
 ## Amendment 2026-12-25: part 5 done
 
-The summary of what an unfamiliar repository needs, its notice and the expectation files are delivered ([evidence](../../docs/docs/roadmap/phase-4-validation.md#p4-037-folder)). Part 6 remains: the managed store, the dependency and licence inventory, the plan for `Sorite.Roslyn` and the debugger items above.
+The summary of what an unfamiliar repository needs, its notice and the expectation files are delivered ([evidence](../../docs/docs/roadmap/phase-4-validation.md#p4-037-folder)). Part 6: the managed store ([evidence](../../docs/docs/roadmap/phase-4-validation.md#p4-037-storage)), the [licence inventory](../../docs/docs/development/external-tools.md) and the [plan for `Sorite.Roslyn`](../../docs/docs/adr/0108-dotnet-intelligence-architecture.md#provisioning) (waits for the owner) are done. The debugger items above remain.

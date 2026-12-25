@@ -32,6 +32,10 @@ pub struct Layout {
     pub root: PathBuf,
     /// Content-addressed downloads (`<sha256>`, `<sha256>.part`).
     pub cache: PathBuf,
+    /// Folders an earlier Sorite used, when they are others: what is still
+    /// there counts too (see [`super::relocate`]).
+    pub(crate) former_root: Option<PathBuf>,
+    pub(crate) former_cache: Option<PathBuf>,
 }
 
 impl Layout {
@@ -39,7 +43,27 @@ impl Layout {
         Self {
             root: root.into(),
             cache: cache.into(),
+            former_root: None,
+            former_cache: None,
         }
+    }
+
+    /// With the folders an earlier Sorite used.
+    pub fn with_former(mut self, root: PathBuf, cache: PathBuf) -> Self {
+        self.former_root = (root != self.root).then_some(root);
+        self.former_cache = (cache != self.cache).then_some(cache);
+        self
+    }
+
+    /// The earlier installations, as a layout of their own.
+    pub fn former(&self) -> Option<Self> {
+        let root = self.former_root.clone()?;
+        root.is_dir().then(|| Self {
+            root,
+            cache: self.cache.clone(),
+            former_root: None,
+            former_cache: self.former_cache.clone(),
+        })
     }
 
     pub fn install_dir(&self, key: &Key) -> PathBuf {

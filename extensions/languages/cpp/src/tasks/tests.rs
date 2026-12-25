@@ -265,7 +265,11 @@ fn cmake_tasks_need_a_configure_and_ask_for_the_codemodel() {
         "{args}"
     );
     assert!(args.contains("-fsanitize=address,undefined"));
-    assert!(model::file_api_query(&root.join("build-asan")).is_file());
+    // The question to CMake is asked when the task starts: resolving is
+    // also done in folders nobody trusted.
+    let query = model::file_api_query(&root.join("build-asan"));
+    assert_eq!(plan.prepare, [Preparation::EmptyFile(query)]);
+    assert!(!root.join("build-asan").exists());
 
     // Unknown targets and presets are refused.
     let mut bad = find(&tasks, "cmake:target:Debug:app").clone();
@@ -288,7 +292,9 @@ fn make_and_standalone_tasks() {
         .resolve_task(&make, find(&tasks, "make:all"))
         .unwrap();
     assert_eq!(plan.invocation.args, ["all"]);
-    assert!(plan.invocation.env.is_empty());
+    // On Windows, MSVC's environment may be there.
+    let env = &plan.invocation.env;
+    assert!(!env.contains_key("CC") && !env.contains_key("CXX"));
     let chosen = ProjectDescriptor {
         toolchain: Some(PathBuf::from("/opt/x/clang")),
         ..make.clone()
@@ -504,8 +510,6 @@ fn another_compiler_starts_a_build_folder_over_with_its_settings() {
     );
     let other = setup("/opt/x/clang");
     assert_eq!(other.args, ["setup", "--wipe", "build"]);
-    assert_eq!(
-        other.env["CXX"],
-        Path::new("/opt/x/clang++").to_string_lossy()
-    );
+    // Compared as paths: Windows joins the name with a backslash.
+    assert_eq!(Path::new(&other.env["CXX"]), Path::new("/opt/x/clang++"));
 }

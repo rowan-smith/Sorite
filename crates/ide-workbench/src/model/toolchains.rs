@@ -65,7 +65,7 @@ pub fn offer_for(tool: &CatalogueEntry, enabled: &[String]) -> Offer {
     }
 }
 
-fn mb(bytes: u64) -> String {
+pub fn mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0) // not a size: bytes to megabytes
 }
 
@@ -252,14 +252,25 @@ pub struct Confirm {
     pub version: String,
     pub plan: PlanView,
     pub remember: bool,
+    /// Replace the installation that is there.
+    pub repair: bool,
 }
 
 impl Confirm {
     /// The plan in words, for the confirmation.
     pub fn lines(&self) -> Vec<String> {
         let p = &self.plan.plan;
+        let first = match self.repair {
+            true => format!(
+                "Check {} {} and install it again. Its download ({}) is used again if it was kept.",
+                p.key.tool,
+                p.key.version,
+                mb(p.size)
+            ),
+            false => format!("Download {} {} ({})", p.key.tool, p.key.version, mb(p.size)),
+        };
         vec![
-            format!("Download {} {} ({})", p.key.tool, p.key.version, mb(p.size)),
+            first,
             format!("From {} ({})", p.source.name, p.source.host),
             format!("Licence: {}", p.licence),
             format!("Checked with: {}", p.verification),
@@ -352,15 +363,35 @@ impl Toolchains {
     /// Ask for a download: shows the plan for confirmation, unless the
     /// source was remembered (then it starts).
     pub fn install(&mut self, ide: &mut Ide, tool: &str, version: &str) {
+        self.ask(ide, tool, version, false);
+    }
+
+    /// Ask to check an installation and install it again, as
+    /// [`Self::install`] asks.
+    pub fn repair(&mut self, ide: &mut Ide, dir: &Path) {
+        let managed = self.managed.as_ref();
+        let found = managed.and_then(|m| m.installed.iter().find(|(d, _)| d == dir));
+        if let Some((tool, version)) = found.map(|(_, m)| (m.tool.clone(), m.version.clone())) {
+            self.ask(ide, &tool, &version, true);
+        }
+    }
+
+    /// Delete the downloads kept for repairs.
+    pub fn clear_downloads(&mut self, ide: &mut Ide) {
+        self.error = ide.toolchain_clear_downloads().err();
+    }
+
+    fn ask(&mut self, ide: &mut Ide, tool: &str, version: &str, repair: bool) {
         self.error = None;
         match ide.toolchain_plan(tool, Some(version)) {
-            Ok(plan) if plan.remembered => self.start(ide, tool, version, false, false),
+            Ok(plan) if plan.remembered => self.start(ide, tool, version, repair, false, false),
             Ok(plan) => {
                 self.confirm = Some(Confirm {
                     tool: tool.to_owned(),
                     version: version.to_owned(),
                     plan,
                     remember: false,
+                    repair,
                 })
             }
             Err(e) => self.error = Some(e),
@@ -370,12 +401,20 @@ impl Toolchains {
     /// The person accepted the plan.
     pub fn confirmed(&mut self, ide: &mut Ide) {
         if let Some(c) = self.confirm.take() {
-            self.start(ide, &c.tool, &c.version, true, c.remember);
+            self.start(ide, &c.tool, &c.version, c.repair, true, c.remember);
         }
     }
 
-    fn start(&mut self, ide: &mut Ide, tool: &str, version: &str, confirmed: bool, remember: bool) {
-        if let Err(e) = ide.toolchain_install(tool, Some(version), false, confirmed, remember) {
+    fn start(
+        &mut self,
+        ide: &mut Ide,
+        tool: &str,
+        version: &str,
+        repair: bool,
+        confirmed: bool,
+        remember: bool,
+    ) {
+        if let Err(e) = ide.toolchain_install(tool, Some(version), repair, confirmed, remember) {
             self.error = Some(e);
         }
         self.managed_version = None;
@@ -515,6 +554,16 @@ impl Toolchains {
         ide.toolchains_rediscover();
         self.version = None;
     }
+}
+
+/// "212.4 MB of downloads are kept"; nothing when none are.
+pub fn downloads_text(m: &ManagedView) -> Option<String> {
+    (m.downloads > 0).then(|| {
+        format!(
+            "{} of downloads are kept, to repair tools without the network.",
+            mb(m.downloads)
+        )
+    })
 }
 
 /// What the removal confirmation says (the WebView host's wording).
@@ -670,7 +719,10 @@ mod tests {
             consent: Vec::new(),
             enabled: vec!["nodejs".into()],
             catalogue: vec![entry(Class::Download, Some("nodejs"), None)],
+            downloads: 0,
+            kept: Vec::new(),
         };
+        assert_eq!(downloads_text(&managed), None);
         let roots = [PathBuf::from("/ws")];
         let line = &need_lines(&language, &roots, Some(&managed))[0];
         assert_eq!(line.title, "node ≥ 22 · toolchain");

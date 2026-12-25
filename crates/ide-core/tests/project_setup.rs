@@ -5,9 +5,9 @@
 //! Real repositories are compared by `tools/perf/corpus.py setup`.
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
@@ -87,6 +87,22 @@ fn settle(ide: &mut Ide) -> WorkspaceSetup {
     }
 }
 
+/// Every file and folder below `folder`.
+fn files_below(folder: &Path) -> BTreeSet<PathBuf> {
+    let mut out = BTreeSet::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(dir) = open.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path.clone());
+            }
+            out.insert(path);
+        }
+    }
+    out
+}
+
 fn need<'a>(setup: &'a WorkspaceSetup, language: &str, tool: &str) -> &'a SetupNeed {
     let l = setup.languages.iter().find(|l| l.language == language);
     let needs = &l
@@ -140,8 +156,16 @@ fn a_bare_machine_is_told_what_six_ecosystems_need_and_nothing_starts() {
     ]);
     m.program("ws/jv/mvnw", "never");
     m.program("ws/js/node_modules/.bin/x", "never");
+    let before = files_below(&m.base.join("ws"));
     let mut ide = m.open();
     let setup = settle(&mut ide);
+    // Learning which programs the builds need once created `obj` and
+    // `build` folders in a folder nobody had trusted.
+    assert_eq!(
+        files_below(&m.base.join("ws")),
+        before,
+        "opening a folder wrote to it"
+    );
     for (language, purpose) in [
         ("rust", Purpose::Toolchain),
         ("csharp", Purpose::Toolchain),

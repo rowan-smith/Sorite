@@ -439,6 +439,7 @@ pub(crate) fn plan(
     let runner = runner(&project.root);
     if let TestRequest::CoverageReport { .. } = request {
         return Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: interpreter(project),
                 args: args(project, runner, request, Path::new(""))?,
@@ -451,6 +452,7 @@ pub(crate) fn plan(
     let report = results_file();
     let args = args(project, runner, request, &report)?;
     Ok(TaskPlan {
+        prepare: Vec::new(),
         invocation: Invocation {
             program: interpreter(project),
             args,

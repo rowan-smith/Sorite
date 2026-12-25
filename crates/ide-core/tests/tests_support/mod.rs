@@ -167,6 +167,7 @@ impl LanguageProvider for Spec {
         let mut args = vec!["script".to_owned()];
         args.extend(steps);
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: self.proc.clone(),
                 args,

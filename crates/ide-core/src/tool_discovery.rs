@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 
+use ide_toolchains::install::store::Layout;
 use ide_toolchains::launch::{self, ImportError, Imported, LaunchEnvironment};
 use ide_toolchains::{
     CachingRunner, Diagnostic, Host, Options, Override, OverrideScope, Probes, Problem, Snapshot,
@@ -181,7 +182,7 @@ pub(crate) struct ToolDiscovery {
     /// Tests replace the machine.
     host: Option<Host>,
     /// Sorite-managed installations (`$SORITE_TOOLCHAINS` in probes).
-    managed_root: PathBuf,
+    managed: Layout,
     /// Where the probes run (the runner holds the same one).
     probes_supervisor: Arc<ide_process::Supervisor>,
 }
@@ -190,7 +191,7 @@ impl ToolDiscovery {
     pub(crate) fn new(
         waker: Arc<dyn Fn() + Send + Sync>,
         host: Option<Host>,
-        managed_root: PathBuf,
+        managed: Layout,
     ) -> Self {
         let (tx, rx) = channel();
         let launch = LaunchEnvironment::of(host.as_ref().unwrap_or(&Host::current()));
@@ -214,7 +215,7 @@ impl ToolDiscovery {
             rx,
             waker,
             host,
-            managed_root,
+            managed,
             probes_supervisor,
         }
     }
@@ -359,8 +360,11 @@ impl Ide {
             .iter()
             .filter(|p| self.tools.active.contains(p.ecosystem()))
             .collect();
-        let overrides: Vec<Override> =
-            super::toolchains::user_overrides(&self.settings, &self.saved_overrides);
+        let overrides: Vec<Override> = super::toolchains::user_overrides(
+            &self.settings,
+            &self.saved_overrides,
+            self.managed_layout(),
+        );
         // Execution decisions per folder, taken now: the worker never
         // asks the owner.
         let folders: Vec<(PathBuf, bool)> = self
@@ -397,7 +401,7 @@ impl Ide {
             self.tools.import = ShellImport::Running;
         }
         let mut host = self.tools.host.clone();
-        let managed_root = self.tools.managed_root.clone();
+        let managed = self.tools.managed.clone();
         let imported = self.tools.imported.clone();
         let runner = Arc::clone(&self.tools.runner);
         let tx = self.tools.tx.clone();
@@ -406,10 +410,7 @@ impl Ide {
             .name("toolchain-discovery".into())
             .spawn(move || {
                 let mut host = host.take().unwrap_or_else(Host::current);
-                host.set_var(
-                    ide_toolchains::install::MANAGED_VAR,
-                    &managed_root.to_string_lossy(),
-                );
+                ide_toolchains::install::set_probe_vars(&mut host, &managed);
                 let import = want_import
                     .then(|| launch::import_login_shell(&host, runner.as_ref()).map(Arc::new));
                 let login = match (&import, &imported) {
@@ -564,8 +565,8 @@ impl Ide {
     }
 
     /// Where Sorite-managed installations live.
-    pub(crate) fn managed_toolchains_root(&self) -> &Path {
-        &self.tools.managed_root
+    pub(crate) fn managed_layout(&self) -> &Layout {
+        &self.tools.managed
     }
 
     pub fn launch_environment(&self) -> &LaunchEnvironment {

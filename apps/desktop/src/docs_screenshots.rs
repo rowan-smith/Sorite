@@ -898,6 +898,22 @@ fn folder_needs(theme: &str) {
     shoot(&mut h, "guides/setup/folder-needs", theme);
 }
 
+/// A tool Sorite installed, with what can be done about it.
+fn managed_tools(theme: &str) {
+    let ws = example(theme, "typescript");
+    super::settings::installed_node(&ws.config);
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Languages));
+    wait_long(&mut h, "discovery", |app| {
+        app.ide.toolchains().is_some() && !app.ide.toolchains_discovering()
+    });
+    settle(&mut h);
+    h.get_by_label("Installed by Sorite").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/managed-tools", theme);
+}
+
 /// A Python project with two environments: the chosen one, and where it is
 /// in use.
 fn choose_interpreter(theme: &str) {
@@ -3923,6 +3939,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/tasks/tasks", tasks_view, DARK),
     ("guides/tasks/choose-build-task", choose_build_task, DARK),
     ("guides/setup/folder-needs", folder_needs, DARK),
+    ("guides/setup/managed-tools", managed_tools, DARK),
     ("guides/setup/missing-components", missing_components, DARK),
     ("guides/setup/project-variables", project_variables, DARK),
     ("guides/notifications/plan", run_plan, BOTH),

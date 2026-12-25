@@ -339,6 +339,35 @@ The owner accepted stage 2 with these limits on record.
 - Razor files were not tried. Visual Basic queries are not read.
 - Solutions larger than Newtonsoft.Json (951 files, 8 frameworks) were not measured.
 
+## Provisioning plan for the extension {#provisioning}
+
+**Proposed 2026-12-25 (P4-037), not built.** Today the extension is built from source and copied by hand. The plan keeps it experimental and opt-in, with csharp-ls as the default. It does not start stage 3.
+
+**Recommendation: build the extension with Sorite's own builds and put it beside the application.** It then takes effect only for someone who has turned on the Roslyn server and opens the LINQ Inspector.
+
+| Way to provide it | Finding |
+|---|---|
+| **Beside the application** (recommended) | One file of 34 KiB, from Sorite's own source, at the same version as Sorite. The core already looks there. No download and no new trust |
+| Built on the person's computer | Needs a matching .NET SDK and fetches packages, for a file that would be the same |
+| Downloaded separately | Needs a place to publish it, a hash and an update path, for 34 KiB |
+
+**Build.** Release and development builds run `dotnet build` once and copy the same file into every package, since it holds no machine code. It holds none of Roslyn's code either: Roslyn is only compiled against. Two builds in different folders gave the same bytes once the source path was mapped (`PathMap`), so the build can record a hash that anyone can check.
+
+**Check.** The `C# providers` job must build the file that ships, then run the four-way comparison, the operator table and the workflow tests with it. A build without a passing comparison carries no extension.
+
+**Offer.** Settings show one line under the Roslyn server: whether the extension is present, for which server versions, and the installed version. Sorite does not install the server; it shows the command with the tested version. A copy in the settings folder wins over the one beside the application, so a person's own build still works, and the line says which is used.
+
+**A server version that was not tested:**
+
+1. The extension states the server's version in its first answer. That check stays, and an unlisted version gives no compiler facts.
+2. The inspector keeps the approximate list and names both versions, as today. The settings line says the same after the first use. Before that the version is "not known yet", because the server does not report it earlier.
+3. There is no "use it anyway". A wrong fact shown as the compiler's is worse than an approximate one.
+4. A new server version is added to `EXTENSION_SERVERS` only after the comparison passes with it on Linux, Windows and macOS. The list can hold several versions while one build works with all of them.
+
+**Needs the owner's approval:** shipping a .NET assembly in Sorite's packages. The licence is Sorite's own.
+
+**Order of work once approved:** the build step and hash; the comparison against the shipped file; packages and their contents test; the settings line; the guide, which loses its manual steps.
+
 ## Consequences
 
 - One .NET process per solution keeps the memory budget near today's figure. [Stage 1](#stage-1-measurements) states the actual difference.

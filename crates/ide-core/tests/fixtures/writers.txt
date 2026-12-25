@@ -88,6 +88,11 @@ settings_transfer.rs disk
 # skips first launch (038); it never writes a project and is not an agent
 # or extension operation.
 startup.rs disk
+# tasks.rs makes the folders and the empty CMake question file a task's
+# program expects (TaskPlan::prepare), right before that task starts, inside
+# the workspace or the temporary folder (P4-037); not an agent operation of
+# its own: starting a task needs the task's permission.
+tasks.rs disk
 transaction.rs text
 transaction_save.rs disk
 trust.rs disk

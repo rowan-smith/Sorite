@@ -792,12 +792,14 @@ fn an_evaluation_newer_than_the_project_resolves_conditions() {
         .find(|t| t.id == "evaluate:A.csproj")
         .unwrap_or_else(|| panic!("{tasks:?}"));
     assert_eq!(task.action, TaskAction::Restore);
-    let plan = provider.resolve_task(&project, task).unwrap().invocation;
+    let resolved = provider.resolve_task(&project, task).unwrap();
     let output = dir.path().join("a").join(EVALUATION_FILE);
-    assert!(
-        output.parent().unwrap().is_dir(),
-        "obj is created for MSBuild"
-    );
+    // MSBuild needs `obj`: the host makes it when the task starts.
+    let folder = output.parent().unwrap().to_path_buf();
+    assert!(!folder.exists(), "resolving writes nothing");
+    assert_eq!(resolved.prepare, [Preparation::Folder(folder.clone())]);
+    std::fs::create_dir_all(&folder).unwrap();
+    let plan = resolved.invocation;
     assert_eq!(plan.args[..3], ["msbuild", "A.csproj", "-nologo"]);
     for property in EVALUATED_PROPERTIES {
         assert!(plan.args.contains(&format!("-getProperty:{property}")));

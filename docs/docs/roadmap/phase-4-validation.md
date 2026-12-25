@@ -3886,6 +3886,46 @@ The hand-written list and the fixes were made in one session, so this shows that
 
 **Limits.** Projects deeper than four folders are not found (Rust benchmarks in nlohmann/json). A Makefile that belongs to an R package counts as a C++ build (Arrow). `CMakePresets.json` naming Clang is a need beside the default compiler.
 
+### Part 6: where managed tools are kept {#p4-037-storage}
+
+Tools Sorite installed move out of the settings folder at the first start ([what happens](../architecture/toolchains.md#managed-storage), [decisions](../adr/0061-managed-tool-installations.md#amendment-2026-12-25-storage-as-built-p4-037)).
+
+| Case | Test |
+|---|---|
+| Moved whole: same files and hashes, no download, old path followed | `installed_tools_move_to_the_new_folder_whole_and_without_a_download` |
+| Choices, an override set in Sorite and one written by hand follow; repair and deletion of downloads | `tools_move_out_of_the_settings_folder_and_choices_follow` (core) |
+| Repair without the network, from the download kept in the old folder | `a_repair_uses_the_download_kept_in_the_earlier_folder` |
+| Another window, both folders, a folder that does not match | `what_cannot_move_stays_and_keeps_working` |
+| A linked folder is left alone; its tool is repaired and removed there | `a_linked_folder_is_left_to_its_owner` |
+| A running program, started outside Sorite, prevents moving and removing | `a_running_program_keeps_its_tool_in_place_until_it_ends` (Linux) |
+| A removal interrupted in the old folder | `an_interrupted_change_in_the_earlier_folder_is_settled_there` |
+| Downloads: other files, partial and running ones are spared | `deleting_kept_downloads_spares_tools_other_files_and_running_downloads` |
+| The settings page | `installed_tools_are_repaired_and_their_downloads_deleted` |
+
+This also closes the limitation tracked since the 013E checkpoint, removing a tool that a task or debug session uses, on Linux and Windows. **Not verified:** a move across disks, a running program on Windows, and any of this on a physical machine.
+
+### Part 6: opening a folder wrote to it {#p4-037-opening-writes}
+
+**Product defect** of part 5 (`208deed0`), found by the .NET jobs of run 51828644694 (`msbuild_evaluates_each_target_framework_only_when_trusted`). To learn which programs a folder's builds need, Sorite resolves its tasks, and two providers made folders while resolving: `obj` for .NET, and `build` with a question file for CMake. So opening a folder created them, also before it was trusted. Nothing ran and no file was changed.
+
+- **Fixed at the contract.** A resolved task now lists what its program expects to find (`TaskPlan::prepare`, contract 3.41), and the core makes it right before the program starts. Resolving writes nothing.
+- **Regression tests:** `a_bare_machine_is_told_what_six_ecosystems_need_and_nothing_starts` compares the folder before and after opening. The CMake task test checks that resolving makes no build folder. The two tests with real CMake and MSBuild pass (Linux).
+
+### Part 6: licences and the Roslyn extension {#p4-037-licences}
+
+- [External tools and their licences](../development/external-tools.md): about 60 tools, what was read for each, and what a new downloadable tool needs. Six entries were not re-read and MSVC's was not read; the page says which. No tool was added to the catalogue.
+- [How the Roslyn extension could be provided](../adr/0108-dotnet-intelligence-architecture.md#provisioning): proposed, waits for the owner. Measured: 34 KiB, and the same bytes from two folders once source paths are mapped.
+
+### Runs on parts 4 and 5 {#p4-037-ci-part-5}
+
+Extended run 51823669446 on `ab69c7cf`:
+
+| Jobs | Result |
+|---|---|
+| Rust (Windows) | **Failed**: two C++ task tests. Test defects: one compared a path with `/` where Windows joins with a backslash, the other expected no variables although MSVC's environment is set there. Both now check what they mean |
+| Rust (macOS), WebView candidate (macOS), three macOS development builds | **Cancelled, not verified** |
+| All others | Passed |
+
 ### A variable lost while typing {#p4-037-typing}
 
 The extended run [51811399533](https://github.com/rowan-smith/Sorite/actions/runs/51811399533) failed on Linux in `a_projects_variables_are_set_in_the_settings`: the variable was saved with an empty value. **Product defect:** the text fields of that page had no ids of their own, so a line that appeared above them, for example when tool discovery ended, took the focus away and the text typed next was lost. The fields of the settings pages, run configurations and tasks now keep their id. `a_variable_being_typed_survives_a_change_above_it` changes the page between the click and the typing.

@@ -445,7 +445,14 @@ impl Run<'_> {
         let mut out = Vec::new();
         match &location.locator {
             None => {
-                for pattern in &location.roots {
+                let managed = format!("${}/", crate::install::MANAGED_VAR);
+                let former = format!("${}/", crate::install::FORMER_VAR);
+                let earlier = location.roots.iter().filter_map(|p| {
+                    let rest = p.strip_prefix(&managed)?;
+                    Some(format!("{former}{rest}"))
+                });
+                let earlier: Vec<String> = earlier.collect();
+                for pattern in location.roots.iter().chain(&earlier) {
                     let Some(expanded) = expand_vars(self.host, pattern) else {
                         continue;
                     };

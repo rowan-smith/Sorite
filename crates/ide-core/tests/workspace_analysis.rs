@@ -103,6 +103,7 @@ impl LanguageProvider for Checker {
             args.push(format!("out:E src/{file}:2:1 fakecc|E{i} error in {file}"));
         }
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: self.program.clone(),
                 args,

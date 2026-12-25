@@ -41,3 +41,11 @@ Discovery (013A) and resolution (013B) can say that a project needs Node 26 or t
 ## Amendment 2026-12-23: discovery-first optional tools and language-version fallback
 
 Default distribution bundles integrations and essential native functionality, not every external analyser, debugger, profiler or SDK. Reuse compatible discovered tools and provision only missing requested dependencies via existing reviewed opt-in catalogue; no changes to source consent, checksums, licences, extraction or release-signing gates. Plan durable machine-local versioned shared storage with safe migration from existing &lt;config&gt;/toolchains, cache separation, usage/repair/cleanup and cross-window leases for all active consumers. No automatic system-wide changes, temp/roaming executable store or unapproved redistribution. Offline-pack and installer design at P4H-015. Details: [toolchains](../architecture/toolchains.md#amendment-2026-12-23-discovery-first-optional-tools-and-language-version-fallback).
+
+## Amendment 2026-12-25: storage as built (P4-037)
+
+Tools moved to the machine's local data folder and downloads to its cache folder; `<config>/toolchains` above is the earlier place. Earlier installations are moved by one rename each, or stay and keep working ([details](../architecture/toolchains.md#managed-storage)).
+
+- **No leases between windows.** Before moving or removing a tool, Sorite looks for running programs that use its files. That also covers programs a lease could not know, such as a terminal's. macOS gives no such answer without new native code, so there a program of another window is not seen. Nothing is moved on macOS.
+- **No copy to another disk.** Copying and checking a tool is possible, but would need its space twice. Such a tool stays where it is.
+- **Downloads are kept until the person deletes them.** An age limit was considered; it could take away an offline repair without saying so.

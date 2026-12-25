@@ -263,17 +263,20 @@ impl Ide {
         };
         let file = format!("{}{}", adapter.tool, std::env::consts::EXE_SUFFIX);
         // The user's override first (settings, then the view).
-        let overridden =
-            crate::session::toolchains::user_overrides(&self.settings, &self.saved_overrides)
-                .into_iter()
-                .find(|o| o.tool == adapter.tool)
-                .map(|o| {
-                    if o.path.is_dir() {
-                        o.path.join(&file)
-                    } else {
-                        o.path
-                    }
-                });
+        let overridden = crate::session::toolchains::user_overrides(
+            &self.settings,
+            &self.saved_overrides,
+            self.managed_layout(),
+        )
+        .into_iter()
+        .find(|o| o.tool == adapter.tool)
+        .map(|o| {
+            if o.path.is_dir() {
+                o.path.join(&file)
+            } else {
+                o.path
+            }
+        });
         let found = match overridden {
             Some(path) => Some(path),
             None => self.launch_environment().find(&adapter.tool),

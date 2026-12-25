@@ -323,6 +323,7 @@ pub(crate) fn plan(
         // gcovr reads the counters the instrumented tests left next to
         // the objects and writes Cobertura XML.
         return Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: PathBuf::from("gcovr"),
                 args: vec![
@@ -366,6 +367,7 @@ pub(crate) fn plan(
         }
     }
     Ok(TaskPlan {
+        prepare: Vec::new(),
         invocation: Invocation {
             program: PathBuf::from("ctest"),
             args,

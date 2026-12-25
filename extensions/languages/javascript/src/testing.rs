@@ -466,6 +466,7 @@ pub(crate) fn plan(
     let mut inner = JsParser::new(project.root.clone());
     inner.cwd = dir.clone();
     Ok(TaskPlan {
+        prepare: Vec::new(),
         invocation: Invocation {
             program: PathBuf::from("node"),
             args,

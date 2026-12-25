@@ -14,6 +14,7 @@
 
 pub mod catalogue;
 pub mod fetch;
+pub mod relocate;
 pub mod store;
 pub mod unpack;
 
@@ -372,6 +373,9 @@ pub fn install(
 ) -> Result<Outcome, InstallError> {
     let key = &plan.key;
     let _lock = take_lock(layout, key, control)?;
+    // One of an earlier folder is moved first, or changed where it is.
+    let former = relocate::home(layout, key)?;
+    let layout = former.as_ref().map_or(layout, |(l, _)| l);
     recover_key(layout, key);
     let target = layout.install_dir(key);
     let existing = Manifest::read(&target);
@@ -586,10 +590,17 @@ pub fn remove(
         LockAttempt::Held(l) => l,
         LockAttempt::Busy => return Err(InstallError::Busy),
     };
+    let former = relocate::home(layout, key)?;
+    let layout = former.as_ref().map_or(layout, |(l, _)| l);
     recover_key(layout, key);
     let target = layout.install_dir(key);
     if Manifest::read(&target).is_none() {
         return Err(InstallError::NotInstalled);
+    }
+    // Whoever started them: another window, a terminal, a debug session.
+    let programs = relocate::programs_in(&target);
+    if !programs.is_empty() {
+        return Err(InstallError::InUse(programs));
     }
     checkpoint(control, Stage::Removing)?;
     std::fs::create_dir_all(layout.trash()).map_err(io)?;
@@ -632,6 +643,16 @@ pub struct Recovery {
 /// downloads stay for resume; staging folders and half-removed trees go;
 /// an interrupted replacement is rolled back.
 pub fn recover(layout: &Layout) -> Recovery {
+    let mut report = recover_in(layout);
+    if let Some(former) = layout.former() {
+        let there = recover_in(&former);
+        report.cleaned.extend(there.cleaned);
+        report.busy += there.busy;
+    }
+    report
+}
+
+fn recover_in(layout: &Layout) -> Recovery {
     let mut report = Recovery::default();
     for (path, entry) in store::entries(layout) {
         let Some(entry) = entry else {
@@ -722,6 +743,14 @@ fn undo(layout: &Layout, key: &Key, stage: &Journal) -> Option<String> {
 
 /// Installations found under the layout (complete ones only).
 pub fn installed(layout: &Layout) -> Vec<(PathBuf, Manifest)> {
+    let mut out = installed_in(layout);
+    if let Some(former) = layout.former() {
+        out.extend(installed_in(&former));
+    }
+    out
+}
+
+fn installed_in(layout: &Layout) -> Vec<(PathBuf, Manifest)> {
     let mut out = Vec::new();
     let Ok(tools) = std::fs::read_dir(&layout.root) else {
         return out;
@@ -749,3 +778,14 @@ pub type SharedFetcher = Arc<dyn Fetcher>;
 /// The variable probes use for the managed installations' folder
 /// (`roots = ["$SORITE_TOOLCHAINS/node/*"]`, `origin = "managed"`).
 pub const MANAGED_VAR: &str = "SORITE_TOOLCHAINS";
+/// The earlier folder, where a tool may still be; discovery looks for
+/// every [`MANAGED_VAR`] location there too.
+pub const FORMER_VAR: &str = "SORITE_TOOLCHAINS_FORMER";
+
+/// Set the variables probes find managed installations with.
+pub fn set_probe_vars(host: &mut crate::Host, layout: &Layout) {
+    host.set_var(MANAGED_VAR, &layout.root.to_string_lossy());
+    if let Some(former) = layout.former() {
+        host.set_var(FORMER_VAR, &former.root.to_string_lossy());
+    }
+}

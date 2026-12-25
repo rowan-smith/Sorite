@@ -385,6 +385,7 @@ impl LanguageProvider for JsTasks {
             return Err(unknown());
         };
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program,
                 args,

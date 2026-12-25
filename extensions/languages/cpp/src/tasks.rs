@@ -22,8 +22,9 @@ use crate::providers::{CONFIGURATIONS, System, build_dir, cxx_for, id, makefile}
 use crate::read_small;
 use ide_language_api::prelude::{
     BuildArtifact, Invocation, LanguageProvider, OutputParser, OutputStream, ParsedItem,
-    ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    Preparation, ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TargetKind,
+    TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan, TaskSeverity, TestOutcome,
+    TestResult,
 };
 
 /// Largest test report read.
@@ -337,6 +338,7 @@ impl LanguageProvider for CppTasks {
         let root = project.root.clone();
         let mut parser = CppParser::new(root.clone());
         let mut env = BTreeMap::new();
+        let mut prepare = Vec::new();
         let tests: Vec<String> = targets_of(project, &[TargetKind::Test]);
         let selected = project.toolchain.clone();
         // Windows: MSVC (the default compiler there, or the selected one)
@@ -353,11 +355,7 @@ impl LanguageProvider for CppTasks {
             // Ask CMake (3.14+) for its codemodel: exact targets and
             // artifacts for discovery, run and debug.
             let query = model::file_api_query(&build);
-            if let Some(parent) = query.parent() {
-                std::fs::create_dir_all(parent)
-                    .and_then(|()| std::fs::write(&query, b""))
-                    .map_err(|e| ProviderError::Failed(format!("{}: {e}", query.display())))?;
-            }
+            prepare.push(Preparation::EmptyFile(query));
             let mut args = vec![
                 "-S".to_owned(),
                 root.to_string_lossy().into_owned(),
@@ -664,8 +662,7 @@ impl LanguageProvider for CppTasks {
             let source = standalone_source(project, file).ok_or_else(unknown)?;
             let output = standalone_output(&root, file, sanitize);
             if let Some(parent) = output.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| ProviderError::Failed(format!("{}: {e}", parent.display())))?;
+                prepare.push(Preparation::Folder(parent.to_owned()));
             }
             let cpp = model::is_cpp_source(file);
             let compiler = match &selected {
@@ -763,6 +760,7 @@ impl LanguageProvider for CppTasks {
             env.insert("SDKROOT".into(), sdk.to_string_lossy().into_owned());
         }
         Ok(TaskPlan {
+            prepare,
             invocation: Invocation {
                 program,
                 args,

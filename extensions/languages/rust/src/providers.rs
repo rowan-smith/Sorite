@@ -880,6 +880,7 @@ impl LanguageProvider for CargoTasks {
     ) -> Result<TaskPlan, ProviderError> {
         let args = crate::testing::args(project, request)?;
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: PathBuf::from("cargo"),
                 args,
@@ -1030,6 +1031,7 @@ impl LanguageProvider for CargoTasks {
                     ProviderError::Invalid(format!("unknown Cargo task `{}`", task.id))
                 })?;
             return Ok(TaskPlan {
+                prepare: Vec::new(),
                 invocation: Invocation {
                     program: PathBuf::from("cargo"),
                     args,
@@ -1042,6 +1044,7 @@ impl LanguageProvider for CargoTasks {
         let args = cargo_args(project, &task.id)
             .ok_or_else(|| ProviderError::Invalid(format!("unknown Cargo task `{}`", task.id)))?;
         Ok(TaskPlan {
+            prepare: Vec::new(),
             invocation: Invocation {
                 program: PathBuf::from("cargo"),
                 args,

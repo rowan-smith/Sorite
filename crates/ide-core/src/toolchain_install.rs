@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use ide_toolchains::install::catalogue::Catalogue;
 use ide_toolchains::install::fetch::{Fetcher, HttpFetcher, Progress};
+use ide_toolchains::install::relocate::Relocation;
 use ide_toolchains::install::store::{Key, Layout, Manifest};
 use ide_toolchains::install::unpack::UnpackLimits;
 use ide_toolchains::install::{self, Control, InstallError, Outcome, Plan, Platform, Stage};
@@ -64,11 +65,14 @@ enum Message {
         id: u64,
         result: Result<String, String>,
     },
+    /// Kept downloads were deleted.
+    Cleared,
 }
 
 /// Settings-independent state of managed installations.
 pub(crate) struct ManagedState {
     pub(crate) layout: Layout,
+    relocation: Relocation,
     catalogue: Arc<Catalogue>,
     fetcher: Arc<dyn Fetcher>,
     platform: Option<Platform>,
@@ -84,12 +88,32 @@ pub(crate) struct ManagedState {
     rx: Receiver<Message>,
 }
 
-/// Where managed tools and downloads live under the configuration folder.
-pub fn layout_for(config_dir: &Path) -> Layout {
-    Layout::new(
-        config_dir.join("toolchains"),
-        config_dir.join("cache").join("toolchains"),
-    )
+/// Where managed tools and downloads live: the machine's local data and
+/// cache folders. Until P4-037 both were in the configuration folder; a
+/// chosen configuration folder still keeps everything together.
+pub fn layout_for(paths: &crate::config::ConfigPaths) -> Layout {
+    let data = paths.data_base();
+    let former_cache = paths.dir.join("cache").join("toolchains");
+    let cache = match data == paths.dir && paths.cache_base() == paths.dir.join("cache") {
+        true => former_cache.clone(),
+        // On Windows the cache and data folders are one: not "toolchains".
+        false => paths.cache_base().join("downloads"),
+    };
+    Layout::new(data.join("toolchains"), cache)
+        .with_former(paths.dir.join("toolchains"), former_cache)
+}
+
+/// What the person is told when installed tools moved: something outside
+/// Sorite may name the old folder.
+pub(crate) fn relocation_notice(layout: &Layout, done: &Relocation) -> Option<crate::Notice> {
+    let (from, _) = done.moved.first()?;
+    let former = from.parent()?.parent()?;
+    Some(crate::Notice::Info(format!(
+        "The tools Sorite installed are now in {}. Your choices follow them. A program of your \
+         own that uses them from {} needs the new folder.",
+        layout.root.display(),
+        former.display()
+    )))
 }
 
 /// Test and embedding hooks for [`ManagedState`].
@@ -100,6 +124,8 @@ pub struct ManagedOptions {
     pub platform: Option<Platform>,
     /// No data for this long stops a download (it resumes next time).
     pub stall: Duration,
+    /// Other folders than [`layout_for`]'s.
+    pub layout: Option<Layout>,
 }
 
 impl Default for ManagedOptions {
@@ -109,6 +135,7 @@ impl Default for ManagedOptions {
             fetcher: None,
             platform: None,
             stall: Duration::from_secs(60),
+            layout: None,
         }
     }
 }
@@ -123,11 +150,19 @@ impl std::fmt::Debug for ManagedOptions {
 }
 
 impl ManagedState {
-    pub(crate) fn new(config_dir: &Path, options: ManagedOptions) -> Self {
+    /// `relocation`: what [`relocate`](install::relocate::relocate) did
+    /// with `layout` at this start.
+    pub(crate) fn new(
+        config_dir: &Path,
+        layout: Layout,
+        relocation: Relocation,
+        options: ManagedOptions,
+    ) -> Self {
         let (tx, rx) = channel();
         let consent_path = config_dir.join("toolchain-consent.toml");
         Self {
-            layout: layout_for(config_dir),
+            layout,
+            relocation,
             catalogue: options
                 .catalogue
                 .unwrap_or_else(|| Arc::new(Catalogue::bundled())),
@@ -185,6 +220,10 @@ pub struct ManagedView {
     pub enabled: Vec<String>,
     /// Tools in the catalogue: (tool, class, newest version, guide).
     pub catalogue: Vec<CatalogueEntry>,
+    /// Bytes of downloads kept to repair tools without the network.
+    pub downloads: u64,
+    /// Installations still in the folder an earlier Sorite used, and why.
+    pub kept: Vec<(PathBuf, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +284,15 @@ impl Ide {
             consent: self.managed.consent.clone(),
             enabled: self.settings.toolchains.sources.clone(),
             catalogue,
+            downloads: install::relocate::downloads_size(&self.managed.layout),
+            kept: self
+                .managed
+                .relocation
+                .kept
+                .iter()
+                .filter(|(dir, _)| dir.is_dir())
+                .cloned()
+                .collect(),
         }
     }
 
@@ -302,10 +350,10 @@ impl Ide {
     /// Remove a managed installation; refused while a language service
     /// runs from it.
     pub fn toolchain_remove(&mut self, key: &Key) -> Result<u64, String> {
-        let dir = self.managed.layout.install_dir(key);
-        if Manifest::read(&dir).is_none() {
+        let installed = install::installed(&self.managed.layout);
+        let Some((dir, _)) = installed.into_iter().find(|(_, m)| m.key() == *key) else {
             return Err("not installed by Sorite".into());
-        }
+        };
         let users: Vec<String> = self
             .services
             .live_commands()
@@ -323,6 +371,24 @@ impl Ide {
         if let Some(j) = self.managed.jobs.iter().find(|j| j.view.id == id) {
             j.cancel.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// Delete the downloads kept for repairs, on a worker; the view's
+    /// version moves when it is done.
+    pub fn toolchain_clear_downloads(&mut self) -> Result<(), String> {
+        let layout = self.managed.layout.clone();
+        let tx = self.managed.tx.clone();
+        let waker = Arc::clone(&self.waker);
+        std::thread::Builder::new()
+            .name("toolchain-downloads".into())
+            .spawn(move || {
+                let freed = install::relocate::clear_downloads(&layout);
+                log::info!("toolchains: deleted {freed} bytes of kept downloads");
+                let _ = tx.send(Message::Cleared);
+                waker();
+            })
+            .map(drop)
+            .map_err(|e| format!("could not start: {e}"))
     }
 
     /// Forget remembered consent for a source.
@@ -509,6 +575,7 @@ impl Ide {
         while let Ok(m) = self.managed.rx.try_recv() {
             changed = true;
             match m {
+                Message::Cleared => {}
                 Message::Progress {
                     id,
                     stage,

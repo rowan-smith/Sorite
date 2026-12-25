@@ -169,6 +169,7 @@ module.exports = {
         'development/packaging',
         'performance',
         'development/dependencies',
+        'development/external-tools',
         'development/unsafe-exceptions',
         'development/e06-review-package',
         'development/naming',

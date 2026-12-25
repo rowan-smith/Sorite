@@ -108,7 +108,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`crate::DocumentContexts`]), P4-037. 3.39 added the tools that belong
 /// to a chosen toolchain ([`LanguageProvider::toolchain_tools`]), P4-037.
 /// 3.40 added what a project asks of its build that a provider does not do
-/// ([`LanguageProvider::build_limits`]), P4-037.
+/// ([`LanguageProvider::build_limits`]), P4-037. 3.41 added what a task's
+/// program expects to find ([`crate::TaskPlan::prepare`]), so that resolving
+/// a task changes nothing on disk, P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -117,7 +119,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 40);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 41);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

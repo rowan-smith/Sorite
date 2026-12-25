@@ -48,6 +48,7 @@ pub(crate) struct SavedOverride {
 pub(crate) fn user_overrides(
     settings: &crate::config::Settings,
     saved: &[SavedOverride],
+    managed: &ide_toolchains::install::store::Layout,
 ) -> Vec<ide_toolchains::Override> {
     settings
         .toolchains
@@ -58,7 +59,8 @@ pub(crate) fn user_overrides(
         .map(|(tool, path)| ide_toolchains::Override {
             tool,
             scope: ide_toolchains::OverrideScope::User,
-            path,
+            // One written by hand may name the folder tools moved from.
+            path: ide_toolchains::install::relocate::moved_to(managed, &path).unwrap_or(path),
         })
         .collect()
 }
@@ -187,6 +189,31 @@ pub(crate) fn save(
     };
     let text = toml::to_string(&file).map_err(|e| e.to_string())?;
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Choices of tools that moved to Sorite's new folder follow them; the
+/// file is written again only when one did.
+pub(crate) fn follow_moved(
+    layout: &ide_toolchains::install::store::Layout,
+    file: &Path,
+    selections: &mut Selections,
+    tools: &mut ToolSelections,
+    overrides: &mut [SavedOverride],
+) {
+    let paths = (selections.values_mut())
+        .chain(tools.values_mut())
+        .chain(overrides.iter_mut().map(|o| &mut o.path));
+    let mut followed = false;
+    for path in paths {
+        if let Some(to) = ide_toolchains::install::relocate::moved_to(layout, path) {
+            *path = to;
+            followed = true;
+        }
+    }
+    if followed && let Err(e) = save(file, selections, tools, overrides) {
+        // They follow again at the next start.
+        log::warn!("could not save moved toolchain choices: {e}");
+    }
 }
 
 /// How far a project's toolchain reached one part of Sorite.

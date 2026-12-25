@@ -923,9 +923,23 @@ impl Ide {
             }
         }
 
-        let (selections, selections_error) = toolchains::load(&paths.toolchain_selections());
-        let tool_selections = toolchains::load_tools(&paths.toolchain_selections());
-        let saved_overrides = toolchains::load_overrides(&paths.toolchain_selections());
+        let (mut selections, selections_error) = toolchains::load(&paths.toolchain_selections());
+        let mut tool_selections = toolchains::load_tools(&paths.toolchain_selections());
+        let mut saved_overrides = toolchains::load_overrides(&paths.toolchain_selections());
+        // Before anything can start from the old place.
+        let managed_layout = (options.managed_toolchains.layout.clone())
+            .unwrap_or_else(|| toolchain_install::layout_for(&paths));
+        let relocation = ide_toolchains::install::relocate::relocate(&managed_layout);
+        toolchains::follow_moved(
+            &managed_layout,
+            &paths.toolchain_selections(),
+            &mut selections,
+            &mut tool_selections,
+            &mut saved_overrides,
+        );
+        if let Some(notice) = toolchain_install::relocation_notice(&managed_layout, &relocation) {
+            notices.push(notice);
+        }
         if let Some(err) = selections_error {
             notices.push(Notice::Warning(format!(
                 "Saved toolchain choices were ignored: {err}"
@@ -943,7 +957,8 @@ impl Ide {
                     .toolchain_host
                     .clone()
                     .unwrap_or_else(ide_toolchains::Host::current);
-                let overrides = toolchains::user_overrides(&settings, &saved_overrides);
+                let overrides =
+                    toolchains::user_overrides(&settings, &saved_overrides, &managed_layout);
                 ide_vcs_git::GitProvider::lazy(
                     move || ide_vcs_git::command::find_git(&host, &overrides),
                     options.global_excludes.clone(),
@@ -1043,10 +1058,12 @@ impl Ide {
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
-                toolchain_install::layout_for(&paths.dir).root,
+                managed_layout.clone(),
             ),
             managed: toolchain_install::ManagedState::new(
                 &paths.dir,
+                managed_layout,
+                relocation,
                 options.managed_toolchains.clone(),
             ),
             waker,
