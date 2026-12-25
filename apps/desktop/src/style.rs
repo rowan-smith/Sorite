@@ -106,10 +106,59 @@ pub fn radius(r: f32) -> CornerRadius {
     CornerRadius::same(r.round().clamp(0.0, 255.0) as u8)
 }
 
+/// The built-in look of the theme last applied; stored only while a
+/// contributed colour theme changes the window.
+#[derive(Clone)]
+struct Protected {
+    tokens: Tokens,
+    style: std::sync::Arc<egui::Style>,
+}
+
+fn protected_id() -> egui::Id {
+    egui::Id::unique("sorite-protected-look")
+}
+
+/// Whether a contributed colour theme changes the window, so that what it
+/// must not touch needs a border of its own.
+pub fn is_restyled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Protected>(protected_id()).is_some())
+}
+
+/// Draw something no theme may restyle (ADR 0065): every question the
+/// application asks, trust, permissions and approvals. Inside `draw` the
+/// tokens and egui's style are the built-in ones of the theme's kind.
+pub fn protected<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let Some(own) = ctx.data(|d| d.get_temp::<Protected>(protected_id())) else {
+        return draw();
+    };
+    let (tokens, style) = (tokens(ctx), ctx.global_style());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, own.tokens));
+    ctx.set_global_style(own.style);
+    let r = draw();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, tokens));
+    ctx.set_global_style(style);
+    r
+}
+
 /// Apply a theme: its tokens become egui's visuals and text sizes. The
 /// editor colours are read by the editor host (`editor_theme`).
 pub fn apply(ctx: &egui::Context, theme: &Theme, icon_size: ide_core::appearance::IconSize) {
-    let t = tokens::with_icon_size(tokens::for_theme(theme), icon_size);
+    let own = tokens::with_icon_size(tokens::for_theme(theme), icon_size);
+    let built_in = tokens::with_icon_size(tokens::protected(theme), icon_size);
+    if own == built_in {
+        ctx.data_mut(|d| d.remove::<Protected>(protected_id()));
+    } else {
+        apply_tokens(ctx, built_in);
+        let look = Protected {
+            tokens: built_in,
+            style: ctx.global_style(),
+        };
+        ctx.data_mut(|d| d.insert_temp(protected_id(), look));
+    }
+    apply_tokens(ctx, own);
+}
+
+fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     let c = {
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
         colors(ctx)

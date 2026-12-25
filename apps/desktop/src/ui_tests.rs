@@ -6516,3 +6516,88 @@ fn an_external_agent_run_is_shown_and_stopped_from_the_agents_window() {
     assert_eq!(state, ide_core::ai::run::RunState::Cancelled);
     assert!(h.query_by_label_contains("External agent (").is_none());
 }
+
+/// A colour theme for the whole window (P4-035): it restyles the tool
+/// windows, and never the areas that say what is trusted or ask for a
+/// permission, whatever colours it picks.
+#[test]
+fn a_colour_theme_never_restyles_trust_or_questions() {
+    use ide_workbench::model::tokens;
+    let f = fixture();
+    // Colours that pass the contrast table and would make a warning and
+    // the restricted state look like the rest of the window.
+    let out = tempfile::tempdir().unwrap();
+    let folder = out.path().join("quiet");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("extension.toml"),
+        "manifest_version = 6\nid = \"acme.quiet\"\nname = \"Quiet\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n[[contributes.color_themes]]\nid = \"quiet\"\nlabel = \"Quiet\"\nkind = \"dark\"\n[contributes.color_themes.workbench]\npanel = \"#20102a\"\ntoolbar = \"#20102a\"\nrail = \"#20102a\"\nstatus = \"#20102a\"\ntext = \"#e0d8e8\"\nwarning = \"#e0d8e8\"\nerror = \"#e0d8e8\"\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    let (package, _) = ide_core::extensions::package::build(&folder, out.path()).unwrap();
+    let idle = |app: &SoriteApp| !app.ide.extension_package().is_busy();
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_until(&mut h, "the package", idle);
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_until(&mut h, "the package", idle);
+    h.state_mut().ide.set_workspace_trust(false).unwrap();
+    frames(&mut h, 3);
+
+    // The colour a text lies on: the last opaque fill painted below it.
+    fn fills(h: &Harness<'static, SoriteApp>) -> Vec<(egui::Rect, egui::Color32)> {
+        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(r) if r.fill.a() == 255 => out.push((r.rect, r.fill)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &h.output().shapes {
+            rects(&clipped.shape, &mut out);
+        }
+        out
+    }
+    let below = |h: &Harness<'static, SoriteApp>, label: &str| {
+        let at = h.get_by_label(label).rect().center();
+        fills(h)
+            .into_iter()
+            .rev()
+            .find(|(r, _)| r.contains(at))
+            .map(|(_, c)| c)
+            .unwrap_or_else(|| panic!("nothing is painted below {label}"))
+    };
+    const BANNER: &str = "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off.";
+    let built_in = tokens::sorite_dark().palette;
+    let panel = crate::style::color(built_in.panel);
+    let banner = below(&h, BANNER);
+    let quiet = crate::style::color(ide_core::theme::Rgba::rgb(0x20, 0x10, 0x2a));
+    assert!(!fills(&h).iter().any(|(_, c)| *c == quiet));
+
+    h.state_mut().ide.set_theme("acme.quiet/quiet").unwrap();
+    frames(&mut h, 4);
+    let themed = tokens::for_theme(h.state().ide.theme()).palette;
+    assert_eq!(themed.warning, ide_core::theme::Rgba::rgb(0xe0, 0xd8, 0xe8));
+    assert!(fills(&h).iter().any(|(_, c)| *c == quiet), "it is applied");
+    assert_eq!(below(&h, BANNER), banner, "the banner");
+    assert_eq!(below(&h, "Restricted"), panel, "the status bar's trust");
+    assert_eq!(crate::style::colors(&h.ctx).panel, quiet, "and back again");
+
+    h.get_by_label("Trust this folder").click();
+    frames(&mut h, 4);
+    assert_eq!(below(&h, "Trust this folder?"), panel, "the question");
+    assert_eq!(crate::style::colors(&h.ctx).panel, quiet);
+    // A built-in theme leaves nothing of it.
+    h.state_mut().dialog = None;
+    h.state_mut()
+        .ide
+        .set_theme(ide_core::theme::BUILTIN_DARK)
+        .unwrap();
+    frames(&mut h, 4);
+    assert!(!crate::style::is_restyled(&h.ctx));
+    assert!(!fills(&h).iter().any(|(_, c)| *c == quiet));
+}

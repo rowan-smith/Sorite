@@ -854,6 +854,56 @@ fn extension_ai(theme: &str) {
     shoot(&mut h, "guides/extensions/ai-extensions", theme);
 }
 
+/// A contributed colour theme for the whole window (P4-035), in a folder
+/// that is not trusted yet: the banner and the question keep Sorite's own
+/// colours.
+fn extension_color_theme(theme: &str) {
+    let ws = example(theme, "rust");
+    let out = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces/color-themes");
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_long(&mut h, "the package check", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_long(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut().ide.dismiss_extension_package();
+    let id = if theme == "dark" { "night" } else { "morning" };
+    h.state_mut()
+        .ide
+        .set_theme(&format!("example.harbour-themes/{id}"))
+        .unwrap();
+    open_file(&mut h, &ws.path("Cargo.toml"));
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/color-theme", theme);
+    h.state_mut().dialog = Some(super::Dialog::ConfirmTrust);
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/extensions/color-theme-question", theme);
+}
+
+/// The built-in high contrast themes.
+fn high_contrast(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .ide
+        .set_theme(&format!("builtin.high-contrast-{theme}"))
+        .unwrap();
+    open_file(&mut h, &ws.path("Cargo.toml"));
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    settle(&mut h);
+    shoot(&mut h, "guides/settings/high-contrast", theme);
+}
+
 /// A contributed icon pack in the project tree and the tabs (P4-035).
 fn extension_icon_pack(theme: &str) {
     let ws = example(theme, "rust");
@@ -3197,6 +3247,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/extensions/profiles", extension_profiles, DARK),
     ("guides/extensions/icon-pack", extension_icon_pack, DARK),
+    ("guides/extensions/color-theme", extension_color_theme, BOTH),
+    ("guides/settings/high-contrast", high_contrast, BOTH),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),
 ];
 

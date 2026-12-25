@@ -84,7 +84,7 @@ pub fn begin_frame(ctx: &egui::Context, ide: &Ide) {
     }
     let images = ide.icon_images();
     images.begin_frame();
-    let variant = if appearance.settings().high_contrast {
+    let variant = if appearance.high_contrast() {
         Variant::HighContrast
     } else if style::tokens(ctx).variant == ide_core::theme::ThemeVariant::Light {
         Variant::Light

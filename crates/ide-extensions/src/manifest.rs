@@ -315,6 +315,9 @@ pub struct Contributes {
     /// Icon packs (format 6, P4-035).
     #[serde(default)]
     pub icon_packs: Vec<IconPackContribution>,
+    /// Colour themes of the whole window (format 6, P4-035).
+    #[serde(default)]
+    pub color_themes: Vec<ColorThemeContribution>,
 }
 
 /// An icon pack (format 6; ADR 0065): data only. The mapping file and its
@@ -500,6 +503,57 @@ pub struct ThemeContribution {
     pub editor: BTreeMap<String, String>,
     #[serde(default)]
     pub syntax: BTreeMap<String, String>,
+}
+
+/// What a colour theme is made for. The built-in theme of the same kind
+/// answers for every colour it leaves out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorThemeKind {
+    Dark,
+    Light,
+    HighContrastDark,
+    HighContrastLight,
+}
+
+/// A colour theme of the editor and the window (format 6; ADR 0065).
+/// `workbench` names roles of `ide_contracts::colour_roles`, never a
+/// surface; the core reports the names it does not know, and the
+/// workbench replaces colours that cannot be read on one another.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColorThemeContribution {
+    pub id: String,
+    pub label: String,
+    pub kind: ColorThemeKind,
+    #[serde(default)]
+    pub editor: BTreeMap<String, String>,
+    #[serde(default)]
+    pub syntax: BTreeMap<String, String>,
+    #[serde(default)]
+    pub workbench: BTreeMap<String, String>,
+}
+
+impl ColorThemeContribution {
+    fn problem(&self) -> Option<String> {
+        if !plain(&self.label, MAX_PACK_LABEL) {
+            return Some(format!(
+                "`label` is one line of at most {MAX_PACK_LABEL} characters"
+            ));
+        }
+        let colours = || {
+            self.editor
+                .iter()
+                .chain(&self.syntax)
+                .chain(&self.workbench)
+        };
+        if colours().count() > 4 * MAX_CONTRIBUTIONS_PER_KIND {
+            return Some("too many colours".into());
+        }
+        colours()
+            .find(|(_, value)| !valid_color(value))
+            .map(|(key, value)| format!("`{key}` = `{value}` is not #rrggbb or #rrggbbaa"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1232,6 +1286,12 @@ impl RawManifest {
                 ManifestError::NeedsFormat6("contributes.icon_packs"),
             );
         }
+        if format < 6 && !self.contributes.color_themes.is_empty() {
+            p.error(
+                "contributes.color_themes",
+                ManifestError::NeedsFormat6("contributes.color_themes"),
+            );
+        }
         let metadata = metadata.validate(p);
 
         let host = match (format, self.host, self.engine) {
@@ -1638,6 +1698,31 @@ impl Manifest {
                 p.error(
                     format!("contributes.icon_packs.{i}"),
                     invalid("icon pack", &pack.id, message),
+                );
+            }
+        }
+
+        // Both kinds of theme are chosen by one setting: one set of ids.
+        check_ids(
+            p,
+            "colour theme",
+            "color_themes",
+            c.color_themes.iter().map(|t| t.id.as_str()),
+        );
+        for (i, theme) in c.color_themes.iter().enumerate() {
+            if c.themes.iter().any(|t| t.id == theme.id) {
+                p.error(
+                    format!("contributes.color_themes.{i}.id"),
+                    ManifestError::DuplicateContribution {
+                        kind: "theme",
+                        id: theme.id.clone(),
+                    },
+                );
+            }
+            if let Some(message) = theme.problem() {
+                p.error(
+                    format!("contributes.color_themes.{i}"),
+                    invalid("colour theme", &theme.id, message),
                 );
             }
         }

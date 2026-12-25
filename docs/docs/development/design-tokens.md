@@ -10,87 +10,120 @@ The native workbench's colours, type sizes, spacing, sizes and shapes come from 
 
 ## Colour roles
 
-| Role | Sorite Dark | Sorite Light | Use |
-|---|---|---|---|
-| `editor` | `#171a20` | `#f8f9fb` | The editor and the active tab |
-| `panel` | `#1c2027` | `#eef1f5` | Tool windows, the bottom dock, dialogs |
-| `toolbar` | `#20242c` | `#eef1f5` | The top toolbar and the inactive tab strip |
-| `rail` | `#1b1f26` | `#e8edf3` | Activity bars |
-| `status` | `#1b1f26` | `#e8edf3` | Status bar |
-| `border` | `#30353f` | `#d5dbe4` | Borders and separators |
-| `text` | `#c9cfd9` | `#344055` | Primary text |
-| `text_muted` | `#858e9e` | `#5c677c` | Secondary text: hints, counts, times |
-| `text_strong` | `#e4e9f3` | `#26374d` | Text of a selected or active item |
-| `accent` | `#699bff` | `#3d67ba` | Accent: links, the caret, the selected tool |
-| `on_accent` | `#0d1320` | `#ffffff` | Text on an accent fill |
-| `selection` | `#273953` | `#dce7fa` | Selected rows |
-| `success` | `#79c9a2` | `#23704f` | Success state |
-| `warning` | `#e6b96f` | `#8a5a00` | Warning state |
-| `error` | `#ee8591` | `#b3313d` | Error state |
-| `hover` | `#ffffff0a` | `#0000000a` | Fill of a hovered row or button (translucent) |
-| `pressed` | `#303846` | `#d5dbe4` | Fill of a pressed button |
-| `focus_ring` | `#699bff` | `#3d67ba` | Keyboard focus ring |
-| `disabled` | `#6b7382` | `#8f98a8` | Text of a disabled control |
-| `badge` | `#30353f` | `#d5dbe4` | Fill of a count badge |
-| `input` | `#161920` | `#ffffff` | Text fields and other inputs |
-| `current_line` | `#202833` | `#e7edf8` | The current line in the editor |
-| `gutter_text` | `#677386` | `#7a8599` | Line numbers |
+| Role | Sorite Dark | Sorite Light | High Contrast Dark | High Contrast Light | Use |
+|---|---|---|---|---|---|
+| `editor` | `#171a20` | `#f8f9fb` | `#000000` | `#ffffff` | The editor and the active tab |
+| `panel` | `#1c2027` | `#eef1f5` | `#000000` | `#ffffff` | Tool windows, the bottom dock, dialogs |
+| `toolbar` | `#20242c` | `#eef1f5` | `#0a0c0f` | `#f4f6f9` | The top toolbar and the inactive tab strip |
+| `rail` | `#1b1f26` | `#e8edf3` | `#000000` | `#ffffff` | Activity bars |
+| `status` | `#1b1f26` | `#e8edf3` | `#000000` | `#ffffff` | Status bar |
+| `border` | `#30353f` | `#d5dbe4` | `#98a2b3` | `#4a5260` | Borders and separators |
+| `text` | `#c9cfd9` | `#344055` | `#f5f7fa` | `#000000` | Primary text |
+| `text_muted` | `#858e9e` | `#5c677c` | `#d3d9e3` | `#2b323d` | Secondary text: hints, counts, times |
+| `text_strong` | `#e4e9f3` | `#26374d` | `#ffffff` | `#000000` | Text of a selected or active item |
+| `accent` | `#699bff` | `#3d67ba` | `#9cc3ff` | `#0b3f9e` | Accent: links, the caret, the selected tool |
+| `on_accent` | `#0d1320` | `#ffffff` | `#000000` | `#ffffff` | Text on an accent fill |
+| `selection` | `#273953` | `#dce7fa` | `#0b3a75` | `#cfe0ff` | Selected rows |
+| `success` | `#79c9a2` | `#23704f` | `#86e8b0` | `#0a4429` | Success state |
+| `warning` | `#e6b96f` | `#8a5a00` | `#ffd479` | `#523400` | Warning state |
+| `error` | `#ee8591` | `#b3313d` | `#ffb0b8` | `#86101d` | Error state |
+| `hover` | `#ffffff0a` | `#0000000a` | `#ffffff24` | `#00000014` | Fill of a hovered row or button (translucent) |
+| `pressed` | `#303846` | `#d5dbe4` | `#24405f` | `#b9cdf0` | Fill of a pressed button |
+| `focus_ring` | `#699bff` | `#3d67ba` | `#ffcc33` | `#0b3f9e` | Keyboard focus ring |
+| `disabled` | `#6b7382` | `#8f98a8` | `#a3abb8` | `#5f6773` | Text of a disabled control |
+| `badge` | `#30353f` | `#d5dbe4` | `#2a2f38` | `#dfe4ec` | Fill of a count badge |
+| `input` | `#161920` | `#ffffff` | `#000000` | `#ffffff` | Text fields and other inputs |
+| `current_line` | `#202833` | `#e7edf8` | `#141a23` | `#eef3ff` | The current line in the editor |
+| `gutter_text` | `#677386` | `#7a8599` | `#b6becb` | `#3d4653` | Line numbers |
 
 ## Contrast
 
-WCAG 2 contrast ratio of each text-on-surface pair the tokens define, against its minimum (4.5 for text, 3.0 for line numbers and the focus ring). A translucent fill is composited over the panel first. The border pair is decorative (separators beside text that carries the meaning) and only has to be visible.
+WCAG 2 contrast ratio of each pair the workbench draws, against its minimum: 4.5 for text; 3.0 for icons, line numbers, focus rings and hints on a hovered or selected row; 2.0 for disabled text. A translucent fill is composited over what lies below it first. The border pairs are decorative (separators beside text that carries the meaning) and only have to be visible. The high contrast themes need 7.0 where the others need 4.5, 4.5 where they need 2.0 or 3.0, and 3.0 for borders. A contributed colour theme's colours are used as far as they pass the same table.
 
-| Pair | Minimum | Sorite Dark | Sorite Light |
-|---|---|---|---|
-| text on editor | 4.5 | 11.13 | 9.92 |
-| text on panel | 4.5 | 10.43 | 9.22 |
-| text on toolbar | 4.5 | 9.93 | 9.22 |
-| text on rail | 4.5 | 10.55 | 8.87 |
-| text on status bar | 4.5 | 10.55 | 8.87 |
-| text on selection | 4.5 | 9.60 | 9.71 |
-| text on hover | 4.5 | 9.33 | 8.49 |
-| text on pressed | 4.5 | 9.69 | 8.69 |
-| text on input | 4.5 | 11.23 | 10.44 |
-| text on badge | 4.5 | 7.86 | 7.50 |
-| text on current line | 4.5 | 9.49 | 8.89 |
-| muted text on editor | 4.5 | 5.28 | 5.41 |
-| muted text on panel | 4.5 | 4.95 | 5.03 |
-| muted text on toolbar | 4.5 | 4.71 | 5.03 |
-| muted text on status bar | 4.5 | 5.01 | 4.84 |
-| accent text on panel | 4.5 | 6.02 | 4.82 |
-| accent text on editor | 4.5 | 6.42 | 5.18 |
-| text on accent | 4.5 | 6.84 | 5.46 |
-| success on panel | 4.5 | 8.32 | 5.29 |
-| warning on panel | 4.5 | 8.97 | 5.23 |
-| error on panel | 4.5 | 6.54 | 5.41 |
-| error on editor | 4.5 | 6.97 | 5.82 |
-| line numbers on editor | 3.0 | 3.63 | 3.53 |
-| focus ring on panel | 3.0 | 6.02 | 4.82 |
-| focus ring on editor | 3.0 | 6.42 | 5.18 |
-| border on panel (non-text) | 1.2 | 1.33 | 1.23 |
-| green badge on panel | 4.5 | 9.01 | 5.29 |
-| green badge on toolbar | 4.5 | 8.57 | 5.29 |
-| green badge on editor | 4.5 | 9.61 | 5.69 |
-| blue badge on panel | 4.5 | 7.68 | 5.58 |
-| blue badge on toolbar | 4.5 | 7.31 | 5.58 |
-| blue badge on editor | 4.5 | 8.19 | 6.00 |
-| yellow badge on panel | 4.5 | 8.47 | 5.79 |
-| yellow badge on toolbar | 4.5 | 8.07 | 5.79 |
-| yellow badge on editor | 4.5 | 9.04 | 6.23 |
-| orange badge on panel | 4.5 | 7.24 | 5.45 |
-| orange badge on toolbar | 4.5 | 6.89 | 5.45 |
-| orange badge on editor | 4.5 | 7.72 | 5.86 |
-| purple badge on panel | 4.5 | 7.36 | 5.71 |
-| purple badge on toolbar | 4.5 | 7.01 | 5.71 |
-| purple badge on editor | 4.5 | 7.85 | 6.14 |
-| red badge on panel | 4.5 | 6.54 | 5.41 |
-| red badge on toolbar | 4.5 | 6.22 | 5.41 |
-| red badge on editor | 4.5 | 6.97 | 5.82 |
-| teal badge on panel | 4.5 | 8.41 | 5.55 |
-| teal badge on toolbar | 4.5 | 8.01 | 5.55 |
-| teal badge on editor | 4.5 | 8.97 | 5.97 |
-| success icon on toolbar | 3.0 | 7.92 | 5.29 |
-| error icon on toolbar | 3.0 | 6.22 | 5.41 |
+| Pair | Minimum | Sorite Dark | Sorite Light | High Contrast Dark | High Contrast Light |
+|---|---|---|---|---|---|
+| text on editor | 4.5 | 11.13 | 9.92 | 19.57 | 21.00 |
+| text on panel | 4.5 | 10.43 | 9.22 | 19.57 | 21.00 |
+| text on toolbar | 4.5 | 9.93 | 9.22 | 18.25 | 19.40 |
+| text on rail | 4.5 | 10.55 | 8.87 | 19.57 | 21.00 |
+| text on status bar | 4.5 | 10.55 | 8.87 | 19.57 | 21.00 |
+| text on selection | 4.5 | 7.47 | 8.38 | 10.43 | 15.76 |
+| strong text on selection | 4.5 | 9.60 | 9.71 | 11.19 | 15.76 |
+| strong text on hovered selection | 4.5 | 8.52 | 8.91 | 7.50 | 13.24 |
+| text on hover | 4.5 | 9.33 | 8.49 | 14.46 | 17.62 |
+| text on hovered toolbar | 4.5 | 8.83 | 8.49 | 12.65 | 16.32 |
+| text on hovered rail | 4.5 | 9.45 | 8.16 | 14.46 | 17.62 |
+| text on hovered status bar | 4.5 | 9.45 | 8.16 | 14.46 | 17.62 |
+| strong text on pressed | 4.5 | 9.69 | 8.69 | 10.64 | 13.05 |
+| text on input | 4.5 | 11.23 | 10.44 | 19.57 | 21.00 |
+| text on badge | 4.5 | 7.86 | 7.50 | 12.53 | 16.45 |
+| text on current line | 4.5 | 9.49 | 8.89 | 16.28 | 18.90 |
+| muted text on editor | 4.5 | 5.28 | 5.41 | 14.80 | 12.91 |
+| muted text on panel | 4.5 | 4.95 | 5.03 | 14.80 | 12.91 |
+| muted text on toolbar | 4.5 | 4.71 | 5.03 | 13.80 | 11.93 |
+| muted text on rail | 4.5 | 5.01 | 4.84 | 14.80 | 12.91 |
+| muted text on status bar | 4.5 | 5.01 | 4.84 | 14.80 | 12.91 |
+| muted text on input | 4.5 | 5.33 | 5.70 | 14.80 | 12.91 |
+| muted text on hover | 3.0 | 4.43 | 4.63 | 10.94 | 10.83 |
+| muted text on selection | 3.0 | 3.54 | 4.57 | 7.89 | 9.69 |
+| accent text on panel | 4.5 | 6.02 | 4.82 | 11.66 | 9.46 |
+| accent text on editor | 4.5 | 6.42 | 5.18 | 11.66 | 9.46 |
+| text on accent | 4.5 | 6.84 | 5.46 | 11.66 | 9.46 |
+| success on panel | 4.5 | 8.32 | 5.29 | 14.18 | 11.22 |
+| warning on panel | 4.5 | 8.97 | 5.23 | 14.95 | 11.35 |
+| error on panel | 4.5 | 6.54 | 5.41 | 12.15 | 9.97 |
+| error on editor | 4.5 | 6.97 | 5.82 | 12.15 | 9.97 |
+| success icon on toolbar | 3.0 | 7.92 | 5.29 | 13.23 | 10.36 |
+| success icon on rail | 3.0 | 8.41 | 5.09 | 14.18 | 11.22 |
+| success icon on status bar | 3.0 | 8.41 | 5.09 | 14.18 | 11.22 |
+| warning icon on toolbar | 3.0 | 8.54 | 5.23 | 13.94 | 10.48 |
+| warning icon on rail | 3.0 | 9.08 | 5.03 | 14.95 | 11.35 |
+| warning icon on status bar | 3.0 | 9.08 | 5.03 | 14.95 | 11.35 |
+| error icon on toolbar | 3.0 | 6.22 | 5.41 | 11.33 | 9.21 |
+| error icon on rail | 3.0 | 6.61 | 5.21 | 12.15 | 9.97 |
+| error icon on status bar | 3.0 | 6.61 | 5.21 | 12.15 | 9.97 |
+| line numbers on editor | 3.0 | 3.63 | 3.53 | 11.22 | 9.55 |
+| line number on current line | 3.0 | 3.10 | 3.17 | 9.33 | 8.59 |
+| focus ring on panel | 3.0 | 6.02 | 4.82 | 13.94 | 9.46 |
+| focus ring on editor | 3.0 | 6.42 | 5.18 | 13.94 | 9.46 |
+| focus ring on toolbar | 3.0 | 5.73 | 4.82 | 13.00 | 8.74 |
+| focus ring on rail | 3.0 | 6.09 | 4.64 | 13.94 | 9.46 |
+| focus ring on status bar | 3.0 | 6.09 | 4.64 | 13.94 | 9.46 |
+| focus ring on input | 3.0 | 6.48 | 5.46 | 13.94 | 9.46 |
+| focus ring on selection | 3.0 | 4.30 | 4.38 | 7.43 | 7.10 |
+| disabled text on panel | 2.0 | 3.42 | 2.57 | 9.07 | 5.72 |
+| disabled text on toolbar | 2.0 | 3.26 | 2.57 | 8.46 | 5.28 |
+| disabled text on editor | 2.0 | 3.65 | 2.76 | 9.07 | 5.72 |
+| border on panel (non-text) | 1.2 | 1.33 | 1.23 | 8.15 | 7.87 |
+| border on editor (non-text) | 1.2 | 1.42 | 1.32 | 8.15 | 7.87 |
+| green badge on panel | 4.5 | 9.01 | 5.29 | 14.65 | 11.22 |
+| green badge on toolbar | 4.5 | 8.57 | 5.29 | 13.66 | 10.36 |
+| green badge on editor | 4.5 | 9.61 | 5.69 | 14.65 | 11.22 |
+| green badge on selection | 3.0 | 6.44 | 4.81 | 7.81 | 8.42 |
+| blue badge on panel | 4.5 | 7.68 | 5.58 | 12.67 | 10.33 |
+| blue badge on toolbar | 4.5 | 7.31 | 5.58 | 11.82 | 9.54 |
+| blue badge on editor | 4.5 | 8.19 | 6.00 | 12.67 | 10.33 |
+| blue badge on selection | 3.0 | 5.49 | 5.07 | 6.75 | 7.75 |
+| yellow badge on panel | 4.5 | 8.47 | 5.79 | 15.54 | 11.35 |
+| yellow badge on toolbar | 4.5 | 8.07 | 5.79 | 14.49 | 10.48 |
+| yellow badge on editor | 4.5 | 9.04 | 6.23 | 15.54 | 11.35 |
+| yellow badge on selection | 3.0 | 6.06 | 5.26 | 8.28 | 8.52 |
+| orange badge on panel | 4.5 | 7.24 | 5.45 | 12.94 | 10.56 |
+| orange badge on toolbar | 4.5 | 6.89 | 5.45 | 12.07 | 9.76 |
+| orange badge on editor | 4.5 | 7.72 | 5.86 | 12.94 | 10.56 |
+| orange badge on selection | 3.0 | 5.18 | 4.95 | 6.90 | 7.93 |
+| purple badge on panel | 4.5 | 7.36 | 5.71 | 12.93 | 10.89 |
+| purple badge on toolbar | 4.5 | 7.01 | 5.71 | 12.06 | 10.06 |
+| purple badge on editor | 4.5 | 7.85 | 6.14 | 12.93 | 10.89 |
+| purple badge on selection | 3.0 | 5.27 | 5.19 | 6.89 | 8.17 |
+| red badge on panel | 4.5 | 6.54 | 5.41 | 12.15 | 9.97 |
+| red badge on toolbar | 4.5 | 6.22 | 5.41 | 11.33 | 9.21 |
+| red badge on editor | 4.5 | 6.97 | 5.82 | 12.15 | 9.97 |
+| red badge on selection | 3.0 | 4.68 | 4.92 | 6.48 | 7.48 |
+| teal badge on panel | 4.5 | 8.41 | 5.55 | 14.19 | 10.83 |
+| teal badge on toolbar | 4.5 | 8.01 | 5.55 | 13.23 | 10.00 |
+| teal badge on editor | 4.5 | 8.97 | 5.97 | 14.19 | 10.83 |
+| teal badge on selection | 3.0 | 6.02 | 5.04 | 7.56 | 8.13 |
 
 ## Sizes
 

@@ -420,3 +420,30 @@ fn the_author_check_names_every_problem_with_its_place() {
     fs::write(good.join("caf\u{e9}.txt"), "x").unwrap();
     assert!(!check_report(&good).1);
 }
+
+/// The example themes for the whole window: they install, one can be
+/// chosen, and the choice survives turning the extension off and on.
+#[test]
+fn a_colour_theme_is_chosen_and_gives_way_when_its_extension_is_off() {
+    let f = Fixture::new();
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces/color-themes");
+    let (report, passed) = pack_report(&example, f.dir.path());
+    assert!(passed && !report.contains("warning"), "{report}");
+    let mut ide = f.ide();
+    install(
+        &mut ide,
+        &f.dir
+            .path()
+            .join("example.harbour-themes-1.0.0.sorite-extension"),
+    );
+    ide.set_theme("example.harbour-themes/night").unwrap();
+    let own = ide.theme().own.clone().expect("colours of the window");
+    assert!(own.workbench.contains_key("panel"));
+    ide.set_extension_enabled("example.harbour-themes", false)
+        .unwrap();
+    assert!(ide.theme().own.is_none(), "{}", ide.theme().id);
+    ide.set_extension_enabled("example.harbour-themes", true)
+        .unwrap();
+    assert_eq!(ide.theme().id, "example.harbour-themes/night");
+}

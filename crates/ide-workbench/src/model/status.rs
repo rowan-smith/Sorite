@@ -173,6 +173,10 @@ pub const HIDDEN_BY_DEFAULT: &[&str] = &["sorite.status.vcs"];
 /// ADR 0062 rule 5 and the tokens' rule for trust chrome).
 pub const ALWAYS_SHOWN: &[&str] = &["sorite.status.trust"];
 
+/// Items no colour theme may restyle (ADR 0065): what may run and what is
+/// shared.
+pub const PROTECTED: &[&str] = &["sorite.status.trust", "sorite.status.sharing"];
+
 /// Layout option key (`WorkbenchLayout::options`, per workspace) holding
 /// `shown` or `hidden` for an item the person changed.
 pub fn option_key(id: &str) -> String {

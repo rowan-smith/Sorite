@@ -192,6 +192,7 @@ impl SoriteApp {
                 details,
                 self.extensions.enablement.as_ref(),
                 self.extensions.diagnostics.as_ref(),
+                &self.extensions.appearance_notes,
                 &mut acts,
             );
         } else {
@@ -751,6 +752,7 @@ fn details_pane(
     details: &ExtensionDetails,
     enablement: Option<&EnablementView>,
     diagnostics: Option<&Diagnostics>,
+    appearance_notes: &[String],
     acts: &mut Vec<Act>,
 ) {
     let t = style::tokens(ui.ctx());
@@ -875,52 +877,60 @@ fn details_pane(
                 }
             });
             if let Some(d) = diagnostics {
-                section(ui, "Diagnostics", false, |ui| diagnostics_section(ui, d));
+                section(ui, "Diagnostics", false, |ui| {
+                    for note in appearance_notes {
+                        ui.colored_label(c.warning, note);
+                    }
+                    diagnostics_section(ui, d);
+                });
             }
             section(ui, "Provenance", false, |ui| {
-                match &details.origin {
-                    Origin::BuiltIn => {
-                        ui.label("Compiled into this build");
-                    }
-                    Origin::Folder {
-                        location,
-                        digest,
-                        package,
-                        ..
-                    } => {
-                        ui.label(format!("Folder {}", location.display()));
-                        if let Some(p) = package {
-                            ui.label(format!("Installed from {}", p.file));
-                            ui.weak(format!("Package digest {}", p.digest));
-                            if p.manifest != *digest {
-                                ui.colored_label(c.warning, "Changed since it was installed");
-                            }
+                components::protected_area(ui, |ui| {
+                    let c = style::colors(ui.ctx());
+                    match &details.origin {
+                        Origin::BuiltIn => {
+                            ui.label("Compiled into this build");
                         }
-                        ui.weak(format!("Manifest digest {digest}"));
+                        Origin::Folder {
+                            location,
+                            digest,
+                            package,
+                            ..
+                        } => {
+                            ui.label(format!("Folder {}", location.display()));
+                            if let Some(p) = package {
+                                ui.label(format!("Installed from {}", p.file));
+                                ui.weak(format!("Package digest {}", p.digest));
+                                if p.manifest != *digest {
+                                    ui.colored_label(c.warning, "Changed since it was installed");
+                                }
+                            }
+                            ui.weak(format!("Manifest digest {digest}"));
+                        }
+                        Origin::Unreadable { location } => {
+                            ui.label(match location {
+                                Some(l) => format!("Unreadable manifest in {}", l.display()),
+                                None => "Unreadable manifest".to_owned(),
+                            });
+                        }
                     }
-                    Origin::Unreadable { location } => {
-                        ui.label(match location {
-                            Some(l) => format!("Unreadable manifest in {}", l.display()),
-                            None => "Unreadable manifest".to_owned(),
-                        });
+                    ui.weak(match &details.signer {
+                        Some(signer) => format!("Signed by {signer}"),
+                        None => "Not signed (signing is not available yet)".to_owned(),
+                    });
+                    if let Some(license) = &details.license {
+                        ui.label(format!("Licence {license}"));
                     }
-                }
-                ui.weak(match &details.signer {
-                    Some(signer) => format!("Signed by {signer}"),
-                    None => "Not signed (signing is not available yet)".to_owned(),
-                });
-                if let Some(license) = &details.license {
-                    ui.label(format!("Licence {license}"));
-                }
-                if let Some(repository) = &details.repository {
-                    ui.weak(repository);
-                }
-                if let Some(homepage) = &details.homepage {
-                    ui.weak(homepage);
-                }
-                for note in &details.notes {
-                    ui.colored_label(c.warning, note);
-                }
+                    if let Some(repository) = &details.repository {
+                        ui.weak(repository);
+                    }
+                    if let Some(homepage) = &details.homepage {
+                        ui.weak(homepage);
+                    }
+                    for note in &details.notes {
+                        ui.colored_label(c.warning, note);
+                    }
+                })
             });
         });
 }

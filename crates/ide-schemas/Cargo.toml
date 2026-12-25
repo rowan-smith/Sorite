@@ -19,6 +19,7 @@ ide-process = { workspace = true, features = ["outbound"] }
 log.workspace = true
 
 [dev-dependencies]
+ide-contracts.workspace = true
 tempfile.workspace = true
 
 [lints]

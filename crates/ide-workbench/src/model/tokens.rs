@@ -5,13 +5,21 @@
 //!
 //! Sorite Dark and Sorite Light carry the values of the owner's reference
 //! (unified UI U3 and the prototype in `docs/static/design/`), adjusted
-//! where a contrast check failed ([`TEXT_PAIRS`]). The workbench chrome
-//! always comes from these tokens: an extension theme contributes editor
-//! colours only, so it can never restyle trust, approval or attribution
-//! chrome. Built-in themes also take their editor surfaces from the tokens
+//! where a contrast check failed ([`TEXT_PAIRS`]). A contributed colour
+//! theme (ADR 0065) may set the roles of
+//! `ide_contracts::colour_roles::WORKBENCH_ROLES`; what cannot be read on
+//! what lies below it is replaced by the built-in colour
+//! ([`replaced_colours`]). What draws trust, permissions and approvals
+//! uses [`protected`], the built-in tokens, whatever the theme says.
+//! Built-in themes also take their editor surfaces from the tokens
 //! ([`editor_theme`]); an extension theme keeps its own.
 
-use ide_core::theme::{BUILTIN_DARK, BUILTIN_LIGHT, EditorTheme, Rgba, Theme, ThemeVariant};
+use std::collections::BTreeMap;
+
+use ide_core::theme::{
+    BUILTIN_DARK, BUILTIN_HIGH_CONTRAST_DARK, BUILTIN_HIGH_CONTRAST_LIGHT, BUILTIN_LIGHT,
+    EditorTheme, Rgba, Theme, ThemeVariant,
+};
 
 /// Colour roles of the chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +93,49 @@ impl Palette {
             T::Teal => self.tones.teal,
             T::Muted => self.text_muted,
         }
+    }
+
+    /// The colour of a role by its name in a theme (`tone_green` for a
+    /// tone); `None` for a name no role has.
+    pub fn role(&self, name: &str) -> Option<Rgba> {
+        let mut copy = *self;
+        copy.slot(name).copied()
+    }
+
+    fn slot(&mut self, name: &str) -> Option<&mut Rgba> {
+        Some(match name {
+            "editor" => &mut self.editor,
+            "panel" => &mut self.panel,
+            "toolbar" => &mut self.toolbar,
+            "rail" => &mut self.rail,
+            "status" => &mut self.status,
+            "border" => &mut self.border,
+            "text" => &mut self.text,
+            "text_muted" => &mut self.text_muted,
+            "text_strong" => &mut self.text_strong,
+            "accent" => &mut self.accent,
+            "on_accent" => &mut self.on_accent,
+            "selection" => &mut self.selection,
+            "success" => &mut self.success,
+            "warning" => &mut self.warning,
+            "error" => &mut self.error,
+            "hover" => &mut self.hover,
+            "pressed" => &mut self.pressed,
+            "focus_ring" => &mut self.focus_ring,
+            "disabled" => &mut self.disabled,
+            "badge" => &mut self.badge,
+            "input" => &mut self.input,
+            "current_line" => &mut self.current_line,
+            "gutter_text" => &mut self.gutter_text,
+            "tone_green" => &mut self.tones.green,
+            "tone_blue" => &mut self.tones.blue,
+            "tone_yellow" => &mut self.tones.yellow,
+            "tone_orange" => &mut self.tones.orange,
+            "tone_purple" => &mut self.tones.purple,
+            "tone_red" => &mut self.tones.red,
+            "tone_teal" => &mut self.tones.teal,
+            _ => return None,
+        })
     }
 }
 
@@ -402,13 +453,294 @@ pub const fn sorite_light() -> Tokens {
     }
 }
 
-/// The tokens of a theme: Sorite Dark or Light by its kind. Extension
-/// themes contribute editor colours only, so every theme of a kind shares
-/// the chrome.
+/// Shapes of the high contrast themes: a wider focus ring.
+const HIGH_CONTRAST_SHAPE: Shape = Shape {
+    focus_ring: 3.0,
+    ..SHAPE
+};
+
+/// High Contrast Dark: every text pair at least 7:1, borders and focus
+/// rings at least 3:1 ([`Pair::least`]).
+pub const fn high_contrast_dark() -> Tokens {
+    Tokens {
+        palette: Palette {
+            editor: hex(0x000000),
+            panel: hex(0x000000),
+            toolbar: hex(0x0a0c0f),
+            rail: hex(0x000000),
+            status: hex(0x000000),
+            border: hex(0x98a2b3),
+            text: hex(0xf5f7fa),
+            text_muted: hex(0xd3d9e3),
+            text_strong: hex(0xffffff),
+            accent: hex(0x9cc3ff),
+            on_accent: hex(0x000000),
+            selection: hex(0x0b3a75),
+            success: hex(0x86e8b0),
+            warning: hex(0xffd479),
+            error: hex(0xffb0b8),
+            hover: hexa(0xffffff, 0x24),
+            pressed: hex(0x24405f),
+            focus_ring: hex(0xffcc33),
+            disabled: hex(0xa3abb8),
+            badge: hex(0x2a2f38),
+            input: hex(0x000000),
+            current_line: hex(0x141a23),
+            gutter_text: hex(0xb6becb),
+            tones: Tones {
+                green: hex(0x9be8bb),
+                blue: hex(0xa9cbff),
+                yellow: hex(0xffd98a),
+                orange: hex(0xffbd91),
+                purple: hex(0xd3c2ff),
+                red: hex(0xffb0b8),
+                teal: hex(0x8fe3dc),
+            },
+        },
+        shape: HIGH_CONTRAST_SHAPE,
+        ..sorite_dark()
+    }
+}
+
+/// High Contrast Light: the same rules on white.
+pub const fn high_contrast_light() -> Tokens {
+    Tokens {
+        palette: Palette {
+            editor: hex(0xffffff),
+            panel: hex(0xffffff),
+            toolbar: hex(0xf4f6f9),
+            rail: hex(0xffffff),
+            status: hex(0xffffff),
+            border: hex(0x4a5260),
+            text: hex(0x000000),
+            text_muted: hex(0x2b323d),
+            text_strong: hex(0x000000),
+            accent: hex(0x0b3f9e),
+            on_accent: hex(0xffffff),
+            selection: hex(0xcfe0ff),
+            success: hex(0x0a4429),
+            warning: hex(0x523400),
+            error: hex(0x86101d),
+            hover: hexa(0x000000, 0x14),
+            pressed: hex(0xb9cdf0),
+            focus_ring: hex(0x0b3f9e),
+            disabled: hex(0x5f6773),
+            badge: hex(0xdfe4ec),
+            input: hex(0xffffff),
+            current_line: hex(0xeef3ff),
+            gutter_text: hex(0x3d4653),
+            tones: Tones {
+                green: hex(0x0a4429),
+                blue: hex(0x123f7d),
+                yellow: hex(0x523400),
+                orange: hex(0x6b2c06),
+                purple: hex(0x452a86),
+                red: hex(0x86101d),
+                teal: hex(0x0b4540),
+            },
+        },
+        shape: HIGH_CONTRAST_SHAPE,
+        ..sorite_light()
+    }
+}
+
+/// The built-in tokens of a theme's kind, untouched by the theme: what
+/// trust, permission, approval and attribution areas are drawn with.
+pub fn protected(theme: &Theme) -> Tokens {
+    match (theme.app.variant, theme.high_contrast) {
+        (ThemeVariant::Dark, false) => sorite_dark(),
+        (ThemeVariant::Light, false) => sorite_light(),
+        (ThemeVariant::Dark, true) => high_contrast_dark(),
+        (ThemeVariant::Light, true) => high_contrast_light(),
+    }
+}
+
+/// The tokens of a theme: the built-in ones of its kind, with the roles a
+/// contributed colour theme sets, as far as they can be read.
 pub fn for_theme(theme: &Theme) -> Tokens {
-    match theme.app.variant {
-        ThemeVariant::Dark => sorite_dark(),
-        ThemeVariant::Light => sorite_light(),
+    let mut t = protected(theme);
+    let (own, _) = own_workbench(theme);
+    for (role, colour) in own {
+        if let Some(slot) = t.palette.slot(role) {
+            *slot = colour;
+        }
+    }
+    t
+}
+
+/// A colour of a contributed theme that is not used, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replaced {
+    /// `workbench.panel`, `editor.foreground`.
+    pub role: String,
+    /// An editor colour that still serves the code, only not the window
+    /// around it (the active tab, the line in a list of code).
+    pub around_editor: bool,
+    /// The pair it failed (`text on panel`).
+    pub pair: &'static str,
+    pub ratio: f64,
+    pub least: f64,
+}
+
+impl std::fmt::Display for Replaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` is not used{}: {} would have a contrast of {:.1}:1, and needs {}:1",
+            self.role,
+            if self.around_editor {
+                " around the editor"
+            } else {
+                ""
+            },
+            self.pair,
+            self.ratio,
+            self.least
+        )
+    }
+}
+
+/// Which colours of a contributed theme are replaced by the built-in ones
+/// because they could not be read. Empty for every other theme.
+pub fn replaced_colours(theme: &Theme) -> Vec<Replaced> {
+    let mut out: Vec<Replaced> = own_workbench(theme)
+        .1
+        .into_iter()
+        .map(|mut r| {
+            // Three workbench roles follow the editor's colours.
+            let key = EDITOR_ROLES.iter().find(|(role, _)| *role == r.role);
+            r.around_editor = key.is_some();
+            r.role = match key {
+                Some((_, key)) => format!("editor.{key}"),
+                None => format!("workbench.{}", r.role),
+            };
+            r
+        })
+        .collect();
+    out.extend(own_editor(theme).1.into_iter().map(|mut r| {
+        r.role = format!("editor.{}", r.role);
+        r
+    }));
+    out
+}
+
+/// What a manifest's colour themes set in vain, for the person who writes
+/// them (`sorite --check-extension`) and for the extension's details.
+pub fn theme_notes(manifest: &ide_core::extensions::Manifest) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in &manifest.contributes.color_themes {
+        let (theme, unused) =
+            ide_core::theme::from_color_theme(&ide_core::extensions::Contributed {
+                extension_id: manifest.id.clone(),
+                item: item.clone(),
+            });
+        let label = &item.label;
+        out.extend(unused.iter().map(|key| {
+            format!("{label}: `{key}` is not used: it names no colour, or it is see-through where a colour must cover")
+        }));
+        out.extend(
+            replaced_colours(&theme)
+                .iter()
+                .map(|r| format!("{label}: {r}")),
+        );
+    }
+    out
+}
+
+/// Workbench roles that a theme sets through its editor colours.
+const EDITOR_ROLES: &[(&str, &str)] = &[
+    ("editor", "background"),
+    ("current_line", "line_highlight"),
+    ("gutter_text", "gutter_foreground"),
+];
+
+type Colours = BTreeMap<&'static str, Rgba>;
+
+fn own_workbench(theme: &Theme) -> (Colours, Vec<Replaced>) {
+    let Some(own) = &theme.own else {
+        return Default::default();
+    };
+    let base = protected(theme).palette;
+    let mut set: Colours = own.workbench.clone();
+    for (role, key) in EDITOR_ROLES {
+        if let Some(colour) = own.editor.get(*key) {
+            // The window has no see-through surfaces below its text.
+            let on = own.editor.get("background").copied().unwrap_or(base.editor);
+            set.insert(role, over(*colour, on));
+        }
+    }
+    settle(set, |role| base.role(role), TEXT_PAIRS, theme.high_contrast)
+}
+
+fn own_editor(theme: &Theme) -> (Colours, Vec<Replaced>) {
+    let Some(own) = &theme.own else {
+        return Default::default();
+    };
+    let base = base_editor(theme);
+    let mut set: Colours = EDITOR_KEYS
+        .iter()
+        .filter_map(|key| Some((*key, *own.editor.get(*key)?)))
+        .collect();
+    if let Some(background) = set.get("background").copied() {
+        set.entry("gutter_background").or_insert(background);
+    }
+    settle(
+        set,
+        |key| {
+            Some(match key {
+                "background" => base.background,
+                "foreground" => base.foreground,
+                "gutter_background" => base.gutter_background,
+                "gutter_foreground" => base.gutter_foreground,
+                "line_highlight" => base.line_highlight,
+                "selection" => base.selection,
+                "caret" => base.caret,
+                _ => return None,
+            })
+        },
+        EDITOR_PAIRS,
+        theme.high_contrast,
+    )
+}
+
+/// Take colours out of `set` until every pair can be read. A pair that
+/// fails loses the text's colour if the theme set it, else the surface's.
+/// Ends: each round takes one out, and the built-in colours pass.
+fn settle(
+    mut set: Colours,
+    base: impl Fn(&str) -> Option<Rgba>,
+    pairs: &[Pair],
+    high_contrast: bool,
+) -> (Colours, Vec<Replaced>) {
+    let mut replaced = Vec::new();
+    loop {
+        let failed = pairs.iter().find_map(|pair| {
+            let ratio = pair.ratio(|role| set.get(role).copied().or_else(|| base(role)))?;
+            let least = pair.least(high_contrast);
+            if ratio >= least {
+                return None;
+            }
+            // A separator is decoration: the built-in one never costs a
+            // theme its surface, except where contrast is the point.
+            if pair.is_decoration() && !high_contrast && !set.contains_key(pair.text) {
+                return None;
+            }
+            let role = std::iter::once(&pair.text)
+                .chain(pair.on)
+                .find(|role| set.contains_key(**role))?;
+            Some((*role, pair.name, ratio, least))
+        });
+        let Some((role, pair, ratio, least)) = failed else {
+            return (set, replaced);
+        };
+        set.remove(role);
+        replaced.push(Replaced {
+            role: role.to_owned(),
+            around_editor: false,
+            pair,
+            ratio,
+            least,
+        });
     }
 }
 
@@ -436,22 +768,54 @@ pub fn theme_label(theme: &Theme) -> &str {
     match theme.id.as_str() {
         BUILTIN_DARK => "Sorite Dark",
         BUILTIN_LIGHT => "Sorite Light",
+        BUILTIN_HIGH_CONTRAST_DARK => "Sorite High Contrast Dark",
+        BUILTIN_HIGH_CONTRAST_LIGHT => "Sorite High Contrast Light",
         _ => &theme.label,
     }
 }
 
 /// The editor colours to draw with. A built-in theme takes its surfaces
-/// and syntax colours from the reference; an extension theme is used as
-/// it is (it was made for its own surfaces).
+/// and syntax colours from the reference; a colour theme of the whole
+/// window is drawn over those, where it can be read; a theme of the editor
+/// alone is used as it is (it was made for its own surfaces).
 pub fn editor_theme(theme: &Theme) -> EditorTheme {
-    use ide_core::languages::HighlightClass as H;
-    let mut editor = theme.editor.clone();
-    let dark = match theme.id.as_str() {
-        BUILTIN_DARK => true,
-        BUILTIN_LIGHT => false,
-        _ => return editor,
+    let Some(own) = &theme.own else {
+        return if theme.id == theme.builtin_base() {
+            base_editor(theme)
+        } else {
+            theme.editor.clone()
+        };
     };
-    let t = for_theme(theme).palette;
+    let mut editor = base_editor(theme);
+    let (checked, _) = own_editor(theme);
+    // Line numbers lie on the editor's own background unless the theme
+    // gives them another.
+    if let Some(colour) = checked.get("gutter_background") {
+        editor.gutter_background = *colour;
+    }
+    for (key, colour) in &own.editor {
+        if checked.contains_key(key.as_str()) || !EDITOR_KEYS.contains(&key.as_str()) {
+            editor.set(key, *colour);
+        }
+    }
+    editor
+        .syntax
+        .extend(own.syntax.iter().map(|(c, v)| (*c, *v)));
+    editor
+}
+
+/// The built-in editor colours of a theme's kind.
+fn base_editor(theme: &Theme) -> EditorTheme {
+    use ide_core::languages::HighlightClass as H;
+    use ide_core::theme;
+    let (mut editor, dark) = match (theme.app.variant, theme.high_contrast) {
+        (ThemeVariant::Dark, false) => (theme::builtin_dark().editor, true),
+        (ThemeVariant::Light, false) => (theme::builtin_light().editor, false),
+        // Made as a whole in the core.
+        (ThemeVariant::Dark, true) => return theme::builtin_high_contrast_dark().editor,
+        (ThemeVariant::Light, true) => return theme::builtin_high_contrast_light().editor,
+    };
+    let t = protected(theme).palette;
     editor.background = t.editor;
     editor.gutter_background = t.editor;
     editor.gutter_foreground = t.gutter_text;
@@ -515,149 +879,235 @@ pub fn contrast(a: Rgba, b: Rgba) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// A text role, the surface it is drawn on, and the contrast it needs:
-/// 4.5 for text (WCAG AA), 3.0 for large text, icons and focus
-/// indicators (WCAG 1.4.11). Disabled text is exempt (WCAG 1.4.3) and is
-/// not listed.
-pub type Pair = (
-    &'static str,
-    fn(&Palette) -> Rgba,
-    fn(&Palette) -> Rgba,
-    f64,
-);
+/// A role drawn on a surface, and the contrast it needs: 4.5 for text
+/// (WCAG AA), 3.0 for icons, large text, focus indicators (WCAG 1.4.11)
+/// and hints on a hovered or selected row, 2.0 for disabled text (exempt
+/// from WCAG 1.4.3, but it must still be seen).
+#[derive(Debug, Clone, Copy)]
+pub struct Pair {
+    pub name: &'static str,
+    pub text: &'static str,
+    /// What it is drawn on, topmost first; see-through ones over the next.
+    pub on: &'static [&'static str],
+    pub min: f64,
+}
 
+const fn pair(
+    name: &'static str,
+    text: &'static str,
+    on: &'static [&'static str],
+    min: f64,
+) -> Pair {
+    Pair {
+        name,
+        text,
+        on,
+        min,
+    }
+}
+
+impl Pair {
+    /// The contrast needed in a high contrast theme or in another one.
+    pub fn least(&self, high_contrast: bool) -> f64 {
+        match self.min {
+            min if !high_contrast => min,
+            min if min >= 4.5 => 7.0,
+            min if min >= 2.0 => 4.5,
+            _ => 3.0,
+        }
+    }
+
+    /// A separator beside text that carries the meaning.
+    fn is_decoration(&self) -> bool {
+        self.min < 2.0
+    }
+
+    /// The contrast with these colours; `None` for a role without one.
+    pub fn ratio(&self, colour: impl Fn(&str) -> Option<Rgba>) -> Option<f64> {
+        let mut layers = self.on.iter().rev();
+        let mut surface = colour(layers.next()?)?;
+        for layer in layers {
+            surface = over(colour(layer)?, surface);
+        }
+        Some(contrast(over(colour(self.text)?, surface), surface))
+    }
+
+    /// The contrast in a palette of the workbench.
+    pub fn of(&self, palette: &Palette) -> f64 {
+        self.ratio(|role| palette.role(role)).unwrap_or(0.0)
+    }
+}
+
+/// The states the workbench draws. The built-in themes pass every pair; a
+/// contributed theme's colours are used as far as they do.
 pub const TEXT_PAIRS: &[Pair] = &[
-    ("text on editor", |p| p.text, |p| p.editor, 4.5),
-    ("text on panel", |p| p.text, |p| p.panel, 4.5),
-    ("text on toolbar", |p| p.text, |p| p.toolbar, 4.5),
-    ("text on rail", |p| p.text, |p| p.rail, 4.5),
-    ("text on status bar", |p| p.text, |p| p.status, 4.5),
-    ("text on selection", |p| p.text_strong, |p| p.selection, 4.5),
-    ("text on hover", |p| p.text, |p| over(p.hover, p.panel), 4.5),
-    ("text on pressed", |p| p.text_strong, |p| p.pressed, 4.5),
-    ("text on input", |p| p.text, |p| p.input, 4.5),
-    ("text on badge", |p| p.text, |p| p.badge, 4.5),
-    ("text on current line", |p| p.text, |p| p.current_line, 4.5),
-    ("muted text on editor", |p| p.text_muted, |p| p.editor, 4.5),
-    ("muted text on panel", |p| p.text_muted, |p| p.panel, 4.5),
-    (
-        "muted text on toolbar",
-        |p| p.text_muted,
-        |p| p.toolbar,
+    pair("text on editor", "text", &["editor"], 4.5),
+    pair("text on panel", "text", &["panel"], 4.5),
+    pair("text on toolbar", "text", &["toolbar"], 4.5),
+    pair("text on rail", "text", &["rail"], 4.5),
+    pair("text on status bar", "text", &["status"], 4.5),
+    pair("text on selection", "text", &["selection"], 4.5),
+    pair(
+        "strong text on selection",
+        "text_strong",
+        &["selection"],
         4.5,
     ),
-    (
-        "muted text on status bar",
-        |p| p.text_muted,
-        |p| p.status,
+    pair(
+        "strong text on hovered selection",
+        "text_strong",
+        &["hover", "selection"],
         4.5,
     ),
-    ("accent text on panel", |p| p.accent, |p| p.panel, 4.5),
-    ("accent text on editor", |p| p.accent, |p| p.editor, 4.5),
-    ("text on accent", |p| p.on_accent, |p| p.accent, 4.5),
-    ("success on panel", |p| p.success, |p| p.panel, 4.5),
-    ("warning on panel", |p| p.warning, |p| p.panel, 4.5),
-    ("error on panel", |p| p.error, |p| p.panel, 4.5),
-    ("error on editor", |p| p.error, |p| p.editor, 4.5),
-    (
-        "line numbers on editor",
-        |p| p.gutter_text,
-        |p| p.editor,
+    pair("text on hover", "text", &["hover", "panel"], 4.5),
+    pair(
+        "text on hovered toolbar",
+        "text",
+        &["hover", "toolbar"],
+        4.5,
+    ),
+    pair("text on hovered rail", "text", &["hover", "rail"], 4.5),
+    pair(
+        "text on hovered status bar",
+        "text",
+        &["hover", "status"],
+        4.5,
+    ),
+    pair("strong text on pressed", "text_strong", &["pressed"], 4.5),
+    pair("text on input", "text", &["input"], 4.5),
+    pair("text on badge", "text", &["badge"], 4.5),
+    pair("text on current line", "text", &["current_line"], 4.5),
+    pair("muted text on editor", "text_muted", &["editor"], 4.5),
+    pair("muted text on panel", "text_muted", &["panel"], 4.5),
+    pair("muted text on toolbar", "text_muted", &["toolbar"], 4.5),
+    pair("muted text on rail", "text_muted", &["rail"], 4.5),
+    pair("muted text on status bar", "text_muted", &["status"], 4.5),
+    pair("muted text on input", "text_muted", &["input"], 4.5),
+    pair(
+        "muted text on hover",
+        "text_muted",
+        &["hover", "panel"],
         3.0,
     ),
-    ("focus ring on panel", |p| p.focus_ring, |p| p.panel, 3.0),
-    ("focus ring on editor", |p| p.focus_ring, |p| p.editor, 3.0),
-    ("border on panel (non-text)", |p| p.border, |p| p.panel, 1.2),
-    // File-type badges: in the tree (panel), on inactive tabs (toolbar)
-    // and on the active tab (editor).
-    ("green badge on panel", |p| p.tones.green, |p| p.panel, 4.5),
-    (
-        "green badge on toolbar",
-        |p| p.tones.green,
-        |p| p.toolbar,
+    pair("muted text on selection", "text_muted", &["selection"], 3.0),
+    pair("accent text on panel", "accent", &["panel"], 4.5),
+    pair("accent text on editor", "accent", &["editor"], 4.5),
+    pair("text on accent", "on_accent", &["accent"], 4.5),
+    pair("success on panel", "success", &["panel"], 4.5),
+    pair("warning on panel", "warning", &["panel"], 4.5),
+    pair("error on panel", "error", &["panel"], 4.5),
+    pair("error on editor", "error", &["editor"], 4.5),
+    pair("success icon on toolbar", "success", &["toolbar"], 3.0),
+    pair("success icon on rail", "success", &["rail"], 3.0),
+    pair("success icon on status bar", "success", &["status"], 3.0),
+    pair("warning icon on toolbar", "warning", &["toolbar"], 3.0),
+    pair("warning icon on rail", "warning", &["rail"], 3.0),
+    pair("warning icon on status bar", "warning", &["status"], 3.0),
+    pair("error icon on toolbar", "error", &["toolbar"], 3.0),
+    pair("error icon on rail", "error", &["rail"], 3.0),
+    pair("error icon on status bar", "error", &["status"], 3.0),
+    pair("line numbers on editor", "gutter_text", &["editor"], 3.0),
+    pair(
+        "line number on current line",
+        "gutter_text",
+        &["current_line"],
+        3.0,
+    ),
+    pair("focus ring on panel", "focus_ring", &["panel"], 3.0),
+    pair("focus ring on editor", "focus_ring", &["editor"], 3.0),
+    pair("focus ring on toolbar", "focus_ring", &["toolbar"], 3.0),
+    pair("focus ring on rail", "focus_ring", &["rail"], 3.0),
+    pair("focus ring on status bar", "focus_ring", &["status"], 3.0),
+    pair("focus ring on input", "focus_ring", &["input"], 3.0),
+    pair("focus ring on selection", "focus_ring", &["selection"], 3.0),
+    pair("disabled text on panel", "disabled", &["panel"], 2.0),
+    pair("disabled text on toolbar", "disabled", &["toolbar"], 2.0),
+    pair("disabled text on editor", "disabled", &["editor"], 2.0),
+    pair("border on panel (non-text)", "border", &["panel"], 1.2),
+    pair("border on editor (non-text)", "border", &["editor"], 1.2),
+    pair("green badge on panel", "tone_green", &["panel"], 4.5),
+    pair("green badge on toolbar", "tone_green", &["toolbar"], 4.5),
+    pair("green badge on editor", "tone_green", &["editor"], 4.5),
+    pair(
+        "green badge on selection",
+        "tone_green",
+        &["selection"],
+        3.0,
+    ),
+    pair("blue badge on panel", "tone_blue", &["panel"], 4.5),
+    pair("blue badge on toolbar", "tone_blue", &["toolbar"], 4.5),
+    pair("blue badge on editor", "tone_blue", &["editor"], 4.5),
+    pair("blue badge on selection", "tone_blue", &["selection"], 3.0),
+    pair("yellow badge on panel", "tone_yellow", &["panel"], 4.5),
+    pair("yellow badge on toolbar", "tone_yellow", &["toolbar"], 4.5),
+    pair("yellow badge on editor", "tone_yellow", &["editor"], 4.5),
+    pair(
+        "yellow badge on selection",
+        "tone_yellow",
+        &["selection"],
+        3.0,
+    ),
+    pair("orange badge on panel", "tone_orange", &["panel"], 4.5),
+    pair("orange badge on toolbar", "tone_orange", &["toolbar"], 4.5),
+    pair("orange badge on editor", "tone_orange", &["editor"], 4.5),
+    pair(
+        "orange badge on selection",
+        "tone_orange",
+        &["selection"],
+        3.0,
+    ),
+    pair("purple badge on panel", "tone_purple", &["panel"], 4.5),
+    pair("purple badge on toolbar", "tone_purple", &["toolbar"], 4.5),
+    pair("purple badge on editor", "tone_purple", &["editor"], 4.5),
+    pair(
+        "purple badge on selection",
+        "tone_purple",
+        &["selection"],
+        3.0,
+    ),
+    pair("red badge on panel", "tone_red", &["panel"], 4.5),
+    pair("red badge on toolbar", "tone_red", &["toolbar"], 4.5),
+    pair("red badge on editor", "tone_red", &["editor"], 4.5),
+    pair("red badge on selection", "tone_red", &["selection"], 3.0),
+    pair("teal badge on panel", "tone_teal", &["panel"], 4.5),
+    pair("teal badge on toolbar", "tone_teal", &["toolbar"], 4.5),
+    pair("teal badge on editor", "tone_teal", &["editor"], 4.5),
+    pair("teal badge on selection", "tone_teal", &["selection"], 3.0),
+];
+
+/// The editor colours the pairs below check. Syntax colours are the
+/// theme's own affair: quiet comments are a choice.
+const EDITOR_KEYS: &[&str] = &[
+    "background",
+    "foreground",
+    "gutter_background",
+    "gutter_foreground",
+    "line_highlight",
+    "selection",
+    "caret",
+];
+
+const EDITOR_PAIRS: &[Pair] = &[
+    pair("code on the editor", "foreground", &["background"], 4.5),
+    pair(
+        "code on the current line",
+        "foreground",
+        &["line_highlight", "background"],
         4.5,
     ),
-    (
-        "green badge on editor",
-        |p| p.tones.green,
-        |p| p.editor,
+    pair(
+        "selected code",
+        "foreground",
+        &["selection", "background"],
         4.5,
     ),
-    ("blue badge on panel", |p| p.tones.blue, |p| p.panel, 4.5),
-    (
-        "blue badge on toolbar",
-        |p| p.tones.blue,
-        |p| p.toolbar,
-        4.5,
+    pair(
+        "line numbers",
+        "gutter_foreground",
+        &["gutter_background"],
+        3.0,
     ),
-    ("blue badge on editor", |p| p.tones.blue, |p| p.editor, 4.5),
-    (
-        "yellow badge on panel",
-        |p| p.tones.yellow,
-        |p| p.panel,
-        4.5,
-    ),
-    (
-        "yellow badge on toolbar",
-        |p| p.tones.yellow,
-        |p| p.toolbar,
-        4.5,
-    ),
-    (
-        "yellow badge on editor",
-        |p| p.tones.yellow,
-        |p| p.editor,
-        4.5,
-    ),
-    (
-        "orange badge on panel",
-        |p| p.tones.orange,
-        |p| p.panel,
-        4.5,
-    ),
-    (
-        "orange badge on toolbar",
-        |p| p.tones.orange,
-        |p| p.toolbar,
-        4.5,
-    ),
-    (
-        "orange badge on editor",
-        |p| p.tones.orange,
-        |p| p.editor,
-        4.5,
-    ),
-    (
-        "purple badge on panel",
-        |p| p.tones.purple,
-        |p| p.panel,
-        4.5,
-    ),
-    (
-        "purple badge on toolbar",
-        |p| p.tones.purple,
-        |p| p.toolbar,
-        4.5,
-    ),
-    (
-        "purple badge on editor",
-        |p| p.tones.purple,
-        |p| p.editor,
-        4.5,
-    ),
-    ("red badge on panel", |p| p.tones.red, |p| p.panel, 4.5),
-    ("red badge on toolbar", |p| p.tones.red, |p| p.toolbar, 4.5),
-    ("red badge on editor", |p| p.tones.red, |p| p.editor, 4.5),
-    ("teal badge on panel", |p| p.tones.teal, |p| p.panel, 4.5),
-    (
-        "teal badge on toolbar",
-        |p| p.tones.teal,
-        |p| p.toolbar,
-        4.5,
-    ),
-    ("teal badge on editor", |p| p.tones.teal, |p| p.editor, 4.5),
-    ("success icon on toolbar", |p| p.success, |p| p.toolbar, 3.0),
-    ("error icon on toolbar", |p| p.error, |p| p.toolbar, 3.0),
+    pair("the caret", "caret", &["background"], 3.0),
 ];
 
 #[cfg(test)]
@@ -665,13 +1115,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_themes_pass_contrast_for_every_text_pair() {
+    fn every_built_in_theme_passes_contrast_for_every_pair() {
         let mut failures = Vec::new();
-        for tokens in [sorite_dark(), sorite_light()] {
-            for (name, fg, bg, min) in TEXT_PAIRS {
-                let ratio = contrast(fg(&tokens.palette), bg(&tokens.palette));
-                if ratio < *min {
-                    failures.push(format!("{:?} {name}: {ratio:.2} < {min}", tokens.variant));
+        for theme in ide_core::theme::builtins() {
+            let palette = protected(&theme).palette;
+            for pair in TEXT_PAIRS {
+                let (ratio, least) = (pair.of(&palette), pair.least(theme.high_contrast));
+                if ratio < least {
+                    failures.push(format!("{} {}: {ratio:.2} < {least}", theme.id, pair.name));
+                }
+            }
+            let editor = base_editor(&theme);
+            for pair in EDITOR_PAIRS {
+                let ratio = pair
+                    .ratio(|key| {
+                        Some(match key {
+                            "background" => editor.background,
+                            "foreground" => editor.foreground,
+                            "gutter_background" => editor.gutter_background,
+                            "gutter_foreground" => editor.gutter_foreground,
+                            "line_highlight" => editor.line_highlight,
+                            "selection" => editor.selection,
+                            _ => editor.caret,
+                        })
+                    })
+                    .unwrap();
+                let least = pair.least(theme.high_contrast);
+                if ratio < least {
+                    failures.push(format!("{} {}: {ratio:.2} < {least}", theme.id, pair.name));
+                }
+            }
+            if theme.high_contrast {
+                for (class, colour) in &editor.syntax {
+                    let ratio = contrast(*colour, editor.background);
+                    if ratio < 7.0 {
+                        failures.push(format!("{} {class:?}: {ratio:.2} < 7", theme.id));
+                    }
                 }
             }
         }
@@ -715,5 +1194,167 @@ mod tests {
             sorite_dark().palette.editor
         );
         assert_eq!(theme_label(&builtin), "Sorite Dark");
+    }
+
+    use ide_core::extensions::{ColorThemeContribution, ColorThemeKind};
+
+    type Table<'a> = &'a [(&'a str, &'a str)];
+
+    fn contributed(kind: ColorThemeKind, editor: Table<'_>, workbench: Table<'_>) -> Theme {
+        let table = |entries: Table<'_>| {
+            entries
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        ide_core::theme::from_color_theme(&ide_core::extensions::Contributed {
+            extension_id: "ex.themes".into(),
+            item: ColorThemeContribution {
+                id: "t".into(),
+                label: "T".into(),
+                kind,
+                editor: table(editor),
+                syntax: Default::default(),
+                workbench: table(workbench),
+            },
+        })
+        .0
+    }
+
+    #[test]
+    fn a_colour_theme_restyles_the_window_and_leaves_protected_areas_alone() {
+        let theme = contributed(
+            ColorThemeKind::Dark,
+            &[
+                ("background", "#2e3440"),
+                ("foreground", "#eceff4"),
+                ("gutter_foreground", "#949db0"),
+                ("line_highlight", "#3b4252"),
+            ],
+            &[
+                ("panel", "#3b4252"),
+                ("accent", "#9fd4e4"),
+                ("on_accent", "#2e3440"),
+                ("text", "#eceff4"),
+                ("text_muted", "#c0c8d8"),
+                ("warning", "#ebcb8b"),
+                ("error", "#f4b4bb"),
+                ("success", "#b5d19e"),
+                ("tone_green", "#b5d19e"),
+                ("tone_blue", "#b4cff0"),
+                ("tone_yellow", "#ebcb8b"),
+                ("tone_orange", "#f0bfa6"),
+                ("tone_purple", "#dcc6e4"),
+                ("tone_red", "#f4b4bb"),
+                ("tone_teal", "#a0d0cf"),
+                ("disabled", "#949db0"),
+                ("focus_ring", "#9fd4e4"),
+            ],
+        );
+        assert_eq!(replaced_colours(&theme), []);
+        let t = for_theme(&theme).palette;
+        assert_eq!(t.panel, hex(0x3b4252));
+        assert_eq!(t.editor, hex(0x2e3440), "the active tab follows the editor");
+        assert_eq!(t.toolbar, sorite_dark().palette.toolbar, "left out");
+        assert_eq!(editor_theme(&theme).background, hex(0x2e3440));
+        assert_eq!(editor_theme(&theme).gutter_background, hex(0x2e3440));
+        assert_eq!(editor_theme(&theme).caret, sorite_dark().palette.accent);
+        assert_eq!(protected(&theme), sorite_dark());
+    }
+
+    #[test]
+    fn colours_that_cannot_be_read_give_way_to_the_built_in_ones() {
+        use ColorThemeKind::{Dark, HighContrastDark};
+        // Hidden text and a hidden warning on a panel of their colour.
+        let theme = contributed(
+            Dark,
+            &[("background", "#101010"), ("foreground", "#111111")],
+            &[
+                ("panel", "#101010"),
+                ("text", "#101010"),
+                ("warning", "#111111"),
+                ("accent", "#80a8ff"),
+            ],
+        );
+        let replaced = replaced_colours(&theme);
+        let roles: Vec<_> = replaced.iter().map(|r| r.role.as_str()).collect();
+        assert_eq!(
+            roles,
+            ["workbench.text", "workbench.warning", "editor.foreground"]
+        );
+        assert_eq!(
+            replaced[0].to_string(),
+            "`workbench.text` is not used: text on editor would have a contrast of 1.0:1, and needs 4.5:1"
+        );
+        let t = for_theme(&theme).palette;
+        assert_eq!(t.panel, hex(0x101010), "the surface is fine");
+        assert_eq!(t.accent, hex(0x80a8ff));
+        assert_eq!(t.text, sorite_dark().palette.text);
+        assert_eq!(t.warning, sorite_dark().palette.warning);
+        // A surface the built-in text cannot be read on goes itself.
+        let pale = contributed(Dark, &[], &[("panel", "#e0e0e0")]);
+        assert_eq!(for_theme(&pale), sorite_dark());
+        // A high contrast theme is held to more.
+        let soft: Table<'_> = &[("text_muted", "#8a94a6")];
+        assert_eq!(replaced_colours(&contributed(Dark, &[], soft)), []);
+        assert_eq!(
+            replaced_colours(&contributed(HighContrastDark, &[], soft)).len(),
+            1
+        );
+    }
+
+    /// Whatever a theme sets, everything the workbench draws can be read.
+    #[test]
+    fn no_combination_of_colours_leaves_a_pair_unreadable() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let roles = ide_core::contracts::colour_roles::WORKBENCH_ROLES;
+        for kind in [
+            ColorThemeKind::Dark,
+            ColorThemeKind::Light,
+            ColorThemeKind::HighContrastDark,
+            ColorThemeKind::HighContrastLight,
+        ] {
+            for _ in 0..300 {
+                let mut table = |keys: &'static [&'static str]| -> Vec<(&'static str, String)> {
+                    keys.iter()
+                        .filter_map(|k| {
+                            let colour = format!("#{:06x}", next() & 0xff_ffff);
+                            (next() % 3 == 0).then_some((*k, colour))
+                        })
+                        .collect()
+                };
+                let (editor, workbench) = (table(EDITOR_KEYS), table(roles));
+                fn view<'a>(t: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
+                    t.iter().map(|(k, v)| (*k, v.as_str())).collect()
+                }
+                let theme = contributed(kind, &view(&editor), &view(&workbench));
+                let palette = for_theme(&theme).palette;
+                for pair in TEXT_PAIRS {
+                    if pair.is_decoration() && !theme.high_contrast {
+                        continue;
+                    }
+                    let least = pair.least(theme.high_contrast);
+                    assert!(
+                        pair.of(&palette) >= least,
+                        "{kind:?} {}: {editor:?} {workbench:?}",
+                        pair.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every role a manifest may name is one the palette has.
+    #[test]
+    fn the_roles_of_a_theme_are_roles_of_the_palette() {
+        for role in ide_core::contracts::colour_roles::WORKBENCH_ROLES {
+            assert!(sorite_dark().palette.role(role).is_some(), "{role}");
+        }
     }
 }

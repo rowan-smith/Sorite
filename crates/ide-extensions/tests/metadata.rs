@@ -438,3 +438,27 @@ fn icon_packs_need_format_6_and_are_checked_before_their_mapping_is_read() {
     let twice = format!("{good}{good}");
     assert!(!errors(&v6(&twice)).is_empty(), "an id names one pack");
 }
+
+#[test]
+fn colour_themes_need_format_6_and_name_colours() {
+    let v6 = |tables: &str| v5("", tables).replace("manifest_version = 5", "manifest_version = 6");
+    let good = "[[contributes.color_themes]]\nid = \"night\"\nlabel = \"Night\"\nkind = \"high-contrast-dark\"\neditor = { background = \"#000000\" }\nworkbench = { panel = \"#101010\", hover = \"#ffffff20\" }\n";
+    assert_eq!(errors(&v6(good)), []);
+    assert!(
+        errors(&v5("", good)).contains(&ManifestError::NeedsFormat6("contributes.color_themes"))
+    );
+    for (from, to) in [
+        ("\"#101010\"", "\"black\""),
+        ("\"#101010\"", "\"#fff\""),
+        ("high-contrast-dark", "sepia"),
+        ("\"Night\"", "\"\""),
+        ("\"Night\"", "\"a\\u202Eb\""),
+        ("\"night\"", "\"Night!\""),
+    ] {
+        assert!(!errors(&v6(&good.replace(from, to))).is_empty(), "{to}");
+    }
+    // One setting chooses both kinds of theme.
+    let editor_only =
+        "[[contributes.themes]]\nid = \"night\"\nlabel = \"Night\"\nkind = \"dark\"\n";
+    assert!(!errors(&v6(&format!("{good}{editor_only}"))).is_empty());
+}

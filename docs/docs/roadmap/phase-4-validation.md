@@ -3258,7 +3258,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | A. Local packages, author commands, authoring guide, versioning policy | delivered below |
 | B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
 | C. Extension profiles and recommendations | delivered below |
-| D. Appearance and icon packs | icon packs delivered below; colour themes, typography, bundles and high contrast themes open |
+| D. Appearance and icon packs | icon packs, colour themes and high contrast themes delivered below; typography and bundles open |
 | E. Remaining contribution points | open |
 
 ### Part A: local packages {#p4-035-packages}
@@ -3419,3 +3419,36 @@ Run 51706512195 on `0c318b58` failed. Rust tests on Linux passed. The macOS jobs
 | Windows `agent_sessions_are_chartered_shown_and_controlled_natively` | Harness race | The plan's row arrived between the pointer's move and its press and moved the button away. Reproduced by delaying the plan; the test waits for the plan |
 
 No time limit or budget was raised. Both fixes still need a Windows run.
+
+### Extended run on icon packs {#p4-035-run-2}
+
+Run 51717915808 on `f83eef6e`. Every Linux and Windows job passed except Linux Rust. Windows Rust passed, which confirms both fixes of the [run before](#p4-035-run-1) there. **macOS is not verified:** Rust, the preview host, the WebView candidate, the WebView build for Apple silicon and the native build for Intel were cancelled without a result, and the native build for Apple silicon had not finished when this was written. Only the WebView build for Intel Macs passed.
+
+| Failure | Class | Cause and fix |
+|---|---|---|
+| Linux `turning_a_provider_kind_off_ends_only_its_own_requests` | **Product defect** | A cancelled request keeps its slot until its thread has ended. The scheduler counted the slot as free at once, so a request sent just after was refused ("4 AI requests are already running") instead of waiting. It now waits in the existing queue, and the ending thread frees its slot before it wakes the host. `a_request_after_cancelled_ones_waits_for_them_to_end` fails with that message on the old scheduler every time |
+
+### Part D, second half: colour themes {#p4-035-colour-themes}
+
+| Requirement | Evidence |
+|---|---|
+| Format 6 only, checked before use, no `safety.*` roles | `colour_themes_need_format_6_and_name_colours`, `colour_themes_validate_from_format_6_on`, `a_colour_theme_keeps_what_it_sets_and_says_what_it_cannot`; manifest fuzz seed |
+| Contrast on composed surfaces with fallback per role | `colours_that_cannot_be_read_give_way_to_the_built_in_ones`; `no_combination_of_colours_leaves_a_pair_unreadable` tries 1,200 random themes over all four kinds |
+| Protected areas | `a_colour_theme_never_restyles_trust_or_questions` paints a theme that hides warnings and compares the fills below the banner, the status bar's trust item and the trust question; it fails with the protection off. The agent approval rows, session controls and provenance use the same function and have no fill test of their own |
+| High contrast themes | `every_built_in_theme_passes_contrast_for_every_pair`: 7:1 for text and syntax colours, 4.5:1 for icons and focus rings, 3:1 for borders |
+| Selection, disable and return | `a_colour_theme_is_chosen_and_gives_way_when_its_extension_is_off` |
+| Authors | The example `fixtures/docs-workspaces/color-themes` passes `--check-extension` without a warning |
+
+**Sorite used for this work.** A second session of the [persistent CLI](#persistent-cli), on a copy of `159fd268`: 17 calls, 4 refused, 97.1 s waiting, most of it two waits of 45 s for rust-analyzer.
+
+| Question | Answer | Used for |
+|---|---|---|
+| Who draws banners (`style::banner`) | One caller | One place to protect all banners |
+| Where a contributed theme goes (`ThemeContribution`, `ThemeKind`) | 8 places for the first | Themes pass through one function, which now checks them |
+| Who reads `TEXT_PAIRS` | 4 places | Extending the table instead of adding a second check |
+
+Once the server was ready, references took 0.3 to 2.5 s and agreed with a text search made separately. Names from the index answered in under 0.2 s while the server was still loading. What did not help: a question asked during loading was refused with only "content modified"; three were refused because I had not opened the file for analysis first; a text search reached its byte limit. There was no comparison run without Sorite, so this says nothing about time saved. Tokens and cost are not visible to the session.
+
+**Finding for the owner.** Sorite Dark draws quiet text on a selected row at 3.5:1, and on a hovered row at 4.4:1, below WCAG AA's 4.5:1. The colours are the owner's reference and were not changed.
+
+**Limits.** Checked natively on Linux only. The frozen WebView workbench lists the themes but draws their editor colours only. Sorite does not follow the system's high contrast setting.

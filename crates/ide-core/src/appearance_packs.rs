@@ -65,6 +65,34 @@ impl Ide {
         }
     }
 
+    /// What is wrong with an extension's icon packs that are in use: keys
+    /// this version does not know, and files that could not be drawn.
+    pub fn icon_pack_notes(&self, extension: &str) -> Vec<String> {
+        let folder = self.extensions.records().iter().find_map(|r| {
+            (r.id == extension).then_some(match &r.source {
+                ExtensionSource::User(path) => Some(PathBuf::from(path)),
+                ExtensionSource::Bundled => None,
+            })?
+        });
+        let Some(folder) = folder else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = self
+            .appearance
+            .loaded_packs()
+            .iter()
+            .filter(|p| p.folder == folder && !p.ignored.is_empty())
+            .map(|p| {
+                format!(
+                    "Icon keys this version does not know: {}",
+                    p.ignored.join(", ")
+                )
+            })
+            .collect();
+        out.extend(self.icon_images.problems_in(&folder));
+        out
+    }
+
     /// The images of contributed icons, for a frontend that paints.
     pub fn icon_images(&self) -> &Arc<IconImages> {
         &self.icon_images

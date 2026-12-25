@@ -279,6 +279,28 @@
             }
           }
         },
+        "color_themes": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: a colour theme of the editor and the window, chosen in Settings under Appearance (`publisher.extension/id`). The built-in theme of the same kind answers for every colour left out, and for colours that cannot be read on one another.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "kind"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 256},
+              "kind": {"enum": ["dark", "light", "high-contrast-dark", "high-contrast-light"]},
+              "editor": {"$ref": "#/definitions/colours"},
+              "syntax": {"$ref": "#/definitions/colours"},
+              "workbench": {
+                "allOf": [{"$ref": "#/definitions/colours"}],
+                "description": "Colours of the window by role. Trust, permission and approval prompts always keep Sorite's own colours. Only `hover` may be translucent.",
+                "propertyNames": {"enum": ["panel", "toolbar", "rail", "status", "border", "text", "text_muted", "text_strong", "accent", "on_accent", "selection", "success", "warning", "error", "hover", "pressed", "focus_ring", "disabled", "badge", "input", "tone_green", "tone_blue", "tone_yellow", "tone_orange", "tone_purple", "tone_red", "tone_teal"]}
+              }
+            }
+          }
+        },
         "icon_packs": {
           "type": "array",
           "maxItems": 64,
@@ -312,7 +334,7 @@
   "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 5}}},
-      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}}}}}
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}}}}}
     },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},

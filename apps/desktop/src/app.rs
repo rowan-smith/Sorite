@@ -418,7 +418,12 @@ pub struct SoriteApp {
     pub(crate) change_preview: Option<ChangePopup>,
     /// A test run mark's menu (Run, Debug): where it was opened.
     pub(crate) test_menu: Option<(ChangePopup, u64)>,
-    applied_theme: String,
+    /// The theme's id, its own colours and the icon size last applied.
+    applied_theme: Option<(
+        String,
+        Option<std::sync::Arc<ide_core::theme::OwnColours>>,
+        ide_core::appearance::IconSize,
+    )>,
     was_focused: bool,
     allow_close: bool,
     perf: Perf,
@@ -567,7 +572,7 @@ impl SoriteApp {
             references: Default::default(),
             change_preview: None,
             test_menu: None,
-            applied_theme: String::new(),
+            applied_theme: None,
             was_focused: true,
             allow_close: false,
             perf: Perf {
@@ -3297,10 +3302,15 @@ impl SoriteApp {
 
     // ---- dialogs ----------------------------------------------------------------
 
+    /// The question that is open. Every one is drawn in the built-in
+    /// colours: trust, permissions, approvals and sharing are among them.
     fn dialogs(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.dialog.take() else {
-            return;
-        };
+        if let Some(dialog) = self.dialog.take() {
+            style::protected(ctx, || self.show_dialog(ctx, dialog));
+        }
+    }
+
+    fn show_dialog(&mut self, ctx: &egui::Context, dialog: Dialog) {
         let mut keep_open = true;
         let mut next: Option<Dialog> = None;
         // One modal area per kind of dialog, so a dialog that replaces
@@ -4829,18 +4839,19 @@ impl eframe::App for SoriteApp {
                 ctx.repaint_causes()
             );
         }
-        let look = format!(
-            "{} {:?}",
-            self.ide.theme().id,
-            self.ide.appearance().settings().icon_size
+        // An update of its extension may change a theme's colours.
+        let look = (
+            self.ide.theme().id.clone(),
+            self.ide.theme().own.clone(),
+            self.ide.appearance().settings().icon_size,
         );
-        if self.applied_theme != look {
+        if self.applied_theme.as_ref() != Some(&look) {
             style::apply(
                 &ctx,
                 self.ide.theme(),
                 self.ide.appearance().settings().icon_size,
             );
-            self.applied_theme = look;
+            self.applied_theme = Some(look);
         }
         self.process_events(&ctx);
         crate::pack_icons::begin_frame(&ctx, &self.ide);

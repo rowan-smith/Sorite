@@ -91,6 +91,46 @@ pub fn is_overridable(name: &str) -> bool {
     !name.starts_with("safety.") && role(name).is_some()
 }
 
+/// The workbench colours a contributed colour theme may set (manifest
+/// format 6, ADR 0065). Every other colour of the window comes from the
+/// built-in theme of the same kind. There are no `safety.*` roles here:
+/// what draws trust, permissions and approvals always uses the built-in
+/// colours.
+pub const WORKBENCH_ROLES: &[&str] = &[
+    "panel",
+    "toolbar",
+    "rail",
+    "status",
+    "border",
+    "text",
+    "text_muted",
+    "text_strong",
+    "accent",
+    "on_accent",
+    "selection",
+    "success",
+    "warning",
+    "error",
+    "hover",
+    "pressed",
+    "focus_ring",
+    "disabled",
+    "badge",
+    "input",
+    "tone_green",
+    "tone_blue",
+    "tone_yellow",
+    "tone_orange",
+    "tone_purple",
+    "tone_red",
+    "tone_teal",
+];
+
+/// The role with this name, if a theme may set it.
+pub fn workbench_role(name: &str) -> Option<&'static str> {
+    WORKBENCH_ROLES.iter().copied().find(|r| *r == name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

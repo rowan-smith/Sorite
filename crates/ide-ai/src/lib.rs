@@ -449,6 +449,12 @@ impl AiJob {
         )
     }
 
+    /// Whether a request could start now. One that was cancelled keeps its
+    /// slot until its thread has ended, which wakes the host again.
+    pub fn slot_free(limits: &AiLimits) -> bool {
+        RUNNING_JOBS.load(Ordering::SeqCst) < limits.max_concurrent_jobs
+    }
+
     /// Run a full model request on a background thread.
     pub fn spawn_model(
         provider: Arc<dyn AiProvider>,
@@ -483,7 +489,7 @@ impl AiJob {
         let spawned = thread::Builder::new()
             .name("ai-request".into())
             .spawn(move || {
-                let _guard = guard;
+                let guard = guard;
                 let mut produced = 0usize;
                 let mut overflow = false;
                 let mut attempt = 0;
@@ -554,6 +560,8 @@ impl AiJob {
                     Err(err) => AiEvent::Failed(err.to_string()),
                 };
                 finish_thread(event);
+                // The slot first: whoever is woken may start the next one.
+                drop(guard);
                 waker();
             });
         if let Err(err) = spawned {

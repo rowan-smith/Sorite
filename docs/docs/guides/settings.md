@@ -32,13 +32,21 @@ Editor settings that differ per language (tab size, insert spaces, format on sav
 
 | Setting | Effect |
 |---|---|
-| Colour theme | Sorite Dark or Sorite Light. The window previews a theme as soon as you choose it; Cancel puts the previous one back. |
+| Colour theme | Sorite Dark, Sorite Light, their [high contrast](#high-contrast) versions, or a [theme from an extension](./extensions.md#colour-themes). The window previews a theme as soon as you choose it; Cancel puts the previous one back. |
 | Icon size | Small (14 points), Medium (16, the default) or Large (20). Rows grow with large icons so that nothing overlaps. |
-| High-contrast icons | Icon tones are drawn in the text colour. |
+| High-contrast icons | Icon tones are drawn in the text colour. The high contrast themes do this by themselves. |
 
 The colours of the rainbow extensions are edited in their own settings under **Extensions**, with a contrast check against the editor background ([editor appearance extensions](./editor-appearance.md)).
 
-The workbench's colours come from theme tokens: every view takes its colours, sizes and icons from them, never its own. Both built-in themes pass WCAG AA contrast (4.5:1) for text, muted text, links, warnings and errors on every surface they are drawn on, and 3:1 for icons; the checks run as tests ([theming](../architecture/theming.md)).
+The workbench's colours come from theme tokens: every view takes its colours, sizes and icons from them, never its own. Every built-in theme is tested for WCAG AA contrast: 4.5:1 for text and 3:1 for icons. Quiet text on a selected or hovered row is held to 3:1 only ([the figures](../development/design-tokens.md#contrast)).
+
+### High contrast {#high-contrast}
+
+**Sorite High Contrast Dark** and **Sorite High Contrast Light** use black and white surfaces, visible borders, a wider focus ring and stronger syntax colours. Text has a contrast of at least 7:1. **Toggle Light/Dark Theme** switches between the two. Sorite does not follow the system's high contrast setting: choose the theme yourself.
+
+![Sorite High Contrast Dark: white text on black, clear borders between the tool windows and a strong blue for the selected file.](/img/docs/guides/settings/high-contrast-dark.png)
+
+![Sorite High Contrast Light: black text on white with dark borders.](/img/docs/guides/settings/high-contrast-light.png)
 
 ## Languages and frameworks
 

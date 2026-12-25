@@ -2598,6 +2598,7 @@ name = "ide-schemas"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "ide-contracts",
  "ide-languages",
  "ide-process",
  "log",

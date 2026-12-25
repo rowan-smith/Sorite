@@ -151,11 +151,12 @@ fn parse_args() -> Result<Args, String> {
             // and nothing from the extension runs.
             Some(flag @ ("--check-extension" | "--pack-extension")) => {
                 let path = PathBuf::from(iter.next().ok_or(format!("{flag} needs a path"))?);
+                let checks = ide_workbench::model::tokens::theme_notes;
                 let (report, passed) = if flag == "--check-extension" {
-                    ide_core::extension_packages::check_report(&path)
+                    ide_core::extension_packages::check_report_with(&path, &checks)
                 } else {
                     let here = std::env::current_dir().map_err(|e| e.to_string())?;
-                    ide_core::extension_packages::pack_report(&path, &here)
+                    ide_core::extension_packages::pack_report_with(&path, &here, &checks)
                 };
                 print!("{report}");
                 std::process::exit(i32::from(!passed));

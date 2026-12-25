@@ -6,13 +6,19 @@
 //!   syntax classes and decoration styles.
 //!
 //! A theme entry combines one of each. Extension themes contribute editor
-//! colours only and inherit the built-in application theme of their kind,
-//! so an extension cannot restyle (or hide) IDE chrome such as trust
-//! banners.
+//! colours and inherit the built-in application theme of their kind. A
+//! format 6 colour theme (ADR 0065) may also set the workbench roles of
+//! `ide_contracts::colour_roles`. No role stands for what draws trust,
+//! permissions or approvals: a frontend draws those with the built-in
+//! theme's colours, so an extension cannot restyle or hide them.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use ide_extensions::{Contributed, DecorationStyle, ThemeContribution, ThemeKind};
+use ide_extensions::{
+    ColorThemeContribution, ColorThemeKind, Contributed, DecorationStyle, ThemeContribution,
+    ThemeKind,
+};
 use ide_languages::HighlightClass;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,49 +102,71 @@ impl EditorTheme {
         }
     }
 
+    /// Set one colour by its key in a manifest (`background`,
+    /// `bracketNesting.1`); false for a key that names nothing.
+    pub fn set(&mut self, key: &str, color: Rgba) -> bool {
+        let slot = match key {
+            "background" => &mut self.background,
+            "foreground" => &mut self.foreground,
+            "gutter_background" => &mut self.gutter_background,
+            "gutter_foreground" => &mut self.gutter_foreground,
+            "line_highlight" => &mut self.line_highlight,
+            "selection" => &mut self.selection,
+            "caret" => &mut self.caret,
+            "info" => &mut self.info,
+            "warning" => &mut self.warning,
+            "error" => &mut self.error,
+            "highlight" => &mut self.highlight,
+            role if ide_contracts::colour_roles::role(&format!("editor.{role}")).is_some() => {
+                self.roles.insert(format!("editor.{role}"), color);
+                return true;
+            }
+            _ => return false,
+        };
+        *slot = color;
+        true
+    }
+
     /// Apply contributed colours. Unknown keys are reported, not fatal.
-    fn apply(&mut self, contribution: &ThemeContribution) -> Vec<String> {
+    fn apply(
+        &mut self,
+        editor: &BTreeMap<String, String>,
+        syntax: &BTreeMap<String, String>,
+    ) -> Vec<String> {
         let mut unknown = Vec::new();
-        for (key, value) in &contribution.editor {
-            let Some(color) = Rgba::parse(value) else {
-                continue;
-            };
-            let slot = match key.as_str() {
-                "background" => &mut self.background,
-                "foreground" => &mut self.foreground,
-                "gutter_background" => &mut self.gutter_background,
-                "gutter_foreground" => &mut self.gutter_foreground,
-                "line_highlight" => &mut self.line_highlight,
-                "selection" => &mut self.selection,
-                "caret" => &mut self.caret,
-                "info" => &mut self.info,
-                "warning" => &mut self.warning,
-                "error" => &mut self.error,
-                "highlight" => &mut self.highlight,
-                role if ide_contracts::colour_roles::role(&format!("editor.{role}")).is_some() => {
-                    self.roles.insert(format!("editor.{role}"), color);
-                    continue;
-                }
-                _ => {
-                    unknown.push(format!("editor.{key}"));
-                    continue;
-                }
-            };
-            *slot = color;
+        for (key, value) in editor {
+            if let Some(color) = Rgba::parse(value)
+                && !self.set(key, color)
+            {
+                unknown.push(format!("editor.{key}"));
+            }
         }
-        for (key, value) in &contribution.syntax {
-            match (
-                HighlightClass::ALL.iter().find(|c| c.key() == key),
-                Rgba::parse(value),
-            ) {
+        for (key, value) in syntax {
+            match (syntax_class(key), Rgba::parse(value)) {
                 (Some(class), Some(color)) => {
-                    self.syntax.insert(*class, color);
+                    self.syntax.insert(class, color);
                 }
                 _ => unknown.push(format!("syntax.{key}")),
             }
         }
         unknown
     }
+}
+
+fn syntax_class(key: &str) -> Option<HighlightClass> {
+    HighlightClass::ALL.iter().find(|c| c.key() == key).copied()
+}
+
+/// What a contributed colour theme sets itself. A frontend puts it over
+/// its own version of the built-in theme of the same kind and checks that
+/// the result can be read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnColours {
+    /// By editor key (`background`).
+    pub editor: BTreeMap<String, Rgba>,
+    pub syntax: BTreeMap<HighlightClass, Rgba>,
+    /// By role (`ide_contracts::colour_roles::WORKBENCH_ROLES`).
+    pub workbench: BTreeMap<&'static str, Rgba>,
 }
 
 /// A selectable theme.
@@ -149,9 +177,24 @@ pub struct Theme {
     pub label: String,
     pub app: AppTheme,
     pub editor: EditorTheme,
+    /// Made for people who need strong contrast.
+    pub high_contrast: bool,
+    /// The colours a format 6 colour theme sets; `None` for the built-in
+    /// themes and for themes of the editor alone.
+    pub own: Option<Arc<OwnColours>>,
 }
 
 impl Theme {
+    /// The built-in theme of the same kind.
+    pub fn builtin_base(&self) -> &'static str {
+        match (self.app.variant, self.high_contrast) {
+            (ThemeVariant::Dark, false) => BUILTIN_DARK,
+            (ThemeVariant::Light, false) => BUILTIN_LIGHT,
+            (ThemeVariant::Dark, true) => BUILTIN_HIGH_CONTRAST_DARK,
+            (ThemeVariant::Light, true) => BUILTIN_HIGH_CONTRAST_LIGHT,
+        }
+    }
+
     pub fn variant(&self) -> ThemeVariant {
         self.app.variant
     }
@@ -159,6 +202,18 @@ impl Theme {
 
 pub const BUILTIN_LIGHT: &str = "builtin.light";
 pub const BUILTIN_DARK: &str = "builtin.dark";
+pub const BUILTIN_HIGH_CONTRAST_DARK: &str = "builtin.high-contrast-dark";
+pub const BUILTIN_HIGH_CONTRAST_LIGHT: &str = "builtin.high-contrast-light";
+
+/// Every built-in theme.
+pub fn builtins() -> [Theme; 4] {
+    [
+        builtin_dark(),
+        builtin_light(),
+        builtin_high_contrast_dark(),
+        builtin_high_contrast_light(),
+    ]
+}
 
 fn syntax(entries: &[(HighlightClass, Rgba)]) -> BTreeMap<HighlightClass, Rgba> {
     entries.iter().copied().collect()
@@ -230,6 +285,8 @@ pub fn builtin_light() -> Theme {
                 ],
             ),
         },
+        high_contrast: false,
+        own: None,
     }
 }
 
@@ -299,7 +356,127 @@ pub fn builtin_dark() -> Theme {
                 ],
             ),
         },
+        high_contrast: false,
+        own: None,
     }
+}
+
+/// Sorite High Contrast Dark: white on black, every syntax colour at
+/// least 7:1 on it.
+pub fn builtin_high_contrast_dark() -> Theme {
+    use HighlightClass as H;
+    let hex = |v| Rgba::parse(v).unwrap_or(Rgba::rgb(255, 255, 255));
+    let mut theme = builtin_dark();
+    theme.id = BUILTIN_HIGH_CONTRAST_DARK.into();
+    theme.label = "High Contrast Dark".into();
+    theme.high_contrast = true;
+    let (black, white) = (hex("#000000"), hex("#ffffff"));
+    theme.app = AppTheme {
+        variant: ThemeVariant::Dark,
+        surface: black,
+        panel: black,
+        border: hex("#98a2b3"),
+        text: hex("#f5f7fa"),
+        text_muted: hex("#d3d9e3"),
+        accent: hex("#9cc3ff"),
+        tab_active: black,
+        tab_inactive: black,
+        status_bar: black,
+        status_text: hex("#f5f7fa"),
+        warning_banner: hex("#3a2c00"),
+        error: hex("#ffb0b8"),
+    };
+    let e = &mut theme.editor;
+    e.background = black;
+    e.foreground = hex("#f5f7fa");
+    e.gutter_background = black;
+    e.gutter_foreground = hex("#b6becb");
+    e.line_highlight = hex("#141a23");
+    e.selection = hex("#0b3a75");
+    e.caret = white;
+    e.info = hex("#9cc3ff");
+    e.warning = hex("#ffd479");
+    e.error = hex("#ffb0b8");
+    e.syntax = syntax(&[
+        (H::Keyword, hex("#d3c2ff")),
+        (H::Function, hex("#a9cbff")),
+        (H::Macro, hex("#a9cbff")),
+        (H::Type, hex("#8fe3dc")),
+        (H::Constructor, hex("#8fe3dc")),
+        (H::String, hex("#9be8bb")),
+        (H::Escape, hex("#8fe3dc")),
+        (H::Number, hex("#ffd98a")),
+        (H::Constant, hex("#ffd98a")),
+        (H::Comment, hex("#b6becb")),
+        (H::Attribute, hex("#ffbd91")),
+        (H::Property, hex("#ffb0b8")),
+        (H::VariableBuiltin, hex("#ffb0b8")),
+        (H::Tag, hex("#ffb0b8")),
+        (H::Label, hex("#8fe3dc")),
+        (H::Module, hex("#8fe3dc")),
+        (H::Operator, hex("#f5f7fa")),
+        (H::Punctuation, hex("#d3d9e3")),
+    ]);
+    theme
+}
+
+/// Sorite High Contrast Light: black on white, every syntax colour at
+/// least 7:1 on it.
+pub fn builtin_high_contrast_light() -> Theme {
+    use HighlightClass as H;
+    let hex = |v| Rgba::parse(v).unwrap_or(Rgba::rgb(0, 0, 0));
+    let mut theme = builtin_light();
+    theme.id = BUILTIN_HIGH_CONTRAST_LIGHT.into();
+    theme.label = "High Contrast Light".into();
+    theme.high_contrast = true;
+    let (black, white) = (hex("#000000"), hex("#ffffff"));
+    theme.app = AppTheme {
+        variant: ThemeVariant::Light,
+        surface: white,
+        panel: white,
+        border: hex("#4a5260"),
+        text: black,
+        text_muted: hex("#2b323d"),
+        accent: hex("#0b3f9e"),
+        tab_active: white,
+        tab_inactive: white,
+        status_bar: white,
+        status_text: black,
+        warning_banner: hex("#fff3c4"),
+        error: hex("#86101d"),
+    };
+    let e = &mut theme.editor;
+    e.background = white;
+    e.foreground = black;
+    e.gutter_background = white;
+    e.gutter_foreground = hex("#3d4653");
+    e.line_highlight = hex("#eef3ff");
+    e.selection = hex("#cfe0ff");
+    e.caret = black;
+    e.info = hex("#0b3f9e");
+    e.warning = hex("#523400");
+    e.error = hex("#86101d");
+    e.syntax = syntax(&[
+        (H::Keyword, hex("#452a86")),
+        (H::Function, hex("#123f7d")),
+        (H::Macro, hex("#123f7d")),
+        (H::Type, hex("#0b4540")),
+        (H::Constructor, hex("#0b4540")),
+        (H::String, hex("#0a4429")),
+        (H::Escape, hex("#0b4540")),
+        (H::Number, hex("#523400")),
+        (H::Constant, hex("#523400")),
+        (H::Comment, hex("#3d4653")),
+        (H::Attribute, hex("#6b2c06")),
+        (H::Property, hex("#86101d")),
+        (H::VariableBuiltin, hex("#86101d")),
+        (H::Tag, hex("#86101d")),
+        (H::Label, hex("#0b4540")),
+        (H::Module, hex("#0b4540")),
+        (H::Operator, black),
+        (H::Punctuation, hex("#2b323d")),
+    ]);
+    theme
 }
 
 /// The twelve nesting roles from six bracket and six indent colours.
@@ -326,16 +503,69 @@ pub fn from_contribution(contributed: &Contributed<ThemeContribution>) -> (Theme
         ThemeKind::Dark => builtin_dark(),
     };
     let mut editor = base.editor;
-    let unknown = editor.apply(&contributed.item);
+    let unknown = editor.apply(&contributed.item.editor, &contributed.item.syntax);
     (
         Theme {
             id: contributed.qualified_id(&contributed.item.id),
             label: contributed.item.label.clone(),
             app: base.app,
             editor,
+            high_contrast: false,
+            own: None,
         },
         unknown,
     )
+}
+
+/// Build a colour theme of the whole window over the built-in theme of
+/// its kind. Returns the theme and what of it is not used: names that
+/// mean nothing, and see-through surfaces, whose contrast would depend on
+/// what happens to lie below.
+pub fn from_color_theme(contributed: &Contributed<ColorThemeContribution>) -> (Theme, Vec<String>) {
+    let item = &contributed.item;
+    let mut theme = match item.kind {
+        ColorThemeKind::Dark => builtin_dark(),
+        ColorThemeKind::Light => builtin_light(),
+        ColorThemeKind::HighContrastDark => builtin_high_contrast_dark(),
+        ColorThemeKind::HighContrastLight => builtin_high_contrast_light(),
+    };
+    theme.id = contributed.qualified_id(&item.id);
+    theme.label = item.label.clone();
+    let mut own = OwnColours::default();
+    let mut unused = Vec::new();
+    for (key, value) in &item.editor {
+        let Some(colour) = Rgba::parse(value) else {
+            continue;
+        };
+        let surface = matches!(key.as_str(), "background" | "gutter_background");
+        if (surface && colour.0[3] != 255) || !theme.editor.set(key, colour) {
+            unused.push(format!("editor.{key}"));
+        } else {
+            own.editor.insert(key.clone(), colour);
+        }
+    }
+    for (key, value) in &item.syntax {
+        match (syntax_class(key), Rgba::parse(value)) {
+            (Some(class), Some(colour)) => {
+                theme.editor.syntax.insert(class, colour);
+                own.syntax.insert(class, colour);
+            }
+            _ => unused.push(format!("syntax.{key}")),
+        }
+    }
+    for (key, value) in &item.workbench {
+        match (
+            ide_contracts::colour_roles::workbench_role(key),
+            Rgba::parse(value),
+        ) {
+            (Some(role), Some(colour)) if role == "hover" || colour.0[3] == 255 => {
+                own.workbench.insert(role, colour);
+            }
+            _ => unused.push(format!("workbench.{key}")),
+        }
+    }
+    theme.own = Some(Arc::new(own));
+    (theme, unused)
 }
 
 #[cfg(test)]
@@ -383,7 +613,7 @@ mod tests {
 
     #[test]
     fn every_syntax_class_has_a_color_in_builtins() {
-        for theme in [builtin_light(), builtin_dark()] {
+        for theme in builtins() {
             for class in HighlightClass::ALL {
                 if class == HighlightClass::Variable {
                     continue; // plain variables use the foreground colour
@@ -395,5 +625,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_colour_theme_keeps_what_it_sets_and_says_what_it_cannot() {
+        let table = |entries: &[(&str, &str)]| {
+            entries
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let contribution = Contributed {
+            extension_id: "ex.themes".into(),
+            item: ColorThemeContribution {
+                id: "night".into(),
+                label: "Night".into(),
+                kind: ColorThemeKind::HighContrastDark,
+                editor: table(&[("background", "#01020380"), ("caret", "#ffcc00")]),
+                syntax: table(&[("keyword", "#ff0000"), ("noun", "#ff0000")]),
+                workbench: table(&[
+                    ("panel", "#101112"),
+                    ("hover", "#ffffff10"),
+                    ("toolbar", "#10111280"),
+                    ("safety.trust", "#101112"),
+                ]),
+            },
+        };
+        let (theme, unused) = from_color_theme(&contribution);
+        assert_eq!(theme.id, "ex.themes/night");
+        assert_eq!(theme.builtin_base(), BUILTIN_HIGH_CONTRAST_DARK);
+        assert_eq!(
+            unused,
+            [
+                "editor.background",
+                "syntax.noun",
+                "workbench.safety.trust",
+                "workbench.toolbar"
+            ]
+        );
+        let own = theme.own.unwrap();
+        assert_eq!(
+            own.workbench.keys().copied().collect::<Vec<_>>(),
+            ["hover", "panel"]
+        );
+        assert_eq!(theme.editor.background, Rgba::rgb(0, 0, 0));
+        assert_eq!(theme.editor.caret, Rgba::rgb(0xff, 0xcc, 0));
+        assert_eq!(theme.app, builtin_high_contrast_dark().app);
     }
 }

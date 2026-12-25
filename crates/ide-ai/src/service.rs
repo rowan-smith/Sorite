@@ -836,7 +836,10 @@ impl AiService {
             JobKind::Interactive => self.limits.interactive,
             JobKind::Background => self.limits.background,
         };
-        let start_now = running_of_kind(prepared.kind) < limit;
+        // A cancelled request may still be ending: wait for its slot
+        // rather than fail.
+        let start_now =
+            running_of_kind(prepared.kind) < limit && AiJob::slot_free(&AiLimits::default());
         if !start_now && self.queue.len() >= self.limits.max_queued {
             return Err(AiError::Busy);
         }
@@ -1047,7 +1050,7 @@ impl AiService {
                 .values()
                 .filter(|r| r.kind == kind && r.job.is_some())
                 .count();
-            if running < limit {
+            if running < limit && AiJob::slot_free(&AiLimits::default()) {
                 self.queue.remove(index);
                 let mut entry = self.jobs.remove(&id).expect("queued job exists");
                 self.start(&mut entry, now);

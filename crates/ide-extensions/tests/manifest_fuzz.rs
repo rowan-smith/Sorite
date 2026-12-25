@@ -23,6 +23,7 @@ use ide_extensions::{Manifest, Severity, check, validate};
 const DICTIONARY: &[&str] = &[
     "manifest_version = 6\n",
     "manifest_version = 5\n",
+    "[[contributes.color_themes]]\nid = \"n\"\nlabel = \"N\"\nkind = \"dark\"\nworkbench = { panel = \"#101010\" }\n",
     "[[contributes.icon_packs]]\nid = \"a\"\nlabel = \"A\"\nslots = [\"file-icons\"]\nmapping = \"icons/a.toml\"\n",
     "slots = [\"file-icons\", \"symbol-icons\", \"file-icons\"]\n",
     "mapping = \"../../a.toml\"\nregistry = 4294967295\n",

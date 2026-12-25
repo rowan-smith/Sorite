@@ -331,3 +331,33 @@ fn github_actions_completion_offers_job_keys_and_values() {
         .collect();
     assert!(values.contains(&"\"bash\"".to_owned()), "{values:?}");
 }
+
+#[test]
+fn colour_themes_validate_from_format_6_on() {
+    let header = |v: u32| {
+        format!(
+            "manifest_version = {v}\nid = \"acme.colours\"\nname = \"Colours\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n"
+        )
+    };
+    // Every role the host lets a theme set, and no other.
+    let roles: String = ide_contracts::colour_roles::WORKBENCH_ROLES
+        .iter()
+        .map(|r| format!("{r} = \"#102030\"\n"))
+        .collect();
+    let theme = format!(
+        "[[contributes.color_themes]]\nid = \"night\"\nlabel = \"Night\"\nkind = \"high-contrast-light\"\n[contributes.color_themes.workbench]\n{roles}"
+    );
+    let v6 = format!("{}{theme}", header(6));
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v6),
+        Vec::<String>::new()
+    );
+    for bad in [
+        format!("{}{theme}", header(5)),
+        v6.replace("panel = ", "safety_panel = "),
+        v6.replace("high-contrast-light", "sepia"),
+        v6.replacen("#102030", "blue", 1),
+    ] {
+        assert!(!problems("sorite-extension", Format::Toml, &bad).is_empty());
+    }
+}

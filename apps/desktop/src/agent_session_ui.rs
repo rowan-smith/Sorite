@@ -324,35 +324,38 @@ pub(super) fn session_card(
         });
     }
     for request in &session.http {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.label(format!("HTTP request ({})", request.state));
-            ui.strong(format!("{} in {}", request.title, request.file));
-            ui.monospace(&request.line);
-            for header in &request.headers {
-                ui.label(egui::RichText::new(header).monospace().color(c.muted));
-            }
-            if let Some(body) = &request.body {
-                ui.label(egui::RichText::new(body).monospace().color(c.muted));
-            }
-            if let Some(env) = &request.environment {
-                ui.label(egui::RichText::new(format!("Environment: {env}")).color(c.muted));
-            }
-            if request.waiting {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Approve Request")
-                        .on_hover_text(
-                            "Let the agent send exactly this request. Any change asks again.",
-                        )
-                        .clicked()
-                    {
-                        acts.push(SessionAct::ApproveHttp(session.id, request.id));
-                    }
-                    if ui.button("Decline").clicked() {
-                        acts.push(SessionAct::DeclineHttp(session.id, request.id));
-                    }
-                });
-            }
+        crate::components::protected_area(ui, |ui| {
+            let c = style::colors(ui.ctx());
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(format!("HTTP request ({})", request.state));
+                ui.strong(format!("{} in {}", request.title, request.file));
+                ui.monospace(&request.line);
+                for header in &request.headers {
+                    ui.label(egui::RichText::new(header).monospace().color(c.muted));
+                }
+                if let Some(body) = &request.body {
+                    ui.label(egui::RichText::new(body).monospace().color(c.muted));
+                }
+                if let Some(env) = &request.environment {
+                    ui.label(egui::RichText::new(format!("Environment: {env}")).color(c.muted));
+                }
+                if request.waiting {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .button("Approve Request")
+                            .on_hover_text(
+                                "Let the agent send exactly this request. Any change asks again.",
+                            )
+                            .clicked()
+                        {
+                            acts.push(SessionAct::ApproveHttp(session.id, request.id));
+                        }
+                        if ui.button("Decline").clicked() {
+                            acts.push(SessionAct::DeclineHttp(session.id, request.id));
+                        }
+                    });
+                }
+            });
         });
     }
     if !session.evidence.is_empty() {

@@ -16,6 +16,7 @@
 //! - No pack chosen, no thread, no memory.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -107,7 +108,8 @@ struct State {
     threads_started: u64,
     /// A stuck thread was replaced once already.
     replaced: bool,
-    problems: Vec<String>,
+    /// The pack's folder, and what is wrong.
+    problems: Vec<(PathBuf, String)>,
     notices: Vec<String>,
     closed: bool,
 }
@@ -387,7 +389,23 @@ impl IconImages {
 
     /// Files that could not be drawn, and why.
     pub fn problems(&self) -> Vec<String> {
-        self.state().problems.clone()
+        let state = self.state();
+        state
+            .problems
+            .iter()
+            .map(|(_, text)| text.clone())
+            .collect()
+    }
+
+    /// The problems of the packs in one extension's folder.
+    pub fn problems_in(&self, folder: &Path) -> Vec<String> {
+        let state = self.state();
+        state
+            .problems
+            .iter()
+            .filter(|(of, _)| of == folder)
+            .map(|(_, text)| text.clone())
+            .collect()
     }
 
     pub(crate) fn take_notices(&self) -> Vec<String> {
@@ -471,11 +489,12 @@ impl State {
             && let Some(file) = request.pack.file(request.asset, request.variant)
         {
             // The reason may name the file already.
-            self.problems.push(if why.contains(&*file.path) {
+            let text = if why.contains(&*file.path) {
                 why.to_owned()
             } else {
                 format!("{}: {why}", file.path)
-            });
+            };
+            self.problems.push((request.pack.folder.clone(), text));
         }
     }
 }

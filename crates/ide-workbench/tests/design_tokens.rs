@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use ide_core::theme::Rgba;
-use ide_workbench::model::tokens::{self, Palette, TEXT_PAIRS, Tokens};
+use ide_workbench::model::tokens::{self, Palette, TEXT_PAIRS};
 
 const PAGE: &str = "docs/docs/development/design-tokens.md";
 
@@ -77,7 +77,13 @@ fn hex(c: Rgba) -> String {
 }
 
 fn page() -> String {
-    let (dark, light) = (tokens::sorite_dark(), tokens::sorite_light());
+    let all = [
+        tokens::sorite_dark(),
+        tokens::sorite_light(),
+        tokens::high_contrast_dark(),
+        tokens::high_contrast_light(),
+    ];
+    let [dark, light, hc_dark, hc_light] = all;
     let mut s = String::new();
     s.push_str(
         "---\ntitle: Design tokens\n---\n\n# Design tokens\n\n\
@@ -90,31 +96,34 @@ fn page() -> String {
          [themes and decorations](../architecture/theming.md).\n\n",
     );
     s.push_str(
-        "## Colour roles\n\n| Role | Sorite Dark | Sorite Light | Use |\n|---|---|---|---|\n",
+        "## Colour roles\n\n| Role | Sorite Dark | Sorite Light | High Contrast Dark | High Contrast Light | Use |\n|---|---|---|---|---|---|\n",
     );
     for (name, get, use_) in ROLES {
         let _ = writeln!(
             s,
-            "| `{name}` | {} | {} | {use_} |",
+            "| `{name}` | {} | {} | {} | {} | {use_} |",
             hex(get(&dark.palette)),
-            hex(get(&light.palette))
+            hex(get(&light.palette)),
+            hex(get(&hc_dark.palette)),
+            hex(get(&hc_light.palette))
         );
     }
     s.push_str(
-        "\n## Contrast\n\nWCAG 2 contrast ratio of each text-on-surface pair the tokens define, \
-         against its minimum (4.5 for text, 3.0 for line numbers and the focus ring). \
-         A translucent fill is composited over the panel first. The border pair is decorative \
-         (separators beside text that carries the meaning) and only has to be visible.\n\n\
-         | Pair | Minimum | Sorite Dark | Sorite Light |\n|---|---|---|---|\n",
+        "\n## Contrast\n\nWCAG 2 contrast ratio of each pair the workbench draws, \
+         against its minimum: 4.5 for text; 3.0 for icons, line numbers, focus rings and hints on a \
+         hovered or selected row; 2.0 for disabled text. A translucent fill is composited over what \
+         lies below it first. The border pairs are decorative (separators beside text that carries the \
+         meaning) and only have to be visible. The high contrast themes need 7.0 where the others need \
+         4.5, 4.5 where they need 2.0 or 3.0, and 3.0 for borders. A contributed colour theme's colours \
+         are used as far as they pass the same table.\n\n\
+         | Pair | Minimum | Sorite Dark | Sorite Light | High Contrast Dark | High Contrast Light |\n|---|---|---|---|---|---|\n",
     );
-    for (name, fg, bg, min) in TEXT_PAIRS {
-        let ratio = |t: &Tokens| tokens::contrast(fg(&t.palette), bg(&t.palette));
-        let _ = writeln!(
-            s,
-            "| {name} | {min:.1} | {:.2} | {:.2} |",
-            ratio(&dark),
-            ratio(&light)
-        );
+    for pair in TEXT_PAIRS {
+        let _ = write!(s, "| {} | {:.1} |", pair.name, pair.min);
+        for t in &all {
+            let _ = write!(s, " {:.2} |", pair.of(&t.palette));
+        }
+        s.push('\n');
     }
     let z = dark.sizes;
     s.push_str("\n## Sizes\n\nDefault logical sizes (unified UI U4): starting points, not constraints. Both themes share them.\n\n| Token | Value |\n|---|---|\n");

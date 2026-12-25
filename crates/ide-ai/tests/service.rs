@@ -1055,3 +1055,99 @@ fn a_kind_that_returns_misconfigured_does_not_stop_the_others() {
         AiEvent::Cancelled
     );
 }
+
+/// A transport that does not notice a cancel until it is let go.
+struct Held {
+    release: Arc<std::sync::atomic::AtomicBool>,
+    started: Arc<AtomicUsize>,
+}
+
+impl AiProvider for Held {
+    fn describe(&self) -> ProviderDescription {
+        ProviderDescription {
+            name: "held".into(),
+            endpoint: "memory".into(),
+            model: "m".into(),
+        }
+    }
+    fn stream(
+        &self,
+        _: &[ChatMessage],
+        _: &CancelToken,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<(), AiError> {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        while !self.release.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }
+}
+
+/// Requests that were cancelled and still end hold every slot of the
+/// process: the next one waits for a slot, and is not refused although
+/// nothing seems to run (CI run 51717915808).
+#[test]
+fn a_request_after_cancelled_ones_waits_for_them_to_end() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let host = Host::new();
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let woken = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(AtomicUsize::new(0));
+    let (held, begun) = (Arc::clone(&release), Arc::clone(&started));
+    let registry = AiRegistry::new(
+        config(&["m"]),
+        Arc::new(move |_, _, _| {
+            Ok(Arc::new(Held {
+                release: Arc::clone(&held),
+                started: Arc::clone(&begun),
+            }) as Arc<dyn AiProvider>)
+        }),
+        Arc::new(|_| None),
+    )
+    .unwrap();
+    let wakes = Arc::clone(&woken);
+    let mut service = AiService::new(
+        registry,
+        SchedulerLimits::default(),
+        Arc::new(move || {
+            wakes.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let send = |service: &mut AiService| {
+        let request = service
+            .prepare(
+                &host,
+                Purpose::Chat,
+                AiAction::ExplainSelection,
+                &selection(),
+            )
+            .unwrap();
+        service.send(&host, request, Instant::now()).unwrap()
+    };
+    let cap = ide_ai::AiLimits::default().max_concurrent_jobs;
+    let end = Instant::now() + Duration::from_secs(5);
+    for n in 1..=cap {
+        let job = send(&mut service);
+        // An earlier test's thread may still hold a slot.
+        while started.load(Ordering::SeqCst) < n {
+            assert!(Instant::now() < end, "request {n} did not start");
+            assert_eq!(service.poll(&host, Instant::now()), []);
+        }
+        service.cancel(job);
+        assert_eq!(
+            run_until_terminal(&mut service, &host, job),
+            [AiEvent::Cancelled]
+        );
+    }
+    assert_eq!(service.active_jobs(), 0, "nothing seems to run");
+    let next = send(&mut service);
+    assert_eq!(service.poll(&host, Instant::now()), [], "it waits");
+    assert_eq!(service.active_jobs(), 1);
+    release.store(true, Ordering::SeqCst);
+    assert_eq!(
+        run_until_terminal(&mut service, &host, next),
+        [AiEvent::Finished]
+    );
+    assert!(woken.load(Ordering::SeqCst) > 0, "the host is woken");
+}

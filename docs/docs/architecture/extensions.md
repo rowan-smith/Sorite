@@ -285,6 +285,10 @@ sequenceDiagram
 Consent and supervision are not a sandbox. An approved program runs with your full privileges, as every language server and debugger does today. The prompt says so.
 :::
 
+### Colour themes {#colour-themes}
+
+`[[contributes.color_themes]]` (format 6) sets editor, syntax and workbench colours over the built-in theme of its `kind` (`dark`, `light`, `high-contrast-dark`, `high-contrast-light`). Data only: the core parses the colours, the workbench checks that they can be read. See [theming](./theming.md#two-theme-layers) and the [authoring guide](../guides/extension-authoring.md#colour-themes).
+
 ### Icon packs {#icon-packs}
 
 `[[contributes.icon_packs]]` (format 6) names a pack for one or more icon slots and its mapping file. The `[appearance]` settings choose packs by `publisher.extension/id`. `ide_core::icon_packs` reads the mapping on a worker and refuses a pack with any mistake as a whole; `ide_core::icon_images` reads, checks and draws single icons when they are first shown. Format, precedence, limits and security are in [appearance packs](./appearance-packs.md); how to write one is in the [authoring guide](../guides/extension-authoring.md#icon-packs).

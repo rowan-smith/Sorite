@@ -1134,14 +1134,13 @@ impl SoriteApp {
             e.tooltip = item.tooltip.clone();
             e.problem = item.problem;
         }
-        let error = style::colors(ui.ctx()).error;
         let mut run = None;
         let agent_sessions = self.indicator_sessions();
         let mut agent_acts = Vec::new();
         let labels = &mut self.labels;
-        let mut item = |ui: &mut egui::Ui, e: &status::Entry| {
+        let mut plain = |ui: &mut egui::Ui, e: &status::Entry| {
             let color = if e.problem {
-                error
+                style::colors(ui.ctx()).error
             } else {
                 ui.visuals().text_color()
             };
@@ -1157,6 +1156,13 @@ impl SoriteApp {
                 run = Some(c.clone());
             }
         };
+        let mut item = |ui: &mut egui::Ui, e: &status::Entry| {
+            if status::PROTECTED.contains(&e.id.as_str()) {
+                crate::components::protected_area(ui, |ui| plain(ui, e));
+            } else {
+                plain(ui, e);
+            }
+        };
         // The bar's own menu (which items it shows, kept per workspace):
         // on the empty bar, under the items, so their clicks stay theirs.
         let menu = ui.interact(
@@ -1169,7 +1175,15 @@ impl SoriteApp {
                 ui.label("No folder open");
             }
             // Reserved first-party chrome, first and never hidden (AG-010).
-            super::agent_session_ui::agent_session_indicator(ui, &agent_sessions, &mut agent_acts);
+            if !agent_sessions.is_empty() {
+                crate::components::protected_area(ui, |ui| {
+                    super::agent_session_ui::agent_session_indicator(
+                        ui,
+                        &agent_sessions,
+                        &mut agent_acts,
+                    );
+                });
+            }
             for e in entries.iter().filter(|e| e.side == Side::Left) {
                 item(ui, e);
             }

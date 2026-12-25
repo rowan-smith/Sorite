@@ -976,37 +976,40 @@ fn run_panel(
         info
     });
     ui.label(egui::RichText::new(&agent.progress).color(c.muted));
-    ui.horizontal(|ui| {
-        match &agent.waiting {
-            Waiting::Plan => {
-                ui.colored_label(c.warning, "Waiting for your approval");
-                if ui.button("Review Plan…").clicked() {
-                    acts.push(TabAct::Run(run, RunAct::Approve));
+    crate::components::protected_area(ui, |ui| {
+        let c = style::colors(ui.ctx());
+        ui.horizontal(|ui| {
+            match &agent.waiting {
+                Waiting::Plan => {
+                    ui.colored_label(c.warning, "Waiting for your approval");
+                    if ui.button("Review Plan…").clicked() {
+                        acts.push(TabAct::Run(run, RunAct::Approve));
+                    }
                 }
-            }
-            Waiting::Task { .. } => {
-                ui.colored_label(c.warning, "Waiting for your approval");
-                if ui.button("Review Task…").clicked() {
-                    acts.push(TabAct::Run(run, RunAct::Approve));
+                Waiting::Task { .. } => {
+                    ui.colored_label(c.warning, "Waiting for your approval");
+                    if ui.button("Review Task…").clicked() {
+                        acts.push(TabAct::Run(run, RunAct::Approve));
+                    }
+                    if ui.button("Decline").clicked() {
+                        acts.push(TabAct::Run(run, RunAct::Decline));
+                    }
                 }
-                if ui.button("Decline").clicked() {
-                    acts.push(TabAct::Run(run, RunAct::Decline));
+                Waiting::Review => {
+                    ui.colored_label(c.warning, "Changes proposed");
+                    if ui.button("Review Proposal").clicked() {
+                        acts.push(TabAct::Run(run, RunAct::Review));
+                    }
                 }
-            }
-            Waiting::Review => {
-                ui.colored_label(c.warning, "Changes proposed");
-                if ui.button("Review Proposal").clicked() {
-                    acts.push(TabAct::Run(run, RunAct::Review));
+                Waiting::Working => {
+                    ui.spinner();
                 }
+                Waiting::Nothing => {}
             }
-            Waiting::Working => {
-                ui.spinner();
+            if live && ui.button("Stop").clicked() {
+                acts.push(TabAct::Run(run, RunAct::Stop));
             }
-            Waiting::Nothing => {}
-        }
-        if live && ui.button("Stop").clicked() {
-            acts.push(TabAct::Run(run, RunAct::Stop));
-        }
+        });
     });
     ui.separator();
 }
@@ -1208,46 +1211,51 @@ fn agent_row(
         }
         // The supervisor measures no process of an agent run: say so.
         ui.label(egui::RichText::new("CPU and memory: unavailable").color(c.muted));
-        ui.horizontal_wrapped(|ui| {
-            match &row.agent.waiting {
-                Waiting::Plan => {
-                    ui.colored_label(c.warning, "Waiting for your approval");
-                    if ui.button("Review Plan…").clicked() {
-                        acts.push(AgentAct::Run(row.run, RunAct::Approve));
+        crate::components::protected_area(ui, |ui| {
+            let c = style::colors(ui.ctx());
+            ui.horizontal_wrapped(|ui| {
+                match &row.agent.waiting {
+                    Waiting::Plan => {
+                        ui.colored_label(c.warning, "Waiting for your approval");
+                        if ui.button("Review Plan…").clicked() {
+                            acts.push(AgentAct::Run(row.run, RunAct::Approve));
+                        }
+                    }
+                    Waiting::Task { .. } => {
+                        ui.colored_label(c.warning, "Waiting for your approval");
+                        if ui.button("Review Task…").clicked() {
+                            acts.push(AgentAct::Run(row.run, RunAct::Approve));
+                        }
+                        if ui.button("Decline").clicked() {
+                            acts.push(AgentAct::Run(row.run, RunAct::Decline));
+                        }
+                    }
+                    Waiting::Review => {
+                        if ui.button("Review Proposal").clicked() {
+                            acts.push(AgentAct::Run(row.run, RunAct::Review));
+                        }
+                    }
+                    Waiting::Working | Waiting::Nothing => {}
+                }
+                if row.live {
+                    let stop = ui.button("Stop");
+                    stop.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, format!("Stop run {}", row.run.0))
+                    });
+                    if stop.clicked() {
+                        acts.push(AgentAct::Run(row.run, RunAct::Stop));
+                    }
+                    if ui
+                        .small_button("Revoke permission")
+                        .on_hover_text(
+                            "Withdraw the permission you gave this run; it stops at once",
+                        )
+                        .clicked()
+                    {
+                        acts.push(AgentAct::Revoke(row.run));
                     }
                 }
-                Waiting::Task { .. } => {
-                    ui.colored_label(c.warning, "Waiting for your approval");
-                    if ui.button("Review Task…").clicked() {
-                        acts.push(AgentAct::Run(row.run, RunAct::Approve));
-                    }
-                    if ui.button("Decline").clicked() {
-                        acts.push(AgentAct::Run(row.run, RunAct::Decline));
-                    }
-                }
-                Waiting::Review => {
-                    if ui.button("Review Proposal").clicked() {
-                        acts.push(AgentAct::Run(row.run, RunAct::Review));
-                    }
-                }
-                Waiting::Working | Waiting::Nothing => {}
-            }
-            if row.live {
-                let stop = ui.button("Stop");
-                stop.widget_info(|| {
-                    WidgetInfo::labeled(Role::Button, true, format!("Stop run {}", row.run.0))
-                });
-                if stop.clicked() {
-                    acts.push(AgentAct::Run(row.run, RunAct::Stop));
-                }
-                if ui
-                    .small_button("Revoke permission")
-                    .on_hover_text("Withdraw the permission you gave this run; it stops at once")
-                    .clicked()
-                {
-                    acts.push(AgentAct::Revoke(row.run));
-                }
-            }
+            });
         });
         if row.charter_request {
             ui.horizontal_wrapped(|ui| {

@@ -171,6 +171,16 @@ impl PackageJob {
 /// `sorite --check-extension` and `--pack-extension`: what an author runs
 /// on an extension's folder or package. The report, and whether it passed.
 pub fn check_report(path: &Path) -> (String, bool) {
+    check_report_with(path, &|_| Vec::new())
+}
+
+/// [`check_report`], with what else a frontend has to say about the
+/// manifest (which colours of a theme it would replace): warnings, which
+/// never make the check fail.
+pub fn check_report_with(
+    path: &Path,
+    notes: &dyn Fn(&ide_extensions::Manifest) -> Vec<String>,
+) -> (String, bool) {
     let manifest = path.join(ide_extensions::MANIFEST_FILE);
     let mut out = String::new();
     let mut failed = false;
@@ -202,6 +212,9 @@ pub fn check_report(path: &Path) -> (String, bool) {
     match checked {
         Ok((package, files)) => {
             out.push_str(&describe(&package));
+            for note in notes(&package.manifest) {
+                out.push_str(&format!("warning: {note}\n"));
+            }
             for problem in crate::icon_packs::check(&package.manifest, &files) {
                 out.push_str(&format!("error: {problem}\n"));
                 failed = true;
@@ -223,7 +236,16 @@ pub fn check_report(path: &Path) -> (String, bool) {
 
 /// Check `folder`, then pack it into `into`.
 pub fn pack_report(folder: &Path, into: &Path) -> (String, bool) {
-    let (mut out, passed) = check_report(folder);
+    pack_report_with(folder, into, &|_| Vec::new())
+}
+
+/// [`pack_report`] with the notes of [`check_report_with`].
+pub fn pack_report_with(
+    folder: &Path,
+    into: &Path,
+    notes: &dyn Fn(&ide_extensions::Manifest) -> Vec<String>,
+) -> (String, bool) {
+    let (mut out, passed) = check_report_with(folder, notes);
     if !passed {
         return (out, false);
     }

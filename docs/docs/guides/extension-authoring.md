@@ -4,7 +4,7 @@ title: Write an extension
 
 # Write an extension
 
-An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, editor themes, keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
+An extension is a folder with one file, `extension.toml`. It can add file types, decorations, commands, settings, [colour themes](#colour-themes), keymaps, [icon packs](#icon-packs) and [adapters for tools you installed](../architecture/extensions.md#declared-adapters). It is data: nothing in it runs.
 
 This guide builds a small one that recognises release note files and marks breaking changes. The finished folder is in the repository under `fixtures/docs-workspaces/extension`.
 
@@ -89,6 +89,38 @@ A package holds at most 2,560 files, 4 MiB each and 16 MiB together. File names 
 
 [Install the package](./extensions.md#installing-from-a-file) in Sorite, open a `.notes` file and look for the mark. To try a change, raise the version, pack and install again. Sorite does not need a restart.
 
+## Colour themes {#colour-themes}
+
+`[[contributes.themes]]` colours the editor. With format 6, `[[contributes.color_themes]]` colours the window too:
+
+```toml
+[[contributes.color_themes]]
+id = "night"
+label = "Harbour Night"
+kind = "dark"            # also light, high-contrast-dark, high-contrast-light
+
+[contributes.color_themes.editor]
+background = "#0f1f2b"
+foreground = "#d6e4ec"
+
+[contributes.color_themes.syntax]
+keyword = "#ffb86b"
+
+[contributes.color_themes.workbench]
+panel = "#132836"
+text = "#d6e4ec"
+accent = "#ffb86b"
+on_accent = "#1c1206"
+```
+
+- **What you leave out** comes from Sorite's theme of the same `kind`. The editor and syntax keys are in [theming](../architecture/theming.md#two-theme-layers), the `workbench` roles and their meaning on the [design tokens](../development/design-tokens.md#colour-roles) page. The `tone_…` roles colour the file badges.
+- **Readable, or replaced.** Sorite checks each text and icon colour on the surfaces it is drawn on. One that fails is replaced by Sorite's own; if your text is fine and the surface is the problem, the surface is replaced. High contrast kinds need 7:1 for text.
+- **The editor's `background`** also colours the active tab.
+- **Only `hover`** and the editor's selection, current line and highlights may be see-through.
+- **Not yours to colour:** questions, trust, sharing, approvals and banners.
+
+`sorite --check-extension` lists the colours that would be replaced as warnings, with the contrast they have and need. A complete example is in `fixtures/docs-workspaces/color-themes` in Sorite's source.
+
 ## Icon packs {#icon-packs}
 
 An icon pack is SVG files and one mapping file that says what each icon stands for. The finished example is in the repository under `fixtures/docs-workspaces/icon-pack`.
@@ -149,7 +181,7 @@ Try a pack by packing and installing it. A folder copied into Sorite's configura
 
 ## Versions
 
-- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except icon packs, which need 6. An older Sorite refuses a newer format and says so.
+- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except icon packs and colour themes of the whole window, which need 6. An older Sorite refuses a newer format and says so.
 - `host.api` says which versions of Sorite's extension interface you support. `^0.1` means 0.1 and its fixes. Another range is refused with a message that names both.
 - `version` is yours. Extensions that need yours can ask for a range, such as `requires = [{ id = "example.release-notes", version = "^1" }]`.
 

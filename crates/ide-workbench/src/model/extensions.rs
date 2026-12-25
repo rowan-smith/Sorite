@@ -322,6 +322,8 @@ pub struct Pane {
     pub enablement: Option<ExtensionEnablement>,
     /// What the selection did and runs now (EM-014).
     pub diagnostics: Option<ExtensionDiagnostics>,
+    /// What of the selection's themes and icon packs is not used, and why.
+    pub appearance_notes: Vec<String>,
     /// Authors and publishers over every installed extension, for the
     /// pickers.
     pub authors: Vec<String>,
@@ -358,6 +360,7 @@ impl Default for Pane {
             details: None,
             enablement: None,
             diagnostics: None,
+            appearance_notes: Vec::new(),
             authors: Vec::new(),
             publishers: Vec::new(),
             consent: None,
@@ -419,6 +422,12 @@ impl Pane {
             .selected
             .as_deref()
             .and_then(|id| ide.extension_diagnostics(id));
+        self.appearance_notes = self
+            .list
+            .selected
+            .as_deref()
+            .map(|id| appearance_notes(ide, id))
+            .unwrap_or_default();
     }
 
     /// Rebuild what changed (cheap when nothing did): the list for the
@@ -1106,6 +1115,19 @@ pub fn event_text(event: &ExtensionEvent, now: SystemTime) -> String {
         });
     }
     text
+}
+
+fn appearance_notes(ide: &Ide, id: &str) -> Vec<String> {
+    let mut out = ide
+        .extensions()
+        .records()
+        .iter()
+        .find(|r| r.id == id)
+        .and_then(|r| r.manifest.as_ref())
+        .map(super::tokens::theme_notes)
+        .unwrap_or_default();
+    out.extend(ide.icon_pack_notes(id));
+    out
 }
 
 /// What an extension runs now and how its programs fared, as lines (empty

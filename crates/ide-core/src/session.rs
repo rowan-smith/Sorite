@@ -4604,6 +4604,12 @@ impl Ide {
         });
     }
 
+    fn use_theme(&mut self, theme: Theme) {
+        self.appearance
+            .set_theme_contrast(theme.high_contrast, &self.languages);
+        self.theme = theme;
+    }
+
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
         let id = id.to_owned();
         let id = id.as_str();
@@ -4613,7 +4619,7 @@ impl Ide {
             .find(|t| t.id == id)
             .cloned()
             .ok_or_else(|| format!("theme `{id}` is not available"))?;
-        self.theme = theme;
+        self.use_theme(theme);
         self.settings.theme = None;
         self.settings.appearance.color_theme = Some(id.to_owned());
         let slots = self
@@ -4663,7 +4669,7 @@ impl Ide {
         self.settings.appearance = settings;
         self.settings.theme = None;
         if let Some(theme) = theme {
-            self.theme = theme;
+            self.use_theme(theme);
         }
         self.persist_settings();
         self.icon_packs_tick();
@@ -4719,11 +4725,14 @@ impl Ide {
         self.appearance.classify(&facts)
     }
 
-    /// Switch between the built-in light and dark themes.
+    /// Switch between the built-in light and dark themes; a high contrast
+    /// theme gives way to the other high contrast theme.
     pub fn toggle_theme(&mut self) {
-        let next = match self.theme.variant() {
-            ThemeVariant::Dark => theme::BUILTIN_LIGHT,
-            ThemeVariant::Light => theme::BUILTIN_DARK,
+        let next = match (self.theme.variant(), self.theme.high_contrast) {
+            (ThemeVariant::Dark, false) => theme::BUILTIN_LIGHT,
+            (ThemeVariant::Light, false) => theme::BUILTIN_DARK,
+            (ThemeVariant::Dark, true) => theme::BUILTIN_HIGH_CONTRAST_LIGHT,
+            (ThemeVariant::Light, true) => theme::BUILTIN_HIGH_CONTRAST_DARK,
         };
         let _ = self.set_theme(next);
     }
@@ -4913,14 +4922,20 @@ impl Ide {
         self.icon_packs_tick();
         self.mark(crate::invalidations::Invalidation::Appearance { slot: None });
 
-        let mut themes = vec![theme::builtin_dark(), theme::builtin_light()];
-        for contributed in &contributions.themes {
-            let (theme, unknown) = theme::from_contribution(contributed);
-            if !unknown.is_empty() {
+        let mut themes = Vec::from(theme::builtins());
+        let editor_only = contributions
+            .themes
+            .iter()
+            .map(|c| (&c.extension_id, theme::from_contribution(c)));
+        let whole = contributions
+            .color_themes
+            .iter()
+            .map(|c| (&c.extension_id, theme::from_color_theme(c)));
+        for (extension, (theme, unused)) in editor_only.chain(whole) {
+            if !unused.is_empty() {
                 self.notices.push(Notice::Warning(format!(
-                    "{}: ignored unknown theme keys {}",
-                    contributed.extension_id,
-                    unknown.join(", ")
+                    "{extension}: ignored theme keys {}",
+                    unused.join(", ")
                 )));
             }
             themes.push(theme);
@@ -4931,13 +4946,14 @@ impl Ide {
             .color_theme()
             .map(|t| t.to_owned())
             .unwrap_or_else(|| self.profile.theme.clone());
-        self.theme = self
+        let theme = self
             .themes
             .iter()
             .find(|t| t.id == wanted)
             .or_else(|| self.themes.iter().find(|t| t.id == self.profile.theme))
             .cloned()
             .unwrap_or_else(theme::builtin_dark);
+        self.use_theme(theme);
 
         let mut patterns = Vec::new();
         for contributed in &contributions.decorations {

@@ -364,6 +364,7 @@ pub fn contributed(m: &Manifest) -> Vec<(&'static str, Vec<String>)> {
     [
         ("languages", names(&c.languages, |l| &l.name)),
         ("themes", names(&c.themes, |t| &t.label)),
+        ("colour themes", names(&c.color_themes, |t| &t.label)),
         ("icon packs", names(&c.icon_packs, |p| &p.label)),
         ("commands", names(&c.commands, |t| &t.title)),
         ("settings", names(&c.settings, |s| &s.id)),

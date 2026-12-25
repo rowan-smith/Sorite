@@ -689,10 +689,51 @@ pub fn notification(
     out
 }
 
+/// An area inside a view that no theme may restyle (approvals, trust, who
+/// made an extension). While a contributed theme changes the window, it is
+/// drawn in the built-in colours on its own backing with a border that
+/// stands out from it, so no colour around it can hide it.
+pub fn protected_area<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    // Room at the sides only: a bar's height is fixed.
+    let side = style::margin_small(ui.ctx()).left;
+    protected_frame(ui, egui::Margin::symmetric(side, 0), draw)
+}
+
+fn protected_frame<R>(
+    ui: &mut egui::Ui,
+    margin: egui::Margin,
+    draw: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let ctx = ui.ctx().clone();
+    if !style::is_restyled(&ctx) {
+        return draw(ui);
+    }
+    style::protected(&ctx, || {
+        let c = style::colors(&ctx);
+        let border = egui::Stroke::new(style::tokens(&ctx).shape.border, c.muted);
+        ui.scope(|ui| {
+            ui.set_style(ctx.global_style());
+            egui::Frame::new()
+                .fill(c.panel)
+                .stroke(border)
+                .inner_margin(margin)
+                .show(ui, draw)
+                .inner
+        })
+        .inner
+    })
+}
+
 /// A banner above the editor: a message and its actions, on the banner
 /// fill; the message is an alert for assistive technology. Returns the index of
 /// the action chosen.
 pub fn banner(ui: &mut egui::Ui, text: &str, actions: &[&str]) -> Option<usize> {
+    protected_frame(ui, egui::Margin::ZERO, |ui| {
+        banner_content(ui, text, actions)
+    })
+}
+
+fn banner_content(ui: &mut egui::Ui, text: &str, actions: &[&str]) -> Option<usize> {
     let mut chosen = None;
     egui::Frame::new()
         .fill(style::banner(ui.ctx()))
@@ -742,16 +783,19 @@ pub fn dialog<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
     footer: impl FnOnce(&mut egui::Ui),
 ) -> DialogResponse<R> {
-    let modal = egui::Modal::new(id).show(ctx, |ui| {
-        ui.set_width(style::sizes(ui.ctx()).dialog);
-        let heading = ui.heading(title);
-        let title = title.to_owned();
-        heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &title));
-        ui.add_space(style::spacing(ui.ctx()).s);
-        let inner = body(ui);
-        ui.add_space(style::spacing(ui.ctx()).m);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), footer);
-        inner
+    // What the application asks is never restyled by a theme.
+    let modal = style::protected(ctx, || {
+        egui::Modal::new(id).show(ctx, |ui| {
+            ui.set_width(style::sizes(ui.ctx()).dialog);
+            let heading = ui.heading(title);
+            let title = title.to_owned();
+            heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &title));
+            ui.add_space(style::spacing(ui.ctx()).s);
+            let inner = body(ui);
+            ui.add_space(style::spacing(ui.ctx()).m);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), footer);
+            inner
+        })
     });
     let escape = modal.is_top_modal
         && !modal.any_popup_open

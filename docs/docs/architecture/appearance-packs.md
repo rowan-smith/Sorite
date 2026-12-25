@@ -5,7 +5,7 @@ title: Appearance packs and semantic icons
 # Appearance packs and semantic icons
 
 :::info Accepted with conditions
-This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13), and so are icon packs from extensions (P4-035); see [Implemented so far](#implemented-so-far). Colour themes, typography and bundles as packs are not done yet. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
+This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13), and so are icon packs and colour themes from extensions and the high contrast themes (P4-035); see [Implemented so far](#implemented-so-far). Typography and bundles as packs are not done yet. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
 :::
 
 Sorite lets a person choose, independently, how files, projects, workbench actions and code symbols are drawn, which colours the editor and the workbench use, and which typography profile applies. Each choice is an **appearance pack** contributed as data through the existing extension platform (ADR 0055, Tier 0) and the presentation registry (ADR 0051). Built-in and third-party packs use the same contracts. No code from a pack ever runs.
@@ -30,7 +30,7 @@ The built-in file pack maps no roles yet, so items look as they did before (lang
 
 ### As built {#as-built}
 
-Where the implementation of icon packs differs from the sections below, this list applies.
+Where the implementation differs from the sections below, this list applies.
 
 - **Digests.** A package's listing already has the SHA-256 of every file, so `sha256` keys in the mapping are optional there. An extension folder copied in by hand has no listing: its mapping must give each file's digest, or the pack is refused with a message that says so.
 - **Tints.** A built-in glyph is drawn in the text colour unless it says otherwise; an SVG file keeps its own colours unless it says otherwise. The key is `tint`, not `tone`.
@@ -39,6 +39,7 @@ Where the implementation of icon packs differs from the sections below, this lis
 - **No cache of parsed trees.** An icon is parsed again for another size. Its image is cached, and sizes change rarely.
 - **Slow icons.** An icon that takes more than 50 ms of processor time is tried once more, because one slow run on a busy machine says little. The second time it is given up. The two-second watchdog also counts processor time where the platform tells it (Linux); elsewhere it allows fifteen times as much elapsed time.
 - **Priority.** The icon thread lowers its own priority on Linux only. It ends after ten idle seconds.
+- **Colour themes.** Ids are local to the extension, as for icon packs. Themes for the editor alone and for the window share one set of ids. The window's `editor`, `current_line` and `gutter_text` roles follow the theme's editor colours. Hints on a hovered or selected row need 3.0, because Sorite Dark itself has 3.5 there. Syntax colours are not checked. The protected areas are listed in [theming](./theming.md#two-theme-layers).
 - **Not used yet.** No view draws `symbol-icons`, and buttons ask for their glyph's key and not for `command.*` keys. Overlays keep their own colours.
 
 ## 1. Model
@@ -192,7 +193,7 @@ license = "MIT"                        # SPDX expression, shown in Settings
 attribution = "Icons by Acme contributors"
 
 [[contributes.color_themes]]
-id = "acme.icons/acme-dark"
+id = "acme-dark"
 label = "Acme Dark"
 kind = "dark"                          # dark, light, high-contrast-dark, high-contrast-light
 editor = { background = "#1e1f22" }

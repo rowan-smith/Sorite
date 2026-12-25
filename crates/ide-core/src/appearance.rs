@@ -428,6 +428,8 @@ pub struct Item<'a> {
 /// interner and the classification rules.
 pub struct Appearance {
     settings: AppearanceSettings,
+    /// The active colour theme is a high contrast one.
+    theme_high_contrast: bool,
     interner: Interner,
     tables: Arc<Tables>,
     diagnostics: Vec<String>,
@@ -456,6 +458,7 @@ impl Appearance {
     pub(crate) fn new(settings: AppearanceSettings, languages: &LanguageRegistry) -> Self {
         let mut appearance = Appearance {
             settings,
+            theme_high_contrast: false,
             interner: Interner::default(),
             tables: Arc::new(Tables {
                 generation: 0,
@@ -775,6 +778,21 @@ impl Appearance {
             .sum()
     }
 
+    /// Whether icons are drawn for strong contrast: the person asked for
+    /// it, or chose a high contrast colour theme.
+    pub fn high_contrast(&self) -> bool {
+        self.settings.high_contrast || self.theme_high_contrast
+    }
+
+    /// The active colour theme changed.
+    pub(crate) fn set_theme_contrast(&mut self, high: bool, languages: &LanguageRegistry) {
+        let before = self.high_contrast();
+        self.theme_high_contrast = high;
+        if self.high_contrast() != before {
+            self.rebuild(languages);
+        }
+    }
+
     /// Replace the settings; returns the slots whose look changed.
     pub(crate) fn set_settings(
         &mut self,
@@ -832,7 +850,7 @@ impl Appearance {
             slot,
             class,
             item,
-            self.settings.high_contrast,
+            self.high_contrast(),
         )
     }
 
@@ -853,7 +871,7 @@ impl Appearance {
                 .unwrap_or_else(|| Entry::builtin(AssetRef::glyph(glyph), Tint::Text))
         };
         let base = layers.into_iter().flatten().find_map(find);
-        finish(base, builtin, None, self.settings.high_contrast)
+        finish(base, builtin, None, self.high_contrast())
     }
 }
 

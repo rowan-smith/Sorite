@@ -119,6 +119,21 @@ Select it and press **Remove…**. The prompt lists what stops and which extensi
 
 To make one yourself, see [Write an extension](./extension-authoring.md).
 
+## Colour themes {#colour-themes}
+
+An extension can bring colours for the code only, or for the whole window. Choose a theme in **Settings > Appearance > Colour theme**.
+
+![The Harbour Night example theme: blue tool windows and orange accents. The Restricted mode banner and the trust and sharing items in the status bar keep Sorite's own colours and a border.](/img/docs/guides/extensions/color-theme-dark.png)
+
+- Whatever the theme, Sorite's own colours are kept for every question Sorite asks, the banners, the trust and sharing items in the status bar, agent approvals and where an extension comes from. A theme cannot disguise them.
+
+![The question Trust this folder? in Sorite's own colours over the Harbour Morning example theme.](/img/docs/guides/extensions/color-theme-question-light.png)
+
+- A colour that could not be read on what lies below it is replaced by Sorite's. The extension's **Diagnostics** list which ones, and why. Syntax colours are not checked.
+- If you turn the extension off, Sorite's theme returns and your choice is kept for when the extension is back.
+
+To make a theme, see [Write an extension](./extension-authoring.md#colour-themes).
+
 ## Icon packs {#icon-packs}
 
 An extension can bring its own icons for files and folders, for project items or for Sorite's buttons. Installing it changes nothing yet: you choose the pack in **Settings > Appearance**, separately for **File icons**, **Project icons**, **Workbench icons** and **Symbol icons**.

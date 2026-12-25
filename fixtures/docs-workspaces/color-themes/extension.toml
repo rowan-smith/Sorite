@@ -1,0 +1,87 @@
+manifest_version = 6
+id = "example.harbour-themes"
+name = "Harbour Themes"
+version = "1.0.0"
+publisher = "example"
+description = "Two colour themes for the whole window, as an example."
+categories = ["themes"]
+tags = ["themes", "example"]
+license = "MIT"
+
+[host]
+api = "^0.1"
+
+[[contributes.color_themes]]
+id = "night"
+label = "Harbour Night"
+kind = "dark"
+
+[contributes.color_themes.editor]
+background = "#0f1f2b"
+foreground = "#d6e4ec"
+gutter_foreground = "#6f8a9b"
+line_highlight = "#17303f"
+selection = "#2b6a8a80"
+caret = "#ffb86b"
+
+[contributes.color_themes.syntax]
+keyword = "#ffb86b"
+function = "#7fd1f0"
+type = "#8fe0c4"
+string = "#c9e29b"
+number = "#f2a9a0"
+comment = "#7f9aab"
+
+[contributes.color_themes.workbench]
+panel = "#132836"
+toolbar = "#183243"
+rail = "#112430"
+status = "#112430"
+border = "#2a4a5e"
+text = "#d6e4ec"
+text_muted = "#9db4c2"
+text_strong = "#f2f8fb"
+accent = "#ffb86b"
+on_accent = "#1c1206"
+selection = "#1f4a61"
+pressed = "#24536c"
+focus_ring = "#ffb86b"
+badge = "#24465a"
+input = "#0f1f2b"
+disabled = "#7a919f"
+
+[[contributes.color_themes]]
+id = "morning"
+label = "Harbour Morning"
+kind = "light"
+
+[contributes.color_themes.editor]
+background = "#fdf9f1"
+foreground = "#2c3e4a"
+gutter_foreground = "#7c8790"
+line_highlight = "#f5ecdb"
+caret = "#a34a00"
+
+[contributes.color_themes.syntax]
+keyword = "#a34a00"
+function = "#0b5f80"
+type = "#0f6b52"
+string = "#4d6b12"
+comment = "#6b7780"
+
+[contributes.color_themes.workbench]
+panel = "#f7efe1"
+toolbar = "#f3e9d8"
+rail = "#efe4d1"
+status = "#efe4d1"
+border = "#d9c9ad"
+text = "#2c3e4a"
+text_muted = "#55636d"
+text_strong = "#1b2a34"
+accent = "#a34a00"
+on_accent = "#ffffff"
+selection = "#f3d9b8"
+pressed = "#eccca2"
+focus_ring = "#a34a00"
+badge = "#e8d8bd"
+input = "#fffdf8"
