@@ -70,17 +70,27 @@ pub fn serve(options: &Options, folder: &Path) -> Result<(), String> {
     result.map(|why| eprintln!("sorite-dev-mcp: session ended: {why}"))
 }
 
-/// Create the folder for this user only, or take over one whose session
-/// ended, and lock it.
+/// Create a folder that only this user can read.
+#[cfg(unix)]
+fn create_private(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(folder)
+}
+
+/// Create the folder with the access rules of the folder above it: name one
+/// inside the user profile, such as the temporary folder.
+#[cfg(not(unix))]
+fn create_private(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(folder)
+}
+
+/// Create the folder, or take over one whose session ended, and lock it.
 fn claim(folder: &Path) -> Result<std::fs::File, String> {
     let shown = folder.display();
     if !folder.is_absolute() {
         return Err(format!("{shown}: the session folder is an absolute path"));
     }
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(folder) {
+    match create_private(folder) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let ours = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir())

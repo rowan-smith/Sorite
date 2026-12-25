@@ -3365,7 +3365,7 @@ Decisions: [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md) (accep
 
 Owner request of 2026-12-25: real use now, from the development session itself, without MCP registration, another Claude process or a sign-in workaround. Design: [persistent CLI](../architecture/platform/external-agent-dogfooding.md#persistent-cli). Code: `tools/dev-mcp/src/session.rs`, `tools/dev-mcp/dogfood.py`. No new dependency, listener, permission or backend.
 
-**Tests.** `sorite-dev-mcp` unit tests (one session per folder, a stranger's folder is left alone, the lock goes with the process, bounded whole requests, short names), `a_session_answers_separate_command_lines_and_closes` against a real Sorite on Linux, `tools/ci/test_dogfood.py` (only tracked files reach the copy, links are not followed, nothing goes back). Not run on Windows or macOS.
+**Tests.** `sorite-dev-mcp` unit tests (one session per folder, a stranger's folder is left alone, the lock goes with the process, bounded whole requests, short names), `a_session_answers_separate_command_lines_and_closes` against a real Sorite on Linux, `tools/ci/test_dogfood.py` (only tracked files reach the copy, links are not followed, nothing goes back). Not run on Windows or macOS; the Windows target is only compiled and linted. The first push (`f6ea0e49`) failed that lint because the check was run after the push; corrected in the next commit.
 
 **MCP blocker.** Claude Code in this container has no signed-in account for model sessions of its own, and this session's tool list is fixed from outside. All figures below are CLI figures. There are no MCP figures.
 
