@@ -2,10 +2,17 @@
 //! from `package.json`. Nothing is run.
 
 use ide_language_api::frameworks::{
-    Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkSpec,
-    MAX_FACTS_PER_FILE, ProjectInput, clip, major_of, relative_import,
+    Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkRun,
+    FrameworkSpec, FrameworkStart, MAX_FACTS_PER_FILE, ProjectInput, clip, major_of,
+    relative_import,
 };
+use ide_language_api::prelude::TaskAction;
 use ide_language_api::relations::utf16_column;
+
+use crate::tasks::script_action;
+
+/// How a package script is named.
+const SCRIPT: &str = "npm run ";
 
 pub const ID: &str = "sorite.javascript.node";
 
@@ -50,7 +57,6 @@ impl FrameworkModule for Node {
             return;
         };
         let text = input.text;
-        let manager = "npm run";
         if let Some(scripts) = package.get("scripts").and_then(|s| s.as_object()) {
             let start = text.find("\"scripts\"").unwrap_or(0);
             for (name, command) in scripts {
@@ -59,7 +65,7 @@ impl FrameworkModule for Node {
                 }
                 let at = find_key(text, start, name);
                 out.push(json_fact(
-                    format!("{manager} {name}"),
+                    format!("{SCRIPT}{name}"),
                     format!("script: {}", command.as_str().unwrap_or_default()),
                     text,
                     at,
@@ -99,6 +105,23 @@ impl FrameworkModule for Node {
                 link,
             ));
         }
+    }
+
+    /// A script is the task `package.json` already gives. Checking and
+    /// formatting scripts stay in Tasks.
+    fn run(&self, rel: &str, fact: &FrameworkFact) -> Option<FrameworkRun> {
+        let script = fact.name.strip_prefix(SCRIPT)?;
+        if !fact.detail.starts_with("script: ") || script_action(script) == TaskAction::Check {
+            return None;
+        }
+        let package = rel.rsplit_once('/').map_or(".", |(folder, _)| folder);
+        Some(FrameworkRun {
+            name: script.to_owned(),
+            start: FrameworkStart::Task {
+                id: format!("script:{package}:{script}"),
+            },
+            folder: None,
+        })
     }
 }
 

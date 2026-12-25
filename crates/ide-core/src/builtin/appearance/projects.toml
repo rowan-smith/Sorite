@@ -13,6 +13,18 @@ binary = { glyph = "play", tint = "green" }
 test = { glyph = "check", tint = "green" }
 example = { glyph = "file", tint = "yellow" }
 package = { glyph = "box", tint = "orange" }
+# Frameworks a project's own files name: initials, never a logo.
+aspnetcore = { glyph = "box", badge = "AN", tint = "purple" }
+razor = { glyph = "box", badge = "RZ", tint = "purple" }
+spring = { glyph = "box", badge = "SP", tint = "green" }
+express = { glyph = "box", badge = "EX", tint = "muted" }
+react = { glyph = "box", badge = "RE", tint = "blue" }
+vue = { glyph = "box", badge = "VU", tint = "green" }
+angular = { glyph = "box", badge = "NG", tint = "red" }
+django = { glyph = "box", badge = "DJ", tint = "green" }
+flask = { glyph = "box", badge = "FL", tint = "teal" }
+fastapi = { glyph = "box", badge = "FA", tint = "teal" }
+axum = { glyph = "box", badge = "AX", tint = "orange" }
 
 [map]
 "resource.file" = "file"
@@ -27,3 +39,14 @@ package = { glyph = "box", tint = "orange" }
 "target.test" = "test"
 "target.example" = "example"
 "target.package" = "package"
+"framework.aspnetcore" = "aspnetcore"
+"framework.razor" = "razor"
+"framework.spring" = "spring"
+"framework.express" = "express"
+"framework.react" = "react"
+"framework.vue" = "vue"
+"framework.angular" = "angular"
+"framework.django" = "django"
+"framework.flask" = "flask"
+"framework.fastapi" = "fastapi"
+"framework.axum" = "axum"

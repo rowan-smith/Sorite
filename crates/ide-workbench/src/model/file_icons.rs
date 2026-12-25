@@ -13,7 +13,9 @@ use std::path::Path;
 use ide_core::Ide;
 use ide_core::appearance::{Facts, Item};
 use ide_core::contracts::IconTone;
-use ide_core::contracts::appearance::{AssetRef, Glyph, IconRef, ItemKind, PackAsset, Tint};
+use ide_core::contracts::appearance::{
+    AssetRef, Family, Glyph, IconRef, ItemKind, PackAsset, Tint,
+};
 use ide_core::languages::provider::TargetKind;
 
 use super::explorer::Kind;
@@ -220,7 +222,15 @@ pub fn of_file(ide: &Ide, path: &Path) -> FileIcon {
 /// The icon of a logical row of the project tool window: projects,
 /// groups and targets from the project icons, the rest from the
 /// workbench icons. `None` for files and documents (their own icons).
-pub fn of_logical(ide: &Ide, kind: Kind, target: Option<TargetKind>) -> Option<FileIcon> {
+///
+/// A project's own icon can name its framework: `frameworks` are the ids
+/// its files name ([`Ide::project_frameworks`]).
+pub fn of_logical(
+    ide: &Ide,
+    kind: Kind,
+    target: Option<TargetKind>,
+    frameworks: &[String],
+) -> Option<FileIcon> {
     let appearance = ide.appearance();
     let item = match kind {
         Kind::File | Kind::Document => return None,
@@ -240,6 +250,10 @@ pub fn of_logical(ide: &Ide, kind: Kind, target: Option<TargetKind>) -> Option<F
     let class = appearance.classify(&Facts {
         kind: item,
         target,
+        project: &frameworks
+            .iter()
+            .map(|id| (Family::Framework, id.as_str()))
+            .collect::<Vec<_>>(),
         ..Facts::default()
     });
     Some(FileIcon::from_ref(
@@ -290,7 +304,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nf-logical-icons-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
-        let of = |k, t| of_logical(&ide, k, t).map(|i| (i.glyph, i.tone));
+        let of = |k, t| of_logical(&ide, k, t, &[]).map(|i| (i.glyph, i.tone));
         assert_eq!(of(Kind::Project, None), Some((Icon::Box, None)));
         assert_eq!(of(Kind::Group, None), Some((Icon::Layers, None)));
         assert_eq!(

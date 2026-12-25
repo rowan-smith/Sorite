@@ -569,7 +569,10 @@ impl LanguageProvider for JavaProjects {
         crate::frameworks::modules()
     }
     fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
-        vec![std::sync::Arc::new(crate::relations::MavenModules)]
+        vec![
+            std::sync::Arc::new(crate::relations::MavenModules),
+            std::sync::Arc::new(crate::config_keys::SpringProperties),
+        ]
     }
     fn id(&self) -> &ProviderId {
         &self.id

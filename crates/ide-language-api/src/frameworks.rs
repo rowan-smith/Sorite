@@ -237,6 +237,30 @@ pub struct Detected {
     pub needs_facts: bool,
 }
 
+/// How a fact is run ([`FrameworkModule::run`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameworkRun {
+    /// The configuration's name (`flask --app shop run`).
+    pub name: String,
+    pub start: FrameworkStart,
+    /// The folder it runs in, relative to the project; `None` is the
+    /// project's own folder.
+    pub folder: Option<String>,
+}
+
+/// What a [`FrameworkRun`] starts. It names something the language's
+/// other providers already run, so it brings no command of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameworkStart {
+    /// A module of the project by name (`python -m <module>`).
+    Module { module: String, args: Vec<String> },
+    /// A launch profile of the project the fact was read in
+    /// ([`crate::provider::LanguageProvider::launch_profile`]).
+    LaunchProfile { profile: String },
+    /// A task of the project, by its id.
+    Task { id: String },
+}
+
 /// A framework module. Pure: the same input always gives the same output.
 pub trait FrameworkModule: Send + Sync + fmt::Debug {
     fn spec(&self) -> &FrameworkSpec;
@@ -245,6 +269,13 @@ pub trait FrameworkModule: Send + Sync + fmt::Debug {
     /// Facts of one file, at most [`MAX_FACTS_PER_FILE`] (the host drops
     /// the rest and says so).
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>);
+    /// What running `fact` (one of this module's, read from the file at
+    /// `rel`) means as a run configuration, when it can be run. Only a
+    /// description: the host makes a configuration of it that the person
+    /// sees, changes and saves; nothing runs. Contract 3.35.
+    fn run(&self, _rel: &str, _fact: &FrameworkFact) -> Option<FrameworkRun> {
+        None
+    }
     /// Problems across the project's facts of this module.
     fn inspect(&self, _facts: &[FrameworkFact]) -> Vec<FrameworkFinding> {
         Vec::new()

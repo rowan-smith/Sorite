@@ -11,7 +11,7 @@ pub mod django;
 pub mod fastapi;
 pub mod flask;
 pub mod sqlalchemy;
-mod syntax;
+pub(crate) mod syntax;
 
 #[cfg(test)]
 mod tests;
@@ -19,7 +19,8 @@ mod tests;
 use std::sync::Arc;
 
 use ide_language_api::frameworks::{
-    Basis, Detected, FactKind, FactLink, FrameworkFact, FrameworkModule, ProjectInput, clip,
+    Basis, Detected, FactKind, FactLink, FrameworkFact, FrameworkModule, FrameworkRun,
+    FrameworkStart, ProjectInput, clip,
 };
 use tree_sitter::Node;
 
@@ -276,6 +277,23 @@ pub(crate) fn receivers<'t>(
 }
 
 /// A module path for a file (`shop/app.py` → `shop.app`).
+/// A development server started as `python -m <module> <args>`.
+pub(crate) fn module_run(
+    name: &str,
+    module: &str,
+    args: &[&str],
+    folder: Option<String>,
+) -> FrameworkRun {
+    FrameworkRun {
+        name: name.to_owned(),
+        start: FrameworkStart::Module {
+            module: module.to_owned(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+        },
+        folder,
+    }
+}
+
 pub(crate) fn module_of(rel: &str) -> String {
     rel.trim_end_matches(".py")
         .trim_end_matches("/__init__")

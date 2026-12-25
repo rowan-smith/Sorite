@@ -577,6 +577,21 @@ impl Ide {
                 TaskAction::Test => RunKind::Test,
                 _ => continue,
             };
+            // A target several tasks share (each script of a package, each
+            // framework of a project) does not say which one: the task's
+            // id does.
+            let shared = report
+                .tasks
+                .iter()
+                .filter(|t| {
+                    t.project == task.project && t.action == task.action && t.target == task.target
+                })
+                .count()
+                > 1;
+            let target = match &task.target {
+                Some(target) if !shared => target.clone(),
+                _ => task.id.clone(),
+            };
             let name = task.label.clone();
             let base = slug(&format!(
                 "{}-{}",
@@ -584,11 +599,11 @@ impl Ide {
                     .rsplit(['/', '\\', ':'])
                     .next()
                     .unwrap_or(&task.project),
-                task.target.as_deref().unwrap_or(&task.id)
+                target
             ));
             let exists = self.run_configs.entries.iter().any(|e| {
                 e.config.project.as_deref() == Some(task.project.as_str())
-                    && e.config.target == task.target
+                    && e.config.target.as_deref() == Some(target.as_str())
                     && e.config.kind == kind
             });
             if exists || out.len() >= 64 {
@@ -600,7 +615,7 @@ impl Ide {
             }
             config.project = Some(task.project.clone());
             config.provider = Some(task.provider.to_string());
-            config.target = task.target.clone().or_else(|| Some(task.id.clone()));
+            config.target = Some(target);
             out.push(config);
         }
         out

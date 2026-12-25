@@ -31,8 +31,10 @@ pub enum RelationKind {
     /// MSBuild project reference, a Maven module, a CMake subdirectory, an
     /// npm workspace package).
     BuildReference,
-    /// A configuration key and the typed site a framework binds it to.
-    /// No provider in this build reports it.
+    /// A key of the project's configuration files (the target) and the
+    /// code that reads it (the source), by a framework's conventions. The
+    /// target's `evidence` is the whole key as the framework writes it
+    /// (`Smtp:Host`); a value is never reported.
     ConfigBinding,
 }
 
@@ -179,6 +181,53 @@ pub trait RelationProvider: Send + Sync + fmt::Debug {
     /// Anchors of one file, at most [`MAX_ANCHORS_PER_FILE`] (the host
     /// drops the rest and says so).
     fn anchors(&self, input: &FileInput<'_>, out: &mut Vec<Anchor>);
+    /// Whether the caret, after `before` on its line of the file `rel`,
+    /// is where a configuration key is written (contract 3.35). The host
+    /// then offers the keys the configuration files set.
+    fn key_prompt(&self, _rel: &str, _before: &str) -> Option<KeyPrompt> {
+        None
+    }
+}
+
+/// A place where a configuration key is being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPrompt {
+    /// Where the typed part begins, as a byte offset into the line.
+    pub start: usize,
+    /// What the keys offered start with ([`Anchor::key`]).
+    pub scope: String,
+    pub separator: char,
+    /// Leading segments of the whole key that the place implies, left out
+    /// of what is inserted (`GetConnectionString` implies one).
+    pub implied: usize,
+}
+
+/// Lines and UTF-16 columns of ascending byte offsets, in one pass.
+#[derive(Debug)]
+pub struct Positions<'a> {
+    text: &'a str,
+    line: u32,
+    line_start: usize,
+}
+
+impl<'a> Positions<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            line: 0,
+            line_start: 0,
+        }
+    }
+
+    /// The position of byte `at`, which is not before an earlier one.
+    pub fn at(&mut self, at: usize) -> (u32, u32) {
+        while let Some(end) = self.text[self.line_start..at].find('\n') {
+            self.line += 1;
+            self.line_start += end + 1;
+        }
+        let line = &self.text[self.line_start..];
+        (self.line, utf16_column(line, at - self.line_start))
+    }
 }
 
 /// Most anchors kept for one file.

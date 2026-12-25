@@ -20,9 +20,10 @@ P4-015 asks for relationships across language boundaries (build references, gene
 ## Consequences
 
 - A new relation kind or ecosystem is a provider in its extension plus a corpus measurement; the host needs no change unless the kind is to be automated, which also needs an entry in the measured list.
-- The index costs an extra family holding anchors of build files, contracts and generated files only (other files produce none).
+- The index costs an extra family holding anchors of build files, contracts, generated files and, since P4-035, configuration files and the code that names their keys (other files produce none).
 - Small samples (Maven 9 and MSBuild 21 edges) back automation for those providers; every rewrite is still reviewed, and the samples are recorded for re-measurement as the corpus grows.
-- Configuration-key bindings, FFI and P/Invoke declarations and OpenAPI clients are not covered: no provider reports them reliably yet.
+- Configuration-key bindings are a relation since P4-035 (contract 3.35): C#, Spring and Django. They are never automated and always approximate: the key is exact, but which file wins depends on the environment the program starts in. A reader links to its own project's settings files when they set the key, else to every file that does. Values are never put in an anchor. [Measured](../roadmap/phase-4-validation.md#p4-035-frameworks) on six repositories.
+- FFI and P/Invoke declarations and OpenAPI clients are not covered: no provider reports them reliably yet.
 
 ## Alternatives considered
 

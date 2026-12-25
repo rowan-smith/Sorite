@@ -35,8 +35,8 @@ flowchart LR
 
 - A new framework is a module in its language extension plus fixtures; the core and the view need no change.
 - Syntax-only facts miss what code computes at run time (routes from variables, registrations in helper methods) and may link ambiguously; the basis label and the ambiguous list keep that visible.
-- Completion sources, run-configuration types and `framework.*` appearance keys (ADR 0065) are not in this contract version; they need their own extension points and are recorded as carried items.
-- Configuration-key to `appsettings.json` relations are not reported yet.
+- **Added in P4-035 (contract 3.35).** `FrameworkModule::run` describes how a fact is run: a module by name, a launch profile, or a task the project already has. It carries no command, so running stays with the providers and the permissions that already govern it. The person saves and starts the configuration. `LanguageProvider::launch_profile` reads a profile's values for Run and Debug alike. `framework.<id>` keys come from detection after project discovery. Configuration keys are relations and completion ([ADR 0107](./0107-cross-language-relations-from-provider-anchors.md)).
+- Code roles (`role.controller` and the like) stay rules on names in the language manifests. A role read from a framework's facts would need the whole project scanned in the background.
 
 ## Alternatives considered
 

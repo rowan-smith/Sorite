@@ -218,6 +218,16 @@ impl KeptWorkspace {
     }
 }
 
+/// A framework a project's own files name (its manifest, not its code).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFramework {
+    /// The framework's part of its module's id (`aspnetcore`), as in the
+    /// appearance key `framework.<id>`.
+    pub id: String,
+    pub name: String,
+    pub version: Option<String>,
+}
+
 /// What the worker found.
 #[derive(Debug, Default)]
 struct Found {
@@ -226,6 +236,8 @@ struct Found {
     unknown: Vec<(String, String)>,
     problems: Vec<String>,
     advice: RepositoryAdvice,
+    /// The frameworks each project's own files name, by project id.
+    frameworks: BTreeMap<String, Vec<ProjectFramework>>,
     /// Files that would change the result.
     files: BTreeSet<PathBuf>,
 }
@@ -349,6 +361,17 @@ impl Ide {
         }
     }
 
+    /// The frameworks project `id`'s own files name, once they were read
+    /// after discovery; empty until then. Show Frameworks also finds the
+    /// ones only the source files show.
+    pub fn project_frameworks(&self, id: &str) -> &[ProjectFramework] {
+        self.extension_suggestions
+            .found
+            .as_ref()
+            .and_then(|f| f.frameworks.get(id))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// The workspace folders changed: results for the old ones go.
     pub(crate) fn suggestions_roots_changed(&mut self) {
         let state = &mut self.extension_suggestions;
@@ -384,7 +407,17 @@ impl Ide {
             Ok(found) => {
                 self.extension_suggestions.running = None;
                 if current {
-                    self.extension_suggestions.found = Some(found);
+                    let before = self.extension_suggestions.found.replace(found);
+                    let now = self.extension_suggestions.found.as_ref();
+                    let now = now.map(|f| &f.frameworks);
+                    if before.as_ref().map(|f| &f.frameworks) != now {
+                        // Their ids are a host registry's (the framework
+                        // modules'), so packs may name them.
+                        let ids = now.into_iter().flat_map(|f| f.values()).flatten();
+                        self.appearance
+                            .register_frameworks(ids.map(|f| f.id.as_str()));
+                        self.mark(Invalidation::Appearance { slot: None });
+                    }
                     self.announce_suggestions();
                 }
             }
@@ -889,6 +922,20 @@ fn read(ask: &Ask, stop: &AtomicBool) -> Option<Found> {
         }
         let facts = project_facts(project, &names, &packages, &ask.limits, &mut found.files);
         fit(&project.name, &facts, false);
+        if let Known::All(used) = &facts.frameworks
+            && !used.is_empty()
+        {
+            found.frameworks.insert(
+                project.descriptor.id.clone(),
+                used.iter()
+                    .map(|f| ProjectFramework {
+                        id: f.id.rsplit('.').next().unwrap_or(&f.id).to_owned(),
+                        name: f.name.clone(),
+                        version: f.version.clone(),
+                    })
+                    .collect(),
+            );
+        }
     }
     for (label, root) in &ask.roots {
         if stop.load(Ordering::Relaxed) {

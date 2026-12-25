@@ -91,7 +91,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// grouped behind a client-side menu
 /// ([`LanguageProvider::action_groups`]), P4-035. 3.34 added the language
 /// version a file is written in ([`LanguageProvider::language_version`]),
-/// P4-035.
+/// P4-035. 3.35 added what framework support contributes: configuration
+/// keys and where they are written
+/// ([`crate::relations::RelationProvider::key_prompt`]) and run
+/// configurations ([`crate::frameworks::FrameworkModule::run`]), P4-035.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -100,7 +103,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 34);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 35);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +530,20 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: BTreeMap<String, String>,
+}
+
+/// The values a launch profile sets
+/// ([`LanguageProvider::launch_profile`], contract 3.35).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchProfile {
+    /// Given to the project's run task before the program's arguments (a
+    /// tool that would apply a profile itself is told not to). Not used
+    /// under the debugger, which starts the built program.
+    pub run_args: Vec<String>,
+    /// The program's arguments, used when the configuration has none.
+    pub args: Vec<String>,
+    /// Variables, used unless the configuration sets them.
+    pub env: Vec<(String, String)>,
 }
 
 /// A debug configuration as the user or a provider describes it.
@@ -960,6 +977,22 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// narrows it. Contract 3.18.
     fn is_analysis_task(&self, _task: &str, action: crate::task::TaskAction) -> bool {
         self.workspace_analysis_action() == Some(action)
+    }
+
+    /// What the launch profile `profile` of `target` sets, read from the
+    /// project's own files now (a `launchSettings.json`). Run and Debug
+    /// both start with these values, so they behave alike. The default
+    /// refuses: a language without launch profiles never ignores one.
+    /// Contract 3.35.
+    fn launch_profile(
+        &self,
+        _project: &ProjectDescriptor,
+        _target: Option<&str>,
+        profile: &str,
+    ) -> Result<LaunchProfile, ProviderError> {
+        Err(ProviderError::Invalid(format!(
+            "the launch profile `{profile}` cannot be used: this language has no launch profiles"
+        )))
     }
 
     /// The command for `task` and the parser for its output. The host still

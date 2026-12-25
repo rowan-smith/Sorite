@@ -45,7 +45,9 @@ pub fn icon(ide: &Ide, kind: CrumbKind) -> Option<Icon> {
     let workbench = |glyph| FileIcon::from_ref(&ide.appearance().workbench(None, glyph)).glyph;
     match kind {
         CrumbKind::Root => Some(workbench(Glyph::Layers)),
-        CrumbKind::Project => file_icons::of_logical(ide, Kind::Project, None).map(|i| i.glyph),
+        CrumbKind::Project => {
+            file_icons::of_logical(ide, Kind::Project, None, &[]).map(|i| i.glyph)
+        }
         CrumbKind::File => Some(workbench(Glyph::File)),
         CrumbKind::Folder | CrumbKind::Elided => None,
     }

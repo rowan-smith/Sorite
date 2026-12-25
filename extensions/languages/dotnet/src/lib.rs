@@ -11,9 +11,11 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig, ServerReadiness}
 use ide_language_api::support::ServerProvider;
 
 pub mod assembly;
+pub mod config_keys;
 mod dependencies;
 pub mod frameworks;
 mod inspections;
+mod launch_settings;
 pub mod literals;
 mod packages;
 mod predict;

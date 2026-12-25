@@ -24,6 +24,9 @@ pub enum Go {
     OpenFact(usize),
     /// Open a fact's resolved link (or one of its ambiguous candidates).
     OpenLink { fact: usize, candidate: usize },
+    /// Fill in a run configuration from a fact that can be run. The form
+    /// opens unsaved; nothing starts.
+    AddRunConfiguration(usize),
     /// Scan the project again.
     Rescan,
     /// Stop a running scan.
@@ -82,6 +85,8 @@ pub struct FactRow {
     /// Where the fact was read (`Program.cs:12`).
     pub place: String,
     pub link: LinkRow,
+    /// Whether the fact offers a run configuration.
+    pub runnable: bool,
 }
 
 /// One section: a fact kind and its rows.
@@ -202,6 +207,7 @@ impl FrameworksView {
                         basis: f.basis.label(),
                         place: short_place(&f.place, root),
                         link: link_row(kind, f.link.as_ref(), root),
+                        runnable: f.run.is_some(),
                     })
                     .collect()
             };
@@ -304,6 +310,7 @@ mod tests {
                     framework: "ASP.NET Core",
                     place: place("Program.cs", 9),
                     link: Some(LinkTarget::Resolved(place("Orders.cs", 2))),
+                    run: None,
                 },
                 FactItem {
                     kind: FactKind::Service,
@@ -316,6 +323,7 @@ mod tests {
                         place("A.cs", 0),
                         place("B.cs", 1),
                     ])),
+                    run: None,
                 },
             ],
             findings: vec![FindingItem {

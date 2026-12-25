@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use ide_language_api::frameworks::{
-    Detected, FactKind, FileInput, FrameworkFact, FrameworkFinding, FrameworkModule, FrameworkSpec,
-    MAX_FACTS_PER_FILE, ProjectInput,
+    Detected, FactKind, FileInput, FrameworkFact, FrameworkFinding, FrameworkModule, FrameworkRun,
+    FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput,
 };
 use tree_sitter::Node;
 
@@ -145,6 +145,19 @@ impl FrameworkModule for Flask {
         }
         mounts_and_config(root, src, out);
         out.truncate(MAX_FACTS_PER_FILE);
+    }
+
+    fn run(&self, _rel: &str, fact: &FrameworkFact) -> Option<FrameworkRun> {
+        let app = fact
+            .name
+            .strip_prefix("flask --app ")?
+            .strip_suffix(" run")?;
+        Some(super::module_run(
+            &fact.name,
+            "flask",
+            &["--app", app, "run"],
+            None,
+        ))
     }
 
     fn inspect(&self, facts: &[FrameworkFact]) -> Vec<FrameworkFinding> {

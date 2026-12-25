@@ -20,7 +20,7 @@ use ide_languages::provider::TaskAction;
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
-use crate::runconfig::{EnvEntryValue, Readiness, RunConfiguration, RunKind};
+use crate::runconfig::{EnvEntry, EnvEntryValue, Readiness, RunConfiguration, RunKind};
 use crate::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId};
 
 /// Sessions kept (running ones plus the most recent finished).
@@ -281,6 +281,11 @@ impl Ide {
         } in components
         {
             let mut notes = Vec::new();
+            if let (Some(profile), RunKind::Launch) = (&config.launch_profile, &config.kind) {
+                notes.push(format!(
+                    "The launch profile `{profile}` is read when it starts: its variables, and its arguments when none are set here."
+                ));
+            }
             let toolchain = match &config.toolchain {
                 Some(req) => match self.run_toolchain(req) {
                     Ok((described, _)) => Some(described),
@@ -412,7 +417,10 @@ impl Ide {
         mode: RunMode,
         holder: ide_process::Holder,
     ) -> Result<RunSessionId, String> {
-        let components = self.plan_components(id, mode)?;
+        let mut components = self.plan_components(id, mode)?;
+        for c in &mut components {
+            c.config = self.with_launch_profile(c.config.clone(), c.debugger)?;
+        }
         // Nothing starts when a debugger cannot take what a configuration
         // sets (the preview lists the same reasons).
         for c in components.iter().filter(|c| c.debugger) {
@@ -799,6 +807,56 @@ impl Ide {
         }
     }
 
+    /// `config` with the values its launch profile sets, read from the
+    /// project's files now: variables the configuration does not set
+    /// itself, and arguments when it has none. Run and Debug start with
+    /// the same values.
+    fn with_launch_profile(
+        &self,
+        mut config: RunConfiguration,
+        debugger: bool,
+    ) -> Result<RunConfiguration, String> {
+        let (Some(name), RunKind::Launch) = (&config.launch_profile, &config.kind) else {
+            return Ok(config);
+        };
+        let project = config
+            .project
+            .as_deref()
+            .and_then(|id| self.project(id))
+            .ok_or_else(|| format!("{}: a launch profile needs its project", config.name))?;
+        let provider = self
+            .tasks_provider_id_of(&project.id)
+            .and_then(|id| self.providers().get(&id).cloned())
+            .ok_or_else(|| format!("{} has no tasks provider", config.name))?;
+        let profile = provider
+            .launch_profile(project, config.target.as_deref(), name)
+            .map_err(|e| format!("{}: {e}", config.name))?;
+        for (name, value) in profile.env {
+            // Windows compares names without case.
+            if !config
+                .env
+                .iter()
+                .any(|e| e.name.eq_ignore_ascii_case(&name))
+            {
+                config.env.push(EnvEntry::text(name, value));
+            }
+        }
+        if config.args.is_empty() {
+            config.args = profile.args;
+        }
+        if !debugger {
+            config.args.splice(0..0, profile.run_args);
+        }
+        // Checked again: these values come from a file of the project.
+        match crate::runconfig::check(&config, crate::runconfig::Scope::Private)
+            .into_iter()
+            .find(|i| i.severity == crate::runconfig::Severity::Error)
+        {
+            Some(issue) => Err(format!("{}: {}", config.name, issue.message)),
+            None => Ok(config),
+        }
+    }
+
     /// A configuration's variables as Run and Debug both pass them:
     /// values, secrets read now (marked secret), then the toolchain's
     /// variables (its `PATH` first) unless the configuration sets them.
@@ -877,6 +935,20 @@ impl Ide {
             env: env.into_iter().map(|e| (e.name, e.value)).collect(),
             cwd,
         })
+    }
+
+    /// The target whose artifact is debugged: a configuration may name one
+    /// of its target's tasks by id.
+    fn built_target(&self, config: &RunConfiguration) -> String {
+        let wanted = config.target.clone().unwrap_or_default();
+        self.current_or_stale_projects()
+            .and_then(|r| {
+                r.tasks
+                    .iter()
+                    .find(|t| Some(&t.project) == config.project.as_ref() && t.id == wanted)
+            })
+            .and_then(|t| t.target.clone())
+            .unwrap_or(wanted)
     }
 
     /// The task a configuration runs (Run mode, or a step before).
@@ -1202,7 +1274,7 @@ impl Ide {
             ComponentState::Building => match last {
                 Some(RunState::Exited { success: true, .. }) => {
                     let run = *c.runs.last().expect("a build run");
-                    let target = c.config.target.clone().unwrap_or_default();
+                    let target = self.built_target(&c.config);
                     let started = self
                         .configuration_folder(&c.config)
                         .and_then(|folder| self.debug_options(&c.config, &folder))

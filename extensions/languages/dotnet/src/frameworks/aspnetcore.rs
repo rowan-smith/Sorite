@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use ide_language_api::frameworks::{
     Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkFinding,
-    FrameworkModule, FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput, clip, package_version,
+    FrameworkModule, FrameworkRun, FrameworkSpec, FrameworkStart, MAX_FACTS_PER_FILE, ProjectInput,
+    clip, package_version,
 };
 use tree_sitter::Node;
 
@@ -142,6 +143,19 @@ impl FrameworkModule for AspNetCore {
                 bind_options(inv, &name, src, out);
             }
         }
+    }
+
+    /// Only profiles that run the project: the others start IIS Express or
+    /// a program of their own.
+    fn run(&self, _rel: &str, fact: &FrameworkFact) -> Option<FrameworkRun> {
+        let runs_project = fact.detail == "Project" || fact.detail.starts_with("Project, ");
+        (fact.kind == FactKind::LaunchProfile && runs_project).then(|| FrameworkRun {
+            name: fact.name.clone(),
+            start: FrameworkStart::LaunchProfile {
+                profile: fact.name.clone(),
+            },
+            folder: None,
+        })
     }
 
     fn inspect(&self, facts: &[FrameworkFact]) -> Vec<FrameworkFinding> {
@@ -707,7 +721,7 @@ fn launch_profiles(text: &str, out: &mut Vec<FrameworkFact>) {
     if text.len() > super::syntax::MAX_SOURCE {
         return;
     }
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else {
+    let Some(json) = crate::launch_settings::parse(text) else {
         return;
     };
     let Some(profiles) = json.get("profiles").and_then(|p| p.as_object()) else {

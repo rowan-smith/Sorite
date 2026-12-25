@@ -15,9 +15,9 @@ use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageProvider,
-    LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProjectTarget,
-    ProviderError, ProviderId, ProviderRole, TargetKind, TaskAction, TaskDescriptor, TaskPlan,
-    WorkspaceSnapshot,
+    LaunchPlan, LaunchProfile, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
+    ProjectTarget, ProviderError, ProviderId, ProviderRole, TargetKind, TaskAction, TaskDescriptor,
+    TaskPlan, WorkspaceSnapshot,
 };
 use ide_core::run_sessions::{ComponentState, RunMode};
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
@@ -128,6 +128,24 @@ impl LanguageProvider for FakeLang {
         } else {
             ide_core::languages::provider::PROVIDER_CONTRACT
         }
+    }
+    fn launch_profile(
+        &self,
+        _: &ProjectDescriptor,
+        target: Option<&str>,
+        profile: &str,
+    ) -> Result<LaunchProfile, ProviderError> {
+        if profile != "local" {
+            return Err(ProviderError::Invalid(format!("no profile `{profile}`")));
+        }
+        Ok(LaunchProfile {
+            run_args: vec!["--plain".into()],
+            args: vec![format!("--for={}", target.unwrap_or("none"))],
+            env: vec![
+                ("MODE".into(), "profile".into()),
+                ("PORT".into(), "5080".into()),
+            ],
+        })
     }
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         config.check_attach_options()?;
@@ -1011,4 +1029,49 @@ fn two_variants_of_one_target_keep_their_own_arguments() {
             Some(id)
         );
     }
+}
+
+/// A launch profile used to be kept in the form and ignored. Run and
+/// Debug both start with its values; the configuration's own win.
+#[test]
+fn a_launch_profile_reaches_run_and_debug_alike() {
+    let mut f = fixture();
+    let mut config = RunConfiguration::new("local", "Local", RunKind::Launch);
+    config.project = Some(project_of(&f.ide, "apia"));
+    config.target = Some("app".into());
+    config.launch_profile = Some("local".into());
+    config.env = vec![ide_core::runconfig::EnvEntry::text("MODE", "mine")];
+    f.ide
+        .save_run_configuration(config.clone(), Scope::Private, None)
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("local", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "the debugger", |ide| {
+        ide.run_session(&session).unwrap().components[0]
+            .debug
+            .is_some()
+    });
+    let id = debug_id(&f.ide, &session, 0);
+    let out = wait_console(&mut f.ide, id, "ENV PORT=5080");
+    assert!(out.contains("ENV MODE=mine"), "{out}");
+    // The debugger starts the program itself: nothing for a run tool.
+    assert!(out.contains("ARGS --for=app"), "{out}");
+    f.ide.stop_run_session(&session).unwrap();
+
+    let session = f
+        .ide
+        .start_run_configuration("local", RunMode::Run)
+        .unwrap();
+    let run = f.ide.run_session(&session).unwrap().components[0].runs[0];
+    wait(&mut f.ide, "the program", |ide| {
+        ide.task_run(run).unwrap().state.is_finished()
+    });
+    let out = stdout(&f.ide, &session);
+    assert!(out.contains("arg:--plain\narg:--for=app"), "{out}");
+
+    // The saved configuration keeps only the profile's name.
+    let kept = &f.ide.run_configuration("local").unwrap().config;
+    assert_eq!(*kept, config);
 }

@@ -139,7 +139,7 @@ Keys are `u16` ids into the registry and a bounded interner for open families (a
 - **Roles from language modules**: classification rules declared as data on the language contribution (`classify = [{ name = "Cargo.toml", role = "build-manifest" }, { suffix = "_test.go", role = "test" }, { folder = "Migrations", role = "migration" }]`): exact names, suffixes and folder names only, evaluated by the host's bounded matcher. No globs with backtracking and no content inspection.
 - **Project facts**: `ProjectDescriptor` and `TargetKind` today (a `Test` target makes its member files `role.test` where the provider reports membership); source sets and project groups from the logical project model later (P4-007).
 - **Generated and dependency files**: the shared exclusion service, `linguist-generated` attributes, and generated source sets.
-- **Frameworks**: framework modules (P4-020 to P4-022) add `framework.*` keys and code roles from facts they already compute.
+- **Frameworks**: framework modules (P4-020 to P4-022) add `framework.<id>` keys to project rows (P4-035), where `<id>` is the last part of the module's id (`aspnetcore`, `django`). They come from detection, which reads the projects' own files after discovery. Code roles are the name rules of the language modules.
 - **Symbols**: the symbol kind, completion kind and modifiers language servers already return; semantic facts later (P4-002).
 
 Facts that need analysis arrive after the first frame: a row first shows its name-and-language icon and updates when the producing subsystem's existing invalidation arrives. Nothing is woken for appearance alone.

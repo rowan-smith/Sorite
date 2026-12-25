@@ -103,6 +103,14 @@ pub fn show(
                         }
                         ui.weak(&row.place);
                         ui.weak(row.basis);
+                        if row.runnable
+                            && ui
+                                .button("Add Run Configuration")
+                                .on_hover_text("Fill in a run configuration to check and save")
+                                .clicked()
+                        {
+                            go = Some(Go::AddRunConfiguration(row.fact));
+                        }
                         match &row.link {
                             LinkRow::None => {}
                             LinkRow::Go { label, place } => {

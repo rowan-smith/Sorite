@@ -326,6 +326,8 @@ struct Item {
     pinned: bool,
     /// The kind of a target row (its icon).
     target: Option<TargetKind>,
+    /// The frameworks of a project row (its icon).
+    frameworks: Vec<String>,
 }
 
 /// An open document: its id, path and whether a group pins it.
@@ -717,6 +719,7 @@ impl Explorer {
                 doc: None,
                 pinned: false,
                 target: None,
+                frameworks: Vec::new(),
             },
             depth,
         );
@@ -773,6 +776,7 @@ impl Explorer {
                         doc: None,
                         pinned: false,
                         target: None,
+                        frameworks: Vec::new(),
                     },
                     0,
                 );
@@ -846,7 +850,15 @@ impl Explorer {
         };
         let model = ide.project_model();
         let entry = model.index_of(&p.id).map(|i| (i, &model.projects[i]));
-        let mut detail = format!("{} · {}", p.language.as_str(), p.provider);
+        let mut detail = p.language.as_str().to_owned();
+        let frameworks = ide.project_frameworks(&p.id);
+        for f in frameworks {
+            detail.push_str(&format!(" · {}", f.name));
+            if let Some(v) = &f.version {
+                detail.push_str(&format!(" {v}"));
+            }
+        }
+        detail.push_str(&format!(" · {}", p.provider));
         if let Some(g) = entry.and_then(|(_, e)| e.group) {
             detail.push_str(&format!(" · in {}", model.groups[g].name));
         }
@@ -872,6 +884,7 @@ impl Explorer {
                 doc: None,
                 pinned: false,
                 target: None,
+                frameworks: frameworks.iter().map(|f| f.id.clone()).collect(),
             },
             depth,
         );
@@ -890,6 +903,7 @@ impl Explorer {
                     doc: None,
                     pinned: false,
                     target: None,
+                    frameworks: Vec::new(),
                 },
                 depth + 1,
             );
@@ -914,6 +928,7 @@ impl Explorer {
                             doc: None,
                             pinned: false,
                             target: Some(t.kind),
+                            frameworks: Vec::new(),
                         },
                         depth + 2,
                     );
@@ -932,6 +947,7 @@ impl Explorer {
                                 doc: None,
                                 pinned: false,
                                 target: None,
+                                frameworks: Vec::new(),
                             },
                             depth + 3,
                         );
@@ -948,6 +964,7 @@ impl Explorer {
                                 doc: None,
                                 pinned: false,
                                 target: None,
+                                frameworks: Vec::new(),
                             },
                             depth + 3,
                         );
@@ -995,6 +1012,7 @@ impl Explorer {
                         doc: None,
                         pinned: false,
                         target: None,
+                        frameworks: Vec::new(),
                     },
                     depth + 1,
                 );
@@ -1020,6 +1038,7 @@ impl Explorer {
                                 doc: None,
                                 pinned: false,
                                 target: None,
+                                frameworks: Vec::new(),
                             },
                             depth + 2,
                         );
@@ -1037,6 +1056,7 @@ impl Explorer {
                                 doc: None,
                                 pinned: false,
                                 target: None,
+                                frameworks: Vec::new(),
                             },
                             depth + 2,
                         );
@@ -1133,6 +1153,7 @@ impl Explorer {
                     doc: None,
                     pinned: false,
                     target: None,
+                    frameworks: Vec::new(),
                 },
                 0,
             );
@@ -1165,6 +1186,7 @@ impl Explorer {
                         doc: Some(doc),
                         pinned,
                         target: None,
+                        frameworks: Vec::new(),
                     },
                     1,
                 );
@@ -1275,7 +1297,9 @@ impl Explorer {
                     pinned: item.pinned,
                     icon: match doc.filter(|_| item.kind == Kind::Document) {
                         Some(d) => Some(file_icons::of_file(ide, &d.path)),
-                        None => file_icons::of_logical(ide, item.kind, item.target),
+                        None => {
+                            file_icons::of_logical(ide, item.kind, item.target, &item.frameworks)
+                        }
                     },
                     key,
                 });
@@ -1584,6 +1608,10 @@ fn projects_fingerprint(ide: &Ide) -> u64 {
     for p in &model.projects {
         let status = ide.project_evaluation(p.id());
         std::mem::discriminant(&status).hash(&mut h);
+        // Read after discovery, on a worker of their own.
+        for f in ide.project_frameworks(p.id()) {
+            (&f.id, &f.version).hash(&mut h);
+        }
     }
     h.finish()
 }

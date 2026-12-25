@@ -245,6 +245,9 @@ impl LanguageProvider for PythonProjects {
     fn id(&self) -> &ProviderId {
         &self.id
     }
+    fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
+        vec![std::sync::Arc::new(crate::config_keys::DjangoSettings)]
+    }
     fn framework_modules(
         &self,
     ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {

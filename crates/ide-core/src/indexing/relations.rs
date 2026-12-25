@@ -10,8 +10,8 @@
 //! - **A lookup** streams every stored anchor (bounded by
 //!   [`MAX_ANCHORS`]), reads the file being asked about from its unsaved
 //!   buffer when it has one, and joins anchors of the same kind and key
-//!   at opposite ends. Build references join only within one folder;
-//!   contract links may cross folders. A source whose key has several
+//!   at opposite ends. Build references and configuration keys join only
+//!   within one folder; contract links may cross folders. A source whose key has several
 //!   targets is **ambiguous**: every target is shown, approximate.
 //!
 //! Entries per file: key = ordinal (`u32`, big endian), value = one
@@ -38,7 +38,8 @@ use super::worker::{Indexer, IndexerSpec, root_id};
 pub const RELATIONS_ID: &str = "sorite.relations";
 pub const RELATIONS_FAMILY: FamilySpec = FamilySpec {
     name: "sorite.index.relations",
-    schema: 1,
+    // 2: configuration keys (P4-035).
+    schema: 2,
 };
 /// The largest file read for relations.
 pub const MAX_RELATION_FILE: usize = 2 * 1024 * 1024;
@@ -444,19 +445,8 @@ impl RelationLookup {
                 .or_default()
                 .push(i);
         }
-        let same_folder = |kind: RelationKind, a: &Located, b: &Located| {
-            kind != RelationKind::BuildReference || a.root == b.root
-        };
-        let targets_of = |kind: RelationKind, source: &Located| -> usize {
-            by_key
-                .get(&(source.anchor.kind.as_str(), source.anchor.key.as_str()))
-                .map(|v| {
-                    v.iter()
-                        .filter(|j| !all[**j].anchor.source && same_folder(kind, source, &all[**j]))
-                        .count()
-                })
-                .unwrap_or(0)
-        };
+        // The targets each source links to.
+        let mut seen: HashMap<usize, Vec<usize>> = HashMap::new();
         for i in selected {
             let a = &all[i];
             let Some(kind) = a.anchor.kind() else {
@@ -468,7 +458,14 @@ impl RelationLookup {
             };
             for j in partners {
                 let b = &all[*j];
-                if b.anchor.source == a.anchor.source || !same_folder(kind, a, b) {
+                if b.anchor.source == a.anchor.source {
+                    continue;
+                }
+                let (from, to) = if a.anchor.source { (i, *j) } else { (*j, i) };
+                let targets = seen
+                    .entry(from)
+                    .or_insert_with(|| targets_of(&all, kind, from, partners));
+                if targets.binary_search(&to).is_err() {
                     continue;
                 }
                 if hits.edges.len() >= MAX_EDGES {
@@ -476,7 +473,7 @@ impl RelationLookup {
                     break;
                 }
                 let (source, target) = if a.anchor.source { (a, b) } else { (b, a) };
-                let ambiguous = targets_of(kind, source) > 1;
+                let ambiguous = targets.len() > 1;
                 let end = |l: &Located| RelationEnd {
                     path: l.path.clone(),
                     line: l.anchor.line,
@@ -511,6 +508,73 @@ impl RelationLookup {
         });
         hits.edges.dedup();
         Ok(hits)
+    }
+}
+
+/// A key the configuration files set, to offer where one is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigKeyHit {
+    /// The whole key as written.
+    pub key: String,
+    /// The files that set it, nearest first, relative to the folder.
+    pub files: Vec<String>,
+}
+
+impl RelationLookup {
+    /// The configuration keys whose anchor key starts with `scope`, those
+    /// set nearest to the asked file first; bounded by [`MAX_EDGES`].
+    pub fn config_keys(
+        &self,
+        scope: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<ConfigKeyHit>, String> {
+        let mut cut = false;
+        let mut found: Vec<(usize, Located)> = self
+            .load(cancel, &mut cut)?
+            .into_iter()
+            .filter(|l| {
+                !l.anchor.source
+                    && l.anchor.kind() == Some(RelationKind::ConfigBinding)
+                    && self.roots.get(l.root) == Some(&self.root)
+                    && l.anchor.key.len() > scope.len()
+                    && l.anchor.key.starts_with(scope)
+            })
+            .map(|l| (folder_distance(&self.path, &l.path), l))
+            .collect();
+        found.sort_by(|(x, a), (y, b)| {
+            (x, &a.path, a.anchor.line, a.anchor.character).cmp(&(
+                y,
+                &b.path,
+                b.anchor.line,
+                b.anchor.character,
+            ))
+        });
+        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<ConfigKeyHit> = Vec::new();
+        for (_, l) in found {
+            let file = l
+                .path
+                .strip_prefix(&self.root)
+                .unwrap_or(&l.path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            match at.get(&l.anchor.key) {
+                Some(i) => {
+                    if !out[*i].files.contains(&file) {
+                        out[*i].files.push(file);
+                    }
+                }
+                None if out.len() < MAX_EDGES => {
+                    at.insert(l.anchor.key, out.len());
+                    out.push(ConfigKeyHit {
+                        key: l.anchor.evidence,
+                        files: vec![file],
+                    });
+                }
+                None => {}
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -698,6 +762,54 @@ fn relative(from: &str, to: &str) -> String {
     }
 }
 
+/// The targets among `partners` (ascending, one key) that `source` links
+/// to. A build reference stays in its workspace folder. A reader of a
+/// configuration key also sees its own project's settings files when they
+/// set the key ([`home_depth`]), and every one that sets it when none does
+/// (a library several programs use).
+fn targets_of(
+    all: &[Located],
+    kind: RelationKind,
+    source: usize,
+    partners: &[usize],
+) -> Vec<usize> {
+    let source = &all[source];
+    let mut out: Vec<usize> = partners
+        .iter()
+        .copied()
+        .filter(|j| !all[*j].anchor.source)
+        .collect();
+    if matches!(
+        kind,
+        RelationKind::BuildReference | RelationKind::ConfigBinding
+    ) {
+        out.retain(|j| all[*j].root == source.root);
+    }
+    if kind == RelationKind::ConfigBinding {
+        let depth = |j: &usize| home_depth(&source.path, &all[*j].path);
+        if let Some(nearest) = out.iter().filter_map(depth).max() {
+            out.retain(|j| depth(j) == Some(nearest));
+        }
+    }
+    out
+}
+
+/// How deep the project of the settings file `settings` is, when `reader`
+/// belongs to it: the settings file's own folder, or for the Maven and
+/// Gradle layout (`shop/src/main/resources`) the folder around `src`.
+fn home_depth(reader: &Path, settings: &Path) -> Option<usize> {
+    let folder = settings.parent()?;
+    let home = folder
+        .ancestors()
+        .find(|a| {
+            a.file_name().is_some_and(|n| n == "main" || n == "test")
+                && a.parent().is_some_and(|p| p.ends_with("src"))
+        })
+        .and_then(|a| a.parent()?.parent())
+        .unwrap_or(folder);
+    reader.starts_with(home).then(|| home.components().count())
+}
+
 /// How many folders apart two files are: the folders of each below
 /// their deepest common folder, summed.
 fn folder_distance(a: &Path, b: &Path) -> usize {
@@ -758,14 +870,15 @@ pub fn scan_edges(
         }
     }
     let mut out = Vec::new();
-    for s in all.iter().filter(|l| l.anchor.source) {
+    for (i, s) in all.iter().enumerate().filter(|(_, l)| l.anchor.source) {
         let Some(kind) = s.anchor.kind() else {
             continue;
         };
         let Some(found) = targets.get(&(s.anchor.kind.as_str(), s.anchor.key.as_str())) else {
             continue;
         };
-        for t in found {
+        let found = targets_of(&all, kind, i, found);
+        for t in &found {
             let t = &all[*t];
             let end = |l: &Located| RelationEnd {
                 path: l.path.clone(),

@@ -19,12 +19,15 @@ use std::sync::mpsc::Receiver;
 use ide_languages::GrammarId;
 pub use ide_languages::frameworks::{Basis, FactKind};
 use ide_languages::frameworks::{
-    Detected, FactLink, FileInput, FrameworkFact, FrameworkModule, ProjectInput,
+    Detected, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkRun, FrameworkStart,
+    ProjectInput,
 };
+use ide_languages::provider::TaskAction;
 use ide_languages::relations::DeclaredName;
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
+use crate::runconfig::{RunConfiguration, RunKind};
 use crate::search_targets::SearchTarget;
 
 /// Files a framework scan reads.
@@ -94,6 +97,9 @@ pub struct FactItem {
     pub framework: &'static str,
     pub place: Place,
     pub link: Option<LinkTarget>,
+    /// How to run it, when the module says it can be run. A configuration
+    /// is made of it by [`Ide::framework_run_configuration`].
+    pub run: Option<FrameworkRun>,
 }
 
 /// A problem across the project's facts.
@@ -288,6 +294,66 @@ impl Ide {
         events
     }
 
+    /// The run configuration fact `index` of the report offers, for the
+    /// person to change and save. It names a module, a launch profile or
+    /// a task the project already has; making it runs nothing and saves
+    /// nothing.
+    pub fn framework_run_configuration(&self, index: usize) -> Result<RunConfiguration, String> {
+        let report = self
+            .framework_report()
+            .ok_or("the frameworks were not read yet")?;
+        let fact = report.facts.get(index).ok_or("no such fact")?;
+        let run = fact
+            .run
+            .as_ref()
+            .ok_or_else(|| format!("{} cannot be run", fact.name))?;
+        let project = self
+            .project(&report.project)
+            .ok_or("the project is no longer open; scan again")?;
+        let mut config = RunConfiguration::new("", &run.name, RunKind::Launch);
+        config.project = Some(project.id.clone());
+        config.cwd.clone_from(&run.folder);
+        match &run.start {
+            FrameworkStart::Module { module, args } => {
+                config.module = Some(module.clone());
+                config.args.clone_from(args);
+            }
+            FrameworkStart::LaunchProfile { profile } => {
+                config.target =
+                    Some(profile_target(project, &fact.place.path).ok_or_else(|| {
+                        format!("no runnable project beside {}", fact.place.path.display())
+                    })?);
+                config.launch_profile = Some(profile.clone());
+            }
+            FrameworkStart::Task { id } => {
+                let task = self
+                    .current_or_stale_projects()
+                    .and_then(|r| {
+                        r.tasks
+                            .iter()
+                            .find(|t| t.project == project.id && t.id == *id)
+                    })
+                    .ok_or_else(|| format!("the project no longer offers {}", run.name))?;
+                config.kind = match task.action {
+                    TaskAction::Run => RunKind::Launch,
+                    TaskAction::Test => RunKind::Test,
+                    TaskAction::Build => RunKind::Build,
+                    other => {
+                        return Err(format!(
+                            "{} is a {} task; run it from Tasks",
+                            run.name,
+                            other.label().to_lowercase()
+                        ));
+                    }
+                };
+                config.provider = Some(task.provider.to_string());
+                config.target = Some(id.clone());
+            }
+        }
+        config.id = self.free_run_id(&run.name);
+        Ok(config)
+    }
+
     pub fn clear_framework_report(&mut self) {
         self.cancel_framework_facts();
         self.semantic.frameworks.report = None;
@@ -348,6 +414,27 @@ pub(crate) fn detected_in(
         }
     }
     out
+}
+
+/// The runnable target of the project file whose folder holds `file`
+/// (`Shop/Properties/launchSettings.json` is `Shop/Shop.csproj`'s); the
+/// deepest such folder wins.
+fn profile_target(
+    project: &ide_languages::provider::ProjectDescriptor,
+    file: &Path,
+) -> Option<String> {
+    project
+        .targets
+        .iter()
+        .filter(|t| t.kind == ide_languages::provider::TargetKind::Binary)
+        .filter_map(|t| {
+            let package = project.root.join(t.package.as_ref()?);
+            let folder = package.parent()?;
+            file.starts_with(folder)
+                .then(|| (folder.components().count(), t.name.clone()))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, name)| name)
 }
 
 /// The folders of the project's project files (its targets' packages),
@@ -582,6 +669,13 @@ struct Layout<'a> {
     units: &'a [PathBuf],
 }
 
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 fn scan(
     layout: Layout<'_>,
     active: Vec<Active>,
@@ -605,11 +699,7 @@ fn scan(
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = relative(root, path);
         // Files any detected module reads give declarations for links
         // (a class library's types); only the modules detected in the
         // file's unit read its facts.
@@ -851,6 +941,7 @@ fn scan(
                     name: f.name.clone(),
                 },
                 link,
+                run: active[*i].module.run(&relative(root, path), f),
             }
         })
         .collect();

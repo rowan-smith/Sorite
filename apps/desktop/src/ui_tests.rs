@@ -1213,6 +1213,12 @@ fn show_frameworks_lists_routes_and_goes_to_the_handler() {
         "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n",
     )
     .unwrap();
+    fs::create_dir_all(web.join("Properties")).unwrap();
+    fs::write(
+        web.join("Properties/launchSettings.json"),
+        "{ \"profiles\": { \"http\": { \"commandName\": \"Project\" } } }",
+    )
+    .unwrap();
     fs::write(
         web.join("Program.cs"),
         "var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet(\"/orders\", Orders.List);\napp.Run();\n\nstatic class Orders\n{\n    public static string List() => \"[]\";\n}\n",
@@ -1257,6 +1263,22 @@ fn show_frameworks_lists_routes_and_goes_to_the_handler() {
     frames(&mut h, 2);
     // Line 7 (0-based 6): the handler `List`.
     assert_eq!(caret(h.state()).0, 6);
+    // A launch profile fills in the form; nothing is saved or started.
+    h.get_by_label("Add Run Configuration").click();
+    frames(&mut h, 3);
+    h.get_by_label("Run/Debug Configurations");
+    match &h.state().dialog {
+        Some(crate::app::Dialog::RunConfigurations(editor)) => {
+            let draft = editor.draft.as_ref().unwrap();
+            assert_eq!(draft.launch_profile, "http");
+            assert_eq!(draft.target, "Web");
+        }
+        _ => panic!("the configuration form is open"),
+    }
+    assert!(h.state().ide.run_configurations().is_empty());
+    assert!(h.state().ide.run_sessions().is_empty());
+    h.state_mut().dialog = None;
+    frames(&mut h, 2);
     h.get_by_label("Close Frameworks").click();
     frames(&mut h, 2);
     assert!(h.state().ide.framework_report().is_none());

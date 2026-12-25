@@ -1387,9 +1387,21 @@ impl Ide {
             self.start_structured_completion(id, typed, after_quote, items);
             return Ok(());
         }
-        if self.request_embedded_completion(id) || self.request_analysis_completion(id) {
+        if self.request_embedded_completion(id)
+            || self.request_analysis_completion(id)
+            || self.request_key_completion(id, &trigger)
+        {
             return Ok(());
         }
+        self.request_server_completion(id, trigger)
+    }
+
+    /// Completion from the language server, with the live templates.
+    fn request_server_completion(
+        &mut self,
+        id: DocumentId,
+        trigger: CompletionTrigger,
+    ) -> Result<(), String> {
         if let Err(err) = self.semantic_target(id, SemanticOp::Completion) {
             // No server to ask: the fast path alone (live templates), or
             // why there is nothing.

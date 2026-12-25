@@ -14,6 +14,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 pub mod bytecode;
+pub mod config_keys;
 pub mod debug;
 mod dependencies;
 pub mod frameworks;

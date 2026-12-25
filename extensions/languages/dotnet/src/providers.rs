@@ -23,10 +23,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
-    LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
-    ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
-    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
+    LanguageProvider, LaunchPlan, LaunchProfile, OutputParser, OutputStream, ParsedItem,
+    ProjectDescriptor, ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker,
+    TargetKind, TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome,
+    TestResult, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Largest solution or project file read.
@@ -608,7 +608,10 @@ const DOTNET_MARKERS: &[RootMarker] = &[
 
 impl LanguageProvider for DotnetProjects {
     fn relations(&self) -> Vec<std::sync::Arc<dyn ide_language_api::relations::RelationProvider>> {
-        vec![std::sync::Arc::new(crate::relations::MsBuildReferences)]
+        vec![
+            std::sync::Arc::new(crate::relations::MsBuildReferences),
+            std::sync::Arc::new(crate::config_keys::AppSettings),
+        ]
     }
     fn framework_modules(
         &self,
@@ -1252,6 +1255,15 @@ impl LanguageProvider for DotnetTasks {
         }
         tasks.truncate(MAX_TASKS);
         Ok(tasks)
+    }
+
+    fn launch_profile(
+        &self,
+        project: &ProjectDescriptor,
+        target: Option<&str>,
+        profile: &str,
+    ) -> Result<LaunchProfile, ProviderError> {
+        crate::launch_settings::profile(project, target, profile)
     }
 
     fn resolve_task(

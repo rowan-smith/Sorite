@@ -7,7 +7,7 @@
 
 pub mod jpa;
 pub mod spring;
-mod syntax;
+pub(crate) mod syntax;
 
 #[cfg(test)]
 mod tests;

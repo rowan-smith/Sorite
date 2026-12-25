@@ -67,7 +67,7 @@ pub(crate) fn manager(project: &ProjectDescriptor) -> Manager {
 }
 
 /// What a script does, for grouping: test, build, check or run.
-fn script_action(name: &str) -> TaskAction {
+pub(crate) fn script_action(name: &str) -> TaskAction {
     let base = name.split(':').next().unwrap_or(name);
     match base {
         "test" | "e2e" | "spec" => TaskAction::Test,

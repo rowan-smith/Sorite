@@ -25,6 +25,8 @@ The window shows:
 - **One section per kind of fact** (Endpoints, Services, Injection points, Configuration, Launch profiles, Entities, Data contexts, Migrations, Components). Click a section title to fold it; type in **Filter facts** to narrow the rows.
 - **Each row**: the fact (click it to open where it was read), its detail, its file and line, its basis, and its link: **Go to handler**, **Go to implementation**, **Go to injected type**, **Go to component**, **Go to entity class** and so on. When several declarations carry the name, each candidate is listed; when none does (a library type, for example), the row says so.
 
+- **Add Run Configuration**, on a launch profile, a development server or a package script. It fills in the Run/Debug Configurations form; nothing is saved or started until you do it.
+
 **Scan Again** reads the files again after you change them; **Cancel** stops a running scan.
 
 <ThemedImage
@@ -34,6 +36,27 @@ The window shows:
     dark: useBaseUrl('/img/docs/guides/frameworks/frameworks-dark.png'),
   }}
 />
+
+## Run what a framework offers {#run}
+
+| From | What the configuration starts |
+|---|---|
+| A profile of `launchSettings.json` that runs the project | The project with that profile: its addresses, variables and arguments. Profiles for IIS Express or another program are not offered |
+| `flask --app … run`, `fastapi dev …` | The module (`flask`, `fastapi`) with the project's Python |
+| `manage.py runserver` | The module `manage`, in the folder of `manage.py` |
+| A `package.json` script | That script, as Run, Build or Test by its name. Scripts that check or format stay in Tasks |
+
+<ThemedImage
+  alt="The Run/Debug Configurations form filled in for fastapi dev app/main.py: the module fastapi and the arguments dev and app/main.py."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/frameworks/run-configuration-light.png'),
+    dark: useBaseUrl('/img/docs/guides/frameworks/run-configuration-dark.png'),
+  }}
+/>
+
+A configuration keeps the **name** of a launch profile, not a copy. Its values are read each time you start it, and Run and Debug get the same ones. Variables you set in the form win over the profile's, and arguments in the form replace the profile's. The browser a profile would open is not opened. If the profile is missing, or starts something other than the project, Sorite says so and starts nothing.
+
+The project tool window also shows a project's framework: initials in place of the project icon, such as **DJ** for Django, and the framework's name after the language. An icon pack can draw its own with the key `framework.<id>`.
 
 ## How sure the facts are
 

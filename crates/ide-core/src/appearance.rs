@@ -542,6 +542,13 @@ impl Appearance {
         &self.diagnostics
     }
 
+    /// Make `framework.<id>` keys known for the frameworks found.
+    pub(crate) fn register_frameworks<'a>(&mut self, ids: impl Iterator<Item = &'a str>) {
+        for id in ids {
+            self.interner.intern(Family::Framework, id);
+        }
+    }
+
     /// Rebuild every table: the language registry (badges, rules, ids) or
     /// the settings changed.
     pub(crate) fn rebuild(&mut self, languages: &LanguageRegistry) {

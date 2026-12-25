@@ -20,13 +20,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, bounded};
-use ide_languages::relations::RelationKind;
+use ide_languages::lsp::lsp_types;
+use ide_languages::relations::{KeyPrompt, RelationKind};
 use ide_text::Utf16Position;
 
-use super::{LocationItem, LocationList, ResultClass};
+use super::{CompletionTrigger, LocationItem, LocationList, ResultClass};
 use crate::Ide;
 use crate::documents::DocumentId;
-use crate::indexing::relations::{LookupMode, RelationEdge, RelationHits};
+use crate::indexing::relations::{ConfigKeyHit, LookupMode, RelationEdge, RelationHits};
+use crate::session::supporting::StructuredCompletion;
 
 /// A relation lookup running on a worker.
 #[derive(Debug)]
@@ -39,14 +41,33 @@ struct Pending {
     rx: Receiver<Result<RelationHits, String>>,
 }
 
+/// Configuration keys looked up for completion (P4-035).
+#[derive(Debug)]
+struct KeyLookup {
+    doc: DocumentId,
+    revision: ide_text::Revision,
+    caret: usize,
+    trigger: CompletionTrigger,
+    prompt: KeyPrompt,
+    epoch: u64,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<Vec<ConfigKeyHit>, String>>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct RelationsState {
     own: Option<Pending>,
     usages: Option<Pending>,
+    keys: Option<KeyLookup>,
     /// A cross-language group that arrived before its References list:
     /// the query, the items, the permission epoch and when it arrived.
     parked: Option<(u64, Vec<LocationItem>, u64, Instant)>,
 }
+
+/// Longest text before the caret read for a configuration key.
+const MAX_KEY_LINE: usize = 1_000;
+/// Files named beside an offered key.
+const MAX_KEY_FILES: usize = 3;
 
 /// How long a cross-language group waits for its References list.
 const PARK_LIMIT: Duration = Duration::from_secs(60);
@@ -73,13 +94,42 @@ pub fn relation_note(edge: &RelationEdge) -> String {
         (RelationKind::ContractBinding, false) => "generated declaration",
         (RelationKind::BuildReference, true) => "referenced project",
         (RelationKind::BuildReference, false) => "referenced by",
-        (RelationKind::ConfigBinding, _) => "configuration binding",
+        (RelationKind::ConfigBinding, true) => "set in configuration",
+        (RelationKind::ConfigBinding, false) => "read by",
     };
     let mut note = format!("{direction} ({}: {})", edge.kind.label(), edge.evidence);
     if edge.ambiguous {
         note.push_str("; ambiguous: several files match");
     }
     note
+}
+
+/// One offered key: what the place implies is left out, and the files
+/// that set it are named, never its value.
+fn key_item(hit: &ConfigKeyHit, prompt: &KeyPrompt) -> Option<StructuredCompletion> {
+    let key = hit
+        .key
+        .splitn(prompt.implied + 1, prompt.separator)
+        .nth(prompt.implied)
+        .filter(|k| !k.is_empty())?;
+    let mut files = hit
+        .files
+        .iter()
+        .take(MAX_KEY_FILES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if hit.files.len() > MAX_KEY_FILES {
+        files.push_str(&format!(" and {} more", hit.files.len() - MAX_KEY_FILES));
+    }
+    Some(StructuredCompletion {
+        label: key.to_owned(),
+        insert: key.to_owned(),
+        kind: lsp_types::CompletionItemKind::PROPERTY,
+        detail: Some(files),
+        documentation: None,
+        deprecated: false,
+    })
 }
 
 fn item(edge: &RelationEdge) -> LocationItem {
@@ -97,6 +147,105 @@ fn item(edge: &RelationEdge) -> LocationItem {
 }
 
 impl Ide {
+    /// Offer the keys of the project's configuration files when the caret
+    /// is where a framework's code names one (P4-035). `false` when it is
+    /// not, or the relation index is off.
+    pub(super) fn request_key_completion(
+        &mut self,
+        id: DocumentId,
+        trigger: &CompletionTrigger,
+    ) -> bool {
+        if let Some(old) = self.semantic.relations.keys.take() {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+        let Some(doc) = self.documents.get(&id).filter(|d| !d.untitled) else {
+            return false;
+        };
+        let caret = doc.selection.head;
+        let start = doc.text.line_to_char(doc.text.char_to_line(caret));
+        if caret - start > MAX_KEY_LINE {
+            return false;
+        }
+        let before = doc.text.slice_to_string(start..caret);
+        let (path, revision) = (doc.path.clone(), doc.revision());
+        let Some(lookup) = self.relation_lookup(&path, None, 0, 0, LookupMode::At) else {
+            return false;
+        };
+        let Some(prompt) = lookup
+            .indexer
+            .providers()
+            .iter()
+            .find_map(|p| p.key_prompt(&lookup.rel, &before))
+            .filter(|p| before.is_char_boundary(p.start))
+        else {
+            return false;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = bounded(1);
+        let waker = Arc::clone(&self.waker);
+        let stop = Arc::clone(&cancel);
+        let scope = prompt.scope.clone();
+        let spawned = std::thread::Builder::new()
+            .name("config-keys".into())
+            .spawn(move || {
+                let _ = tx.send(lookup.config_keys(&scope, &stop));
+                waker();
+            });
+        if spawned.is_err() {
+            return false;
+        }
+        self.semantic.relations.keys = Some(KeyLookup {
+            doc: id,
+            revision,
+            caret,
+            trigger: trigger.clone(),
+            prompt,
+            epoch: self.permission_epoch,
+            cancel,
+            rx,
+        });
+        true
+    }
+
+    /// Show the keys found, or ask the language server when none is set.
+    fn key_completion_tick(&mut self, events: &mut Vec<super::IdeEvent>) {
+        let answer = match &self.semantic.relations.keys {
+            Some(job) => match job.rx.try_recv() {
+                Ok(answer) => answer,
+                Err(crossbeam_channel::TryRecvError::Empty) => return,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    Err("the lookup stopped".into())
+                }
+            },
+            None => return,
+        };
+        let job = self.semantic.relations.keys.take().expect("checked");
+        let Some(doc) = self.documents.get(&job.doc) else {
+            return;
+        };
+        if job.epoch != self.permission_epoch {
+            return;
+        }
+        if doc.revision() != job.revision || doc.selection.head != job.caret {
+            // Typed on, or moved away: typing asks again by itself.
+            return;
+        }
+        let start = doc.text.line_to_char(doc.text.char_to_line(job.caret));
+        let before = doc.text.slice_to_string(start..job.caret);
+        let typed = before[job.prompt.start..].chars().count();
+        let items: Vec<StructuredCompletion> = answer
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|hit| key_item(&hit, &job.prompt))
+            .collect();
+        if items.is_empty() {
+            let _ = self.request_server_completion(job.doc, job.trigger);
+        } else {
+            self.start_structured_completion(job.doc, typed, false, items);
+        }
+        events.push(super::IdeEvent::Changed);
+    }
+
     fn start_relation_lookup(
         &mut self,
         id: DocumentId,
@@ -152,7 +301,8 @@ impl Ide {
 
     /// Whether a cross-language lookup is running.
     pub fn cross_language_pending(&self) -> bool {
-        self.semantic.relations.own.is_some() || self.semantic.relations.usages.is_some()
+        let state = &self.semantic.relations;
+        state.own.is_some() || state.usages.is_some() || state.keys.is_some()
     }
 
     /// Add the cross-language group to the References query `query`
@@ -171,6 +321,7 @@ impl Ide {
     }
 
     pub(super) fn relations_tick(&mut self, events: &mut Vec<super::IdeEvent>) {
+        self.key_completion_tick(events);
         if let Some((job, answer)) = take_answer(&mut self.semantic.relations.own)
             && job.epoch == self.permission_epoch
         {

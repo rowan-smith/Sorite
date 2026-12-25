@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use ide_language_api::frameworks::{
     Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkFinding, FrameworkModule,
-    FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput,
+    FrameworkRun, FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput,
 };
 use tree_sitter::Node;
 
@@ -150,6 +150,16 @@ impl FrameworkModule for FastApi {
         mounts(root, src, out);
         settings(root, src, out);
         out.truncate(MAX_FACTS_PER_FILE);
+    }
+
+    fn run(&self, _rel: &str, fact: &FrameworkFact) -> Option<FrameworkRun> {
+        let file = fact.name.strip_prefix("fastapi dev ")?;
+        Some(super::module_run(
+            &fact.name,
+            "fastapi",
+            &["dev", file],
+            None,
+        ))
     }
 
     fn inspect(&self, facts: &[FrameworkFact]) -> Vec<FrameworkFinding> {

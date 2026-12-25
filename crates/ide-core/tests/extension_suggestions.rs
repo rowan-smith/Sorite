@@ -425,3 +425,57 @@ fn a_result_for_another_folder_is_dropped() {
         assert!(found.profiles.is_empty(), "{found:#?}");
     }
 }
+
+/// A project's own files name its frameworks, so its row can show one:
+/// the key is a registered one, and it
+/// goes with the package that named it.
+#[test]
+fn a_projects_frameworks_give_it_an_icon() {
+    use ide_core::appearance::{Facts, Item};
+    use ide_core::contracts::appearance::{AssetRef, Family, ItemKind};
+
+    let django = "[project]\nname = \"shop\"\nversion = \"1\"\ndependencies = [\"django==6.1\", \"sqlalchemy>=2\"]\n";
+    let f = fixture("", &[("pyproject.toml", django), ("shop/__init__.py", "")]);
+    let badge = |ide: &Ide, id: &str| {
+        let keys: Vec<(Family, &str)> = ide
+            .project_frameworks(id)
+            .iter()
+            .map(|f| (Family::Framework, f.id.as_str()))
+            .collect();
+        let class = ide.appearance().classify(&Facts {
+            kind: ItemKind::Project,
+            project: &keys,
+            ..Facts::default()
+        });
+        match ide.appearance().resolve(&class, &Item::default()).base {
+            AssetRef::Builtin { badge, .. } => badge.map(|b| b.as_str().to_owned()),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (mut ide, _) = open(&f);
+    let ProjectsState::Ready(report) = ide.projects() else {
+        panic!("discovered");
+    };
+    let id = report.projects[0].id.clone();
+    let found: Vec<(String, Option<String>)> = ide
+        .project_frameworks(&id)
+        .iter()
+        .map(|f| (f.id.clone(), f.version.clone()))
+        .collect();
+    assert_eq!(found[0], ("django".into(), Some("6".into())), "{found:?}");
+    assert_eq!(badge(&ide, &id).as_deref(), Some("DJ"));
+
+    watched(&mut ide, &f);
+    write(
+        &f.root,
+        "pyproject.toml",
+        "[project]\nname = \"shop\"\nversion = \"1\"\ndependencies = []\n",
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ide.project_frameworks(&id).is_empty() {
+        assert!(Instant::now() < deadline, "the framework to go");
+        wait(&mut ide, "a result", |_| true);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(badge(&ide, &id), None);
+}

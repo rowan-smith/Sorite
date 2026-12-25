@@ -2859,6 +2859,14 @@ impl SoriteApp {
                 self.ide.clear_framework_report();
                 self.hide_view(ide_workbench::model::frameworks::FRAMEWORKS_VIEW);
             }
+            Go::AddRunConfiguration(fact) => match self.ide.framework_run_configuration(fact) {
+                Ok(config) => {
+                    let mut editor = ide_workbench::model::run_configs::Editor::open(&self.ide);
+                    editor.create_from(&config);
+                    self.dialog = Some(Dialog::RunConfigurations(Box::new(editor)));
+                }
+                Err(why) => self.notify(Notice::Info(why)),
+            },
             open => {
                 let place = self.ide.framework_report().and_then(|r| place_of(r, &open));
                 if let Some(place) = place {

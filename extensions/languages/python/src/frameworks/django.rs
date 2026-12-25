@@ -5,8 +5,8 @@
 //! listed from their own file without the including prefix.
 
 use ide_language_api::frameworks::{
-    Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkSpec,
-    MAX_FACTS_PER_FILE, ProjectInput,
+    Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkRun,
+    FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput,
 };
 use tree_sitter::Node;
 
@@ -80,6 +80,21 @@ impl FrameworkModule for Django {
             settings(root, input.rel, src, out);
         }
         out.truncate(MAX_FACTS_PER_FILE);
+    }
+
+    /// `manage.py` is run as the module `manage` from its own folder, so
+    /// the project's interpreter and the debugger both start it.
+    fn run(&self, rel: &str, fact: &FrameworkFact) -> Option<FrameworkRun> {
+        if fact.kind != FactKind::LaunchProfile {
+            return None;
+        }
+        let folder = rel.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+        Some(super::module_run(
+            &fact.name,
+            "manage",
+            &["runserver"],
+            folder,
+        ))
     }
 }
 

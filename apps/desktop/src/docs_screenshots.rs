@@ -219,6 +219,43 @@ fn sql_in_strings(theme: &str) {
     shoot(&mut h, "languages/sql/in-strings", theme);
 }
 
+/// Configuration keys offered where C# names one, with the files that set
+/// them.
+fn config_keys(theme: &str) {
+    let ws = themed(theme)
+        .file(
+            "Shop.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n",
+        )
+        .file(
+            "Program.cs",
+            "var builder = WebApplication.CreateBuilder(args);\n\nvar host = builder.Configuration[\"Smtp:\"];\n\nbuilder.Build().Run();\n",
+        )
+        .file(
+            "appsettings.json",
+            "{\n  \"Smtp\": {\n    \"Host\": \"mail.example.com\",\n    \"Port\": 587,\n    \"Password\": \"not shown\"\n  }\n}\n",
+        )
+        .file(
+            "appsettings.Development.json",
+            "{\n  \"Smtp\": {\n    \"Host\": \"localhost\"\n  }\n}\n",
+        );
+    let file = ws.path("Program.cs");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &file);
+    wait_long(&mut h, "the index", |app| {
+        app.ide.indexing_status().is_some() && app.ide.indexing_idle()
+    });
+    caret_on(&mut h, 3, ":\"];");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "the keys", |app| {
+        app.ide
+            .completion()
+            .is_some_and(|c| c.entries.iter().any(|e| e.label.contains("Password")))
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/configuration-keys", theme);
+}
+
 /// SQL: keyword completion after "ord".
 fn sql_completion(theme: &str) {
     let ws = example(theme, "sql");
@@ -2728,6 +2765,12 @@ fn frameworks(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "guides/frameworks/frameworks", theme);
+    // Its launch profile alone, so the button is on screen.
+    h.state_mut().frameworks.filter = "fastapi dev".into();
+    settle(&mut h);
+    h.get_by_label("Add Run Configuration").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/frameworks/run-configuration", theme);
 }
 
 const FASTAPI_MAIN: &str = r#""""Orders of the shop."""
@@ -3278,6 +3321,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/editor/call-hierarchy", call_hierarchy, BOTH),
+    ("guides/editor/configuration-keys", config_keys, BOTH),
     ("guides/editor/minimap", minimap, BOTH),
     ("guides/toolbar/customize", customize_toolbar, BOTH),
     ("guides/testing/affected-tests", affected_tests, BOTH),
