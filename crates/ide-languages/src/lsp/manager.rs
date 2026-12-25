@@ -615,6 +615,9 @@ pub struct LanguageServiceManager {
     /// Inbound memory shared by every connection.
     inbound: Arc<InboundBudget>,
     next_generation: u64,
+    /// Send the first message only once the connection has ended.
+    #[cfg(test)]
+    wait_for_the_end_first: bool,
     spawn_count: u64,
     supervisor: Supervisor,
     /// Semantic requests made while their server was starting (for
@@ -660,6 +663,8 @@ impl LanguageServiceManager {
             queued: Vec::new(),
             waker: Arc::new(waker),
             next_generation: 0,
+            #[cfg(test)]
+            wait_for_the_end_first: false,
             spawn_count: 0,
             supervisor: Supervisor::new(),
         }
@@ -1699,7 +1704,13 @@ impl LanguageServiceManager {
             config.id,
             key.root.display()
         );
-        client.request(
+        #[cfg(test)]
+        if self.wait_for_the_end_first {
+            while !inbox.has_terminal() {
+                std::thread::yield_now();
+            }
+        }
+        let greeted = client.request(
             "initialize",
             with_extensions(
                 initialize_params(
@@ -1711,7 +1722,14 @@ impl LanguageServiceManager {
                 PULL_DIAGNOSTICS_SERVERS.contains(&config.id.as_str()),
             ),
             PendingKind::Initialize,
-        )?;
+        );
+        match greeted {
+            // A program that cannot be started may have been given up
+            // before the message was sent. Its inbox says why: keep the
+            // service, so that the next poll reports it, once.
+            Ok(_) | Err(ClientError::Disconnected) => {}
+            Err(e) => return Err(e.into()),
+        }
         Ok(Service {
             key: key.clone(),
             config: config.clone(),
@@ -2748,5 +2766,62 @@ fn text_document_capabilities() -> TextDocumentClientCapabilities {
             ..Default::default()
         }),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The thread that starts a missing program can give up before the
+    /// first message is sent. The failure is reported all the same, once.
+    #[test]
+    fn a_server_that_ends_before_the_first_message_is_reported_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ServerConfig {
+            id: "fake".into(),
+            command: "definitely-not-an-installed-language-server".into(),
+            args: Vec::new(),
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+            client_commands: Vec::new(),
+            startup: None,
+            save_check: None,
+            readiness: super::super::ServerReadiness::Running,
+        };
+        let key = ServiceKey {
+            target: ExecutionTarget::Local,
+            root: dir.path().to_path_buf(),
+            server_id: "fake".into(),
+        };
+        let uri: Uri = "file:///a.rs".parse().unwrap();
+        let mut manager = LanguageServiceManager::new(ResourcePolicy::default(), || {});
+        manager.wait_for_the_end_first = true;
+        let open = |m: &mut LanguageServiceManager| {
+            m.open_document(&key, &config, uri.clone(), "rust", 0, String::new)
+        };
+        open(&mut manager).unwrap();
+        let failures = |events: Vec<ManagerEvent>| {
+            events
+                .into_iter()
+                .filter_map(|e| match e {
+                    ManagerEvent::StateChanged {
+                        state: ServiceState::Failed { message },
+                        ..
+                    } => Some(message),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = failures(manager.poll(Instant::now()));
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("not found"), "{first:?}");
+        assert!(open(&mut manager).is_err(), "not tried on every file");
+        assert!(failures(manager.poll(Instant::now())).is_empty());
+        assert_eq!(manager.spawn_count(), 0);
     }
 }
