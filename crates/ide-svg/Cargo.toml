@@ -1,0 +1,19 @@
+[package]
+name = "ide-svg"
+description = "Strict, bounded validation and rasterisation of the small SVG icons of appearance packs. Leaf crate, no unsafe code, no files, no fonts, no network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# ADR 0065, D2: default features off (no text, fonts, font mapping, raster
+# images or compressed SVG).
+resvg = { version = "0.51.0", default-features = false }
+# Path data, transforms and numbers, as the renderer reads them.
+svgtypes = "0.16.2"
+
+[lints]
+workspace = true
