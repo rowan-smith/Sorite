@@ -89,3 +89,7 @@ phase-2-5-feasibility.md 004K memory section; memory_cycles.py; host and worker 
 ## Amendment 2026-12-24: controlled allocator comparison (owner)
 
 Source: ledger extension-management-validation.md#em-016-owner. Compare glibc configurations (arena count, trimming), mimalloc and other justified alternatives under the P4H-001 workloads: throughput, contention with concurrent workers, input latency, peak and retained memory, and reclamation after indexing. Do not assume that one arena or another allocator is better. Known point: `MALLOC_ARENA_MAX=1` took the core from about 65 to 52 MiB; its cost under concurrency is unmeasured. ADR 0064 approval is still needed for unsafe allocator integrations (E-04, E-05).
+
+## Amendment 2026-12-25: allocator experiment detail
+
+Include EM-015 repeated 900 KB syntax/decorations workload: PSS up to 241 MiB, live heap returning to about 5 MiB; single-arena runs 82–98 MiB. The measured trim experiment reclaimed 11–14 MiB, not an approved production path. Follow UP-008 order: reduce duplicate allocations/worker churn first (009), compare default glibc and safe launcher-scoped arena settings, mimalloc and justified alternatives; trim only subject to ADR 0064. Measure with and without parse reuse to separate effects; p50/p95/p99 input/query/frame latency, throughput, contention, peak and retained memory, long-run cycles and cleanup. PSS alone is not leak evidence; Linux gains are not transferable by assumption. Preserve child-environment scrubbing and owner-reviewed production defaults.

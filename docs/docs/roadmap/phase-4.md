@@ -157,3 +157,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 [External-agent dogfooding](../architecture/platform/external-agent-dogfooding.md) is a bounded early development pilot, scheduled at the next safe package boundary. Reuse canonical AI capabilities, agent sessions and access rules; P4-035 reconciles contracts, AW-013 measures overhead, P4-040–043 verify. Do not reopen completed work or change production adapter/runtime gates.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+Stage C is accepted as recorded in [the ledger](./extension-management-validation.md#em-016-owner). P4-034B owns revision-safe document analysis leases, bounded debugger-stop waiting and same-disposable-trial-root synchronisation for the existing external-agent pilot. P4-040 through 043 track unresolved EM-016 reliability findings, repeated applicable cross-platform verification and timing-sensitive tests; do not dismiss unexplained failures as flaky. Matched performance regressions and memory attribution are carried to [Phase 4H](./phase-4h.md#amendment-2026-12-25-em-016-follow-up); the [agent benchmark](./agent-effectiveness-benchmark.md) retains separate model-run approval. No new package or reopened delivered work. Stage D and other runtime/remote/database gates stay unchanged.

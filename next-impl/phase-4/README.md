@@ -49,7 +49,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
 - AW-011 and AW-012: `../agentic-workbench/` (engineering integration and provenance; concurrency, conflicts and worktree evaluation with a decision request)
 - 034A: External-agent MCP dogfooding pilot. Done and accepted by the owner 2026-12-24 with ADR 0112 (ledger #p4-034a-owner).
-- 034B: Open files for analysis without a tab, waiting calls and development-session limits. Done 2026-12-25 (ledger #p4-034b).
+- 034B: Open files for analysis without a tab, waiting calls and development-session limits: first part done 2026-12-25 (ledger #p4-034b); the safeguards amended the same day are open (`034B-open-for-analysis.md`)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006

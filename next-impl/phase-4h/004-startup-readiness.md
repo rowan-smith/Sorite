@@ -115,3 +115,7 @@ ADR 0111 is accepted in direction; the P4-034 readiness correction closed the fi
 - A second compile database (clangd) or tsconfig project (TypeScript) opened later in a running server: between opening its first file and the server reporting that load, the server counts as ready. Find a per-project signal or refuse plans that touch a project whose load was not observed; test with two compile databases and two tsconfig projects.
 - Readiness for manifest-declared servers (they stay refused) and for navigation results, which are not yet labelled while a server loads.
 - Keep epoch and generation checks. No arbitrary delays, globally raised timeouts or assumptions from the absence of progress notifications.
+
+## Amendment 2026-12-25: EM-016 follow-up
+
+Use the EM-016 matched startup regression as a named workload: median first interface 67 to 92 ms and first presented frame 96 to 123 ms. Separate executable/page-cache effects, native renderer/driver setup, document/project/index work and activation. Trace cold and warm first usable/editor/semantic-ready separately, on comparable builds and renderers. Optimise the demonstrated critical path, not useful features; verify input responsiveness and semantic readiness unchanged.
