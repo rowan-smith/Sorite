@@ -109,3 +109,7 @@ Rules for every package named below:
 - Assessment stays advisory: no numerical gate.
 
 **This package:** attribute the 24 MiB rise in the main process's idle resident memory per subsystem (heap profile at idle after startup, then after the standard workloads). Report it separately from per-tab and per-document memory, which this package already owns.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Include P4-035A manager pages in view lifecycle experiments: bounded read models and active-consumer leases, cancellation/reclamation on last close/disable, no startup scan or hidden polling, active run lifecycle independent of view state. Preserve context provenance and normal layout/selection behaviour.

@@ -26,3 +26,7 @@ Stage C — integration and validation
 ## Placement (approved, D1)
 
 Inside Phase 4 (see the plan, section 4): AW-001 to AW-003 after P4-001, alongside AG Stage A (P4-010 restores contributed tabs after AW-002); AW-004 to AW-009 after AG-006 is accepted; AW-010 before P4-033; AW-011 and AW-012 after the P4-034 checkpoint with AG Stage C; packaging as `sorite.ai` in EM-011 (amended); AW-013 and AW-014 before P4-040, after AG-019. Phase 4H and Phase 5 receive amendments only. Nothing changes in Phase 3, 036, NF-020 or NF-022.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+P4-035A runs in the Phase 4 queue after P4-035 and before AW-013. Its management views use the existing workbench; AW-013/014 include their evidence or explicit owner deferral. No change to existing checkpoint order or runtime decision.

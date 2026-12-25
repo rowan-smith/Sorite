@@ -94,3 +94,8 @@ The pilot and ADR 0112 were accepted as a bounded development-only pilot ([ADR 0
 The owner asked for real agent use of Sorite where MCP registration or sign-in is not possible, from the agent's own session. The audit of the CLI found two gaps: `cli call` started and ended one Sorite per call, and `cli script` read its whole input before the first call, so an agent could not choose a call after reading an answer.
 
 `cli session <folder>` keeps one instance for separate `cli ask` commands. What it reuses: the adapter's child process, inherited pipes and `SORITE-BRIDGE/1` lines, the external agent run, the capability registry, access checks, charters, budgets and shutdown. What it adds: a folder of request and answer files, readable by one user, between two command lines of the same person. It is not a second backend, and it opens no socket or port. Whoever can write to that folder could already start the adapter. Sharing and trust are still given only on the command line that starts the session, and no request can change them. The lock on the folder ends with the session's process, so a crash is noticed. [How to use it](../../development/dogfooding.md#persistent-cli); [evidence](../../roadmap/phase-4-validation.md#persistent-cli).
+
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+P4-035A exposes the actual outward MCP/CLI catalogue and host-known connection/run status through the [management views](./agent-skill-capability-management.md). Configured, connected, offered and authorised are distinct; CLI is not MCP. The normal build never starts or exposes the dev bridge through inspection. Inbound and production hosting remain gated; no claim Claude used a tool from a handshake or discovered configuration.

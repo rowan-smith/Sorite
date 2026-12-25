@@ -153,3 +153,7 @@ Carry the six extended first-attempt failures in EM-016 as evidence, including t
 ## Amendment 2026-12-25: questions during loading
 
 A reference or definition question sent while the language server still loads the project fails after its 10 s limit with "the call ran past its time limit" ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)). Say that the server is loading and name `sorite.open_for_analysis` with `wait`. Do not raise the limit.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Exercise P4-035A catalogue/source identity, edit/rename/delete, overlapping roots, stale selection, worker cancellation, late results, extension removal, workspace switch, AI disable and restore. Test registry and outward catalogue projection invalidations and conditional states; opening/closing views must not start or stop runs or adapters. Preserve the existing timing/failure classification and regression requirements.

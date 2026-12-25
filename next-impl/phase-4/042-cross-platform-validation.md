@@ -110,3 +110,7 @@ Record development pilot transport/cleanup and same-tool behaviour across Linux,
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Repeat relevant fast and extended automated suites on Linux, Windows and macOS for the EM-016 timing findings and P4-034B lease/agent-wait changes. Record actual commit, job, attempt, failures and whether fixed or merely not reproduced; include deliberate delayed/reordered events and load where practical. Do not count cancelled or skipped jobs as passing. Track the unexplained Windows Git commit test, Linux watcher refresh anomaly and frozen WebView close failure with P4-040. Distinguish CI coverage from outstanding physical-machine/GPU/accessibility evidence under the existing FINAL-000 policy.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Include P4-035A source/path scope and hostile metadata tests, shared contract compatibility, registry/adapter parity, native menu/list/detail keyboard/focus and light/dark scenes, lifecycle and disabled-no-work on applicable Linux/Windows/macOS CI. Distinguish actual external connection evidence from configuration, manual/hardware checks remain under FINAL-000.

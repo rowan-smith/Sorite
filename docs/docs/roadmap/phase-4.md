@@ -112,6 +112,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-034 | AI workflows grounded in deterministic evidence **(checkpoint)** | P1 | Deliver the repository-aware workflows, with every claim tied to evidence Sorite computed or marked as hypothesis. | Done |
 | P4-034A | External-agent MCP dogfooding pilot | P1 | Optional development adapter over existing AI agent seam; real Claude workflow or documented same-dispatch fallback, safe isolated native instance and evidence. | Planned |
 | P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. | Partial |
+| P4-035A | Agent, skill and capability management | P1 | Scoped definitions, skills and instructions; actual capability and MCP connection projections over existing registries; no new execution authority. | Planned |
 | P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. | Partial |
 | P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. | Partial |
 | P4-037A | Launched application monitor and profiler integration | P1 | Run-specific CPU/memory history, process identity and redacted launch environment; attach supported optional profilers to owned live runs through shared lifecycle and sampler. | Planned |
@@ -161,3 +162,7 @@ P4-035 additionally delivers composable extension profiles, declarative catalogu
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Stage C is accepted as recorded in [the ledger](./extension-management-validation.md#em-016-owner). P4-034B owns revision-safe document analysis leases, bounded debugger-stop waiting and same-disposable-trial-root synchronisation for the existing external-agent pilot. P4-040 through 043 track unresolved EM-016 reliability findings, repeated applicable cross-platform verification and timing-sensitive tests; do not dismiss unexplained failures as flaky. Matched performance regressions and memory attribution are carried to [Phase 4H](./phase-4h.md#amendment-2026-12-25-em-016-follow-up); the [agent benchmark](./agent-effectiveness-benchmark.md) retains separate model-run approval. No new package or reopened delivered work. Stage D and other runtime/remote/database gates stay unchanged.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+The owner requests [agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md) as P4-035A, after P4-035 and before P4-036/AW-013. Reuse native AI workbench, capability/agent/extension registries and policy. Add project/user discovery, reviewed context selection, capability and connection inspection; keep runtime, inbound/production MCP and external model gates unchanged. AW-013/014 measure/review; P4-040–043 verify. ADR 0115 is proposed.
