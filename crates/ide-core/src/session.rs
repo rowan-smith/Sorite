@@ -1289,6 +1289,12 @@ impl Ide {
         self.project_model_rebuild();
     }
 
+    /// What a watcher notice about a project file does.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn drop_project_discovery_for_test(&mut self) {
+        self.rediscover_projects();
+    }
+
     /// The current project report, or the previous one while discovery
     /// re-runs after a manifest change.
     pub(crate) fn current_or_stale_projects(&self) -> Option<&DiscoveryReport> {

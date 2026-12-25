@@ -3233,6 +3233,13 @@ The lease tests also ran 36 times with three copies at once, without a failure.
 
 Linux, 2026-12-25, with the safeguards: `ide-core` 1,282 tests in all its targets, none failed; `ide-ai`, `ide-language-api`, `ide-languages`, `ide-extensions`, `ide-workbench` and `sorite-perf` pass; desktop 291 with the bridge feature; `sorite-dev-mcp` 3 unit tests and 4 of 4 with a real instance; the tool tests 106. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. The waiting tests ran ten more times in four targets at once, without a failure. An earlier full run found one failure, the list of the session's fields (`subsystems`), where the lease table is now recorded with its reason. Windows and macOS runs come from CI and are not claimed here.
 
+[Extended run 51695494915](https://github.com/rowan-smith/sorite/actions/runs/51695494915) on `9f7fe854`: every selected job passed on Linux, macOS (both architectures' builds, the Rust tests, the preview host and the WebView candidate) and Windows, except one test in Rust (windows-latest): `analysis_leases::a_waiting_project_question_reads_the_project_files_again` timed out waiting for the projects. Two causes, both corrected:
+
+- Harness race: the watcher reported the last edit of `Cargo.toml` only after the test's cancelled question. That report drops the discovery under way, and consumers ask again; the test did not. It now does, and also checks that cancelling the question itself does not stop the read.
+- Product defect found while tracing it: the same report arriving *during* a waiting `project_info` ended the wait with "projects have not been discovered yet". The wait now asks for the next read, within its bound. Reproduced and covered by `analysis_leases::a_waiting_project_question_survives_a_dropped_read`, which fails without the change.
+
+No time limit was changed. The corrected test has not yet run on Windows; the next extended run covers it.
+
 ### Limits
 
 - The comparison with disk runs on a worker. Checking a path's identity (the existing containment check, and resolving its real name) still reads file metadata on the session's thread, as for every other agent tool.

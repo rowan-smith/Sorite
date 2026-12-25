@@ -844,9 +844,40 @@ fn a_waiting_project_question_reads_the_project_files_again() {
         .call_capability(&cx, "sorite.project_info", json!({"wait": true}))
         .unwrap();
     f.ide.cancel_capability(ticket);
+    assert!(
+        matches!(f.ide.projects(), ide_core::ProjectsState::Discovering),
+        "cancelling the question does not stop the read"
+    );
     f.until("the projects", |ide| {
+        // The watcher may report the last edit only now. Discovery is then
+        // dropped and asked for again, as a frontend does.
+        if matches!(ide.projects(), ide_core::ProjectsState::NotRequested) {
+            ide.request_projects().unwrap();
+        }
         matches!(ide.projects(), ide_core::ProjectsState::Ready(_))
     });
+}
+
+/// The watcher reports a project file while the question waits, which drops
+/// the read under way: the question waits for the next one instead of
+/// answering without a report.
+#[test]
+fn a_waiting_project_question_survives_a_dropped_read() {
+    let mut f = fixture();
+    let cx = agent(1);
+    fs::write(
+        f.at("Cargo.toml"),
+        "[package]\nname = \"seen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let ticket = f.start(&cx, "sorite.project_info", json!({"wait": true}));
+    f.ide.drop_project_discovery_for_test();
+    assert!(matches!(
+        f.ide.projects(),
+        ide_core::ProjectsState::NotRequested
+    ));
+    let answer = f.finish(ticket).unwrap().content;
+    assert!(answer.contains("Package seen in"), "{answer}");
 }
 
 /// One document whatever the file is called: a link is refused, another

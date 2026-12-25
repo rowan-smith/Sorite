@@ -157,7 +157,13 @@ impl WaitFor {
                 let doc = ide.documents().find(|d| d.path == *path).map(|d| d.id);
                 !*ready || doc.is_none_or(|id| ide.analysis_state(id).settled)
             }
-            WaitFor::Projects => !matches!(ide.projects(), ProjectsState::Discovering),
+            WaitFor::Projects => match ide.projects() {
+                ProjectsState::Discovering => false,
+                // A project file changed during the read, which was
+                // dropped: read again rather than answer without it.
+                ProjectsState::NotRequested => ide.request_projects().is_err(),
+                _ => true,
+            },
             WaitFor::TestRun { session, run } => ide.agent_test_settled(*session, *run),
             WaitFor::Debugger { session, asked } => ide.agent_observe_arrived(*session, asked),
             WaitFor::HttpApproval { session, approval } => {
