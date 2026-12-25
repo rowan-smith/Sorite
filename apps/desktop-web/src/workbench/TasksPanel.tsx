@@ -200,7 +200,7 @@ export function TasksPanel({
                     .then(() => setToolchainTick((t) => t + 1), (err: unknown) => fail("Could not use that toolchain", err));
                 }}
               >
-                <option value="default">Default (from PATH)</option>
+                <option value="default">Automatic</option>
                 {toolchain.custom && <option value="custom">{toolchain.custom}</option>}
                 {toolchain.candidates.map((c, i) => (
                   <option key={c.path} value={i} disabled={c.problem !== null} title={c.problem ?? c.path}>

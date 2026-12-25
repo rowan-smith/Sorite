@@ -958,7 +958,7 @@ All on the development VM, 2026-12-19. Not run locally: Maven evaluation against
 
 - Maven evaluation is unit-tested against a recorded effective POM only; it needs the help plugin in the local repository. Meson evaluation is unit-tested only. Corpus entries for the four ecosystems are not added yet (P4H).
 - CMake evaluation uses the first configure preset (or none) and reads the first configuration of a multi-config generator; per-file flags are summarised per target (defines, standard, include count), not per file.
-- Python evaluation runs the first environment found, not yet the interpreter chosen for the project; build backends never run, so dynamic metadata stays unknown.
+- Python evaluation runs the first environment found, not yet the interpreter chosen for the project (it does since [P4-037](#p4-037-toolchain)); build backends never run, so dynamic metadata stays unknown.
 - JS/TS evaluation reads `tsconfig` files only; conditional exports and bundler configuration are not evaluated.
 - Gradle and CMake evaluation are slow and version-sensitive; evaluated with Gradle 8.14.3 and CMake 3.28.3 (the File API needs 3.14+; `--preset` with `-B` needs 3.21+).
 - Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs the new tests at the checkpoint.
@@ -3800,6 +3800,31 @@ Evidence: `build_asks_once_when_several_tasks_fit_and_remembers_the_answer` (cor
 - `a_damaged_project_entry_costs_only_itself` (core), `a_projects_variables_are_set_in_the_settings` (native form, with the secret's removal).
 - **Decision on `.env` files** (carried from P4-035): they are not read, not even for names. Reversible; no code reads them.
 - **Not verified:** the real credential stores of Windows and macOS with these entries (tests use a store in memory; the store itself was accepted with Phase 3 036). An older Sorite that saves the private file drops the projects' variables, because it does not know them.
+
+### Part 4: one toolchain per project {#p4-037-toolchain}
+
+What was found before anything changed: Python had four rules for its interpreter. Tasks, tests and debugging used the chosen one or `PATH`; packages, dependencies and profiling also knew `.venv`; the evaluated model always used the first environment found, whatever was chosen; Pyright got only an explicit choice. A choice made on the Development Environment page was a second list that the first did not see, and it refreshed nothing.
+
+| Requirement | Evidence |
+|---|---|
+| Every consumer uses one interpreter | `every_consumer_uses_the_same_interpreter`; real run with two Python versions: `another_environment_reaches_every_part_and_a_missing_one_is_not_replaced` (`python_real`, Linux VM, 3.13 and 3.11) |
+| Selected, applied and verified are told apart | `toolchain_use` in the same test and in `choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service` |
+| A missing choice is not replaced | the same real test: run and evaluation refuse while the project's own `.venv` is healthy |
+| Only the affected service restarts | the Rust server in the same folder keeps running (`toolchains.rs`); Pyright itself in `pyright_follows_the_chosen_interpreter` |
+| Both pages make one choice | `an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice` |
+| Trust withdrawn | the same real test: neither environment runs |
+| Conda, including Windows folders | `a_conda_environment_gets_its_folders_and_names`, from the documented layout. No real conda environment was run on any system |
+
+**Changed behaviour:** with nothing chosen, tasks, tests, debugging and Pyright now use the project's own environment, as packages, profiling and evaluation already did. Before, they used Python from `PATH`.
+
+Two defects found on the way and fixed:
+
+- A task whose program is an absolute path (every task with a chosen interpreter) did not get the `PATH` that the environment preview showed, so programs it started could be another version.
+- Java debugging took the saved `java` program for the JDK's folder, so Debug could use another JDK than Run (`debugging_starts_the_java_of_the_chosen_jdk`). No real Java debug session was run, because java-debug is not available.
+
+A third finding was in a test, not in Sorite: `a_full_outbound_queue_restarts_and_resynchronises_instead_of_dropping_edits` failed once in the full local run. Eight copies at once reproduced it (5 of 24 failed): the first fake server could be replaced before it stopped reading, and then its replacement was the one that stopped. The test now waits for the first server to have stopped; 80 of 80 passed under more load. No time limit changed.
+
+Not verified: Windows and macOS (CI), real conda and pyenv installations, and debugging with debugpy in the chosen environment beyond the plan (debugpy is not on the VM).
 
 ### CI: Maven Central {#p4-037-ci}
 

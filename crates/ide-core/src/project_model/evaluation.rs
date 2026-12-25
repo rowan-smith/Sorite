@@ -72,12 +72,21 @@ pub enum EvaluationStatus {
     Ready {
         command: String,
     },
-    /// A file the evaluation read changed: static facts again until the
-    /// person evaluates again.
+    /// A file the evaluation read changed, or the project has another
+    /// toolchain: static facts again until the person evaluates again.
     Stale {
-        changed: PathBuf,
+        cause: Cause,
     },
     Failed(String),
+}
+
+/// Why an evaluation is out of date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cause {
+    /// This file, which it read, changed.
+    File(PathBuf),
+    /// Another toolchain was chosen for the project.
+    Toolchain,
 }
 
 /// A finished evaluation.
@@ -98,7 +107,7 @@ enum Entry {
         changed: Vec<PathBuf>,
     },
     Ready(Done),
-    Stale(Done, PathBuf),
+    Stale(Done, Cause),
     Failed(String),
 }
 
@@ -142,8 +151,8 @@ impl Evaluations {
             Some(Entry::Ready(done)) => EvaluationStatus::Ready {
                 command: command_of(&done.model.facts),
             },
-            Some(Entry::Stale(_, changed)) => EvaluationStatus::Stale {
-                changed: changed.clone(),
+            Some(Entry::Stale(_, cause)) => EvaluationStatus::Stale {
+                cause: cause.clone(),
             },
             Some(Entry::Failed(why)) => EvaluationStatus::Failed(why.clone()),
         }
@@ -216,7 +225,7 @@ impl Evaluations {
                         order: self.next_order,
                     };
                     match changed.into_iter().find(|p| done.inputs.contains(p)) {
-                        Some(path) => Entry::Stale(done, path),
+                        Some(path) => Entry::Stale(done, Cause::File(path)),
                         None => Entry::Ready(done),
                     }
                 }
@@ -273,7 +282,7 @@ impl Evaluations {
                         else {
                             unreachable!()
                         };
-                        *entry = Entry::Stale(done, path);
+                        *entry = Entry::Stale(done, Cause::File(path));
                         stale = true;
                     }
                 }
@@ -292,18 +301,23 @@ impl Evaluations {
     pub(crate) fn overlay(&self, descriptor: &ProjectDescriptor) -> Option<ProjectFacts> {
         match self.entries.get(&descriptor.id)? {
             Entry::Ready(done) => Some(done.model.facts.clone()),
-            Entry::Stale(_, changed) => {
+            Entry::Stale(_, cause) => {
                 let mut facts = descriptor.model.clone();
-                facts.unresolved.insert(
-                    0,
-                    format!(
-                        "{} changed since the evaluation: evaluate again",
+                let what = match cause {
+                    Cause::File(changed) => format!(
+                        "{} changed since the evaluation",
                         changed.file_name().map_or_else(
                             || changed.display().to_string(),
                             |n| n.to_string_lossy().into_owned()
                         )
                     ),
-                );
+                    Cause::Toolchain => {
+                        "another toolchain was chosen since the evaluation".to_owned()
+                    }
+                };
+                facts
+                    .unresolved
+                    .insert(0, format!("{what}: evaluate again"));
                 Some(facts)
             }
             Entry::Failed(why) => {
@@ -355,6 +369,35 @@ impl Evaluations {
             }
             None => false,
         }
+    }
+
+    /// The project's toolchain changed: see
+    /// [`crate::Ide::project_model_toolchain_changed`].
+    pub(crate) fn toolchain_changed(&mut self, project: &str) {
+        let Some(entry) = self.entries.remove(project) else {
+            return;
+        };
+        self.rebuild = true;
+        match entry {
+            Entry::Running { cancel, .. } => cancel.cancel(),
+            Entry::Ready(done) | Entry::Stale(done, _) => {
+                self.entries
+                    .insert(project.to_owned(), Entry::Stale(done, Cause::Toolchain));
+            }
+            // It says nothing about the new one.
+            Entry::Failed(_) => {}
+        }
+    }
+
+    /// The toolchain `project`'s fresh evaluation said it ran with.
+    pub(crate) fn reported_toolchain(&self, project: &str) -> Option<&str> {
+        let Some(Entry::Ready(done)) = self.entries.get(project) else {
+            return None;
+        };
+        let key = ide_languages::project_model::REPORTED_TOOLCHAIN;
+        let facts = &done.model.facts;
+        let (_, value) = facts.metadata.iter().find(|(k, _)| k == key)?;
+        Some(value)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -536,6 +579,7 @@ impl crate::Ide {
                 );
             }
         }
+        self.launch_toolchain(&descriptor)?;
         let environment = self.task_environment(Some(&descriptor));
         let cancel = CancelToken::new();
         let progress = Arc::new(AtomicUsize::new(0));
@@ -615,6 +659,18 @@ impl crate::Ide {
             ..
         } = self.parts(std::time::Instant::now());
         project_model.evaluations.paths_changed(&mut cx, paths);
+    }
+
+    /// The toolchain `project`'s fresh evaluation said it ran with.
+    pub(crate) fn reported_toolchain(&self, project: &str) -> Option<String> {
+        let evaluations = &self.project_model.evaluations;
+        evaluations.reported_toolchain(project).map(str::to_owned)
+    }
+
+    /// `project` has another toolchain: what the old one answered is out of
+    /// date, and an evaluation still running with it stops.
+    pub(crate) fn project_model_toolchain_changed(&mut self, project: &str) {
+        self.project_model.evaluations.toolchain_changed(project);
     }
 
     /// Rebuild the model when an evaluation finished or went stale.

@@ -149,8 +149,7 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
     );
     assert_eq!(candidates[0].path, good);
 
-    // Not selected: the resolved python, with a hint about the
-    // environment. Resolved interpreters are also candidates.
+    // Resolved interpreters are also candidates.
     let bin = dir.path().join("bin");
     let exe = bin.join(format!(
         "{}{}",
@@ -172,22 +171,24 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
         "{}",
         last.label
     );
-    let status = PythonToolchain::new()
-        .discover_toolchain(
-            &ToolchainRequest {
-                project: Some(project(&root, None)),
-                tools,
-            },
-            &CancelToken::new(),
-        )
-        .unwrap();
-    match status {
-        ToolchainStatus::Found { version, .. } => {
-            let version = version.unwrap();
-            assert!(version.contains("not selected"), "{version}");
-            assert!(
-                version.contains("A .venv environment is in the project"),
-                "{version}"
+    // Not selected: the project's own environment, whatever is on PATH.
+    let unselected = |tools: ResolvedTools| {
+        PythonToolchain::new()
+            .discover_toolchain(
+                &ToolchainRequest {
+                    project: Some(project(&root, None)),
+                    tools,
+                },
+                &CancelToken::new(),
+            )
+            .unwrap()
+    };
+    match unselected(tools.clone()) {
+        ToolchainStatus::Found { version, path, .. } => {
+            assert_eq!(path, good);
+            assert_eq!(
+                version.unwrap(),
+                "3.13.1 (the project's .venv environment, not selected)"
             );
         }
         other => panic!("{other:?}"),
@@ -220,6 +221,19 @@ fn environments_are_read_from_their_files_and_broken_ones_reported() {
     assert!(
         matches!(status, ToolchainStatus::Missing { guidance, .. } if guidance.contains("no longer exists"))
     );
+    // The project's only other environment is broken, so its python is the
+    // resolved one, and the status says why.
+    match unselected(tools) {
+        ToolchainStatus::Found { version, path, .. } => {
+            assert_eq!(path, exe);
+            let version = version.unwrap();
+            assert!(
+                version.contains("not selected") && version.contains("cannot be used"),
+                "{version}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -666,4 +680,72 @@ requests = "^2.31"
         None,
         "not Poetry"
     );
+}
+
+/// Every use of a project's Python follows one rule: the chosen
+/// interpreter, else the project's own environment, else PATH's.
+#[test]
+fn every_consumer_uses_the_same_interpreter() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    let root = dir.path().join("work");
+    let own = fake_venv(&root.join("venv"), &base, "3.12.4");
+    let other = fake_venv(&dir.path().join("elsewhere"), &base, "3.14.0");
+    for (chosen, expected) in [(None, &own), (Some(other.clone()), &other)] {
+        let p = project(&root, chosen);
+        assert_eq!(&crate::dependencies::interpreter(&p), expected);
+        let evaluated = crate::project_facts::next_step(&p, &[]).unwrap();
+        assert_eq!(&evaluated.invocation.program, expected);
+        assert!(
+            crate::project_facts::consent(&p)
+                .unwrap()
+                .contains(&expected.display().to_string())
+        );
+        let settings = PyrightSemantic::new().server_settings(&p).unwrap();
+        assert_eq!(
+            settings["python"]["pythonPath"].as_str().map(Path::new),
+            Some(expected.as_path())
+        );
+        let env = python_env(&p);
+        let folder = expected.parent().and_then(Path::parent).unwrap();
+        assert_eq!(env["VIRTUAL_ENV"], folder.display().to_string());
+    }
+}
+
+/// A conda environment is used without running its activation scripts: its
+/// folders and names are what activation sets.
+#[test]
+fn a_conda_environment_gets_its_folders_and_names() {
+    use crate::environments::{activated_folders, activated_variables};
+    let dir = tempfile::tempdir().unwrap();
+    let env = dir.path().join("envs").join("lab");
+    for folder in ["conda-meta", "bin", "Scripts", "Library/bin"] {
+        std::fs::create_dir_all(env.join(folder)).unwrap();
+    }
+    // Windows keeps `python.exe` in the environment's own folder.
+    let windows = env.join("python.exe");
+    assert_eq!(
+        activated_folders(&windows),
+        [
+            env.clone(),
+            env.join("Library").join("bin"),
+            env.join("Scripts"),
+            env.join("bin")
+        ]
+    );
+    let unix = env.join("bin").join("python");
+    assert!(!activated_folders(&unix).contains(&env));
+    assert!(activated_folders(&unix).contains(&env.join("bin")));
+    for python in [windows, unix] {
+        assert_eq!(
+            activated_variables(&python),
+            [
+                ("CONDA_PREFIX".to_owned(), env.display().to_string()),
+                ("CONDA_DEFAULT_ENV".to_owned(), "lab".to_owned())
+            ]
+        );
+    }
+    assert!(activated_folders(&dir.path().join("bin/python")).is_empty());
+    assert!(activated_variables(&dir.path().join("bin/python")).is_empty());
 }

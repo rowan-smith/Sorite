@@ -1192,6 +1192,7 @@ impl Ide {
                 );
             }
         }
+        self.launch_toolchain(&descriptor)?;
         let folder = tempfile::Builder::new()
             .prefix("sorite-dependencies-")
             .tempdir()
@@ -1285,6 +1286,18 @@ impl Ide {
             .get(project)
             .ok_or_else(|| format!("{project} has no dependencies provider"))?;
         Ok((p.descriptor.clone(), Arc::clone(&p.provider)))
+    }
+
+    /// `project` has another toolchain: a resolved graph came from the old
+    /// one, and a previewed package change names it.
+    pub(crate) fn dependencies_toolchain_changed(&mut self, project: &str) {
+        if let Some(p) = self.dependencies.projects.get_mut(project)
+            && p.resolved.is_some()
+        {
+            p.resolved_stale = true;
+        }
+        self.package_ops().toolchain_changed(project);
+        self.mark(Invalidation::Dependencies);
     }
 
     pub(crate) fn package_ops(&mut self) -> &mut crate::package_ops::PackageOps {

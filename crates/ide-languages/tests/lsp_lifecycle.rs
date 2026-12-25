@@ -920,6 +920,14 @@ fn a_full_outbound_queue_restarts_and_resynchronises_instead_of_dropping_edits()
         policy,
         &doc,
     );
+    // The first server must have stopped reading before the flood. On a
+    // busy machine it could be replaced before it got there, and then its
+    // replacement was the one that stopped (seen under load, P4-037).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(Instant::now() < deadline, "the server never stopped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // Large edits fill the pipe of the server that stopped reading, then
     // the bounded queue.
     let chunk = "x".repeat(200_000);

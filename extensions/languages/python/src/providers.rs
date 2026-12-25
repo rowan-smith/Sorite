@@ -489,6 +489,14 @@ impl LanguageProvider for PythonToolchain {
         Some("python")
     }
 
+    fn default_toolchain(&self, project: &ProjectDescriptor) -> Option<PathBuf> {
+        crate::project_facts::own_environment(&project.root)
+    }
+
+    fn toolchain_folders(&self, toolchain: &Path) -> Vec<PathBuf> {
+        environments::activated_folders(toolchain)
+    }
+
     fn id(&self) -> &ProviderId {
         &self.id
     }
@@ -650,14 +658,30 @@ impl LanguageProvider for PythonToolchain {
                 }),
             });
         }
+        // The project's own environment, which everything uses while the
+        // person chose none.
+        if let Some(own) = project.and_then(|p| crate::project_facts::own_environment(&p.root)) {
+            let venv = venv_of(&own).and_then(|v| inspect_venv(&v));
+            let name = venv
+                .as_ref()
+                .and_then(|v| v.dir.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let version = venv.and_then(|v| v.version);
+            return Ok(ToolchainStatus::Found {
+                name: "python".into(),
+                path: own,
+                version: Some(format!(
+                    "{} (the project's {name} environment, not selected)",
+                    version.as_deref().unwrap_or("of unknown version")
+                )),
+            });
+        }
         let found = request.tools.get("python").map(Path::to_path_buf);
         let hint = project
-            .and_then(|p| {
-                VENV_DIRS
-                    .iter()
-                    .find(|d| p.root.join(d).join("pyvenv.cfg").is_file())
-            })
-            .map(|d| format!(" A {d} environment is in the project; select it to use it."))
+            .and_then(|p| VENV_DIRS.iter().find_map(|d| inspect_venv(&p.root.join(d))))
+            .and_then(|v| v.problem)
+            .map(|why| format!(" The project's own environment cannot be used: {why}."))
             .unwrap_or_default();
         Ok(match found {
             Some(path) => ToolchainStatus::Found {
@@ -726,7 +750,7 @@ impl LanguageProvider for PyrightSemantic {
                 "useLibraryCodeForTypes": true,
             }
         });
-        if let Some(interpreter) = &project.toolchain {
+        if let Some(interpreter) = crate::dependencies::environment(project) {
             python["pythonPath"] = Value::from(interpreter.to_string_lossy().into_owned());
         }
         Some(json!({ "python": python }))
@@ -765,6 +789,9 @@ pub(crate) fn python_env(project: &ProjectDescriptor) -> BTreeMap<String, String
         ("PYTHONUNBUFFERED".to_owned(), "1".to_owned()),
         ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
     ]);
+    if let Some(python) = crate::dependencies::environment(project) {
+        env.extend(environments::activated_variables(&python));
+    }
     let src = project.root.join("src");
     if project
         .targets
@@ -880,10 +907,7 @@ impl LanguageProvider for PythonTasks {
         task: &TaskDescriptor,
     ) -> Result<TaskPlan, ProviderError> {
         let unknown = || ProviderError::Invalid(format!("unknown Python task `{}`", task.id));
-        let program = project
-            .toolchain
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(default_python()));
+        let program = crate::dependencies::interpreter(project);
         let test_folder = || {
             project
                 .targets

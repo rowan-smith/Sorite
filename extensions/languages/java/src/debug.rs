@@ -234,13 +234,8 @@ impl LanguageProvider for JavaDebug {
             arguments["env"] = json!(config.env);
         }
         // Run and Debug use the same JDK: the project's.
-        if let Some(home) = &config.toolchain {
-            let java = home
-                .join("bin")
-                .join(if cfg!(windows) { "java.exe" } else { "java" });
-            if java.is_file() {
-                arguments["javaExec"] = json!(java);
-            }
+        if let Some(java) = config.toolchain.as_deref().and_then(project_java) {
+            arguments["javaExec"] = json!(java);
         }
         Ok(LaunchPlan {
             // Started by JDT LS, not by the host.
@@ -283,6 +278,15 @@ impl LanguageProvider for JavaDebug {
             },
         })
     }
+}
+
+/// The `java` of the JDK `toolchain` names: its `java` program (what a
+/// project's choice is saved as), whose links are followed to the JDK.
+pub(crate) fn project_java(toolchain: &Path) -> Option<PathBuf> {
+    let java = crate::providers::jdk_home(toolchain)?
+        .join("bin")
+        .join(if cfg!(windows) { "java.exe" } else { "java" });
+    java.is_file().then_some(java)
 }
 
 #[cfg(test)]

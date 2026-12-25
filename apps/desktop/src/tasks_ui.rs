@@ -55,6 +55,11 @@ struct ToolchainLine {
     text: String,
     candidates: Vec<ide_core::languages::provider::ToolchainCandidate>,
     selected: Option<PathBuf>,
+    /// What is used while nothing is chosen, when the project's own files
+    /// give it.
+    automatic: Option<PathBuf>,
+    /// Where the toolchain is in use, in one sentence.
+    used: Option<String>,
 }
 
 impl TasksPanel {
@@ -193,6 +198,8 @@ pub fn tasks_panel(
             };
             panel.toolchain = Some(ToolchainLine {
                 candidates: ide.toolchain_candidates(&project),
+                automatic: ide.default_toolchain(&project),
+                used: ide.toolchain_use(&project).map(|u| u.describe()),
                 selected: ide.selected_toolchain(&project).map(PathBuf::from),
                 project,
                 read_at: std::time::Instant::now(),
@@ -209,21 +216,24 @@ pub fn tasks_panel(
                 if line.candidates.is_empty() && line.selected.is_none() {
                     return;
                 }
-                let current = line.selected.as_ref().map_or_else(
-                    || "Default".to_owned(),
-                    |path| {
-                        line.candidates
-                            .iter()
-                            .find(|c| &c.path == path)
-                            .map_or_else(|| path.display().to_string(), |c| c.label.clone())
-                    },
+                let named = |path: &PathBuf| {
+                    line.candidates
+                        .iter()
+                        .find(|c| &c.path == path)
+                        .map_or_else(|| path.display().to_string(), |c| c.label.clone())
+                };
+                // What is used while nothing is chosen, by name.
+                let automatic = line.automatic.as_ref().map_or_else(
+                    || "Automatic (from PATH)".to_owned(),
+                    |path| format!("Automatic: {}", named(path)),
                 );
+                let current = line.selected.as_ref().map_or(automatic.clone(), named);
                 let label = ui.label("Use:");
                 egui::ComboBox::from_id_salt("toolchain-select")
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         if ui
-                            .selectable_label(line.selected.is_none(), "Default (from PATH)")
+                            .selectable_label(line.selected.is_none(), &automatic)
                             .clicked()
                         {
                             actions.push(TasksAction::SelectToolchain(line.project.clone(), None));
@@ -251,6 +261,9 @@ pub fn tasks_panel(
                     .response
                     .labelled_by(label.id);
             });
+            if let Some(used) = &line.used {
+                ui.add(egui::Label::new(egui::RichText::new(used).weak()).wrap());
+            }
         }
     }
     if configs.is_empty() {

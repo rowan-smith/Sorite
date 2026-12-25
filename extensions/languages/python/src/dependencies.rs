@@ -137,20 +137,19 @@ impl LanguageProvider for PythonDependencies {
     }
 }
 
-/// The selected interpreter, else the project's `.venv`, else `python3`.
+/// The selected interpreter, else the project's own environment's, else
+/// `python3`.
 pub(crate) fn interpreter(project: &ProjectDescriptor) -> PathBuf {
-    if let Some(selected) = &project.toolchain {
-        return selected.clone();
-    }
-    let venv = if cfg!(windows) {
-        project.root.join(".venv/Scripts/python.exe")
-    } else {
-        project.root.join(".venv/bin/python")
-    };
-    if venv.is_file() {
-        return venv;
-    }
-    PathBuf::from(crate::providers::default_python())
+    environment(project).unwrap_or_else(|| PathBuf::from(crate::providers::default_python()))
+}
+
+/// The interpreter that belongs to the project: the selected one, else its
+/// first healthy environment's. The one rule every consumer follows (P4-037).
+pub(crate) fn environment(project: &ProjectDescriptor) -> Option<PathBuf> {
+    project
+        .toolchain
+        .clone()
+        .or_else(|| crate::project_facts::own_environment(&project.root))
 }
 
 /// `pyproject.toml`, the project root's `requirements*.txt` and its

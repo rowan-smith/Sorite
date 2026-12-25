@@ -1907,7 +1907,7 @@ impl crate::Ide {
         let mut options = crate::debug::LaunchOptions::default();
         self.add_project_env_to_launch(Some(&project.id), &mut options)?;
         let config = ide_languages::provider::DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: module.to_owned(),
             project: Some(project.id.clone()),

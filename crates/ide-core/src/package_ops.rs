@@ -272,6 +272,11 @@ impl std::fmt::Debug for PackageOps {
 }
 
 impl PackageOps {
+    /// `project` has another toolchain: previewed plans name the old one.
+    pub(crate) fn toolchain_changed(&mut self, project: &str) {
+        self.plans.retain(|p| p.view.project != project);
+    }
+
     /// The most recent audit of `project` that has an outcome.
     pub(crate) fn latest_audit(&self, project: &str) -> Option<PackageRun> {
         self.runs
@@ -530,6 +535,7 @@ impl Ide {
         {
             return Err("another change to this project's packages is running".into());
         }
+        self.launch_toolchain(&stored.descriptor)?;
         let environment = self.task_environment(Some(&stored.descriptor));
         let limits = self.snapshot_limits.clone();
         let cancel = CancelToken::new();

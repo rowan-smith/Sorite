@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
-use ide_core::{Ide, IdeOptions, ProjectsState, SemanticStatus};
+use ide_core::{Ide, IdeOptions, ProjectsState, SemanticStatus, ToolchainReach};
 
 fn fake_server() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -77,6 +77,15 @@ impl Fixture {
         let python = venv_python(&root.join("py").join(".venv"));
         fs::create_dir_all(python.parent().unwrap()).unwrap();
         fs::write(&python, "").unwrap();
+        // Another one, in a folder no convention names.
+        let other = root.join("py").join("other-env");
+        write(
+            &root,
+            "py/other-env/pyvenv.cfg",
+            &format!("home = {}\nversion = 3.12.4\n", base.display()),
+        );
+        fs::create_dir_all(venv_python(&other).parent().unwrap()).unwrap();
+        fs::write(venv_python(&other), "").unwrap();
         Fixture { dir, root }
     }
 
@@ -197,17 +206,27 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
     );
     let before = configuration_answers(&f.log("python"));
     assert!(before[0]["analysis"].is_object(), "{before:?}");
-    assert!(before[0].get("pythonPath").is_none(), "nothing chosen yet");
+    // Nothing chosen yet: the project's own environment.
+    let own = venv_python(&f.root.join("py").join(".venv"));
+    assert_eq!(
+        before[0]["pythonPath"].as_str().map(Path::new),
+        Some(own.as_path())
+    );
+    assert_eq!(ide.default_toolchain(PROJECT), Some(own.clone()));
+    let used = ide.toolchain_use(PROJECT).unwrap();
+    assert!(!used.chosen);
+    assert_eq!(used.service, ToolchainReach::Applied, "{used:?}");
 
     // Candidates come from the file system; the environment is found.
-    let venv = venv_python(&f.root.join("py").join(".venv"));
     let candidates = ide.toolchain_candidates(PROJECT);
     let found = candidates
         .iter()
-        .find(|c| c.path == venv)
+        .find(|c| c.path == own)
         .unwrap_or_else(|| panic!("{candidates:?}"));
     assert_eq!(found.label, ".venv (Python 3.13.1)");
     assert!(found.problem.is_none());
+    // One elsewhere is given by its path.
+    let venv = venv_python(&f.root.join("py").join("other-env"));
 
     // Something that is not an interpreter is refused and nothing changes.
     let err = ide
@@ -250,11 +269,15 @@ fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {
             "{graph}"
         );
         assert!(
-            graph.contains("python 3.13.1 (selected environment)"),
+            graph.contains("python 3.12.4 (selected environment)"),
             "{graph}"
         );
         assert!(!graph.contains(&f.root.display().to_string()), "{graph}");
     }
+
+    let used = ide.toolchain_use(PROJECT).unwrap();
+    assert!(used.chosen && used.problem.is_none(), "{used:?}");
+    assert_eq!(used.service, ToolchainReach::Applied);
 
     // Choosing the same interpreter again restarts nothing.
     ide.select_toolchain(PROJECT, Some(&venv)).unwrap();
@@ -420,6 +443,25 @@ fn an_interpreter_chosen_before_the_service_migrates_to_a_tool_choice() {
     assert!(text.contains("tool = \"python\""), "{text}");
     // The old entry stays for the provider that reads it.
     assert!(text.contains("[[project]]"), "{text}");
+
+    // Both lists hold one choice from here on (P4-037), whichever page it
+    // is made on.
+    let saved = || fs::read_to_string(&file).unwrap();
+    assert_eq!(ide.selected_toolchain(&project), Some(python.as_path()));
+    ide.select_project_tool(&project, "python", None).unwrap();
+    assert_eq!(ide.selected_toolchain(&project), None);
+    assert!(!saved().contains("pyenv"), "{}", saved());
+    ide.select_project_tool(&project, "python", Some(&python))
+        .unwrap();
+    assert_eq!(ide.selected_toolchain(&project), Some(python.as_path()));
+    // An environment discovery does not list replaces it in both.
+    let venv = venv_python(&f.root.join("py").join(".venv"));
+    ide.select_toolchain(&project, Some(&venv)).unwrap();
+    let text = saved();
+    assert!(
+        text.contains(".venv") && !text.contains("[[tool]]"),
+        "{text}"
+    );
 }
 
 /// Overrides set from the view: validated, kept in the user's

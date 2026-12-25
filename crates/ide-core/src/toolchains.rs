@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use ide_languages::LanguageId;
 use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
-use ide_languages::provider::{ProjectDescriptor, ProviderRole, ToolchainCandidate};
+use ide_languages::provider::{
+    CancelToken, ProjectDescriptor, ProviderRole, ToolchainCandidate, ToolchainRequest,
+    ToolchainStatus,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{Ide, Notice, ProjectsState};
@@ -186,6 +189,75 @@ pub(crate) fn save(
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
+/// How far a project's toolchain reached one part of Sorite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolchainReach {
+    /// That part does not depend on this toolchain.
+    NotUsed,
+    /// Nothing ran yet: it is used from the next start.
+    NextStart,
+    /// It is still running with (or shows) what another toolchain gave.
+    Outdated,
+    /// It was started with it.
+    Applied,
+    /// The tool itself reported it.
+    Verified,
+}
+
+/// A project's toolchain and where it is in use ([`Ide::toolchain_use`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolchainUse {
+    pub path: PathBuf,
+    /// The person chose it; otherwise the project's own files give it.
+    pub chosen: bool,
+    /// Why nothing can start with it, asking for another choice.
+    pub problem: Option<String>,
+    pub service: ToolchainReach,
+    pub model: ToolchainReach,
+}
+
+impl ToolchainUse {
+    /// One line for people. Runs, tests, debugging and package operations
+    /// resolve it at each start, so they need no state.
+    pub fn describe(&self) -> String {
+        if let Some(problem) = &self.problem {
+            return problem.clone();
+        }
+        let mut parts = Vec::new();
+        parts.extend(match self.service {
+            ToolchainReach::NotUsed => None,
+            ToolchainReach::NextStart => Some("the language service starts with it"),
+            ToolchainReach::Outdated => Some("the language service has not restarted with it yet"),
+            ToolchainReach::Applied | ToolchainReach::Verified => {
+                Some("the language service was started with it")
+            }
+        });
+        parts.extend(match self.model {
+            ToolchainReach::NotUsed | ToolchainReach::NextStart => None,
+            ToolchainReach::Outdated => Some("the evaluated project model is out of date"),
+            ToolchainReach::Applied => Some("the evaluated project model comes from it"),
+            ToolchainReach::Verified => {
+                Some("the evaluated project model comes from it (confirmed)")
+            }
+        });
+        parts.push("runs, tests, debugging and packages use it each time they start");
+        format!("In use: {}.", parts.join("; "))
+    }
+}
+
+/// The same path, or the same file behind both when neither is a link an
+/// environment depends on.
+fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    // Two environments' interpreters are links to one file, so the folder
+    // must match too.
+    let folder = |p: &Path| crate::workspace::canonicalize(p.parent()?).ok();
+    let real = |p: &Path| crate::workspace::canonicalize(p).ok();
+    folder(a).is_some() && folder(a) == folder(b) && real(a).is_some() && real(a) == real(b)
+}
+
 impl Ide {
     fn project_descriptor(&self, project: &str) -> Option<&ProjectDescriptor> {
         match &self.projects {
@@ -261,7 +333,7 @@ impl Ide {
         );
         match &chosen {
             Some(toolchain) => {
-                self.selections.insert(key, toolchain.clone());
+                self.selections.insert(key.clone(), toolchain.clone());
                 while self.selections.len() > MAX_SELECTIONS {
                     let first = self.selections.keys().next().cloned().expect("not empty");
                     self.selections.remove(&first);
@@ -270,6 +342,23 @@ impl Ide {
             None => {
                 self.selections.remove(&key);
             }
+        }
+        // The same choice in the toolchain service's own list, so that the
+        // requirement view and everything it resolves name one installation
+        // (P4-037). One discovery does not list stays only here.
+        if let Some(tool) = self
+            .language_provider(&descriptor.language, ProviderRole::Toolchain)
+            .and_then(|p| p.selection_tool())
+        {
+            let listed = chosen.as_ref().filter(|c| {
+                self.toolchains()
+                    .is_some_and(|s| s.of(tool).iter().any(|i| i.executable == **c))
+            });
+            let key = (key.0, key.1, tool.to_owned());
+            match listed {
+                Some(path) => self.tool_selections.insert(key, path.clone()),
+                None => self.tool_selections.remove(&key),
+            };
         }
         if let Err(err) = save(
             &self.paths.toolchain_selections(),
@@ -284,12 +373,154 @@ impl Ide {
         if let ProjectsState::Ready(report) = &mut self.projects
             && let Some(p) = report.projects.iter_mut().find(|p| p.id == project)
         {
-            p.toolchain = chosen;
+            p.toolchain = chosen.clone();
         }
+        if chosen != descriptor.toolchain {
+            // What the other toolchain answered is no longer this one's.
+            self.project_model_toolchain_changed(project);
+            self.dependencies_toolchain_changed(project);
+        }
+        self.toolchain_choice_changed(&descriptor);
+        Ok(())
+    }
+
+    /// A project's toolchain or tool changed: everything that follows it
+    /// is read again, and only this project's own language service
+    /// restarts, when its launch now differs. Open documents are untouched.
+    pub(crate) fn toolchain_choice_changed(&mut self, project: &ProjectDescriptor) {
+        self.toolchains_bump();
         self.project_model_rebuild();
         self.sync_provider_tasks();
-        self.reconfigure_services_for(&descriptor);
-        Ok(())
+        self.reconfigure_services_for(project);
+    }
+
+    /// The tool id a project's one toolchain choice names, if its language
+    /// has such a choice (`python`, `java`, `node`).
+    pub(crate) fn selection_tool_of(&self, project: &ProjectDescriptor) -> Option<&'static str> {
+        self.language_provider(&project.language, ProviderRole::Toolchain)?
+            .selection_tool()
+    }
+
+    /// The toolchain everything of `project` uses: the person's choice,
+    /// else the one the project's own files give it. `None` leaves it to
+    /// the resolved tools. Reads files; runs nothing.
+    pub(crate) fn effective_toolchain(&self, project: &ProjectDescriptor) -> Option<PathBuf> {
+        project.toolchain.clone().or_else(|| {
+            self.language_provider(&project.language, ProviderRole::Toolchain)?
+                .default_toolchain(project)
+        })
+    }
+
+    /// The toolchain `project` uses while none is chosen, if its own files
+    /// give it one.
+    pub fn default_toolchain(&self, project: &str) -> Option<PathBuf> {
+        let descriptor = self.project_descriptor(project)?;
+        self.language_provider(&descriptor.language, ProviderRole::Toolchain)?
+            .default_toolchain(descriptor)
+    }
+
+    /// The toolchain a launch for `project` gets. An explicit choice that
+    /// can no longer be used is an error that asks for another one: nothing
+    /// quietly runs with a different toolchain.
+    pub(crate) fn launch_toolchain(
+        &self,
+        project: &ProjectDescriptor,
+    ) -> Result<Option<PathBuf>, String> {
+        if project.toolchain.is_some()
+            && let Some(provider) =
+                self.language_provider(&project.language, ProviderRole::Toolchain)
+            && let Ok(ToolchainStatus::Missing { guidance, .. }) = provider.discover_toolchain(
+                &ToolchainRequest {
+                    project: Some(project.clone()),
+                    tools: self.resolved_tools(&project.language, Some(project)),
+                },
+                &CancelToken::new(),
+            )
+        {
+            return Err(guidance);
+        }
+        Ok(self.effective_toolchain(project))
+    }
+
+    /// How far `project`'s toolchain reached each part that depends on it.
+    /// Reads files and state; runs nothing.
+    pub fn toolchain_use(&self, project: &str) -> Option<ToolchainUse> {
+        let descriptor = self.project_descriptor(project)?;
+        let path = self.effective_toolchain(descriptor)?;
+        let problem = self.launch_toolchain(descriptor).err();
+        Some(ToolchainUse {
+            chosen: descriptor.toolchain.is_some(),
+            service: self.toolchain_in_service(descriptor),
+            model: self.toolchain_in_model(descriptor, &path),
+            problem,
+            path,
+        })
+    }
+
+    /// Whether the project's language service follows its toolchain: asked
+    /// of its launch, with the toolchain and without it.
+    fn toolchain_in_service(&self, project: &ProjectDescriptor) -> ToolchainReach {
+        let Some(server) = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.server.clone())
+        else {
+            return ToolchainReach::NotUsed;
+        };
+        let Some(provider) = self.language_provider(&project.language, ProviderRole::Semantic)
+        else {
+            return ToolchainReach::NotUsed;
+        };
+        let configured = |project: &ProjectDescriptor| {
+            let mut config = server.clone();
+            provider.open_project(project, &mut config);
+            (provider.server_settings(project), config)
+        };
+        let wanted = configured(project);
+        let elsewhere = ProjectDescriptor {
+            toolchain: Some(project.root.join("no-such-toolchain")),
+            ..project.clone()
+        };
+        if wanted == configured(&elsewhere) {
+            return ToolchainReach::NotUsed;
+        }
+        let key = ServiceKey {
+            root: project.root.clone(),
+            server_id: server.id.clone(),
+            target: self.target_of(&project.root),
+        };
+        if !matches!(
+            self.services.state(&key),
+            Some(ServiceState::Starting | ServiceState::Running)
+        ) {
+            return ToolchainReach::NextStart;
+        }
+        match self.services.launched_config(&key) {
+            Some(launched) if launched.settings == wanted.0 || wanted.0.is_none() => {
+                ToolchainReach::Applied
+            }
+            _ => ToolchainReach::Outdated,
+        }
+    }
+
+    /// Whether the project's evaluated model came from `toolchain`.
+    fn toolchain_in_model(&self, project: &ProjectDescriptor, toolchain: &Path) -> ToolchainReach {
+        use crate::project_model::EvaluationStatus;
+        if self.project_evaluation_consent(&project.id).is_none() {
+            return ToolchainReach::NotUsed;
+        }
+        match self.project_evaluation(&project.id) {
+            EvaluationStatus::Ready { .. } => {}
+            EvaluationStatus::Stale { .. } => return ToolchainReach::Outdated,
+            _ => return ToolchainReach::NextStart,
+        }
+        let reported = self.reported_toolchain(&project.id);
+        match reported {
+            // The tool names itself by the path it was started with, or by
+            // the file behind it.
+            Some(r) if same_file(Path::new(&r), toolchain) => ToolchainReach::Verified,
+            Some(_) | None => ToolchainReach::Applied,
+        }
     }
 
     /// Fill each discovered project's toolchain from the saved choices.
@@ -299,6 +530,16 @@ impl Ide {
             .iter()
             .map(|w| w.root().to_path_buf())
             .collect();
+        // The tool each project's one choice names, for a choice made in
+        // the toolchain service's list only.
+        let tools: BTreeMap<String, &'static str> = match &self.projects {
+            ProjectsState::Ready(report) => report
+                .projects
+                .iter()
+                .filter_map(|p| Some((p.id.clone(), self.selection_tool_of(p)?)))
+                .collect(),
+            _ => return,
+        };
         if let ProjectsState::Ready(report) = &mut self.projects {
             for project in &mut report.projects {
                 let owner = crate::workspace::owner_index(
@@ -306,12 +547,16 @@ impl Ide {
                     &project.root,
                 );
                 project.toolchain = owner.and_then(|i| {
-                    self.selections
-                        .get(&(
-                            roots[i].clone(),
-                            super::roots::local_project_id(&project.id).to_owned(),
-                        ))
-                        .cloned()
+                    let (root, local) = (
+                        roots[i].clone(),
+                        super::roots::local_project_id(&project.id).to_owned(),
+                    );
+                    let own = self.selections.get(&(root.clone(), local.clone()));
+                    own.or_else(|| {
+                        let tool = tools.get(&project.id)?;
+                        self.tool_selections.get(&(root, local, (*tool).to_owned()))
+                    })
+                    .cloned()
                 });
             }
         }

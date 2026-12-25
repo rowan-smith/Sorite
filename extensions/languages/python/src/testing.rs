@@ -23,9 +23,9 @@ use ide_language_api::testing::{
     CodeSyntax, CoverageSetup, MAX_TEST_ITEMS, TestFile, TestRef, code_only,
 };
 
+use crate::dependencies::interpreter;
 use crate::providers::{
-    MAX_JUNIT, MAX_XML_NODES, VENV_DIRS, default_python, python_env, results_file, traceback_frame,
-    unittest_line,
+    MAX_JUNIT, MAX_XML_NODES, VENV_DIRS, python_env, results_file, traceback_frame, unittest_line,
 };
 
 const PYTHON: CodeSyntax = CodeSyntax {
@@ -250,13 +250,6 @@ fn split_id(id: &str) -> Option<(&str, Vec<&str>)> {
 /// A file's dotted module name, from the project root.
 fn module_of(file: &str) -> String {
     file.strip_suffix(".py").unwrap_or(file).replace('/', ".")
-}
-
-fn interpreter(project: &ProjectDescriptor) -> PathBuf {
-    project
-        .toolchain
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(default_python()))
 }
 
 /// A selected file and the names below it.

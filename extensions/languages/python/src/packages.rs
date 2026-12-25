@@ -135,17 +135,9 @@ fn member_dir(member: &Option<String>) -> Result<PathBuf, ProviderError> {
 }
 
 /// Which interpreter a pip command may install into: one the person
-/// selected, or the project's `.venv`; never the system's.
+/// selected, or the project's own environment; never the system's.
 fn environment(project: &ProjectDescriptor) -> Option<PathBuf> {
-    if let Some(selected) = &project.toolchain {
-        return Some(selected.clone());
-    }
-    let venv = if cfg!(windows) {
-        project.root.join(".venv/Scripts/python.exe")
-    } else {
-        project.root.join(".venv/bin/python")
-    };
-    venv.is_file().then_some(venv)
+    crate::dependencies::environment(project)
 }
 
 const BUILDS: &str = "build backends of source distributions that publish no static metadata (setup.py and the like), which the resolver runs to read their requirements";

@@ -168,6 +168,62 @@ pub(crate) fn is_conda_env(python: &Path, name: &str) -> bool {
     })
 }
 
+/// The conda environment `python` is the interpreter of: the folder with
+/// `conda-meta`, beside it on Windows and above its `bin` elsewhere.
+pub(crate) fn conda_env_of(python: &Path) -> Option<PathBuf> {
+    python
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .find(|dir| dir.join("conda-meta").is_dir())
+        .map(Path::to_path_buf)
+}
+
+/// The folders activating `python`'s environment puts on `PATH`, first one
+/// first. A virtual environment needs only its own folder; a conda one on
+/// Windows keeps the libraries its packages load in several (the order of
+/// `conda.activate`). Packages' activation scripts are not run.
+pub(crate) fn activated_folders(python: &Path) -> Vec<PathBuf> {
+    let Some(env) = conda_env_of(python) else {
+        return Vec::new();
+    };
+    [
+        "",
+        "Library/mingw-w64/bin",
+        "Library/usr/bin",
+        "Library/bin",
+        "Scripts",
+        "bin",
+    ]
+    .iter()
+    .map(|part| {
+        part.split('/')
+            .filter(|p| !p.is_empty())
+            .fold(env.clone(), |d, p| d.join(p))
+    })
+    // The environment's own folder holds programs on Windows only.
+    .filter(|dir| *dir != env || python.parent() == Some(env.as_path()))
+    .filter(|dir| dir.is_dir())
+    .collect()
+}
+
+/// The variables activation sets that name the environment.
+pub(crate) fn activated_variables(python: &Path) -> Vec<(String, String)> {
+    if let Some(env) = conda_env_of(python) {
+        let name = env.file_name().map(|n| n.to_string_lossy().into_owned());
+        return [
+            Some(("CONDA_PREFIX".to_owned(), env.display().to_string())),
+            name.map(|n| ("CONDA_DEFAULT_ENV".to_owned(), n)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    crate::providers::venv_of(python)
+        .map(|env| vec![("VIRTUAL_ENV".to_owned(), env.display().to_string())])
+        .unwrap_or_default()
+}
+
 /// `UV_PROJECT_ENVIRONMENT` (relative to the project folder) when it is an
 /// environment.
 pub(crate) fn uv_project_env(project: &Path) -> Option<Venv> {

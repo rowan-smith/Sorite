@@ -98,7 +98,12 @@ use crate::task::{TaskAction, TaskPlan};
 /// what a server lacks to run ([`crate::ServerConfig::runtime_gap`]),
 /// and 3.37 how a run configuration wants its task and its debugger
 /// ([`LanguageProvider::resolve_task_with`],
-/// [`LanguageProvider::debug_adapters`]), P4-037.
+/// [`LanguageProvider::debug_adapters`]), P4-037. 3.38 added the toolchain
+/// a project uses while none is chosen
+/// ([`LanguageProvider::default_toolchain`]), the folders a chosen one puts
+/// on `PATH` ([`LanguageProvider::toolchain_folders`]) and the fact an
+/// evaluation reports about it
+/// ([`crate::project_model::REPORTED_TOOLCHAIN`]), P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -107,7 +112,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 37);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 38);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -855,6 +860,23 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// toolchain service (013D) into the service's per-project selection.
     fn selection_tool(&self) -> Option<&'static str> {
         None
+    }
+
+    /// The toolchain `project` uses while the person chose none: one the
+    /// project's own files give it, such as an environment in its folder.
+    /// `None` leaves it to the resolved tools. Reads files; runs nothing.
+    /// Every consumer (tasks, tests, debugging, packages, the evaluated
+    /// model, the language service) uses the same answer. Contract 3.38.
+    fn default_toolchain(&self, _project: &ProjectDescriptor) -> Option<PathBuf> {
+        None
+    }
+
+    /// The folders `toolchain` (chosen, or the default above) needs on
+    /// `PATH`, first one first: what activating it would add, without
+    /// running an activation script. Its own folder is always added.
+    /// Reads files; runs nothing. Contract 3.38.
+    fn toolchain_folders(&self, _toolchain: &Path) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     /// Variables a task of this tasks provider gets that name the home

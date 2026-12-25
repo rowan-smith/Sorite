@@ -653,6 +653,7 @@ impl Ide {
                     project.language.as_str()
                 )
             })?;
+        self.launch_toolchain(&project)?;
         let home = self.configuration_folder(&config)?;
         let cwd = config
             .cwd

@@ -166,6 +166,7 @@ impl Ide {
                     self.apply_effective(r, &p.root, may_run, snapshot.as_deref());
                     judge_components(r);
                 }
+                self.explain_toolchain(p, &mut resolutions);
                 projects.push(ProjectToolchains {
                     project: p.id.clone(),
                     language: p.language.as_str().to_owned(),
@@ -183,6 +184,38 @@ impl Ide {
                 || self.toolchains_discovering()
                 || (snapshot.is_none() && !self.toolchains_active().is_empty()),
             projects,
+        }
+    }
+
+    /// Say what the project really runs with where that is not the
+    /// installation a requirement resolved to: an environment is no
+    /// installation discovery lists.
+    fn explain_toolchain(
+        &self,
+        project: &ide_languages::provider::ProjectDescriptor,
+        resolutions: &mut [Resolution],
+    ) {
+        let Some(tool) = self.selection_tool_of(project) else {
+            return;
+        };
+        let Some(used) = self.effective_toolchain(project) else {
+            return;
+        };
+        for r in resolutions
+            .iter_mut()
+            .filter(|r| r.requirement.tool == tool)
+        {
+            if r.chosen().is_some_and(|c| c.executable == used) {
+                continue;
+            }
+            let why = match project.toolchain {
+                Some(_) => "which you chose",
+                None => "its own environment",
+            };
+            r.explanation.push_str(&format!(
+                " The project runs with {}, {why}.",
+                used.display()
+            ));
         }
     }
 
@@ -233,15 +266,14 @@ impl Ide {
         tool: &str,
         executable: Option<&Path>,
     ) -> Result<(), String> {
-        let root = match &self.projects {
-            ProjectsState::Ready(report) => report
-                .projects
-                .iter()
-                .find(|p| p.id == project)
-                .map(|p| p.root.clone()),
+        let descriptor = match &self.projects {
+            ProjectsState::Ready(report) => {
+                report.projects.iter().find(|p| p.id == project).cloned()
+            }
             _ => None,
         }
         .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let root = descriptor.root.clone();
         let workspace = self
             .owner_root(&root)
             .ok_or("the project is outside the open folders")?
@@ -262,6 +294,11 @@ impl Ide {
                 if listed.is_none() {
                     return Err(format!("{} is not a discovered {tool}", exe.display()));
                 }
+                // The language's own choice (its interpreter, JDK or Node):
+                // one choice, validated by its provider and used everywhere.
+                if self.selection_tool_of(&descriptor) == Some(tool) {
+                    return self.select_toolchain(project, Some(exe));
+                }
                 self.tool_selections.insert(key, exe.to_path_buf());
                 while self.tool_selections.len() > super::toolchains::MAX_SELECTIONS {
                     let first = self
@@ -272,6 +309,9 @@ impl Ide {
                         .expect("not empty");
                     self.tool_selections.remove(&first);
                 }
+            }
+            None if self.selection_tool_of(&descriptor) == Some(tool) => {
+                return self.select_toolchain(project, None);
             }
             None => {
                 self.tool_selections.remove(&key);
@@ -287,7 +327,7 @@ impl Ide {
                 "The toolchain choice applies now but could not be saved: {err}"
             )));
         }
-        self.toolchains_bump();
+        self.toolchain_choice_changed(&descriptor);
         Ok(())
     }
 

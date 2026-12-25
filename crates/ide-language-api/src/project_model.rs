@@ -345,6 +345,11 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 // ---- evaluated models ------------------------------------------------------------
 
+/// The metadata key under which an evaluation reports the toolchain that
+/// answered, as the tool itself names it (contract 3.38). The host compares
+/// it with the project's: equal means the choice is confirmed.
+pub const REPORTED_TOOLCHAIN: &str = "toolchain.reported";
+
 /// Version of the evaluation exchange between the host and a provider
 /// ([`crate::provider::LanguageProvider::evaluation_step`]).
 pub const EVALUATION_VERSION: u32 = 1;

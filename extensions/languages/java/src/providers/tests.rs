@@ -294,6 +294,20 @@ fn a_missing_jdk_gives_guidance_and_a_selected_one_its_version() {
     }
 }
 
+/// A project's JDK is saved as its `java` program. Debugging took it for
+/// the JDK's folder, found nothing there and used another JDK than Run.
+#[test]
+fn debugging_starts_the_java_of_the_chosen_jdk() {
+    let dir = tempfile::tempdir().unwrap();
+    let java = fake_jdk(&dir.path().join("jdk-17"), "17.0.9", true);
+    let chosen = JavaToolchain::new()
+        .validate_toolchain(&project_at(dir.path()), &java)
+        .unwrap();
+    let used = crate::debug::project_java(&chosen).unwrap();
+    assert_eq!(used, std::fs::canonicalize(&java).unwrap());
+    assert_eq!(crate::debug::project_java(&dir.path().join("gone")), None);
+}
+
 #[test]
 fn jdtls_compiles_the_project_with_its_own_jdk_not_the_servers() {
     let dir = tempfile::tempdir().unwrap();

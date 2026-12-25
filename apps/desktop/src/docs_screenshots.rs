@@ -865,6 +865,48 @@ fn missing_components(theme: &str) {
     shoot(&mut h, "guides/setup/missing-components", theme);
 }
 
+/// A Python project with two environments: the chosen one, and where it is
+/// in use.
+fn choose_interpreter(theme: &str) {
+    let ws = example(theme, "python");
+    // `VIRTUAL_ENV` layouts made by Python itself; nothing is installed.
+    let make = |python: &str, name: &str| {
+        let status = std::process::Command::new(python)
+            .args(["-m", "venv", "--without-pip"])
+            .arg(ws.path(name))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    make("python3", ".venv");
+    make("python3.12", "venv");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("shop/prices.py"));
+    wait_for_server(&mut h);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+        egui::Key::U,
+    );
+    let project = "sorite.python/project#.";
+    wait_long(&mut h, "the project", |app| {
+        app.ide.default_toolchain(project).is_some()
+    });
+    let python = ws.path("venv").join("bin").join("python");
+    let ide = &mut h.state_mut().ide;
+    ide.select_toolchain(project, Some(&python)).unwrap();
+    ide.evaluate_project(project).unwrap();
+    wait_long(&mut h, "the evaluated model", |app| {
+        matches!(
+            app.ide.project_evaluation(project),
+            ide_core::project_model::EvaluationStatus::Ready { .. }
+        )
+    });
+    wait_for_server(&mut h);
+    h.state_mut().tasks.refresh_toolchain();
+    settle(&mut h);
+    shoot(&mut h, "languages/python/choose-interpreter", theme);
+}
+
 /// The variables of a project, being edited.
 fn project_variables(theme: &str) {
     use ide_core::runconfig::EnvEntry;
@@ -3872,6 +3914,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("languages/rust/editor", rust_editor, BOTH),
     ("languages/csharp/editor", csharp_editor, DARK),
     ("languages/python/editor", python_editor, DARK),
+    (
+        "languages/python/choose-interpreter",
+        choose_interpreter,
+        DARK,
+    ),
     ("languages/java/editor", java_editor, DARK),
     ("languages/javascript/editor", typescript_editor, DARK),
     ("languages/cpp/editor", cpp_editor, DARK),

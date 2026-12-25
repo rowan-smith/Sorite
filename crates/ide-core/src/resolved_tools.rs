@@ -183,6 +183,18 @@ impl Ide {
                 }
             }
         }
+        // The project's toolchain, chosen or its own, comes before what a
+        // requirement alone resolves to: providers, tasks and home
+        // variables all follow one choice (P4-037).
+        if let Some(tool) = self.selection_tool_of(project)
+            && let Some(path) = self.effective_toolchain(project)
+        {
+            let why = match project.toolchain {
+                Some(_) => "chosen for this project",
+                None => "the project's own environment",
+            };
+            tools.prefer(tool, path, why);
+        }
         tools
     }
 
@@ -204,6 +216,22 @@ impl Ide {
                 .map(|i| i.tool.as_str())
                 .collect();
             ids.dedup();
+            // The project's toolchain first, with the folders activating it
+            // would add; its activation scripts are not run.
+            if let Some(tool) = self.selection_tool_of(project)
+                && let Some(chosen) = self.effective_toolchain(project)
+            {
+                let own = chosen.parent().map(Path::to_path_buf);
+                let more = self
+                    .language_provider(&project.language, ProviderRole::Toolchain)
+                    .map(|p| p.toolchain_folders(&chosen))
+                    .unwrap_or_default();
+                for dir in own.into_iter().chain(more).take(MAX_TOOL_DIRS) {
+                    if seen.insert(dir.clone()) {
+                        env.tool_dirs.push((tool.to_owned(), dir));
+                    }
+                }
+            }
             if let Some(provider) = self.language_provider(&project.language, ProviderRole::Tasks) {
                 for (variable, tool) in provider.task_home_variables().iter().take(MAX_TOOL_DIRS) {
                     if let Some(home) = tools.get(tool).and_then(tool_home) {

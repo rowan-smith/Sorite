@@ -110,14 +110,19 @@ fn venv_python(venv: &Path) -> PathBuf {
 /// packages when `system` is set, which is where pytest is), plus the
 /// `envmarker` module in the environment's own site-packages.
 fn make_venv(f: &Fixture, name: &str, system: bool) -> PathBuf {
+    make_venv_with(python3(), f, name, system)
+}
+
+/// [`make_venv`] with the Python program `base`.
+fn make_venv_with(base: &str, f: &Fixture, name: &str, system: bool) -> PathBuf {
     let venv = f.root.join(name);
-    let mut command = Command::new(python3());
+    let mut command = Command::new(base);
     command.args(["-m", "venv", "--without-pip"]);
     if system {
         command.arg("--system-site-packages");
     }
     let status = command.arg(&venv).status().unwrap();
-    assert!(status.success(), "python3 -m venv failed");
+    assert!(status.success(), "{base} -m venv failed");
     let python = venv_python(&venv);
     let site = Command::new(&python)
         .args([
@@ -234,8 +239,17 @@ fn the_chosen_interpreter_runs_the_package_and_its_tests() {
         ]
     );
 
-    // Without a choice the interpreter on PATH runs, which lacks
-    // `envmarker`: the traceback becomes a problem at the import.
+    // An environment that lacks `envmarker` is chosen: it runs, although
+    // the project's own one has the module, and the traceback becomes a
+    // problem at the import.
+    let bare = make_venv(&f, "bare-env", false);
+    let marker = Command::new(&bare)
+        .args(["-c", "import envmarker; print(envmarker.__file__)"])
+        .output()
+        .unwrap();
+    fs::remove_file(String::from_utf8(marker.stdout).unwrap().trim()).unwrap();
+    let _ = fs::remove_dir_all(bare.parent().unwrap().join("__pycache__"));
+    ide.select_toolchain(PROJECT, Some(&bare)).unwrap();
     let (first, state) = run(&mut ide, "run:shop");
     assert!(failed(&state), "{state:?}\n{}", output(&ide, first));
     let view = ide.task_run(first).unwrap();
@@ -428,7 +442,8 @@ fn pyright_follows_the_chosen_interpreter() {
         "src/shop/__main__.py",
         "import envmarker\nfrom shop import pricing\n\ntotal: int = \"text\"\npricing.\nprint(pricing.with_vat(10), envmarker.NAME)\n",
     );
-    let python = make_venv(&f, ".venv", true);
+    // A folder no convention names, so it is used only once chosen.
+    let python = make_venv(&f, "tools-env", true);
     let mut ide = ide(&f, true);
     let main = ide.open_file(&f.root.join("src/shop/__main__.py")).unwrap();
     let pricing = ide.open_file(&f.root.join("src/shop/pricing.py")).unwrap();
@@ -772,6 +787,124 @@ fn the_environment_evaluates_the_project_model_only_when_trusted() {
         "{:?}",
         venv.defines
     );
+}
+
+/// Two environments, of different Python versions where this machine has
+/// two (P4-037): running, the evaluated model and the project's `python` on
+/// PATH all move to the chosen one, what the other answered goes out of
+/// date, and an environment that is gone is asked about, never replaced.
+#[test]
+#[ignore = "requires python3 with venv on PATH"]
+fn another_environment_reaches_every_part_and_a_missing_one_is_not_replaced() {
+    use ide_core::ToolchainReach;
+    use ide_core::project_model::{EvaluationStatus, evaluation::Cause};
+    let f = fixture();
+    f.write(
+        "src/shop/__main__.py",
+        "import shutil, sys, envmarker\nprint('env=' + envmarker.NAME, 'version=%d.%d' % sys.version_info[:2])\nprint('path=' + str(shutil.which('python')))\n",
+    );
+    let own = make_venv(&f, ".venv", false);
+    let version = |python: &Path| {
+        let out = Command::new(python)
+            .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let base = version(&own).unwrap();
+    let second = (10..20)
+        .map(|minor| format!("3.{minor}"))
+        .filter(|v| *v != base)
+        .map(|v| format!("python{v}"))
+        .find(|p| {
+            Command::new(p)
+                .args(["-c", "import venv"])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+        .unwrap_or_else(|| python3().to_owned());
+    println!("environments: {base} and {second}");
+    let other = make_venv_with(&second, &f, "other-env", false);
+    let other_version = version(&other).unwrap();
+
+    let mut ide = ide(&f, true);
+    let evaluate = |ide: &mut Ide| {
+        ide.evaluate_project(PROJECT).unwrap();
+        wait(ide, "the evaluation", Duration::from_secs(60), |ide| {
+            !matches!(
+                ide.project_evaluation(PROJECT),
+                EvaluationStatus::Running { .. }
+            )
+        });
+        let model = ide.project_model();
+        let facts = model.project(PROJECT).unwrap().facts();
+        facts
+            .metadata
+            .iter()
+            .find(|(k, _)| k == "python.version")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("{:?}", ide.project_evaluation(PROJECT)))
+    };
+    let check_run = |ide: &mut Ide, name: &str, version: &str, python: &Path| {
+        let (id, state) = run(ide, "run:shop");
+        let text = output(ide, id);
+        assert!(succeeded(&state), "{state:?}\n{text}");
+        assert!(
+            text.contains(&format!("env={name} version={version}")),
+            "{text}"
+        );
+        // Programs the project starts find the same Python.
+        let folder = python.parent().unwrap().display().to_string();
+        assert!(text.contains(&format!("path={folder}")), "{text}");
+    };
+
+    // Nothing chosen: the project's own environment, everywhere.
+    assert_eq!(ide.selected_toolchain(PROJECT), None);
+    assert_eq!(ide.default_toolchain(PROJECT).as_deref(), Some(&*own));
+    check_run(&mut ide, ".venv", &base, &own);
+    assert!(evaluate(&mut ide).starts_with(&base));
+    let used = ide.toolchain_use(PROJECT).unwrap();
+    assert!(!used.chosen);
+    assert_eq!(used.model, ToolchainReach::Verified, "{used:?}");
+
+    // The other one: the old answer is out of date at once.
+    ide.select_toolchain(PROJECT, Some(&other)).unwrap();
+    assert_eq!(
+        ide.project_evaluation(PROJECT),
+        EvaluationStatus::Stale {
+            cause: Cause::Toolchain
+        }
+    );
+    let used = ide.toolchain_use(PROJECT).unwrap();
+    assert!(used.chosen);
+    assert_eq!(used.path, other);
+    assert_eq!(used.model, ToolchainReach::Outdated);
+    check_run(&mut ide, "other-env", &other_version, &other);
+    assert!(evaluate(&mut ide).starts_with(&other_version));
+    assert_eq!(
+        ide.toolchain_use(PROJECT).unwrap().model,
+        ToolchainReach::Verified
+    );
+
+    // It is moved away: every start asks for another one. The project's
+    // own environment is healthy and still not used behind one's back.
+    fs::rename(f.root.join("other-env"), f.root.join("moved-env")).unwrap();
+    let task = task(&ide, "run:shop");
+    let err = ide.run_task(&task).unwrap_err();
+    assert!(err.contains("no longer exists"), "{err}");
+    let err = ide.evaluate_project(PROJECT).unwrap_err();
+    assert!(err.contains("no longer exists"), "{err}");
+    let used = ide.toolchain_use(PROJECT).unwrap();
+    assert!(used.problem.is_some());
+    assert_eq!(ide.selected_toolchain(PROJECT), Some(&*other));
+
+    // Trust taken away: neither environment runs.
+    ide.select_toolchain(PROJECT, None).unwrap();
+    ide.set_workspace_trust(false).unwrap();
+    assert!(ide.run_task(&task).is_err());
+    assert!(ide.evaluate_project(PROJECT).is_err());
 }
 
 /// P4-012: Pyright's call hierarchy as a tree, its type hierarchy refused

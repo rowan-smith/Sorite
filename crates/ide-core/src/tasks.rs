@@ -1392,7 +1392,7 @@ impl Ide {
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: artifact.target.clone(),
             project: Some(project.id.clone()),
@@ -1480,7 +1480,7 @@ impl Ide {
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: program
                 .file_name()
@@ -1537,7 +1537,7 @@ impl Ide {
         }
         options.cwd.get_or_insert_with(|| project.root.clone());
         let config = DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: module.to_owned(),
             project: Some(project.id.clone()),
@@ -1587,7 +1587,7 @@ impl Ide {
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         let config = DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: format!("process {process}"),
             project: Some(project.id.clone()),
@@ -1632,7 +1632,7 @@ impl Ide {
         }
         crate::attach::check_endpoint(&host, port)?;
         let config = DebugConfig {
-            toolchain: project.toolchain.clone(),
+            toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
             name: format!("{host}:{port}"),
             project: Some(project.id.clone()),
@@ -2210,6 +2210,21 @@ fn prepare(
     // the absolute entries of the task's PATH: its own, if it sets one, else
     // the environment built from resolved installations, which the task
     // then also gets.
+    // Whichever it is, the task gets that PATH: programs it starts itself
+    // are the project's, as the environment preview shows.
+    let own_path = env
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, v)| OsString::from(v));
+    let path = match own_path {
+        Some(own) => Some(own),
+        None => {
+            if let Some(value) = path_var.as_ref().and_then(|p| p.to_str()) {
+                env.push(("PATH".into(), value.to_owned()));
+            }
+            path_var
+        }
+    };
     let program_path = Path::new(&program);
     let resolved = if program_path.is_absolute() {
         program_path
@@ -2221,19 +2236,6 @@ fn prepare(
             .filter(|p| p.is_file())
             .ok_or_else(|| format!("`{program}` is not a file inside the workspace"))?
     } else {
-        let own = env
-            .iter()
-            .find(|(name, _)| name == "PATH")
-            .map(|(_, v)| OsString::from(v));
-        let path = match own {
-            Some(own) => Some(own),
-            None => {
-                if let Some(value) = path_var.as_ref().and_then(|p| p.to_str()) {
-                    env.push(("PATH".into(), value.to_owned()));
-                }
-                path_var
-            }
-        };
         on_service_path(&program, path.as_deref())
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?
     };

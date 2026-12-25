@@ -10,8 +10,8 @@
 //! dynamic `[project]` table or a `setup.py` makes the facts partial: build
 //! backends are never run.
 //!
-//! **Evaluated** facts come from running the project's environment's
-//! interpreter (or `python3` from the PATH), only when the person
+//! **Evaluated** facts come from running the project's interpreter (the
+//! selected one, else its environment's, else `python3` from the PATH), only when the person
 //! evaluates the model in a trusted folder: its version and prefix, and
 //! the import roots on `sys.path` that are inside the project (editable
 //! installs' `.pth` roots). Running an environment's interpreter runs the
@@ -23,12 +23,13 @@ use std::path::{Path, PathBuf};
 use ide_language_api::prelude::{Invocation, ProjectDescriptor};
 use ide_language_api::project_model::{
     EvaluatedModel, Evaluation, EvaluationOutput, EvaluationStep, FactOrigin, GroupKind,
-    MAX_EVALUATION_INPUTS, MAX_VARIANTS, ProjectFacts, ProjectGroup, ReferenceKind, SourceSet,
-    SourceSetKind, Variant, normalize,
+    MAX_EVALUATION_INPUTS, MAX_VARIANTS, ProjectFacts, ProjectGroup, REPORTED_TOOLCHAIN,
+    ReferenceKind, SourceSet, SourceSetKind, Variant, normalize,
 };
 use serde_json::Value;
 
-use crate::providers::{VENV_DIRS, default_python, inspect_venv};
+use crate::dependencies::interpreter;
+use crate::providers::{VENV_DIRS, inspect_venv};
 
 /// Folders written by builds and installs.
 const OUTPUT_FOLDERS: &[&str] = &["build", "dist", ".tox", ".nox"];
@@ -319,14 +320,10 @@ fn environments(root: &Path) -> Vec<crate::providers::Venv> {
     found
 }
 
-/// The interpreter an evaluation runs: the project's first environment's,
-/// else Python from the PATH.
-fn interpreter(project: &ProjectDescriptor) -> PathBuf {
-    environments(&project.root)
-        .into_iter()
-        .next()
-        .map(|v| v.python)
-        .unwrap_or_else(|| PathBuf::from(default_python()))
+/// The interpreter of the project's first healthy environment, if it has
+/// one.
+pub(crate) fn own_environment(root: &Path) -> Option<PathBuf> {
+    environments(root).into_iter().next().map(|v| v.python)
 }
 
 pub(crate) fn consent(project: &ProjectDescriptor) -> Option<String> {
@@ -420,6 +417,11 @@ pub(crate) fn read_evaluation(
         facts
             .metadata
             .push(("python.prefix".into(), p.display().to_string()));
+    }
+    if let Some(e) = json["executable"].as_str() {
+        facts
+            .metadata
+            .push((REPORTED_TOOLCHAIN.into(), e.to_owned()));
     }
     // The evaluated environment's context carries the exact version.
     if let (Some(v), Some(p)) = (&version, &prefix) {

@@ -1689,7 +1689,7 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
     });
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
-    h.get_by_label_contains("A .venv environment is in the project");
+    wait_for_label_containing(&mut h, "the project's .venv environment, not selected");
     // The line settles once the projects are found again after
     // version control found Git (the toolbar's branch selector).
     wait_for_label_containing(&mut h, "Toolchain");
@@ -1704,11 +1704,12 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
         Some(python.as_path())
     );
     h.get_by_label_contains("Toolchain: python 3.13.1 (selected environment)");
+    h.get_by_label_contains("runs, tests, debugging and packages use it each time they start");
 
-    // Back to the interpreter on PATH.
+    // Back to what the project itself gives.
     h.get_by_label("Use:").click();
     frames(&mut h, 2);
-    h.get_by_label("Default (from PATH)").click();
+    h.get_by_label("Automatic: .venv (Python 3.13.1)").click();
     frames(&mut h, 3);
     assert_eq!(h.state().ide.selected_toolchain(project), None);
 }

@@ -390,6 +390,7 @@ pub enum CommandOutcome {
 }
 
 pub use crate::access::Authorization;
+pub use toolchains::{ToolchainReach, ToolchainUse};
 
 /// Options for constructing an [`Ide`].
 pub struct IdeOptions {

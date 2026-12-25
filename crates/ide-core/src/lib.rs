@@ -90,6 +90,7 @@ pub use session::{
     IdeOptions, LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState,
     SemanticStatus,
 };
+pub use session::{ToolchainReach, ToolchainUse};
 pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
     architecture, change_impact, coverage, credentials, debug, dependencies, documentation,
