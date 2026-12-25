@@ -400,9 +400,20 @@ fn send_preview(h: &mut H) {
     h.step();
 }
 
+/// Build and Test ask which task to start when several fit, once per
+/// project: take the first, as a person would with Enter.
+pub(super) fn take_the_first_task(h: &mut H) {
+    if matches!(h.state().dialog, Some(Dialog::ChooseTask { .. })) {
+        h.key_press(Key::Enter);
+        frames(h, 2);
+        assert!(h.state().dialog.is_none(), "the choice was taken");
+    }
+}
+
 fn run_and_wait(h: &mut H, id: &str) -> ide_core::tasks::RunId {
     let before = h.state().ide.task_runs().len();
     command(h, id);
+    take_the_first_task(h);
     wait_for(h, "the run to start", STEP, |app| {
         app.ide.task_runs().len() > before
     });

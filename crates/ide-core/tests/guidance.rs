@@ -557,16 +557,22 @@ fn hostile_text_changes_no_tool_permission_or_setting() {
 #[test]
 fn an_open_page_costs_no_work_and_opening_again_leaves_nothing() {
     let mut f = Fixture::new(&[(".skills/testing/SKILL.md", SKILL)]);
-    let first = f.open().scan;
-    let version = f.ide.ai().version();
-    for _ in 0..50 {
-        f.ide.poll(Instant::now());
-    }
-    let GuidanceView::Ready { catalogue, .. } = f.ide.guidance() else {
-        panic!("still open");
-    };
-    assert_eq!(catalogue.scan, first, "nothing was read again");
-    assert_eq!(f.ide.ai().version(), version);
+    let opened = f.open().scan;
+    // The system may still report the files this test just wrote (Windows
+    // does so late), and such a report is rightly read once. An open page
+    // that keeps reading never gets through a quiet round.
+    let quiet = (0..4).find_map(|_| {
+        let (first, version) = (f.settled().scan, f.ide.ai().version());
+        for _ in 0..50 {
+            f.ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let same = f.settled().scan == first && f.ide.ai().version() == version;
+        same.then_some(first)
+    });
+    let first = quiet.expect("an open page nobody changes reads nothing again");
+    assert!(first <= opened + 2, "{first} after {opened}");
+    let catalogue = f.settled();
     let weak = Arc::downgrade(&catalogue);
     drop(catalogue);
     for _ in 0..50 {

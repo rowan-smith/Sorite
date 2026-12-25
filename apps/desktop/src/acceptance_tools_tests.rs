@@ -238,6 +238,7 @@ fn run_task(h: &mut H, suffix: &str) -> ide_core::tasks::RunId {
 fn run_action(h: &mut H, id: &str) -> ide_core::tasks::RunId {
     let before = h.state().ide.task_runs().len();
     command(h, id);
+    super::acceptance::take_the_first_task(h);
     wait_for(h, "the run to start", SLOW, |app| {
         app.ide.task_runs().len() > before
     });
