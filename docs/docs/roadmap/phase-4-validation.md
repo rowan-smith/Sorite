@@ -3251,7 +3251,7 @@ No time limit was changed. The corrected test has not yet run on Windows; the ne
 
 ## P4-035: extension API maturity {#p4-035}
 
-In progress. The package is delivered in parts; its file in `next-impl/phase-4/` stays until the last one.
+Done 2026-12-25, in parts A to F. What was not delivered is in the [requirement list](#p4-035-requirements).
 
 | Part | State |
 |---|---|
@@ -3260,7 +3260,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | C. Extension profiles and recommendations | delivered below |
 | D. Appearance and icon packs | delivered below |
 | E. Contribution points, grouped code actions, feature owners, language versions | delivered below |
-| F. What framework modules contribute (carried from P4-020 to P4-022) | open; see the [requirement list](#p4-035-requirements) |
+| F. What framework modules contribute (carried from P4-020 to P4-022) | [done](#p4-035-frameworks); templates and inspectors carried |
 
 ### Part A: local packages {#p4-035-packages}
 
@@ -3560,6 +3560,57 @@ The text search did not read 907 files over 256 KiB and said so. No comparison w
 
 **Verification (Linux, 2026-12-25).** All targets of `ide-core` ran. Two failures were in tests that had not followed the change: `semantics` did not compile (a new field), and one of its lists lacked the fake server's two new entries. `ide-workbench` had one more, which still said that only trees are drawn. All three pass now. Desktop: 299 passed. The language, extension, schema, contract and editor crates pass. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`, the docs build, and the reference, matrix, tier and unsafe checks pass. The session host compiles; the WebView shell was not built here because this machine has no GTK. Windows and macOS runs come from CI and are not claimed here.
 
+### Part F: what framework support contributes {#p4-035-frameworks}
+
+Provider contract 3.35. Decisions: [ADR 0107](../adr/0107-cross-language-relations-from-provider-anchors.md) and [ADR 0109](../adr/0109-framework-module-contract.md) (consequences). Guides: [configuration keys](../guides/editor.md), [run what a framework offers](../guides/frameworks.md#run).
+
+| Requirement | Evidence |
+|---|---|
+| Configuration keys: from code to every file that sets one, and back | `config_keys::a_key_leads_to_the_files_that_set_it_and_back`; provider tests for C#, Spring and Django |
+| Keys offered while writing one; values never shown | `config_keys` completion test |
+| A program's own settings first; a library's readers see every program's | `config_keys::a_program_reads_its_own_settings_and_a_library_everyones` |
+| Run configurations from launch profiles, servers and scripts; nothing saved or started | `framework_runs` (3 tests); desktop `show_frameworks_lists_routes_and_goes_to_the_handler` |
+| Real programs start from them | `framework_runs`, ignored tests, run here: ASP.NET Core on SDK 10.0.405 (variables, addresses, arguments and precedence checked in the program), Flask 3 and Django 6.1.4 servers. `python -m fastapi dev` (0.168.4) was started by hand |
+| A launch profile reaches Run and Debug alike | `run_configs_providers::a_launch_profile_reaches_run_and_debug_alike` (fake debugger). Debug of a real ASP.NET Core project with a profile was not run |
+| Framework icons and names on project rows | `extension_suggestions::a_projects_frameworks_give_it_an_icon` |
+
+**Link precision (advisory).** `relations_corpus` on shallow clones of `dotnet/eShop`, `dotnet/AspNetCore.Docs.Samples`, `spring-petclinic`, `spring-petclinic-microservices`, `wagtail/bakerydemo` and `saleor` (10,191 files). The first version linked a reader to every file in the workspace folder that sets the key.
+
+| Provider | Links before | Several targets before | Links now | Several targets now |
+|---|---|---|---|---|
+| `appsettings.json` | 1,730 | 1,718 | 136 | 88 |
+| Spring properties | 71 | 70 | 15 | 12 |
+| Django settings | 1,070 | 240 | 952 | 5 |
+
+Of the links that remain, 50 picked at random were read. All name the right key in the right project. Those with several targets are real variants (`appsettings.Development.json` beside `appsettings.json`, the parts of a Django settings package) or a test's settings beside the program's. Reading and linking all six took 1.3 s in a debug build.
+
+**Defects found and fixed.**
+
+- **Product:** the form's **Launch profile** field was saved, checked and never used. Run and Debug now read the profile, and refuse one that is missing or starts another program.
+- **Product:** suggestions "From Your Projects" named the package for every one of its scripts, so each started the first. A target that several tasks share is now named by the task's id.
+- **Product:** a `launchSettings.json` with a byte order mark, as Visual Studio writes it, listed no profiles.
+- **Build:** ordinary desktop builds, without the `dev-agent-bridge` feature, did not compile from `47510613` to `87ea342a`: an attribute had moved to the wrong module. Fixed in `0c3c8869`.
+- **Build:** the `embedded_cost` example did not name the `sql` feature it needs. CI's one-language-at-a-time check now also covers SQL and regular expressions.
+
+- **Product:** the form offered **Build configuration**, **Debug adapter**, **Console** and **Open in browser**, which Run and Debug ignore: choosing Release started a Debug run without a word. The checks and the preview now name them, and the form shows them only where a file sets them. Making them work is carried to P4-037. Tests: `a_setting_that_does_nothing_yet_is_reported`, `a_preview_names_settings_that_do_nothing_yet`, `a_form_round_trips_every_field_its_type_shows`.
+
+Both build defects passed the local checks, which always turned every feature on. The checks before a push are now CI's own commands: Clippy with default features and all targets, each language feature alone, and the product build.
+
+**Sorite used for this work.** Two sessions of the [persistent CLI](#persistent-cli), by the development agent itself. These are CLI figures.
+
+| Session | Copy | Calls | Result |
+|---|---|---|---|
+| 7 | `87ea342a`, 2,931 files | 10, none refused | Found where framework reports are declared and where configuration keys are read. A name asked right after the start was wrongly said not to exist, because the index was still being built and the answer did not say so (fixed since: the answer now says it). Two text searches reached their byte limit |
+| 8 | the feature commit, 2,940 files | 23, 2 refused (a tool name and an argument name guessed wrong) | "Who reads this field?" for 12 fields of a run configuration found the four settings above that nothing uses |
+
+In session 8 rust-analyzer was ready after 101 s. The reference questions then took 0.3 to 1.1 s, except two of 2.8 and 7.4 s. The first list left out `runconfig.rs` by the agent's own filter, so that file was asked again, and `grep` for four of the names confirmed the result. `grep` alone returned about 60 lines there, most of them other things called `adapter` or `console`. One agent, questions of its own choosing: no productivity gain is claimed. Session 7 also ended by itself after 15 minutes without a question, as designed.
+
+**Checks.** Linux, 2026-12-25: core 1,354 passed; desktop 299 (with the bridge) and 295 (without); CI's own commands; Clippy for Windows; docs build. After the last fix only the affected targets ran again (732 tests). Windows and macOS tests of part F: see the extended run below.
+
+**Extended runs.** 51742578962 on `87ea342a` was cancelled by the agent when the desktop build defect was found. 51743855011 on `0c3c8869` (parts A to E): Linux Rust failed on the `embedded_cost` example (above). Windows Rust failed in `surfaces_follow_the_extension`, a **harness** fault: the test looked for text with `\n` in the example's manifest, which a Windows checkout writes with `\r\n`. Reproduced here with such a copy, and fixed in the helper that edits the manifest. macOS Rust passed, as did the native builds for both kinds of Mac. The macOS WebView candidate and the WebView build for Apple silicon were cancelled: **not verified** on this commit.
+
+The next run covers part F.
+
 ### Requirement list {#p4-035-requirements}
 
 | Requirement | State |
@@ -3583,4 +3634,6 @@ The text search did not read 907 files over 256 KiB and said so. No comparison w
 | Contributed server extensions | Out of scope until P4-036 |
 | External agents: capabilities from the shared registry | The dogfooding bridge projects the registry (P4-034A). Declarative extensions add no agent tools |
 | Moving AI code under `/extensions/ai/` | Not done; needs its own approval (decision D10) |
-| Framework completion, run configuration types, configuration-key relations, `framework.*` and `role.*` keys; Angular and Vue; the other framework inspectors; `apply_selection` of other servers | **Open**: part F |
+| Framework completion, run configurations, configuration-key relations, `framework.*` keys | [Part F](#p4-035-frameworks). Code roles stay name rules in the language manifests |
+| Angular and Vue templates; the other framework inspectors | **Not delivered.** Language intelligence with its own grammar, server or compiler, not a gap in the extension API. Written up as [P4-035B](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4/035B-framework-language-intelligence.md), proposed; the owner places it |
+| `apply_selection` of other servers; `.env` keys | **Not delivered**; carried to P4-037 |

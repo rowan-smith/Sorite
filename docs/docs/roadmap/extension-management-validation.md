@@ -773,7 +773,7 @@ Every time is at or below the EM-006 amendment's figures. The memory column is l
    - the provider kinds show *Missing dependency* while Sorite AI is disabled;
    - the AI views stay host-registered under the `sorite.ai` ids until P4-035.
 4. Profiles are not switched at runtime, so the profile layer is read at start-up and on each resolve.
-5. P4-035 amendment confirmed: `next-impl/phase-4/035-extension-api-maturity.md` builds on per-workspace enablement and the diagnostics view rather than delivering them. Its 2026-12-23 amendment reuses the EM-012 preference path for contextual profiles.
+5. P4-035 amendment confirmed: P4-035 (its file is deleted since it was done) builds on per-workspace enablement and the diagnostics view rather than delivering them. Its 2026-12-23 amendment reuses the EM-012 preference path for contextual profiles.
 
 ### For the owner
 

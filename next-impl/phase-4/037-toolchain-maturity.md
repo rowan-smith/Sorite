@@ -123,3 +123,10 @@ Placed here by the owner at the 023–027 checkpoint, beside debugger provisioni
 - Automatic visualisation uses only verified non-side-effecting inspection: never automatically invoke property getters, user formatting methods, lazy enumerators, expressions or anything that may run application code.
 - Unsupported capabilities stay explicitly unavailable.
 - No new process sampler, debugger, profiler or runtime-inspection backend where existing infrastructure can be extended.
+
+## Amendment 2026-12-25: carried from P4-035 (part F)
+
+- **Build selections for the other language servers.** Only clangd and rust-analyzer apply a selected build context (ADR 0110). Write `apply_selection` for each other server once its settings are measured, with this package's selected, requested, applied and verified states.
+- **Environment files as configuration.** `.env` files and `process.env` names are not configuration keys in Sorite, because `.env` files usually hold secrets. Decide with this package's environment work whether their names (never values) may be read, and under which consent.
+- **Typed settings of a provider** with a preview, for example an analyser's own options.
+- **Run configuration settings that do nothing.** `build_configuration`, `adapter`, `console` and `browser` are saved and checked, but Run and Debug ignore them (found 2026-12-25). Make each work, or remove it from the format with a migration: the build configuration through the provider's tasks and debug plans; the adapter from those a provider offers; a terminal for programs that read input, with `runInTerminal` still refused; the page opened in the person's browser by their own start only, never by an agent. Then drop the setting from `RunConfiguration::unused_settings` and offer it in the form again.
