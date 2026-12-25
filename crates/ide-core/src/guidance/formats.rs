@@ -374,7 +374,9 @@ fn first_prose(text: &str) -> String {
 
 fn skill_name_problem(name: &str, folder: &str) -> Option<String> {
     if name.chars().count() > MAX_SKILL_NAME {
-        return Some(format!("the name is longer than {MAX_SKILL_NAME} characters"));
+        return Some(format!(
+            "the name is longer than {MAX_SKILL_NAME} characters"
+        ));
     }
     let plain = name
         .chars()
@@ -428,8 +430,9 @@ pub(super) fn read_metadata(
         return out;
     };
     if front.format != Format::Yaml {
-        out.findings
-            .push(Finding::error("its metadata must be YAML between `---` lines"));
+        out.findings.push(Finding::error(
+            "its metadata must be YAML between `---` lines",
+        ));
         return out;
     }
     for p in a.problems.iter().filter(|p| p.severity == Severity::Error) {
@@ -439,14 +442,16 @@ pub(super) fn read_metadata(
         )));
     }
     if a.truncated {
-        out.findings
-            .push(Finding::error("its metadata is too deep or too long to read"));
+        out.findings.push(Finding::error(
+            "its metadata is too deep or too long to read",
+        ));
     }
     let root = a.documents.first().copied();
     let Some(root) = root.filter(|&r| a.nodes[r].kind == Kind::Object) else {
         if out.findings.is_empty() {
-            out.findings
-                .push(Finding::error("its metadata is not a list of `name: value` fields"));
+            out.findings.push(Finding::error(
+                "its metadata is not a list of `name: value` fields",
+            ));
         }
         return out;
     };
@@ -679,16 +684,8 @@ mod tests {
                 FindingLevel::Note,
                 "`hooks` is not a field",
             ),
-            (
-                "---\nname: [a\n---\n",
-                FindingLevel::Error,
-                "metadata:",
-            ),
-            (
-                "---\n- a\n- b\n---\n",
-                FindingLevel::Error,
-                "`name: value`",
-            ),
+            ("---\nname: [a\n---\n", FindingLevel::Error, "metadata:"),
+            ("---\n- a\n- b\n---\n", FindingLevel::Error, "`name: value`"),
         ] {
             let m = of(text);
             assert_eq!(levels(&m), Some(level), "{text}: {:?}", m.findings);
@@ -698,7 +695,10 @@ mod tests {
                 m.findings
             );
         }
-        assert_eq!(of("---\nname: pdf\n---\n# T\nMerges.\n").description, "Merges.");
+        assert_eq!(
+            of("---\nname: pdf\n---\n# T\nMerges.\n").description,
+            "Merges."
+        );
         let cut = read_metadata(GuidanceFormat::ClaudeSkill, "---\nname: a\n", false, "a");
         assert!(cut.findings[0].text.contains("larger than 16 KiB"));
     }
@@ -728,7 +728,11 @@ mod tests {
     fn tags_and_aliases_are_not_read() {
         let text = "---\nname: &n pdf\ndescription: *n\nlicense: !!python/object x\n---\n";
         let m = read_metadata(GuidanceFormat::RepositorySkill, text, true, "pdf");
-        let said = m.findings.iter().filter(|f| f.text.contains("alias")).count();
+        let said = m
+            .findings
+            .iter()
+            .filter(|f| f.text.contains("alias"))
+            .count();
         assert_eq!(said, 2, "{:?}", m.findings);
         assert!(m.description.is_empty());
     }

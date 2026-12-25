@@ -321,6 +321,7 @@ pub struct SoriteApp {
     /// Open conversation tabs (AW-008) and their transcripts' views.
     conversations: ide_workbench::model::conversation::ConversationTabs,
     conversation_texts: std::collections::BTreeMap<String, (ide_editor_view::View, bool)>,
+    management: ai_management_ui::Management,
     /// The open chat request was asked in a conversation tab (AW-009); an
     /// edit asked from the editor is reviewed without leaving it.
     chat_in_tab: bool,
@@ -525,6 +526,7 @@ impl SoriteApp {
             agents: Default::default(),
             conversations: Default::default(),
             conversation_texts: Default::default(),
+            management: Default::default(),
             chat_in_tab: false,
             last_document: None,
             last_place: None,
@@ -2128,6 +2130,19 @@ impl SoriteApp {
             || fx.kinds.contains("permissions")
         {
             self.agents.stale();
+        }
+        if [
+            "ai",
+            "registry",
+            "permissions",
+            "roots",
+            "settings",
+            "debug",
+        ]
+        .iter()
+        .any(|k| fx.kinds.contains(*k))
+        {
+            self.management.stale();
         }
         self.follow_sessions();
         self.follow_agents();
@@ -4965,6 +4980,8 @@ mod tests {
 pub(crate) mod agent_bridge;
 #[path = "agent_session_ui.rs"]
 mod agent_session_ui;
+#[path = "ai_management_ui.rs"]
+mod ai_management_ui;
 #[path = "ai_ui.rs"]
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]

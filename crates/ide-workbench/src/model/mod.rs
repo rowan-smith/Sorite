@@ -11,6 +11,7 @@
 
 pub mod agents;
 pub mod ai;
+pub mod ai_management;
 pub mod app_menu;
 pub mod architecture;
 pub mod artifacts;

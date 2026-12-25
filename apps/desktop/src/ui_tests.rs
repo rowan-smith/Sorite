@@ -4451,6 +4451,8 @@ mod http;
 #[path = "change_requests_tests.rs"]
 mod change_requests;
 
+#[path = "ai_management_tests.rs"]
+mod ai_management;
 #[path = "history_context_tests.rs"]
 mod history_context;
 
@@ -4496,6 +4498,7 @@ fn views_reach_files_only_through_the_core() {
         "profiler_tests.rs",
         "http_tests.rs",
         "change_requests_tests.rs",
+        "ai_management_tests.rs",
         "history_context_tests.rs",
         "welcome_tests.rs",
         "menus_tests.rs",

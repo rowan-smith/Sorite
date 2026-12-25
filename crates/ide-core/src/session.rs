@@ -97,14 +97,14 @@ pub mod inspection_registry;
 #[path = "workspace_analysis.rs"]
 pub mod workspace_analysis;
 
-#[path = "guidance/mod.rs"]
-pub mod guidance;
 #[path = "architecture.rs"]
 pub mod architecture;
 #[path = "change_impact.rs"]
 pub mod change_impact;
 #[path = "frameworks.rs"]
 pub mod frameworks;
+#[path = "guidance/mod.rs"]
+pub mod guidance;
 #[path = "history_context.rs"]
 pub mod history_context;
 #[path = "queries.rs"]

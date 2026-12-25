@@ -1528,6 +1528,70 @@ fn ai_agents(theme: &str) {
     shoot(&mut h, "guides/ai/agents", theme);
 }
 
+/// Agents & Skills, Capabilities and MCP Connections (P4-035A) over an
+/// example folder with instructions, skills and an agent definition.
+fn ai_management(theme: &str) {
+    use ide_core::guidance::{GuidanceKind, GuidanceView};
+    let url = stub_model("Prices are stored in pence.");
+    let ws = example(theme, "agent-files").settings(&ai_settings_for(theme, &url));
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let ctx = h.ctx.clone();
+    let select = |h: &mut Harness<'static, SoriteApp>, kind: GuidanceKind, relative: &str| {
+        wait_until(h, "the agent files", |app| {
+            matches!(
+                app.ide.guidance(),
+                GuidanceView::Ready {
+                    updating: false,
+                    ..
+                }
+            )
+        });
+        let GuidanceView::Ready { catalogue, .. } = h.state().ide.guidance() else {
+            unreachable!()
+        };
+        let id = catalogue
+            .entries
+            .iter()
+            .find(|e| e.relative == relative)
+            .map(|e| e.id.clone())
+            .expect("the file");
+        h.state_mut().management.guidance.kind = kind;
+        h.state_mut().management.guidance.selected = Some(id.clone());
+        frames(h, 2);
+        wait_until(
+            h,
+            "the text",
+            |app| matches!(app.ide.guidance_preview(), Some(Ok(p)) if p.id == id),
+        );
+        settle(h);
+        id
+    };
+    h.state_mut().run_command("sorite.ai.manageGuidance", &ctx);
+    frames(&mut h, 2);
+    select(&mut h, GuidanceKind::Agent, ".claude/agents/reviewer.md");
+    shoot(&mut h, "guides/ai/agent-definition", theme);
+    let id = select(&mut h, GuidanceKind::Instructions, "AGENTS.md");
+    let digest = match h.state().ide.guidance_preview() {
+        Some(Ok(p)) => p.digest.clone(),
+        other => panic!("{other:?}"),
+    };
+    h.state_mut().ide.choose_guidance(&id, &digest).unwrap();
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/agent-instructions", theme);
+    h.state_mut()
+        .run_command("sorite.ai.showCapabilities", &ctx);
+    frames(&mut h, 2);
+    h.state_mut().management.capabilities.selected = Some("sorite.read_range".into());
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/capabilities", theme);
+    h.state_mut().run_command("sorite.ai.showConnections", &ctx);
+    h.state_mut().ide.inspect_mcp_files().unwrap();
+    wait_until(&mut h, "the MCP file", |app| app.ide.mcp_files().is_some());
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/connections", theme);
+}
+
 /// A run's card after the person edited a file the run read (AW-012):
 /// the folders the run may propose changes in, and what went out of date.
 fn ai_agent_freshness(theme: &str) {
@@ -3378,6 +3442,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
+    ("guides/ai/agent-definition", ai_management, BOTH),
     ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
     ("guides/ai/external-agent", ai_external_agent, BOTH),
     ("guides/ai/agent-tests", ai_agent_tests, BOTH),

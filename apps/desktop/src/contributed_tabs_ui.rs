@@ -23,11 +23,25 @@ use crate::style;
 type Renderer = fn(&mut SoriteApp, &mut egui::Ui, &str, usize);
 
 /// Built-in tab types and their renderers, by type id: the AI
-/// conversation tab (AW-008).
-const BUILT_IN: &[(&str, Renderer)] = &[(
-    ide_core::ai_workbench::CONVERSATION_TAB,
-    SoriteApp::conversation_tab,
-)];
+/// conversation tab (AW-008) and the AI management tabs (P4-035A).
+const BUILT_IN: &[(&str, Renderer)] = &[
+    (
+        ide_core::ai_workbench::CONVERSATION_TAB,
+        SoriteApp::conversation_tab,
+    ),
+    (
+        ide_core::ai_workbench::GUIDANCE_TAB,
+        SoriteApp::guidance_tab,
+    ),
+    (
+        ide_core::ai_workbench::CAPABILITIES_TAB,
+        SoriteApp::capabilities_tab,
+    ),
+    (
+        ide_core::ai_workbench::CONNECTIONS_TAB,
+        SoriteApp::connections_tab,
+    ),
+];
 
 /// The key of a declarative tab's data panel.
 fn panel_key(tab: ContributedTab) -> String {
@@ -107,6 +121,7 @@ impl SoriteApp {
             self.contributed
                 .release_hidden(&mut self.ide, &|k| k != panel_key(tab));
             self.conversation_tab_closed(tab);
+            self.management_tab_closed(tab);
             self.contributed_tabs.close(&mut self.ide, tab)
         } else {
             None

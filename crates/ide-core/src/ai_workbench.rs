@@ -38,6 +38,12 @@ pub const SESSIONS_VIEW: &str = "sorite.ai.sessions";
 pub const AGENTS_VIEW: &str = "sorite.ai.agents";
 /// The conversation workspace tab type.
 pub const CONVERSATION_TAB: &str = "sorite.ai.conversation";
+/// Agent definitions, skills and instructions (P4-035A).
+pub const GUIDANCE_TAB: &str = "sorite.ai.guidance";
+/// The registered capabilities and who is given them.
+pub const CAPABILITIES_TAB: &str = "sorite.ai.capabilities";
+/// The adapters the host knows, and projects' MCP configuration.
+pub const CONNECTIONS_TAB: &str = "sorite.ai.connections";
 /// The status item counting active agent runs (not the safety indicator).
 pub const ACTIVITY_STATUS: &str = "sorite.ai.activity";
 /// The AI settings section.
@@ -50,6 +56,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sorite.ai.newConversation", "New Conversation"),
     ("sorite.ai.showSessions", "Show Sessions"),
     ("sorite.ai.showAgents", "Show Agents"),
+    ("sorite.ai.manageGuidance", "Agents & Skills"),
+    ("sorite.ai.showCapabilities", "Capabilities"),
+    ("sorite.ai.showConnections", "MCP Connections"),
 ];
 /// Most conversation tabs open at once in one window.
 pub const MAX_CONVERSATION_TABS: u32 = 32;
@@ -90,7 +99,23 @@ fn entries() -> Vec<Presentation> {
             origin: Origin::BuiltIn,
         })
     };
+    let single = |id: &str, title: &str| {
+        Presentation::TabType(TabTypeDescriptor {
+            id: id.into(),
+            title: title.into(),
+            icon: Some("ai".into()),
+            content: ViewContent::BuiltIn,
+            instances: TabInstances::Single,
+            describe: None,
+            restore: true,
+            confirm_close: false,
+            origin: Origin::BuiltIn,
+        })
+    };
     vec![
+        single(GUIDANCE_TAB, "Agents & Skills"),
+        single(CAPABILITIES_TAB, "Capabilities"),
+        single(CONNECTIONS_TAB, "MCP Connections"),
         view(SESSIONS_VIEW, "Sessions", Dock::Left),
         view(AGENTS_VIEW, "Agents", Dock::Right),
         Presentation::TabType(TabTypeDescriptor {

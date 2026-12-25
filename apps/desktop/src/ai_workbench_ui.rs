@@ -743,6 +743,9 @@ impl SoriteApp {
         match id {
             "sorite.ai.showSessions" => self.show_view(ai_workbench::SESSIONS_VIEW),
             "sorite.ai.showAgents" => self.show_view(ai_workbench::AGENTS_VIEW),
+            "sorite.ai.manageGuidance" => self.open_management(ai_workbench::GUIDANCE_TAB),
+            "sorite.ai.showCapabilities" => self.open_management(ai_workbench::CAPABILITIES_TAB),
+            "sorite.ai.showConnections" => self.open_management(ai_workbench::CONNECTIONS_TAB),
             _ => {
                 if let Err(err) = self.open_contributed_tab(ai_workbench::CONVERSATION_TAB, DRAFT) {
                     self.notify(Notice::Info(err));

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "bookings-database": {
+      "command": "python",
+      "args": ["-m", "bookings_mcp", "--read-only"],
+      "env": { "BOOKINGS_URL": "${BOOKINGS_URL}" }
+    },
+    "issue-tracker": { "type": "http", "url": "https://tracker.example/mcp" }
+  }
+}

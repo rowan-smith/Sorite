@@ -535,11 +535,7 @@ fn parse_mcp(bytes: &[u8]) -> Result<Vec<McpServer>, String> {
             } else {
                 McpTransport::Unknown
             };
-            let shown: String = name
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(64)
-                .collect();
+            let shown: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
             McpServer {
                 name: ide_ai::context::redact(&shown).0,
                 transport,

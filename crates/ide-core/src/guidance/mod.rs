@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,9 @@ use ide_ai::host::{ContextItem, ContextRequest, HostError};
 use crate::config::GuidanceChoice;
 use crate::exclusions::{Consumer, Exclusions};
 use crate::invalidations::Invalidation;
-use crate::workspace_fs::{AccessError, EntryKind, RelPath, Visit, WalkBudget, WalkStop, WorkspaceFs};
+use crate::workspace_fs::{
+    AccessError, EntryKind, RelPath, Visit, WalkBudget, WalkStop, WorkspaceFs,
+};
 
 use super::Ide;
 
@@ -60,6 +62,9 @@ const WALK: WalkBudget = WalkBudget {
 };
 /// Longest one scan may take.
 const SCAN_TIME: Duration = Duration::from_secs(20);
+
+/// Numbers scans over all openings.
+static SCANS: AtomicU64 = AtomicU64::new(1);
 
 /// Where a file was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +151,11 @@ impl GuidanceEntry {
 
     /// Bytes of text it keeps.
     fn kept(&self) -> usize {
-        let fields: usize = self.fields.iter().map(|f| f.name.len() + f.value.len()).sum();
+        let fields: usize = self
+            .fields
+            .iter()
+            .map(|f| f.name.len() + f.value.len())
+            .sum();
         let findings: usize = self.findings.iter().map(|f| f.text.len()).sum();
         let tools: usize = self.tools.iter().map(String::len).sum();
         size_of::<Self>()
@@ -163,6 +172,8 @@ impl GuidanceEntry {
 /// What the last scan found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuidanceCatalogue {
+    /// Which scan it is from: a later one has a higher number.
+    pub scan: u64,
     /// By kind, then folder, then path.
     pub entries: Vec<GuidanceEntry>,
     /// Folders not read completely, and why.
@@ -265,12 +276,13 @@ pub(crate) fn digest(text: &str) -> String {
     use std::fmt::Write as _;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let text = text.replace("\r\n", "\n");
-    crate::icon_packs::sha256(text.as_bytes())
-        .iter()
-        .fold(String::with_capacity(64), |mut out, b| {
+    crate::icon_packs::sha256(text.as_bytes()).iter().fold(
+        String::with_capacity(64),
+        |mut out, b| {
             let _ = write!(out, "{b:02x}");
             out
-        })
+        },
+    )
 }
 
 impl Ide {
@@ -317,14 +329,16 @@ impl Ide {
     }
 
     fn start_guidance_scan(&mut self) {
-        let projects: Vec<PathBuf> = self
-            .roots
-            .iter()
-            .map(|r| r.root().to_path_buf())
-            .collect();
+        let projects: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
         let settings = self.settings.ai.as_ref().map(|ai| &ai.guidance);
         let personal: Vec<PathBuf> = settings
-            .map(|g| g.user_folders.iter().take(MAX_USER_FOLDERS).cloned().collect())
+            .map(|g| {
+                g.user_folders
+                    .iter()
+                    .take(MAX_USER_FOLDERS)
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         let chosen: Vec<PathBuf> = self
             .guidance_choices()
@@ -337,7 +351,8 @@ impl Ide {
             return;
         };
         g.stale = false;
-        g.generation += 1;
+        // Never the number of an earlier opening's scan.
+        g.generation = SCANS.fetch_add(1, Ordering::Relaxed);
         g.cancel.store(true, Ordering::Relaxed);
         g.cancel = Arc::new(AtomicBool::new(false));
         let (generation, cancel) = (g.generation, Arc::clone(&g.cancel));
@@ -345,7 +360,8 @@ impl Ide {
         let spawned = std::thread::Builder::new()
             .name("guidance".into())
             .spawn(move || {
-                let found = scan(&projects, &personal, &chosen, &exclusions, &cancel);
+                let mut found = scan(&projects, &personal, &chosen, &exclusions, &cancel);
+                found.scan = generation;
                 if !cancel.load(Ordering::Relaxed) {
                     let _ = tx.send((generation, found));
                     waker();
@@ -386,7 +402,9 @@ impl Ide {
                     g.scan = None;
                     g.catalogue.get_or_insert_with(|| {
                         Arc::new(GuidanceCatalogue {
-                            notices: vec!["reading the folders failed; refresh to try again".into()],
+                            notices: vec![
+                                "reading the folders failed; refresh to try again".into(),
+                            ],
                             ..GuidanceCatalogue::default()
                         })
                     });
@@ -452,10 +470,9 @@ impl Ide {
             .find(|d| d.path == path)
             .map(|d| (d.text.len_bytes() <= MAX_BODY_BYTES).then(|| d.text.text()));
         if let Some(text) = open {
-            let done = text.map(|t| preview_of(&id, format, t, true)).ok_or((
-                id,
-                too_large(),
-            ));
+            let done = text
+                .map(|t| preview_of(&id, format, t, true))
+                .ok_or((id, too_large()));
             if let Some(g) = self.guidance.as_deref_mut() {
                 g.preview = Some(done);
                 g.preview_job = None;
@@ -628,7 +645,9 @@ impl Ide {
             return Ok(());
         }
         if folders.len() >= MAX_USER_FOLDERS {
-            return Err(format!("at most {MAX_USER_FOLDERS} personal folders are read"));
+            return Err(format!(
+                "at most {MAX_USER_FOLDERS} personal folders are read"
+            ));
         }
         folders.push(folder);
         self.guidance_settings_changed();
@@ -689,7 +708,12 @@ fn too_large() -> String {
     format!("larger than {} KiB", MAX_BODY_BYTES / 1024)
 }
 
-fn preview_of(id: &str, format: GuidanceFormat, text: String, from_editor: bool) -> GuidancePreview {
+fn preview_of(
+    id: &str,
+    format: GuidanceFormat,
+    text: String,
+    from_editor: bool,
+) -> GuidancePreview {
     GuidancePreview {
         id: id.to_owned(),
         digest: digest(&text),
@@ -751,7 +775,12 @@ fn scan(
             .filter(|p| *p != root && p.starts_with(root))
             .collect();
         let starts = [RelPath::default()];
-        scan_folder(&mut scan, GuidanceOrigin::Project(root.clone()), &starts, &inner);
+        scan_folder(
+            &mut scan,
+            GuidanceOrigin::Project(root.clone()),
+            &starts,
+            &inner,
+        );
     }
     for folder in personal {
         scan_personal(&mut scan, folder);
@@ -898,9 +927,10 @@ fn scan_folder(
         )),
     };
     if let Some(why) = why {
-        scan.out
-            .notices
-            .push(format!("{} is not listed completely: {why}", folder.display()));
+        scan.out.notices.push(format!(
+            "{} is not listed completely: {why}",
+            folder.display()
+        ));
     }
     for (rel, format, scope) in found {
         if scan.stopped() {
@@ -1031,7 +1061,10 @@ fn relate(entries: &mut [GuidanceEntry]) {
     }
     for group in same.values().filter(|g| g.len() > 1) {
         for &i in group {
-            let other = group.iter().find(|&&o| o != i).map(|&o| entries[o].relative.clone());
+            let other = group
+                .iter()
+                .find(|&&o| o != i)
+                .map(|&o| entries[o].relative.clone());
             entries[i].findings.push(Finding::warning(format!(
                 "{} files here use the name `{}` ({}); Sorite prefers none of them",
                 group.len(),
@@ -1043,7 +1076,10 @@ fn relate(entries: &mut [GuidanceEntry]) {
     for e in entries.iter_mut() {
         let folder = e.origin.folder().to_path_buf();
         for (name, link) in &mut e.skills {
-            *link = match skills.get(&(folder.clone(), name.clone())).map(Vec::as_slice) {
+            *link = match skills
+                .get(&(folder.clone(), name.clone()))
+                .map(Vec::as_slice)
+            {
                 None | Some([]) => SkillLink::Missing,
                 Some([one]) => SkillLink::Found(one.clone()),
                 Some(many) => SkillLink::Ambiguous(many.len()),

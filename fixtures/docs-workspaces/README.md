@@ -32,6 +32,10 @@ tested in `crates/ide-core/tests/icon_packs.rs` and in the native window.
 `team-desk` is the example of its views, tabs and status items, tested in
 `crates/ide-core/tests/extension_surfaces.rs` and in the native window.
 
+`agent-files` is a folder with files for AI tools (instructions, skills, an
+agent definition and an `.mcp.json`), one of them incomplete on purpose. They
+are examples to look at, not instructions for this repository.
+
 The breakpoint line is the call to the VAT function inside the basket total.
 The mixed workspace is not stored separately: the generator puts `rust`,
 `python` and `sql` side by side in one folder.
