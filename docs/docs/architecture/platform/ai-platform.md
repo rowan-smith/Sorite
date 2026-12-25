@@ -201,3 +201,8 @@ Constraints on any adapter:
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 The owner requests a bounded development-only outward MCP adapter, using the existing `ide_ai::interop::ExternalAgent` seam, host-established run/session identity, canonical tool registry, access checks and proposal/evidence lifecycle. See [external-agent dogfooding](./external-agent-dogfooding.md) and proposed [ADR 0112](../../adr/0112-external-agent-mcp-dogfooding.md). No production external adapter or inbound tool source, new model provider, general command dispatcher or executable extension runtime is approved. The existing synthetic adapter isolation and ADR 0093 production gate remain; protocol code belongs in the development adapter, not the core.
+
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+P4-035A adds [agent, skill and capability management](./agent-skill-capability-management.md) as a read-mostly projection of the shared AI/capability registries and host-known connection state. Scoped instructions and skills are bounded untrusted context with explicit reviewed selection, not tool authority or a second model loop. No production host or inbound MCP approval.

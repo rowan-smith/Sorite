@@ -130,3 +130,7 @@ Review P4-034A's outward adapter boundary, private IPC, host-established externa
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Review P4-034B analysis leases and the optional shared disposable trial root: canonical identity, aliases/escapes, per-root sharing and trust, lease ownership, no stale results after revocation, no wider execution permissions, bounded waits and budgets, and cleanup of only owned resources. The benchmark harness must not grant access to hidden checks, harness code, credentials, canonical checkout or live user session. Verify the isolated evaluator does not trust agent-modified tests or configuration as proof of correctness. Real model runs still require separate owner consent, authenticated access and cost approval. No production MCP, new unsafe exception or runtime decision.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Review P4-035A instruction and configuration trust: hostile metadata, scope/alias/secret exclusion, bounded parsing, context preview and sharing, source revision and revocation, no script/hook/import execution or tool/grant widening. Effective capability projections must use host policy without invocation or fabricated caller. Inspect MCP direction/state and redacted config/error metadata; no network/process launch on inspection, no production/inbound/runtime approval.

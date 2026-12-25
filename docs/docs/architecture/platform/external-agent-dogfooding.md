@@ -88,3 +88,8 @@ The pilot and ADR 0112 were accepted as a bounded development-only pilot ([ADR 0
 - **One trial folder for the agent and Sorite.** With `--workspace <DIR> --trial <NAME>` Sorite opens `DIR` itself instead of a copy. This is for a benchmark trial, where the agent edits `DIR` and asks Sorite about it. The trial runner creates the folder, marks it (`.sorite-dogfood-fixture` holding `sorite-trial/1 <NAME>`) and removes it. The adapter refuses a folder without that exact marker, one named through a link or a relative path, one in a repository checkout, one with a link that leads outside, and one that contains Sorite or the adapter. Its own files, including the build output of Sorite's language servers, are in a temporary folder of its own. It writes nothing to `DIR` and leaves it in place. A language server that Sorite starts there with `--trust` can still write what it normally does, such as `Cargo.lock`.
 - **Analysis.** External agents open files for analysis with the shared `sorite.open_for_analysis` tool ([how it works](../ai.md#open-for-analysis)). No MCP-specific tool or store exists.
 - Evidence: [Phase 4 ledger](../../roadmap/phase-4-validation.md#p4-034b).
+
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+P4-035A exposes the actual outward MCP/CLI catalogue and host-known connection/run status through the [management views](./agent-skill-capability-management.md). Configured, connected, offered and authorised are distinct; CLI is not MCP. The normal build never starts or exposes the dev bridge through inspection. Inbound and production hosting remain gated; no claim Claude used a tool from a handshake or discovered configuration.

@@ -69,3 +69,7 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 - Run the checks the CI strategy selects for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/agentic-workbench-validation.md (created by AW-001).
 - Commit as `workbench(AW-014): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Trace P4-035A management views (definitions vs runs, scoped skill/instruction selection and provenance, exact capability/connection projections, unknown/conditional authority, lazy lifecycle and security) to delivered tests, user documentation/screenshots and AW-013 measurements or explicit owner deferral. Production MCP/inbound tools/executable runtime remain separate gates.

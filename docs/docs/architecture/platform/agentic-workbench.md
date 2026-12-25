@@ -291,3 +291,8 @@ No separate application modes; no AI-specific docking, tab or layout infrastruct
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 Show an external dogfooding driver through the existing Agents view, with host-established external origin, session state, authorisation, activity, evidence and stop/revoke controls. Do not create an external-agent session store, conversation engine or model provider. External inference is outside Sorite and its cost is unknown, not zero; host tool budgets still apply. Respect `sorite.ai` enablement and disable/drain lifecycle; the explicit pilot is not a hidden AI-on bypass. See [external-agent dogfooding](./external-agent-dogfooding.md).
+
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+The owner requested the [management specification](./agent-skill-capability-management.md). P4-035A adds registered AI menu navigation, agent definitions, skill/instruction inspection, capability and connection views. Keep the existing Agents tool window for live runs and approvals and Sessions for conversations; no replacement or second layout/runtime. The new views follow sorite.ai enablement, lazy discovery and existing invalidations. AW-013 measures and AW-014 reviews them.

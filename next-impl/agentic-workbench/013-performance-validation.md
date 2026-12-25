@@ -76,3 +76,7 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 For the optional P4-034A development adapter, measure complete process-tree overhead, queue and owner latency, no extra semantic services, disconnect/drain and no cost when disabled. Keep production external protocols excluded from AW-013; this is a measurement of a separately scoped pilot, not broader adapter approval.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Depends on P4-035A as delivered or explicitly owner-deferred. Measure metadata-first discovery, first management view/preview and filtering, hidden/closed/disabled idle, repeated open/close and enable/disable, large catalogue bounds, context budget, owner-thread latency and full process-tree memory. Confirm no new startup scans, processes, network or polling and no implicit run stop/start. Use the canonical management spec, existing harness and advisory performance policy.

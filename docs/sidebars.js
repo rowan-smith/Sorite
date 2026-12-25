@@ -149,6 +149,7 @@ module.exports = {
             'architecture/platform/extension-management',
             'architecture/platform/agentic-operation',
             'architecture/platform/agentic-workbench',
+            'architecture/platform/agent-skill-capability-management',
           ],
         },
       ],

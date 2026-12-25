@@ -149,3 +149,7 @@ For every new failure: class it as product defect, harness race, environmental o
 ## Amendment 2026-12-25: reliability evidence
 
 Carry the six extended first-attempt failures in EM-016 as evidence, including the three genuine product defects. A successful rerun is not a fix. Use refusal reasons, process completion and workbench generations to diagnose the Windows Git failure; retain the frozen WebView boundary. Audit agent waits, approval-button readiness, citation/suggestion publication, semantic readiness, index recovery and adapter replacement for timing assumptions; exercise delayed/reordered/coalesced events, load, cancellation and shutdown. Record exact jobs, reproduction attempts and unresolved causes. Verify P4-034B shared document ownership, invalidation, wait and teardown regressions and same-workspace trial isolation. Fix relevant product defects before dependent work; independent authorised work may continue.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Exercise P4-035A catalogue/source identity, edit/rename/delete, overlapping roots, stale selection, worker cancellation, late results, extension removal, workspace switch, AI disable and restore. Test registry and outward catalogue projection invalidations and conditional states; opening/closing views must not start or stop runs or adapters. Preserve the existing timing/failure classification and regression requirements.

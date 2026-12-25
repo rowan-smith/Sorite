@@ -52,6 +52,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 034B: Open files for analysis without a tab, waiting calls, development-session limits, and one trial folder for the agent and Sorite: done 2026-12-25 (ledger #p4-034b)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
+- 035A: Agent, skill and capability management (`035A-agent-skill-capability-management.md`; depends: P4-035, P4-034B, EM-016, AW-009/011/012; before AW-013).
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
 - 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
@@ -132,3 +133,7 @@ Owner-requested P4-034A uses the existing external-agent seam and shared agent t
 ## Amendment 2026-12-24: P4-034A accepted; P4-034B
 
 The owner accepted P4-034A and ADR 0112 as a bounded development-only pilot (ledger phase-4-validation.md#p4-034a-owner). P4-034B delivers the approved shared open-for-analysis capability and evaluates configurable, bounded development-session operation limits. Production MCP exposure and expanded execution authority remain separately gated.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Owner-requested [management specification](/docs/docs/architecture/platform/agent-skill-capability-management.md) and proposed ADR 0115 add P4-035A after 035, before 036 and AW-013. Existing checkpoints and runtime/production adapter gates remain. AW-013/014 and P4-040–043 cover the delivered slice; no reopening completed packages.

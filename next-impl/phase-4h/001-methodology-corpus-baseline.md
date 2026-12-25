@@ -124,3 +124,7 @@ Measure throughput, concurrency, input latency, peak memory and retained memory.
 ## Amendment 2026-12-25: baseline detail
 
 Retain EM-015 mapping series (135.4 to 165.9 MiB idle app PSS; end of Phase 3 b2cf944 at 158.9 MiB), EM-016 core series (47.7–49.1 to 64.3–65.6 MiB), 900 KB file and repeated-session/decorations workloads. Record first interface/frame (67/96 to 92/123 ms), corpus open (3.2–3.3 to 4.6–6.4 ms), workspace switching and first VCS (1.5–1.6 to 2.2–2.5 ms). Preserve raw samples where available; distinguish environment mismatch and series, live heap, allocator retention, resident code, renderer/driver mappings, peaks, threads and external processes. Rebuild matched revisions and Phase 4 acceptance revision, compare interleaved runs using existing repeat policy. Report platform-specific metrics and variation; attribute before optimisation. P4H-017 records each disposition.
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Include P4-035A metadata-only discovery/preview and selection workloads, startup unopened AI on/off, small and large multi-root catalogue, malformed inputs at bounds, hidden/closed/disabled idle and repeated lifecycle. Compare process-tree memory, CPU, owner/UI latency, context bytes and retained memory with matched build/config; no numerical gates or assumed gain.

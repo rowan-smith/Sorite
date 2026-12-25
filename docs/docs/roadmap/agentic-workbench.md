@@ -204,3 +204,8 @@ The owner approved the plan **as recommended** (decision card, 2026-12-12 04:10 
 | D11 | Layout presets optional, in Phase 5 (P5-005) |
 
 Recorded in ADRs 0080 to 0082, the specification, the queue README and the amended packages of section 6 (AG-003, AG-005, AG-010, EM-011, NF-022 note, P4-010, P4-033, P4-034, P4-035, P4-040, P4-041, P4H-007, P4H-009, P4H-010, P4H-017, P5-005, P5-016, P5-017, P5-018), and in the Phase 4 order.
+
+
+## Amendment 2026-12-25: agent, skill and capability management
+
+Owner-requested [P4-035A management views](../architecture/platform/agent-skill-capability-management.md) run after P4-035 and before AW-013/014. They reuse the existing Agents/Sessions windows, registry and shared UI. AW-013 validates matched overhead and disable/close lifecycle; AW-014 traces scope and limitations. No second agent lifecycle or production MCP/runtime decision.
