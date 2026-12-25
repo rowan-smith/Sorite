@@ -17,6 +17,7 @@ fn inst(tool: &str, version: Option<&str>, root: &str, origin: Origin) -> Instal
         shim: false,
         path_order: None,
         host: None,
+        components: Vec::new(),
     }
 }
 
@@ -35,6 +36,7 @@ fn req(tool: &str, constraint: Constraint) -> Requirement {
         constraint,
         source: RequirementSource::file("/p/.nvmrc", Some(1), "x"),
         architecture: None,
+        components: Vec::new(),
     }
 }
 

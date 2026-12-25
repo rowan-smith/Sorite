@@ -18,7 +18,11 @@ Tasks run the project's own tools (Cargo, `dotnet`, Python, Maven or Gradle, npm
 | Stop a run | **Cancel** in the Tasks panel (**Stop Task** in the native Run window), or **Ctrl+F2** in the native workbench (the whole process tree stops) |
 | Run the shown run's task again (native workbench) | **Run Task Again** in the Run window |
 
-In a folder with several projects, Build and Test pick the task of the innermost project that contains the active file; with no file open they use the first one listed.
+Build and Test look at the innermost project that contains the active file, and at the folder's own commands. When one task fits, it starts. When several do (a debug and a release build, or several projects and no file open), Sorite asks once and starts your choice from then on. The choice is kept for that project, outside the folder. **Run → Choose Build Task…** and **Choose Test Task…** change it.
+
+![Build in a CMake project with three presets: the list of build tasks to choose from.](/img/docs/guides/tasks/choose-build-task-dark.png)
+
+The WebView workbench does not ask: it starts your earlier choice, or else the first task that fits.
 
 ![The Run tab with the task picker on "cargo build" and its toolchain, cargo.](/img/docs/guides/tasks/tasks-dark.png)
 

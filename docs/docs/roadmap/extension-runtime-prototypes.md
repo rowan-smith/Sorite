@@ -58,7 +58,7 @@ The memory of a process is looked at and not limited by the system, so a fast on
 
 **Found while building it.** The first version wrote to the extension from the worker. An extension that stops reading would have held the worker for ever, past every deadline. Writing has its own thread now, and there is a test.
 
-Platforms: all pass on the Linux VM, and passed on a hosted Windows runner in [run 51796030056](https://github.com/rowan-smith/Sorite/actions/runs/51796030056) (12 tests; the version check came later and ran on Linux only). macOS had not run when this was written.
+Platforms: all pass on the Linux VM, and on hosted Linux, Windows and macOS runners in [run 51796030056](https://github.com/rowan-smith/Sorite/actions/runs/51796030056) (12 tests; the version check came later and ran on the Linux VM only).
 
 ## Measurements
 

@@ -72,6 +72,7 @@ fn fixture_as(id: &str, languages: &[&str], args: &[&str], files: &[(&str, &str)
                     settings: None,
                     inherit_env: Vec::new(),
                     runtimes: Vec::new(),
+                    runtime_gap: None,
                     env: Vec::new(),
                     initialization_options: None,
                     approved: None,

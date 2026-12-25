@@ -18,6 +18,25 @@ Open it from the command palette (**Show Development Environment**) or the activ
 
 A missing or incompatible tool also appears in the **Problems** view and as a notice, with the same text and the same actions.
 
+### What a tool lacks
+
+A tool can be installed and still miss something your project needs. Sorite checks this by looking at files; it runs nothing for it:
+
+| Tool | Checked |
+|---|---|
+| Rust | Clippy, rustfmt, the standard library's source, the LLVM tools, every compilation target |
+| Java | The compiler (a runtime alone cannot build), Java Flight Recorder's tool |
+| .NET SDK | Workloads such as `android` and `ios` (Linux and macOS; a Windows installer records them elsewhere, so nothing is claimed there) |
+| Python | debugpy, pytest and coverage.py in that installation |
+| Node.js | npm |
+| C and C++ | g++ beside gcc; the MSVC libraries and the Windows SDK |
+
+What your project's files ask for is compared with this: `components` and `targets` in `rust-toolchain.toml`, and the platforms of a .NET project's target frameworks. A missing part is a problem of that project, with the command that adds it. Sorite does not run the command. Press **Rediscover** afterwards.
+
+![Project requirements: the stable Rust toolchain lacks the LLVM tools and a target, each with the rustup command that adds it.](/img/docs/guides/setup/missing-components-dark.png)
+
+A tool that fails when asked for its version counts as broken and is not chosen. When a language server fails and the machine lacks the runtime it needs, the message says which one, for example that the Java server needs Java 25 whatever your project uses.
+
 Sorite finds tools in version managers (rustup, pyenv, uv, conda, asdf, mise, nvm, fnm, Volta), package managers, system locations, `PATH` and the folders it installed itself, also when it was started from a desktop launcher rather than a terminal. Providers, tasks, language servers and Git get their tools only from this discovery; nothing else searches `PATH`. A language server's own runtime (Node.js for Pyright, the .NET runtime for csharp-ls) is resolved the same way and is given only to that server. When a missing tool is installed or found later, a language server that could not start starts by itself, without restarting Sorite.
 
 ## What to install

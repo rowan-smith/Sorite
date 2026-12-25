@@ -695,6 +695,7 @@ fn launch_with_server(f: &Fixture) -> Harness<'static, SoriteApp> {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
@@ -1355,6 +1356,7 @@ fn hierarchies_open_as_a_tree_and_library_files_say_they_are_read_only() {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
@@ -1463,6 +1465,7 @@ fn semantic_features_through_the_real_ui() {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
@@ -2900,6 +2903,61 @@ fn run_configurations_are_edited_selected_and_run_from_the_toolbar() {
 }
 
 #[test]
+fn build_asks_which_task_once_and_the_answer_can_be_changed() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    for label in ["Build debug", "Build release"] {
+        let mut config =
+            TaskConfig::custom(label, TaskAction::Build, fake_proc().to_string_lossy());
+        if let TaskCommand::Custom { args, .. } = &mut config.command {
+            *args = vec!["script".into(), format!("out:{label}")];
+        }
+        h.state_mut().ide.add_custom_task(config).unwrap();
+    }
+    h.step();
+    let started = |h: &Harness<'static, SoriteApp>| -> Vec<String> {
+        let ide = &h.state().ide;
+        ide.task_runs().iter().map(|r| r.label.clone()).collect()
+    };
+    let build = |h: &mut Harness<'static, SoriteApp>| {
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::B);
+        frames(h, 2);
+    };
+
+    // Nothing starts until the person says which; leaving starts nothing.
+    build(&mut h);
+    h.get_by_label("Choose Build Task");
+    assert!(started(&h).is_empty());
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none() && started(&h).is_empty());
+
+    build(&mut h);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    assert_eq!(started(&h), ["Build release"]);
+    // From now on it just builds.
+    build(&mut h);
+    assert!(h.state().dialog.is_none(), "not asked again");
+    assert_eq!(started(&h), ["Build release", "Build release"]);
+
+    // Changed on request.
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::CHOOSE_BUILD_TASK, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Build debug").click();
+    frames(&mut h, 2);
+    build(&mut h);
+    assert_eq!(started(&h)[2..], ["Build debug", "Build debug"]);
+}
+
+#[test]
 fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     let f = fixture();
     let mut h = launch(&f);
@@ -3744,6 +3802,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
@@ -4107,9 +4166,10 @@ fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
     command(&mut h, ids::AI_CHAT);
     frames(&mut h, 3);
     assert!(h.state().ai.builds > 0);
-    // Opening the window can still bring one change from the core (the
-    // provider's state, on a loaded runner a few frames late): let it
-    // settle, bounded, then nothing may rebuild it.
+    // Opening the window asks for the folder's file list and brings the
+    // provider's state: both change the view once more, on a loaded runner
+    // many frames late. After them nothing may rebuild it.
+    wait_until(&mut h, "the file list", |app| app.ide.file_list_ready());
     let mut built = h.state().ai.builds;
     for _ in 0..12 {
         frames(&mut h, 5);
@@ -4324,6 +4384,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
@@ -4727,6 +4788,7 @@ fn save_formats_first_when_format_on_save_is_on() {
                 settings: None,
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
+                runtime_gap: None,
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,

@@ -2217,6 +2217,28 @@
   },
   {
     "category": "Run",
+    "id": "tasks.chooseBuild",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Choose Build Task…",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "tasks.chooseTest",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Choose Test Task…",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
     "id": "tasks.configure",
     "shortcut": {},
     "source": "built-in",

@@ -103,6 +103,27 @@ from = "command"
 args = ["--version"]
 pattern = 'Python ([0-9][^\s]*)'
 
+[[tool.component]]
+id = "debugpy"
+name = "debugpy"
+purpose = "debugging Python"
+paths = ["lib/python{minor}/site-packages/debugpy", "lib/python3/dist-packages/debugpy", "local/lib/python{minor}/dist-packages/debugpy", "Lib/site-packages/debugpy"]
+repair = "Install `debugpy` in the project's environment."
+
+[[tool.component]]
+id = "pytest"
+name = "pytest"
+purpose = "running pytest tests"
+paths = ["lib/python{minor}/site-packages/pytest", "lib/python3/dist-packages/pytest", "local/lib/python{minor}/dist-packages/pytest", "Lib/site-packages/pytest"]
+repair = "Install `pytest` in the project's environment."
+
+[[tool.component]]
+id = "coverage"
+name = "coverage.py"
+purpose = "measuring test coverage"
+paths = ["lib/python{minor}/site-packages/coverage", "lib/python3/dist-packages/coverage", "local/lib/python{minor}/dist-packages/coverage", "Lib/site-packages/coverage"]
+repair = "Install `coverage` in the project's environment."
+
 [[tool]]
 id = "pyright-langserver"
 kind = "language-server"

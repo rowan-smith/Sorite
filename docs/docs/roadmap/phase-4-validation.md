@@ -3748,3 +3748,48 @@ Done on 2026-12-25. An evaluation: nothing in the product changed and nothing is
 - EM Stage D and DS-023 stay blocked until the owner decides.
 
 Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe boundary check covers the new workspace; docs build. The language matrices do not change.
+
+## P4-037: toolchain and environment maturity {#p4-037}
+
+In progress since 2026-12-25; delivered in parts. The package file stays until the last one.
+
+| Part | State |
+|---|---|
+| 1. Build and Test ask once when several tasks fit | Done |
+| 2. Health checks: components, tools that fail, a server's missing runtime | Done |
+| 3. Run configuration settings that did nothing; environment per project | Open |
+| 4. Runtime selection applied by every consumer, Python first | Open |
+| 5. One summary for an unfamiliar repository, against expectation files | Open |
+| 6. Managed store, dependency and licence inventory, debugger items | Open |
+
+### Part 1: which task Build and Test start {#p4-037-tasks}
+
+They took the first task of a kind, for example CMake's address sanitizer build. `Ide::task_for_action` now returns the only task that fits, the one chosen before, or the list to choose from. A choice belongs to a project (or to the folder) and an action, and is kept with the workspace's session, at most 256. A chosen task that is gone is asked about again.
+
+Evidence: `build_asks_once_when_several_tasks_fit_and_remembers_the_answer` (core, with a restart), `build_asks_which_task_once_and_the_answer_can_be_changed` (native, keyboard). The WebView workbench cannot ask, so it still starts the first when nothing was chosen.
+
+### Part 2: health checks {#p4-037-health}
+
+- Components are probe data and read from files: tests `components_are_found_in_the_files_and_missing_ones_come_with_advice` (without any runner), `component_probes_are_checked`, `components_a_project_asks_for_are_read`, `a_component_the_project_asks_for_and_the_toolchain_lacks_is_a_problem`.
+- Compared on the Linux VM with the tools' own answers: Rust's components and targets equal `rustup component list --installed`, and Python's packages equal what each interpreter can import.
+- A tool that fails when run is broken: `a_tool_that_fails_when_run_is_broken_and_one_that_was_not_run_is_not`.
+- JDT LS on Java 21 writes a warning where a message belongs (carried from P4-001). Sorite already chose a Java 25 for it when there is one. Without one, the failure now says so (`a_server_that_fails_without_its_runtime_says_which_one_it_needs`; provider contract 3.36, `ServerConfig::runtime_gap`). The output is not filtered: this server cannot run there anyway.
+- **Not verified:** .NET workloads, the MSVC libraries and the Windows SDK against real installations. Only their paths' logic is tested.
+
+### CI: Maven Central {#p4-037-ci}
+
+The slice `dependencies-packages` failed twice on its four tests that download from Maven Central. Its cache of downloads was shared by all Java slices, and its first entry (12 MB) always matched exactly, so it was never saved again and these tests fetched everything each time. Each slice now has its own cache, saved after a failed run too. Whether refused downloads were the only cause is not proven yet: the next run's messages carry Maven's own reason (`d0d14e66`).
+
+The third failure (run 51792948407, before the separate caches) says "could not be resolved from the configured repositories" for Maven and "Gradle could not resolve it" for Gradle. That still does not name the HTTP answer.
+
+Asked from the development machine on 25 December, Maven Central (behind Cloudflare) answered some requests for `commons-text-1.12.0.pom`, a file that exists, with **404** and `Retry-After: 10562` (about three hours); the others got 200. Over 20 requests to both host names, 5 were answered so, apparently by the address the request left from. A build tool cannot tell this 404 from a missing artefact, which fits the messages above. That the CI runners got the same answer is not proven: the job now prints how both host names answer it before the tests. Maven and Gradle remember "not found", so those records are removed before a failed run's downloads are cached.
+
+### CI: Windows findings of run 51792948407 {#p4-037-windows}
+
+| Test | Cause | Kind | Change |
+| --- | --- | --- | --- |
+| `search_targets::results_follow_edits_and_file_changes` | Polling's first look at a folder was reported to the search as a change, so current results were called out of date (`Changed(7)`). The same count was reproduced on Linux. | Product | Such folders count only when modified after the search. New test `starting_to_check_a_folder_is_not_a_change` fails without the fix. The old test also relied on the false reports for its second file; it now has a file of that folder open. |
+| `session::switching_workspace_stops_services_without_blocking` | A 200 ms clock on a loaded runner. | Harness | The server in the test now never ends by itself, and the test checks that it is still running when the switch returns. |
+| `the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden` | The folder's file list arrived after the bounded settling. | Harness | Waits for the file list first; the check that nothing rebuilds the view is unchanged. |
+
+In that run the Linux and macOS Rust jobs passed. Both native macOS builds were cancelled before they ended, so they are not verified by it.

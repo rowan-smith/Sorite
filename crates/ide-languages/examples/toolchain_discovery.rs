@@ -109,5 +109,31 @@ fn main() {
             }
         }
     }
+    // What each installation has beyond its executable (P4-037).
+    let host = Host::current();
+    let options = Options {
+        may_run: &allow,
+        runner: Some(&runner as &dyn ide_toolchains::Runner),
+        ..Options::default()
+    };
+    let snap = discover(&probes, &host, &options);
+    for i in snap
+        .installations
+        .iter()
+        .filter(|i| !i.components.is_empty())
+    {
+        let list = |present: bool| -> Vec<&str> {
+            let some = i.components.iter().filter(|c| c.present == present);
+            some.map(|c| c.id.as_str()).collect()
+        };
+        println!(
+            "{} {} at {}: has {:?}, lacks {:?}",
+            i.tool,
+            i.version.as_deref().unwrap_or("?"),
+            i.root.display(),
+            list(true),
+            list(false)
+        );
+    }
     println!("ecosystems: {}", probes.len());
 }

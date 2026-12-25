@@ -11,6 +11,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError};
 use ide_core::keybindings::KeyChord;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
+use ide_core::tasks::ActionTask;
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
 use ide_workbench::keys::Platform;
 use ide_workbench::model::app_menu;
@@ -199,6 +200,13 @@ enum Dialog {
         confirmation: Box<ide_workbench::model::ai::Confirmation>,
     },
     RunTask(Picker),
+    /// Several tasks could be what Build or Test starts: choose the one it
+    /// starts from now on (P4-037).
+    ChooseTask {
+        action: ide_core::languages::provider::TaskAction,
+        file: Option<PathBuf>,
+        picker: Picker,
+    },
     TaskEditor(Box<TaskDraft>),
     /// The run and debug configurations (U15, after NF-018).
     RunConfigurations(Box<ide_workbench::model::run_configs::Editor>),
@@ -437,6 +445,17 @@ pub struct SoriteApp {
     /// The native menu bar, installed on the first frame.
     #[cfg(target_os = "macos")]
     menu_bar: Option<crate::macos_menu::MenuBar>,
+}
+
+/// The folder of a project id (`folder label:provider#folder in it`), for
+/// a list that names several projects.
+fn project_folder(id: &str) -> String {
+    let local = ide_core::roots::local_project_id(id);
+    let folder = local.rsplit('#').next().unwrap_or(local);
+    match id.strip_suffix(local).map(|l| l.trim_end_matches(':')) {
+        Some(label) if !label.is_empty() => format!("{label}/{folder}"),
+        _ => folder.to_owned(),
+    }
 }
 
 impl SoriteApp {
@@ -1583,9 +1602,9 @@ impl SoriteApp {
                     self.dialog = Some(Dialog::RunTask(Picker::default()));
                 }
             }
-            ids::BUILD_TASK | ids::TEST_TASK => {
+            ids::BUILD_TASK | ids::TEST_TASK | ids::CHOOSE_BUILD_TASK | ids::CHOOSE_TEST_TASK => {
                 self.discover_tasks();
-                let action = if id == ids::BUILD_TASK {
+                let action = if matches!(id, ids::BUILD_TASK | ids::CHOOSE_BUILD_TASK) {
                     ide_core::languages::provider::TaskAction::Build
                 } else {
                     ide_core::languages::provider::TaskAction::Test
@@ -1594,9 +1613,20 @@ impl SoriteApp {
                     .active()
                     .and_then(|d| self.ide.document(d))
                     .map(|d| d.path.clone());
-                match self.ide.run_task_action_for(action, file.as_deref()) {
-                    Ok(run) => self.show_run(run),
-                    Err(err) => self.notify(Notice::Warning(err)),
+                let choose = matches!(id, ids::CHOOSE_BUILD_TASK | ids::CHOOSE_TEST_TASK);
+                match self.ide.task_for_action(action, file.as_deref()) {
+                    ActionTask::None => self.notify(Notice::Warning(format!(
+                        "no {} task is configured",
+                        action.label().to_lowercase()
+                    ))),
+                    ActionTask::Run(task) if !choose => self.run_task(&task),
+                    _ => {
+                        self.dialog = Some(Dialog::ChooseTask {
+                            action,
+                            file,
+                            picker: Picker::default(),
+                        });
+                    }
                 }
             }
             ids::CONFIGURE_TASKS => {
@@ -4136,6 +4166,68 @@ impl SoriteApp {
                     }
                     Picked::Cancelled => {}
                     Picked::Nothing => next = Some(Dialog::RunTask(picker)),
+                }
+            }
+            Dialog::ChooseTask {
+                action,
+                file,
+                mut picker,
+            } => {
+                let fitting: Vec<_> = self
+                    .ide
+                    .tasks_for_action(action, file.as_deref())
+                    .into_iter()
+                    .filter_map(|id| self.ide.task_config(&id).cloned())
+                    .collect();
+                // Where a task belongs is said only when that differs.
+                let several = fitting.iter().any(|c| c.project != fitting[0].project);
+                let tasks: Vec<(ide_core::tasks::TaskId, String)> = fitting
+                    .into_iter()
+                    .map(|c| {
+                        let of = c.project.as_deref().filter(|_| several);
+                        let label = match of {
+                            Some(id) => format!("{} · {}", c.label, project_folder(id)),
+                            None => c.label,
+                        };
+                        (c.id, label)
+                    })
+                    .filter(|(_, l)| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, l).is_some()
+                    })
+                    .collect();
+                let shown: Vec<String> = tasks.iter().map(|(_, l)| l.clone()).collect();
+                let title = format!("Choose {} Task", action.label());
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+                    ui.strong(&title);
+                    ui.weak(format!(
+                        "Several tasks fit. {} starts the one you choose from now on; \
+                         \u{201c}{title}\u{2026}\u{201d} changes it.",
+                        action.label()
+                    ));
+                    picked = workflows::picker(ui, &mut picker, "Filter tasks", &shown);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        let task = tasks[i].0.clone();
+                        match self.ide.choose_action_task(action, file.as_deref(), &task) {
+                            Ok(()) => {
+                                self.tasks.model.selected = Some(task.clone());
+                                self.run_task(&task);
+                            }
+                            Err(e) => self.notify(Notice::Warning(e)),
+                        }
+                    }
+                    Picked::Cancelled => {}
+                    Picked::Nothing => {
+                        next = Some(Dialog::ChooseTask {
+                            action,
+                            file,
+                            picker,
+                        });
+                    }
                 }
             }
             Dialog::Settings(mut settings) => {

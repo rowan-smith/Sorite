@@ -139,6 +139,8 @@ pub mod ids {
     pub const RUN_TASK: &str = "tasks.runTask";
     pub const BUILD_TASK: &str = "tasks.build";
     pub const TEST_TASK: &str = "tasks.test";
+    pub const CHOOSE_BUILD_TASK: &str = "tasks.chooseBuild";
+    pub const CHOOSE_TEST_TASK: &str = "tasks.chooseTest";
     pub const CONFIGURE_TASKS: &str = "tasks.configure";
     pub const TOGGLE_TASKS: &str = "view.toggleTasks";
     pub const NEW_TERMINAL: &str = "terminal.new";
@@ -1004,6 +1006,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_TASK,
         ids::BUILD_TASK,
         ids::TEST_TASK,
+        ids::CHOOSE_BUILD_TASK,
+        ids::CHOOSE_TEST_TASK,
         // Run each project's analysis task.
         ids::ANALYZE_WORKSPACE,
         ids::ANALYZE_CHANGED,
@@ -1224,6 +1228,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_TASK
         | ids::BUILD_TASK
         | ids::TEST_TASK
+        | ids::CHOOSE_BUILD_TASK
+        | ids::CHOOSE_TEST_TASK
         | ids::ANALYZE_WORKSPACE
         | ids::ANALYZE_CHANGED
         | ids::CANCEL_ANALYSIS
@@ -1424,6 +1430,8 @@ impl CommandRegistry {
             (ids::RUN_TASK, "Run Task…"),
             (ids::BUILD_TASK, "Run Build Task"),
             (ids::TEST_TASK, "Run Test Task"),
+            (ids::CHOOSE_BUILD_TASK, "Choose Build Task…"),
+            (ids::CHOOSE_TEST_TASK, "Choose Test Task…"),
             (ids::CONFIGURE_TASKS, "Configure Tasks…"),
             (ids::TOGGLE_TASKS, "Toggle Tasks Panel"),
             (ids::NEW_TERMINAL, "New Terminal"),

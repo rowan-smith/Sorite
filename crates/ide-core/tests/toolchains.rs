@@ -98,6 +98,7 @@ impl Fixture {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,
@@ -484,4 +485,60 @@ fn overrides_from_the_view_are_validated_saved_and_used() {
 
     ide.set_tool_override("node", None).unwrap();
     assert!(ide.tool_overrides().is_empty());
+}
+
+/// JDT LS on a Java older than it needs writes a warning where a protocol
+/// message belongs. The failure names the Java it lacks, not only the
+/// stray line (P4-037).
+#[cfg(unix)]
+#[test]
+fn a_server_that_fails_without_its_runtime_says_which_one_it_needs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let java = base.join("machine/home/.sdkman/candidates/java/21.0.2-tem");
+    fs::create_dir_all(java.join("bin")).unwrap();
+    fs::write(java.join("bin/java"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(java.join("bin/java"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(java.join("release"), "JAVA_VERSION=\"21.0.2\"\n").unwrap();
+    let ws = base.join("ws");
+    write(&ws, "A.java", "class A {}\n");
+
+    let mut host = ide_toolchains::Host::new(
+        ide_toolchains::Os::current(),
+        ide_toolchains::Arch::current(),
+        Some(base.join("machine/home")),
+        std::collections::BTreeMap::from([("PATH".to_owned(), String::new())]),
+    );
+    host.system_root = Some(base.join("machine/root"));
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.toolchain_host = Some(host);
+    let stray = "WARNING: Using incubator modules: jdk.incubator.vector";
+    options.server_overrides = vec![(
+        LanguageId::new("java"),
+        Some(ServerConfig::new("jdtls", "/bin/echo", &[stray]).needing(&["java>=25"])),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&ws).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.open_file(&ws.join("A.java")).unwrap();
+    let failure = |ide: &Ide| {
+        ide.service_statuses()
+            .into_iter()
+            .find_map(|s| match s.state {
+                ServiceState::Failed { message } | ServiceState::Crashed { message } => {
+                    Some(message)
+                }
+                _ => None,
+            })
+    };
+    poll_until(&mut ide, "the failure", |ide| failure(ide).is_some());
+    let message = failure(&ide).unwrap();
+    assert!(
+        message.contains(
+            "jdtls needs java ≥ 25 to run, whatever the project uses, \
+             and only 21.0.2 was found."
+        ),
+        "{message}"
+    );
 }

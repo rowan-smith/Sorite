@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-310 commands.
+312 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -229,6 +229,8 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Command | Windows and Linux | macOS | Available when | ID |
 |---|---|---|---|---|
 | Cancel Test Runs |  |  | always | `test.cancel` |
+| Choose Build Task… |  |  | a folder is open; the folder is trusted | `tasks.chooseBuild` |
+| Choose Test Task… |  |  | a folder is open; the folder is trusted | `tasks.chooseTest` |
 | Clear Coverage |  |  | a folder is open | `test.clearCoverage` |
 | Clear Test History |  |  | a folder is open | `test.clearHistory` |
 | Compare Benchmark Runs… |  |  | a folder is open | `profiling.compareBenchmarks` |

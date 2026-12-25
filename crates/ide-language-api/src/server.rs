@@ -33,6 +33,9 @@ pub struct ServerConfig {
     /// runtimes' folders first, `DOTNET_ROOT`…). Filled by the host from
     /// [`Self::runtimes`]; never passed to project tasks.
     pub env: Vec<(String, String)>,
+    /// Which of [`Self::runtimes`] this machine lacks, as a sentence that
+    /// is added when the server fails (contract 3.36). Filled by the host.
+    pub runtime_gap: Option<String>,
     /// `initializationOptions` sent in `initialize`, as data (a declared
     /// adapter's options, PF-014). `None` sends none.
     pub initialization_options: Option<serde_json::Value>,
@@ -176,6 +179,7 @@ impl ServerConfig {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

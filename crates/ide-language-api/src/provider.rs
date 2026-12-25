@@ -94,7 +94,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// P4-035. 3.35 added what framework support contributes: configuration
 /// keys and where they are written
 /// ([`crate::relations::RelationProvider::key_prompt`]) and run
-/// configurations ([`crate::frameworks::FrameworkModule::run`]), P4-035.
+/// configurations ([`crate::frameworks::FrameworkModule::run`]), P4-035. 3.36 added
+/// what a server lacks to run ([`crate::ServerConfig::runtime_gap`]),
+/// P4-037.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -103,7 +105,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 35);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 36);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

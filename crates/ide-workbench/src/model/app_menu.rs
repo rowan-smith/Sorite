@@ -170,6 +170,8 @@ pub fn structure() -> Vec<Node> {
                 C(ids::RUN_TASK),
                 C(ids::BUILD_TASK),
                 C(ids::TEST_TASK),
+                C(ids::CHOOSE_BUILD_TASK),
+                C(ids::CHOOSE_TEST_TASK),
                 C(ids::CONFIGURE_TASKS),
                 C(ids::TOGGLE_TASKS),
                 S,

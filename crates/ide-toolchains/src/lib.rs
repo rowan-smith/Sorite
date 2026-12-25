@@ -7,6 +7,7 @@
 //! ecosystem and depends on no language crate.
 
 pub mod arch;
+pub mod components;
 pub mod discover;
 pub mod host;
 pub mod install;

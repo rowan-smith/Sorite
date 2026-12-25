@@ -188,6 +188,8 @@ command tabs.pin Command
 command tabs.reopenClosed Command
 command tabs.splitRight Command
 command tasks.build Command
+command tasks.chooseBuild Command
+command tasks.chooseTest Command
 command tasks.configure Command
 command tasks.runTask Command
 command tasks.test Command

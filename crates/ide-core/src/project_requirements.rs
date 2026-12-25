@@ -164,6 +164,7 @@ impl Ide {
                     .is_ok();
                 for r in resolutions.iter_mut() {
                     self.apply_effective(r, &p.root, may_run, snapshot.as_deref());
+                    judge_components(r);
                 }
                 projects.push(ProjectToolchains {
                     project: p.id.clone(),
@@ -685,6 +686,24 @@ impl Ide {
     }
 }
 
+/// Add what the chosen installation lacks for a project (P4-037).
+fn judge_components(r: &mut Resolution) {
+    // Only the deciding requirement carries a tool's problems, except for
+    // what another file asks for on its own.
+    let repeated = r.explanation.starts_with("Also stated here");
+    if repeated && r.requirement.components.is_empty() {
+        return;
+    }
+    let tool = super::tool_discovery::all_probes()
+        .iter()
+        .flat_map(|p| &p.set.tools)
+        .find(|t| t.id == r.requirement.tool);
+    if let Some(tool) = tool {
+        let os = ide_toolchains::Os::current();
+        ide_toolchains::components::judge(r, &tool.components, os);
+    }
+}
+
 /// The executable of the host that would run installations of `tool`.
 fn running_host(tool: &str, snapshot: &Snapshot) -> Option<PathBuf> {
     let host_tool = snapshot.of(tool).iter().find_map(|i| i.host.clone())?;
@@ -694,6 +713,7 @@ fn running_host(tool: &str, snapshot: &Snapshot) -> Option<PathBuf> {
         constraint: ide_toolchains::requirements::Constraint::Any,
         source: ide_toolchains::requirements::RequirementSource::service("the host"),
         architecture: None,
+        components: Vec::new(),
     };
     resolve(&requirement, snapshot, None)
         .chosen()

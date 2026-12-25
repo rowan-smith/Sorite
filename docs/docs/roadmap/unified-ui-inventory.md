@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 380 working, 0 partial, 0 missing.
+Totals: 382 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -241,6 +241,8 @@ Totals: 380 working, 0 partial, 0 missing.
 | Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
 | Stop | `run.stop` | toolbar | palette, main menu, toolbar, key | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
 | Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
+| Choose Build Task… | `tasks.chooseBuild` | palette, application menu | palette, main menu | working | Choose Build Task dialog | P4-037 |
+| Choose Test Task… | `tasks.chooseTest` | palette, application menu | palette, main menu | working | Choose Test Task dialog | P4-037 |
 | Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |

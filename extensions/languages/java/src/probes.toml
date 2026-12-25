@@ -73,6 +73,21 @@ pattern = 'JAVA_VERSION="([^"]+)"'
 from = "path"
 pattern = '(?:jdk-?|java-|openjdk@?)([0-9][0-9.]*)'
 
+# A runtime alone starts programs and compiles none.
+[[tool.component]]
+id = "javac"
+name = "the Java compiler"
+purpose = "building; this is a runtime (JRE), not a development kit (JDK)"
+paths = ["bin/javac", "bin/javac.exe"]
+needed = true
+repair = "Install a JDK of this version, or select one."
+
+[[tool.component]]
+id = "jfr"
+name = "Java Flight Recorder's tool"
+purpose = "profiling"
+paths = ["bin/jfr", "bin/jfr.exe"]
+
 [[tool]]
 id = "javac"
 kind = "compiler"

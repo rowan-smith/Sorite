@@ -26,6 +26,7 @@
 use regex::Regex;
 use serde::Deserialize;
 
+use crate::components::{ComponentProbe, MAX_PROBES};
 use crate::model::{Origin, Os, ToolKind};
 
 /// Probe format this build reads.
@@ -85,6 +86,9 @@ pub struct ToolProbe {
     /// host's answer is the authority over the static resolution.
     #[serde(default)]
     pub effective_version: Vec<String>,
+    /// What an installation may have or lack beyond the executable.
+    #[serde(rename = "component", default)]
+    pub components: Vec<ComponentProbe>,
 }
 
 fn yes() -> bool {
@@ -233,6 +237,14 @@ impl Probes {
                     "tool `{}`: at most 16 environment variables with plain names",
                     tool.id
                 ));
+            }
+            if tool.components.len() > MAX_PROBES {
+                return Err(format!("tool `{}` has too many components", tool.id));
+            }
+            for component in &tool.components {
+                component
+                    .check()
+                    .map_err(|e| format!("tool `{}`: {e}", tool.id))?;
             }
             let mut compiled = Vec::new();
             for rule in &tool.versions {

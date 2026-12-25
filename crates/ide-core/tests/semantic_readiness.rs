@@ -72,6 +72,7 @@ fn fixture(args: &[&str], readiness: ServerReadiness) -> Fixture {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

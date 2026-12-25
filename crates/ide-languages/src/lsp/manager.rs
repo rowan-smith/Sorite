@@ -578,6 +578,14 @@ fn is_idle(service: &Service) -> bool {
             .is_none_or(|c| c.pending_count() == 0)
 }
 
+/// `message`, and what the server lacks to run at all when the host knows.
+fn with_gap(message: String, config: &ServerConfig) -> String {
+    match &config.runtime_gap {
+        Some(gap) => format!("{message}. {gap}"),
+        None => message,
+    }
+}
+
 /// The meaningful start of a server's stderr: up to eight non-empty lines,
 /// at most 700 bytes, joined with `; `.
 fn stderr_cause(stderr: &str) -> String {
@@ -1893,7 +1901,10 @@ impl LanguageServiceManager {
                         Err(message) => {
                             retire(service, "the language server failed to initialise", events);
                             let state = ServiceState::Failed {
-                                message: format!("initialisation failed: {message}"),
+                                message: with_gap(
+                                    format!("initialisation failed: {message}"),
+                                    &service.config,
+                                ),
                             };
                             service.state = state.clone();
                             events.push(ManagerEvent::StateChanged {
@@ -2104,6 +2115,9 @@ impl LanguageServiceManager {
                     " (it exited before it finished starting; not restarted automatically)",
                 );
             }
+            // What it lacks explains more than what it printed (JDT LS on
+            // an older Java writes a warning where a message belongs).
+            message = with_gap(message, &service.config);
             // The shared policy: a stable run earns a fresh budget, a
             // crash right after start (e.g. on didOpen) does not; capped
             // backoff; no restart nobody needs.
@@ -2785,6 +2799,7 @@ mod tests {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

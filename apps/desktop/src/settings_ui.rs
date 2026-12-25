@@ -652,6 +652,9 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
                         if let Some(note) = tc::health_note(&i.health) {
                             ui.colored_label(c.warning, note);
                         }
+                        if let Some((note, advice)) = tc::components_note(i) {
+                            ui.weak(note).on_hover_text(advice);
+                        }
                     });
                 }
             }

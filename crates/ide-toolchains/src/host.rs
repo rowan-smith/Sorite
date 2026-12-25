@@ -215,6 +215,8 @@ impl Runner for SupervisedRunner {
         match report.reason {
             _ if report.stdout_truncated => RunOutcome::TooLarge,
             ide_process::ExitReason::DeadlineExceeded => RunOutcome::TimedOut,
+            // Stopped from here (shutting down), so it says nothing.
+            ide_process::ExitReason::Killed => RunOutcome::Failed("it was stopped".into()),
             _ => RunOutcome::Done {
                 success: report.success,
                 stdout: report.stdout,

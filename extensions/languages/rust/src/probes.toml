@@ -37,6 +37,46 @@ from = "command"
 args = ["--version"]
 pattern = 'rustc ([0-9][^ \s]*)'
 
+[[tool.component]]
+id = "clippy"
+name = "Clippy"
+purpose = "linting Rust code"
+paths = ["bin/cargo-clippy", "bin/cargo-clippy.exe"]
+repair = "Run `rustup component add clippy --toolchain {folder}`."
+repair_manager = "rustup"
+
+[[tool.component]]
+id = "rustfmt"
+name = "rustfmt"
+purpose = "formatting Rust code"
+paths = ["bin/rustfmt", "bin/rustfmt.exe"]
+repair = "Run `rustup component add rustfmt --toolchain {folder}`."
+repair_manager = "rustup"
+
+[[tool.component]]
+id = "rust-src"
+name = "the standard library's source"
+purpose = "completing and navigating into the standard library"
+paths = ["lib/rustlib/src/rust/library"]
+repair = "Run `rustup component add rust-src --toolchain {folder}`."
+repair_manager = "rustup"
+
+[[tool.component]]
+id = "llvm-tools"
+name = "the LLVM tools"
+purpose = "measuring test coverage"
+paths = ["lib/rustlib/*/bin/llvm-profdata", "lib/rustlib/*/bin/llvm-profdata.exe"]
+repair = "Run `rustup component add llvm-tools --toolchain {folder}`."
+repair_manager = "rustup"
+
+[[tool.component]]
+id = "target:*"
+name = "the target {name}"
+purpose = "compiling to it"
+paths = ["lib/rustlib/{name}/lib"]
+repair = "Run `rustup target add {name} --toolchain {folder}`."
+repair_manager = "rustup"
+
 [[tool]]
 id = "cargo"
 kind = "build-tool"

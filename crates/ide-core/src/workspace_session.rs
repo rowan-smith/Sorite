@@ -138,6 +138,21 @@ struct Stored {
     manifests: Vec<Stamp>,
     /// Find in Files history and saved scopes (P4-018).
     search: SearchMemory,
+    /// The tasks Build and Test start, where several fit (P4-037).
+    tasks: Vec<ChosenTask>,
+}
+
+/// Task choices kept for one workspace.
+pub const MAX_CHOSEN_TASKS: usize = 256;
+
+/// The task the person chose for Build or Test in one project (or, with no
+/// project, in the folder as a whole).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ChosenTask {
+    project: Option<String>,
+    action: String,
+    task: String,
 }
 
 /// Searches kept in history, newest first.
@@ -694,6 +709,7 @@ impl crate::Ide {
             project_settings: self.project_model.project_settings().clone(),
             manifests: Vec::new(),
             search: self.loaded_session(&path).search.clone(),
+            tasks: self.loaded_session(&path).tasks.clone(),
         };
         self.post_session(path, stored, Some(manifest_dirs), markers);
     }
@@ -742,6 +758,38 @@ impl crate::Ide {
         stored.roots = self.workspace_session.roots.clone();
         self.post_session(path, stored, None, Vec::new());
         self.mark(crate::invalidations::Invalidation::Search);
+    }
+
+    /// The task chosen for `action` in `project`, if one was.
+    pub(crate) fn chosen_task(&mut self, project: Option<&str>, action: &str) -> Option<String> {
+        let path = self.session_file()?;
+        self.loaded_session(&path)
+            .tasks
+            .iter()
+            .find(|t| t.project.as_deref() == project && t.action == action)
+            .map(|t| t.task.clone())
+    }
+
+    /// Keep the task chosen for `action` in `project`; the oldest choices
+    /// go first when there are too many.
+    pub(crate) fn remember_chosen_task(&mut self, project: Option<&str>, action: &str, task: &str) {
+        let Some(path) = self.session_file() else {
+            return;
+        };
+        let mut stored = self.loaded_session(&path).clone();
+        stored
+            .tasks
+            .retain(|t| t.project.as_deref() != project || t.action != action);
+        stored.tasks.push(ChosenTask {
+            project: project.map(str::to_owned),
+            action: action.to_owned(),
+            task: task.to_owned(),
+        });
+        let extra = stored.tasks.len().saturating_sub(MAX_CHOSEN_TASKS);
+        stored.tasks.drain(..extra);
+        stored.version = SESSION_VERSION;
+        stored.roots = self.workspace_session.roots.clone();
+        self.post_session(path, stored, None, Vec::new());
     }
 
     /// The workspace's search history, newest first (private: kept in the

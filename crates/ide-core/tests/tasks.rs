@@ -844,3 +844,65 @@ fn the_active_files_project_is_chosen_while_discovery_re_runs() {
     assert!(task.0.contains("#b#"), "{task:?}");
     wait_finished(&mut ide, run);
 }
+
+#[test]
+fn build_asks_once_when_several_tasks_fit_and_remembers_the_answer() {
+    use ide_core::tasks::ActionTask;
+    let f = fixture(&[
+        ("a/fake.proj", ""),
+        ("a/src/main.fk", "one\n"),
+        ("b/fake.proj", ""),
+        ("b/src/main.fk", "one\n"),
+    ]);
+    let mut ide = provider_ide(&f);
+    let (a, b) = (f.root.join("a/src/main.fk"), f.root.join("b/src/main.fk"));
+    let run = |ide: &mut Ide, file| ide.task_for_action(TaskAction::Build, file);
+
+    // One task fits the active file's project: nothing to ask.
+    let ActionTask::Run(of_b) = run(&mut ide, Some(&b)) else {
+        panic!("b has one build task")
+    };
+    assert!(of_b.0.contains("#b#"), "{of_b:?}");
+    // No active file: both projects' fit.
+    let ActionTask::Choose(both) = run(&mut ide, None) else {
+        panic!("two projects can be built")
+    };
+    assert_eq!(both.len(), 2);
+    ide.choose_action_task(TaskAction::Build, None, &of_b)
+        .unwrap();
+    assert_eq!(run(&mut ide, None), ActionTask::Run(of_b.clone()));
+
+    // The folder's own command fits beside the project's; the answer is
+    // that project's alone.
+    let own = ide
+        .add_custom_task(TaskConfig::custom("own build", TaskAction::Build, "true"))
+        .unwrap();
+    let ActionTask::Choose(for_a) = run(&mut ide, Some(&a)) else {
+        panic!("the project's and the folder's own fit")
+    };
+    assert!(!for_a.contains(&of_b) && for_a.contains(&own), "{for_a:?}");
+    assert!(
+        ide.choose_action_task(TaskAction::Build, Some(&a), &of_b)
+            .is_err(),
+        "another project's task is refused"
+    );
+    ide.choose_action_task(TaskAction::Build, Some(&a), &own)
+        .unwrap();
+    assert_eq!(run(&mut ide, Some(&a)), ActionTask::Run(own.clone()));
+    assert_eq!(run(&mut ide, None), ActionTask::Run(of_b.clone()));
+    assert!(matches!(run(&mut ide, Some(&b)), ActionTask::Choose(_)));
+    assert_eq!(
+        ide.task_for_action(TaskAction::Check, None),
+        ActionTask::None
+    );
+
+    // A chosen task that is gone is asked about again, never replaced.
+    ide.remove_custom_task(&own).unwrap();
+    assert!(matches!(run(&mut ide, Some(&a)), ActionTask::Run(t) if t != own));
+
+    // Kept for the next start, outside the workspace.
+    drop(ide);
+    let mut again = provider_ide(&f);
+    assert_eq!(run(&mut again, None), ActionTask::Run(of_b));
+    assert!(!f.root.join(".sorite").exists());
+}

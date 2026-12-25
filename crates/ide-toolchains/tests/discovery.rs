@@ -645,6 +645,7 @@ fn precedence_ordering_is_total_and_stable() {
                 shim: false,
                 path_order: (next(3) > 0).then(|| next(5) as u32),
                 host: None,
+                components: Vec::new(),
             })
             .collect();
         let mut sorted = items.clone();
@@ -820,4 +821,234 @@ pattern = 'lldb version ([0-9.]+)'
     let adapter = &snap.of("lldb-dap")[0];
     assert_eq!(adapter.version.as_deref(), Some("18.1.3"));
     assert_eq!(snap.stats.spawned, 4);
+}
+
+/// Components as data (P4-037): one of everything a probe can say.
+const COMPONENTS: &str = r#"
+format = 1
+ecosystem = "demo"
+languages = ["demo"]
+
+[[tool]]
+id = "sdk"
+kind = "sdk"
+executables = ["sdk"]
+path = false
+
+[[tool.location]]
+origin = { version-manager = "manager" }
+roots = ["~/managed/*"]
+
+[[tool.location]]
+origin = "system"
+roots = ["~/plain/*"]
+
+[[tool.version]]
+from = "path"
+pattern = '/([0-9][0-9.]*)$'
+
+[[tool.component]]
+id = "linter"
+name = "The linter"
+purpose = "linting"
+paths = ["bin/lint", "bin/lint.exe"]
+repair = "Run `manager add linter --to {folder}`."
+repair_manager = "manager"
+
+[[tool.component]]
+id = "compiler"
+name = "The compiler"
+purpose = "building"
+paths = ["bin/compile"]
+needed = true
+
+[[tool.component]]
+id = "workload:*"
+name = "The workload {name}"
+purpose = "building for it"
+paths = ["../../metadata/{band}/{name}"]
+repair = "Run `sdk add {name}`."
+
+[[tool.component]]
+id = "library"
+name = "The library"
+purpose = "importing it"
+paths = ["lib/v{minor}/library", "$KITS/*/library"]
+
+[[tool.component]]
+id = "elsewhere"
+name = "Something for another system"
+purpose = "nothing here"
+paths = ["bin/elsewhere"]
+os = ["windows"]
+"#;
+
+#[test]
+fn components_are_found_in_the_files_and_missing_ones_come_with_advice() {
+    use ide_toolchains::components::judge;
+    use ide_toolchains::requirements::{
+        Constraint, Requirement, RequirementSource, Resolution, Role, resolve,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let full = home.join("managed/10.0.405");
+    for file in ["bin/sdk", "bin/lint", "bin/compile"] {
+        tool(&full.join(file));
+    }
+    std::fs::create_dir_all(full.join("lib/v10.0/library")).unwrap();
+    // The workloads of band 10.0.400 are this version's; 10.0.100's not.
+    for (band, name) in [("10.0.400", "phone"), ("10.0.100", "watch")] {
+        std::fs::create_dir_all(home.join("metadata").join(band)).unwrap();
+        std::fs::write(home.join("metadata").join(band).join(name), "").unwrap();
+    }
+    tool(&home.join("managed/9.0.100/bin/sdk"));
+    tool(&home.join("plain/8.0.100/bin/sdk"));
+    std::fs::create_dir_all(home.join("kits/1/library")).unwrap();
+
+    let probes = Probes::parse(COMPONENTS).unwrap();
+    let kits = home.join("kits").display().to_string();
+    // No runner: nothing can have been started to find any of this.
+    let snapshot = discover(
+        &[&probes],
+        &host(home, &[("KITS", &kits)]),
+        &Options::default(),
+    );
+    let of = |version: &str| {
+        let list = snapshot.of("sdk");
+        list.iter()
+            .find(|i| i.version.as_deref() == Some(version))
+            .unwrap_or_else(|| panic!("{version}: {list:#?}"))
+    };
+    let states = |version: &str| -> Vec<(String, bool)> {
+        let all = of(version).components.iter();
+        all.map(|c| (c.id.clone(), c.present)).collect()
+    };
+    let expect = |list: &[(&str, bool)]| -> Vec<(String, bool)> {
+        list.iter().map(|(n, p)| ((*n).to_owned(), *p)).collect()
+    };
+    assert_eq!(
+        states("10.0.405"),
+        expect(&[
+            ("linter", true),
+            ("compiler", true),
+            ("workload:phone", true),
+            ("library", true)
+        ])
+    );
+    // Without a member, a family lists nothing; the library is one of the
+    // kits', which every installation shares.
+    assert_eq!(
+        states("9.0.100"),
+        expect(&[("linter", false), ("compiler", false), ("library", true)])
+    );
+
+    // Without the variable nobody can tell whether the library is there.
+    let untold = discover(&[&probes], &host(home, &[]), &Options::default());
+    let nine = untold
+        .of("sdk")
+        .iter()
+        .find(|i| i.version.as_deref() == Some("9.0.100"));
+    assert!(nine.unwrap().components.iter().all(|c| c.id != "library"));
+
+    let ask = |version: &str, components: &[&str]| -> Resolution {
+        let mut r = resolve(
+            &Requirement {
+                tool: "sdk".into(),
+                role: Role::Project,
+                constraint: Constraint::Exact(version.into()),
+                source: RequirementSource::service("a test"),
+                architecture: None,
+                components: components.iter().map(|c| (*c).to_owned()).collect(),
+            },
+            &snapshot,
+            None,
+        );
+        judge(&mut r, &probes.set.tools[0].components, Os::Linux);
+        assert!(r.chosen().is_some(), "still what runs: {r:#?}");
+        r
+    };
+    let fine = ask("10.0.405", &["linter", "workload:phone"]);
+    assert!(fine.problems.is_empty(), "{:#?}", fine.problems);
+    assert_eq!(
+        ask("10.0.405", &["workload:watch", "docs"]).problems,
+        [
+            "sdk 10.0.405: Not installed: The workload watch (for building for it). Run `sdk add watch`."
+        ]
+    );
+    // One nobody can check is said, not reported as missing.
+    let unknown = ask("10.0.405", &["docs"]);
+    assert!(unknown.problems.is_empty() && unknown.explanation.contains("cannot check docs"));
+    // The manager's advice names the folder; elsewhere there is none.
+    let managed = ask("9.0.100", &["linter"]).problems.join("\n");
+    assert!(
+        managed.contains("Run `manager add linter --to 9.0.100`."),
+        "{managed}"
+    );
+    assert!(managed.contains("Not installed: The compiler"), "{managed}");
+    let plain = ask("8.0.100", &["linter"]).problems.join("\n");
+    assert!(
+        plain.contains("Not installed: The linter (for linting).")
+            && !plain.contains("manager add"),
+        "{plain}"
+    );
+    // Text from a project file never becomes part of advice as it is.
+    let odd = ask("10.0.405", &["workload:x`; rm -rf /"]);
+    assert!(odd.problems.is_empty(), "{:#?}", odd.problems);
+}
+
+#[test]
+fn component_probes_are_checked() {
+    let bad = |from: &str, to: &str| Probes::parse(&COMPONENTS.replacen(from, to, 1)).unwrap_err();
+    assert!(bad("workload:*", "work*load").contains("family"));
+    assert!(bad("../../metadata/{band}/{name}", "x").contains("{name}"));
+    assert!(bad(r#"purpose = "linting""#, r#"purpose = """#).contains("purpose"));
+    assert!(bad(r#"["bin/compile"]"#, "[]").contains("paths"));
+}
+
+/// Answers every run the same way.
+struct Always(RunOutcome);
+
+impl Runner for Always {
+    fn run(&self, _: &Path, _: &[String], _: RunLimits) -> RunOutcome {
+        self.0.clone()
+    }
+}
+
+#[cfg(unix)] // a Unix PATH of temporary folders (see `join_path`)
+#[test]
+fn a_tool_that_fails_when_run_is_broken_and_one_that_was_not_run_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let outside = dir.path().join("tools");
+    tool(&outside.join("python3"));
+    let path = join_path(&[&outside]);
+    let health = |outcome: RunOutcome| {
+        let runner = Always(outcome);
+        let options = Options {
+            runner: Some(&runner),
+            ..Options::default()
+        };
+        let snap = run(&host(&home, &[("PATH", &path)]), &options);
+        let health = snap.of("python")[0].health.clone();
+        let broken = snap
+            .diagnostics
+            .iter()
+            .any(|d| d.tool == "python" && d.problem == Problem::Broken);
+        assert_eq!(broken, matches!(health, Health::Broken(_)), "and reported");
+        health
+    };
+    let failed = RunOutcome::Done {
+        success: false,
+        stdout: Vec::new(),
+    };
+    assert_eq!(
+        health(failed),
+        Health::Broken("`python3` exited with an error".into())
+    );
+    // These can pass, so they do not rule the tool out.
+    assert_eq!(health(RunOutcome::TimedOut), Health::Ok);
+    assert_eq!(
+        health(RunOutcome::Failed("too many open files".into())),
+        Health::Ok
+    );
 }

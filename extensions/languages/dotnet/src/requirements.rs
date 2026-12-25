@@ -90,6 +90,14 @@ fn global_json(file: &Path, text: &str) -> Parsed {
     Ok(vec![project("dotnet-sdk", constraint, file, text, &needle)])
 }
 
+/// The workload a target framework's platform needs (`net10.0-ios18.0`):
+/// Windows and none need none.
+fn workload_of(platform: &str) -> Option<&'static str> {
+    ["android", "maccatalyst", "macos", "tvos", "ios"]
+        .into_iter()
+        .find(|p| platform.starts_with(p))
+}
+
 /// `TargetFramework`/`TargetFrameworks` as declared: each `netX.Y` needs
 /// that runtime, and the SDK must be at least the highest one. Conditional
 /// or computed values are unresolved, never guessed.
@@ -97,6 +105,7 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
     let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let mut highest: Option<(u64, String)> = None;
+    let mut workloads: Vec<String> = Vec::new();
     // The declared target architecture (unconditional only).
     let target = doc
         .descendants()
@@ -126,7 +135,13 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
             let Some(rest) = tfm.strip_prefix("net") else {
                 continue;
             };
-            let version = rest.split('-').next().unwrap_or("");
+            let (version, platform) = rest.split_once('-').unwrap_or((rest, ""));
+            if let Some(workload) = workload_of(platform) {
+                let id = format!("workload:{workload}");
+                if !workloads.contains(&id) {
+                    workloads.push(id);
+                }
+            }
             let parts = ide_toolchains::requirements::numbers(version);
             if !version.contains('.') || parts.first().is_none_or(|m| *m < 5) {
                 continue;
@@ -159,6 +174,7 @@ fn msbuild_project(file: &Path, text: &str) -> Parsed {
         ));
         if let Some(last) = out.last_mut() {
             last.architecture = target;
+            last.components = workloads;
         }
     }
     Ok(out)

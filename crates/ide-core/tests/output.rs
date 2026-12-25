@@ -99,6 +99,7 @@ fn language_server_logs_and_stderr_are_kept() {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

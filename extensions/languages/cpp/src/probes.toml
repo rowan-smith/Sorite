@@ -104,6 +104,13 @@ from = "command"
 args = ["-dumpfullversion"]
 pattern = '^([0-9][0-9.]*)'
 
+[[tool.component]]
+id = "g++"
+name = "the C++ compiler"
+purpose = "building C++"
+paths = ["bin/g++", "bin/g++-*", "bin/g++.exe"]
+repair = "Install g++ the way gcc was installed."
+
 [[tool]]
 id = "cl"
 kind = "compiler"
@@ -128,6 +135,20 @@ os = ["windows"]
 [[tool.version]]
 from = "path"
 pattern = 'MSVC/([0-9][0-9.]*)/'
+
+[[tool.component]]
+id = "msvc-libraries"
+name = "the C++ libraries for x64"
+purpose = "linking C and C++ programs"
+paths = ["VC/Tools/MSVC/*/lib/x64/msvcrt.lib"]
+repair = "In the Visual Studio Installer, add `Desktop development with C++`."
+
+[[tool.component]]
+id = "windows-sdk"
+name = "the Windows SDK"
+purpose = "building against Windows"
+paths = ["${ProgramFiles(x86)}/Windows Kits/10/Include/*/um/Windows.h"]
+repair = "In the Visual Studio Installer, add a Windows SDK."
 
 [[tool]]
 id = "cmake"

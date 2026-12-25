@@ -446,7 +446,7 @@ Linux, with the correction: 1,014 core tests in the library and 94 test files, 7
 
 ### CI {#ds-006-ci}
 
-On `dec17106`, see [DS-005](#ds-005-ci). The run on the checkpoint commit `6772b550` is [51792948407](https://github.com/rowan-smith/Sorite/actions/runs/51792948407). The four Maven Central tests failed there again; the corrected message showed only that the build failed, and now skips that line. The rest is recorded here when the run has ended. All of it is on hosted runners; no physical machine was used.
+On `dec17106`, see [DS-005](#ds-005-ci). The run on the checkpoint commit `6772b550` is [51792948407](https://github.com/rowan-smith/Sorite/actions/runs/51792948407). The four Maven Central tests failed there again; the corrected message showed only that the build failed, and now skips that line. The Rust jobs passed on Linux and macOS and failed on Windows in three tests; the WebView and preview host jobs passed on all three systems; both native macOS builds were cancelled, so they are not verified by it. Causes and changes: [Windows findings](phase-4-validation.md#p4-037-windows) and [Maven Central](phase-4-validation.md#p4-037-ci). All of it is on hosted runners; no physical machine was used.
 
 ### Open findings
 

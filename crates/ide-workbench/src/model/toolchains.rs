@@ -122,7 +122,7 @@ pub fn requirement_status(r: &Resolution) -> (State, String) {
             .trim()
             .to_owned(),
         ),
-        Outcome::Chosen(_) if !r.problems.is_empty() => (State::Problem, r.problems.join("; ")),
+        Outcome::Chosen(_) if !r.problems.is_empty() => (State::Problem, r.problems.join("\n")),
         Outcome::Chosen(_) => (State::Ok, r.explanation.clone()),
     }
 }
@@ -154,6 +154,24 @@ pub fn health_note(h: &Health) -> Option<String> {
         )),
         Health::Inaccessible(why) => Some(format!("cannot be read: {why}")),
     }
+}
+
+/// What an installation lacks that its tool can have, and the advice for
+/// each: one line, and the longer text behind it.
+pub fn components_note(i: &Installation) -> Option<(String, String)> {
+    let missing: Vec<_> = i.components.iter().filter(|c| !c.present).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = missing.iter().map(|c| c.name.as_str()).collect();
+    let advice: Vec<String> = missing
+        .iter()
+        .map(|c| ide_core::toolchains::components::missing_text(c))
+        .collect();
+    Some((
+        format!("not installed with it: {}", names.join(", ")),
+        advice.join("\n"),
+    ))
 }
 
 /// Installations grouped by ecosystem (sorted), bounded by [`MAX_ROWS`].
@@ -452,6 +470,7 @@ mod tests {
                     text: String::new(),
                 },
                 architecture: None,
+                components: Vec::new(),
             },
             outcome,
             explanation: "because".into(),

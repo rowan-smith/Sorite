@@ -519,6 +519,7 @@ fn with_server(f: &Fixture) -> Ide {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

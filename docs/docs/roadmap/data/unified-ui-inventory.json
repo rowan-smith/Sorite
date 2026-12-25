@@ -960,6 +960,20 @@
    "package": "UI-005",
    "note": ""
   },
+  "tasks.chooseBuild": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Choose Build Task dialog",
+   "package": "P4-037",
+   "note": ""
+  },
+  "tasks.chooseTest": {
+   "native": "working",
+   "native_entry": "palette, application menu",
+   "place": "Choose Test Task dialog",
+   "package": "P4-037",
+   "note": ""
+  },
   "tasks.configure": {
    "native": "working",
    "native_entry": "palette, application menu",

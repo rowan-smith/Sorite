@@ -500,6 +500,7 @@ impl Ide {
             config.command = path.to_path_buf();
         }
         config.env = self.server_runtime_environment(&config.runtimes);
+        config.runtime_gap = self.server_runtime_gap(&config);
         if let Some(extension) = config.startup.as_mut().and_then(|s| s.extension.as_mut()) {
             extension.path = self.server_extension_file(&extension.file);
         }

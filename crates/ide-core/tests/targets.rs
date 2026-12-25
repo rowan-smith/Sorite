@@ -355,6 +355,7 @@ fn language_servers_follow_their_target_without_restart_loops() {
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
+            runtime_gap: None,
             env: Vec::new(),
             initialization_options: None,
             approved: None,

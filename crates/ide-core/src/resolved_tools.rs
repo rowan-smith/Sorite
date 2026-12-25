@@ -232,6 +232,63 @@ impl Ide {
         env
     }
 
+    /// One of a server's own runtimes, resolved as an IDE-side service
+    /// requirement; `None` when no probe knows the tool.
+    fn resolve_runtime(&self, runtime: &str) -> Option<ide_toolchains::requirements::Resolution> {
+        let (tool, constraint) = runtime_requirement(runtime);
+        let ecosystems: Vec<String> = super::tool_discovery::all_probes()
+            .iter()
+            .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
+            .map(|p| p.ecosystem().to_owned())
+            .collect();
+        if ecosystems.is_empty() {
+            return None;
+        }
+        let (snapshot, _) = self.snapshot_for(&ecosystems);
+        let requirement = Requirement {
+            tool: tool.to_owned(),
+            role: Role::Service,
+            constraint,
+            source: RequirementSource::service("language server runtime"),
+            architecture: None,
+            components: Vec::new(),
+        };
+        Some(resolve(&requirement, &snapshot, None))
+    }
+
+    /// What `server` needs to run and this machine lacks, as a sentence.
+    pub(crate) fn server_runtime_gap(
+        &self,
+        server: &ide_languages::lsp::ServerConfig,
+    ) -> Option<String> {
+        let mut gaps = Vec::new();
+        for runtime in server.runtimes.iter().take(MAX_TOOL_DIRS) {
+            let Some(resolution) = self.resolve_runtime(runtime) else {
+                continue;
+            };
+            if resolution.chosen().is_some() {
+                continue;
+            }
+            let (tool, constraint) = runtime_requirement(runtime);
+            let found: Vec<String> = resolution
+                .nearest
+                .iter()
+                .filter_map(|i| i.version.clone())
+                .collect();
+            let found = if found.is_empty() {
+                "none was found".to_owned()
+            } else {
+                format!("only {} was found", found.join(" and "))
+            };
+            gaps.push(format!(
+                "{} needs {tool} {} to run, whatever the project uses, and {found}.",
+                server.id,
+                constraint.describe()
+            ));
+        }
+        (!gaps.is_empty()).then(|| gaps.join(" "))
+    }
+
     /// The environment a language server gets for the runtimes it needs
     /// ([`ServerConfig::runtimes`](ide_languages::lsp::ServerConfig)):
     /// each resolved through the toolchain service as an IDE-side service
@@ -243,24 +300,9 @@ impl Ide {
         let mut path: Vec<PathBuf> = Vec::new();
         let mut env: Vec<(String, String)> = Vec::new();
         for runtime in runtimes.iter().take(MAX_TOOL_DIRS) {
-            let (tool, constraint) = runtime_requirement(runtime);
-            let ecosystems: Vec<String> = super::tool_discovery::all_probes()
-                .iter()
-                .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
-                .map(|p| p.ecosystem().to_owned())
-                .collect();
-            if ecosystems.is_empty() {
+            let Some(resolution) = self.resolve_runtime(runtime) else {
                 continue;
-            }
-            let (snapshot, _) = self.snapshot_for(&ecosystems);
-            let requirement = Requirement {
-                tool: tool.to_owned(),
-                role: Role::Service,
-                constraint,
-                source: RequirementSource::service("language server runtime"),
-                architecture: None,
             };
-            let resolution = resolve(&requirement, &snapshot, None);
             let Some(variables) = self.service_environment(&resolution) else {
                 continue;
             };
@@ -375,6 +417,7 @@ impl Ide {
             constraint,
             source: RequirementSource::service(purpose),
             architecture: None,
+            components: Vec::new(),
         };
         let resolution = resolve(&requirement, snapshot, None);
         let chosen = resolution

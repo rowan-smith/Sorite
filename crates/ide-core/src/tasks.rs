@@ -149,6 +149,15 @@ impl fmt::Debug for EnvOverride {
     }
 }
 
+/// What Build or Test starts ([`Ide::task_for_action`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionTask {
+    Run(TaskId),
+    /// Several fit and none was chosen before.
+    Choose(Vec<TaskId>),
+    None,
+}
+
 /// A runnable task and the user's adjustments to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskConfig {
@@ -1007,7 +1016,79 @@ impl Ide {
         }
     }
 
-    /// Run the first task of `action` (for "Build" and "Test" shortcuts).
+    /// What Build or Test starts for the active file: the only task that
+    /// fits, or the one chosen before; otherwise the person is asked.
+    /// Tasks of the innermost project containing `file` and the folder's own
+    /// fit; without such a project, every task of `action` does.
+    pub fn task_for_action(
+        &mut self,
+        action: TaskAction,
+        file: Option<&std::path::Path>,
+    ) -> ActionTask {
+        let (owner, fitting) = self.fitting_tasks(action, file);
+        match fitting.as_slice() {
+            [] => ActionTask::None,
+            [only] => ActionTask::Run(only.clone()),
+            _ => {
+                let chosen = self.chosen_task(owner.as_deref(), action.label());
+                match chosen.and_then(|c| fitting.iter().find(|t| t.0 == c)) {
+                    Some(task) => ActionTask::Run(task.clone()),
+                    None => ActionTask::Choose(fitting),
+                }
+            }
+        }
+    }
+
+    /// Every task Build or Test could start for `file`, to choose from.
+    pub fn tasks_for_action(
+        &self,
+        action: TaskAction,
+        file: Option<&std::path::Path>,
+    ) -> Vec<TaskId> {
+        self.fitting_tasks(action, file).1
+    }
+
+    /// Keep `task` as what `action` starts for `file`'s project from now
+    /// on. Kept privately for this workspace, never in it.
+    pub fn choose_action_task(
+        &mut self,
+        action: TaskAction,
+        file: Option<&std::path::Path>,
+        task: &TaskId,
+    ) -> Result<(), String> {
+        let (owner, fitting) = self.fitting_tasks(action, file);
+        if !fitting.contains(task) {
+            return Err(format!(
+                "this task is not one {} can start here",
+                action.label()
+            ));
+        }
+        self.remember_chosen_task(owner.as_deref(), action.label(), &task.0);
+        Ok(())
+    }
+
+    /// The project whose tasks count for `file` (when it has any of
+    /// `action`), and the tasks that fit, in their order.
+    fn fitting_tasks(
+        &self,
+        action: TaskAction,
+        file: Option<&std::path::Path>,
+    ) -> (Option<String>, Vec<TaskId>) {
+        let of_action = || self.tasks.configs.iter().filter(|c| c.action == action);
+        // While a manifest change re-runs discovery the previous report
+        // still says which project owns the file; the run itself waits for
+        // the new report before it starts.
+        let owner = file
+            .and_then(|file| self.project_context_for(file).map(|p| p.id.clone()))
+            .filter(|o| of_action().any(|c| c.project.as_deref() == Some(o)));
+        let fitting = of_action()
+            .filter(|c| owner.is_none() || c.project.is_none() || c.project == owner)
+            .map(|c| c.id.clone())
+            .collect();
+        (owner, fitting)
+    }
+
+    /// Run the first task of `action` (for frontends that cannot ask).
     pub fn run_task_action(&mut self, action: TaskAction) -> Result<RunId, String> {
         self.run_task_action_for(action, None)
     }
@@ -1020,16 +1101,22 @@ impl Ide {
         action: TaskAction,
         file: Option<&std::path::Path>,
     ) -> Result<RunId, String> {
-        // While a manifest change re-runs discovery the previous report
-        // still says which project owns the file; the run itself waits for
-        // the new report before it starts.
-        let owner = file.and_then(|file| self.project_context_for(file).map(|p| p.id.clone()));
-        let candidates = || self.tasks.configs.iter().filter(|c| c.action == action);
-        let id = owner
-            .and_then(|owner| candidates().find(|c| c.project.as_deref() == Some(owner.as_str())))
-            .or_else(|| candidates().next())
-            .map(|c| c.id.clone())
-            .ok_or_else(|| format!("no {} task is configured", action.label().to_lowercase()))?;
+        let id = match self.task_for_action(action, file) {
+            ActionTask::Run(id) => id,
+            // The project's own before the folder's.
+            ActionTask::Choose(ids) => ids
+                .iter()
+                .find(|id| self.task_config(id).is_some_and(|c| c.project.is_some()))
+                .or(ids.first())
+                .cloned()
+                .expect("several to choose from"),
+            ActionTask::None => {
+                return Err(format!(
+                    "no {} task is configured",
+                    action.label().to_lowercase()
+                ));
+            }
+        };
         self.run_task(&id)
     }
 

@@ -137,6 +137,7 @@ fn a_service_runtime_is_resolved_apart_from_the_projects_sdk() {
         constraint: Constraint::Prefix("10.0".into()),
         source: RequirementSource::service("csharp-ls needs .NET 10"),
         architecture: None,
+        components: Vec::new(),
     };
     let resolved = ide.resolve_service(&service);
     assert_eq!(
@@ -227,4 +228,59 @@ fn editing_a_version_file_is_picked_up_and_conflicts_are_reported() {
         none.explanation
     );
     assert!(!none.nearest.is_empty());
+}
+
+/// What a project's file asks for beyond the version (P4-037): a missing
+/// target is a problem of that project, with the command that adds it.
+#[test]
+fn a_component_the_project_asks_for_and_the_toolchain_lacks_is_a_problem() {
+    let f = Fixture::new();
+    let toolchain = f
+        .dotnet
+        .parent()
+        .unwrap()
+        .join(".rustup/toolchains/1.83.0-x86_64-unknown-linux-gnu");
+    for file in ["bin/rustc", "bin/cargo", "bin/cargo-clippy"] {
+        exe(&toolchain.join(file));
+    }
+    fs::write(
+        f.ws.join("Cargo.toml"),
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let write = |targets: &str| {
+        fs::write(
+            f.ws.join("rust-toolchain.toml"),
+            format!(
+                "[toolchain]\nchannel = \"1.83.0\"\ncomponents = [\"clippy\"]\ntargets = [{targets}]\n"
+            ),
+        )
+        .unwrap();
+    };
+    write("\"wasm32-unknown-unknown\"");
+    let mut ide = f.ide();
+    let rustc = |v: &RequirementsView| {
+        v.projects
+            .iter()
+            .flat_map(|p| &p.resolutions)
+            .find(|r| r.requirement.tool == "rustc" && r.chosen().is_some())
+            .cloned()
+    };
+    let view = settled(&mut ide, |v| rustc(v).is_some());
+    assert_eq!(
+        rustc(&view).unwrap().problems,
+        [
+            "rustc 1.83.0: Not installed: the target wasm32-unknown-unknown (for compiling to it). \
+             Run `rustup target add wasm32-unknown-unknown --toolchain \
+             1.83.0-x86_64-unknown-linux-gnu`."
+        ]
+    );
+
+    // Added and discovered again: nothing is wrong any more.
+    fs::create_dir_all(toolchain.join("lib/rustlib/wasm32-unknown-unknown/lib")).unwrap();
+    ide.toolchains_rediscover();
+    let view = settled(&mut ide, |v| {
+        rustc(v).is_some_and(|r| r.problems.is_empty())
+    });
+    assert!(rustc(&view).unwrap().problems.is_empty());
 }

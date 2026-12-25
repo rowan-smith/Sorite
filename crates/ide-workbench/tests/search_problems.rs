@@ -214,6 +214,7 @@ fn server() -> ServerConfig {
         settings: None,
         inherit_env: Vec::new(),
         runtimes: Vec::new(),
+        runtime_gap: None,
         env: Vec::new(),
         initialization_options: None,
         approved: None,

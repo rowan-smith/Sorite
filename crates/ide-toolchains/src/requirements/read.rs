@@ -115,6 +115,7 @@ pub fn project(
         constraint,
         source: RequirementSource::file(file, line_of(text, needle), needle.trim()),
         architecture: None,
+        components: Vec::new(),
     }
 }
 

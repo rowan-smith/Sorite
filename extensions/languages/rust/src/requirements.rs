@@ -23,6 +23,7 @@ pub fn read_version_files(reader: &mut ProjectReader) {
 /// `rust-toolchain.toml` (`[toolchain] channel`) or the legacy one-line
 /// `rust-toolchain`.
 fn rust_toolchain(file: &Path, text: &str) -> Parsed {
+    let mut components = Vec::new();
     let channel = if file.extension().is_some_and(|e| e == "toml") {
         let doc: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         let table = doc
@@ -34,16 +35,52 @@ fn rust_toolchain(file: &Path, text: &str) -> Parsed {
                 "`path` is not followed: a project file cannot name the tools to run".into(),
             );
         }
+        components = asked_components(table);
         match table.get("channel") {
             Some(c) => c.as_str().ok_or("`channel` is not a string")?.to_owned(),
-            None => return Ok(Vec::new()),
+            None if components.is_empty() => return Ok(Vec::new()),
+            // Any toolchain, with these components.
+            None => {
+                let mut any = project("rustc", Constraint::Any, file, text, "[toolchain]");
+                any.components = components;
+                return Ok(vec![any]);
+            }
         }
     } else {
         first_line(text).ok_or("empty")?.to_owned()
     };
     let constraint =
         rust_channel(&channel).ok_or_else(|| format!("`{channel}` is not a toolchain"))?;
-    Ok(vec![project("rustc", constraint, file, text, &channel)])
+    let mut rustc = project("rustc", constraint, file, text, &channel);
+    rustc.components = components;
+    Ok(vec![rustc])
+}
+
+/// Most components and targets read of one file.
+const MAX_COMPONENTS: usize = 32;
+
+/// `components` and `targets` as the probes name them: rustup's older
+/// `-preview` names are the same components.
+fn asked_components(table: &toml::Table) -> Vec<String> {
+    let list = |key: &str| {
+        let items = table.get(key).and_then(|v| v.as_array());
+        items
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .filter(|n| ide_toolchains::components::plain(n))
+            .take(MAX_COMPONENTS)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut out: Vec<String> = list("components")
+        .iter()
+        .map(|c| c.strip_suffix("-preview").unwrap_or(c).to_owned())
+        // Part of every toolchain.
+        .filter(|c| !matches!(c.as_str(), "rustc" | "cargo" | "rust-std"))
+        .collect();
+    out.extend(list("targets").iter().map(|t| format!("target:{t}")));
+    out
 }
 
 fn rust_channel(channel: &str) -> Option<Constraint> {

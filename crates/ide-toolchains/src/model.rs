@@ -91,6 +91,14 @@ impl Origin {
         }
     }
 
+    /// The version manager or package manager it came from.
+    pub fn manager(&self) -> Option<&str> {
+        match self {
+            Self::VersionManager(name) | Self::PackageManager(name) => Some(name),
+            _ => None,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Self::Override(OverrideScope::User) => "your override".into(),
@@ -232,6 +240,10 @@ pub struct Installation {
     /// eligible ([`crate::requirements::resolve`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// What it has beyond its executable, and lacks (P4-037). Empty for a
+    /// launcher and for a tool whose probe describes none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<crate::components::Component>,
 }
 
 impl Installation {

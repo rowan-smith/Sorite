@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 
 use crate::arch::{self, Runs};
+use crate::components;
 use crate::host::{Host, Registry, RunLimits, RunOutcome, Runner, is_absolute};
 use crate::model::{
     Diagnostic, Health, Installation, Origin, Os, OverrideScope, Problem, Snapshot, Stats,
@@ -628,7 +629,19 @@ impl Run<'_> {
         }
         let (version, version_source, version_note) =
             self.version(tool, patterns, &root, &executable, shim, health.usable());
-        Installation {
+        // It ran, only to fail at telling its version (a launcher without
+        // what it launches): it will not do more. Not being started says
+        // less, for that can pass.
+        if version.is_none()
+            && health.usable()
+            && let Some(why) = version_note.as_ref().filter(|n| {
+                let own = executable.file_name().unwrap_or_default().to_string_lossy();
+                **n == format!("`{own}` {EXITED_BADLY}")
+            })
+        {
+            health = Health::Broken(why.clone());
+        }
+        let mut found = Installation {
             tool: tool.id.clone(),
             ecosystem: ecosystem.to_owned(),
             kind: tool.kind,
@@ -643,7 +656,13 @@ impl Run<'_> {
             shim,
             path_order: None,
             host: tool.host.clone(),
+            components: Vec::new(),
+        };
+        // A launcher's folder holds none of what it forwards to.
+        if found.health.usable() && !shim {
+            found.components = components::check(&tool.components, &found, self.host);
         }
+        found
     }
 
     fn version(
@@ -755,7 +774,7 @@ impl Run<'_> {
                 success: true,
                 stdout,
             } => Ok(String::from_utf8_lossy(&stdout).into_owned()),
-            RunOutcome::Done { success: false, .. } => Err("exited with an error".into()),
+            RunOutcome::Done { success: false, .. } => Err(EXITED_BADLY.into()),
             RunOutcome::TimedOut => Err(format!(
                 "timed out after {} s",
                 self.options.limits.command.timeout.as_secs_f32()
@@ -784,6 +803,9 @@ fn managed_manifest(root: &Path) -> Option<(PathBuf, crate::install::store::Mani
         .take(5)
         .find_map(|dir| crate::install::store::Manifest::read(dir).map(|m| (dir.to_path_buf(), m)))
 }
+
+/// How a program that ran and failed is described.
+const EXITED_BADLY: &str = "exited with an error";
 
 fn health_of(executable: &Path) -> Health {
     let Ok(meta) = std::fs::metadata(executable) else {
@@ -950,7 +972,7 @@ pub fn expand_vars(host: &Host, pattern: &str) -> Option<String> {
 }
 
 /// `*` matches any run of characters within one name.
-fn wildcard(pattern: &str, name: &str) -> bool {
+pub(crate) fn wildcard(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     let (first, last) = (parts[0], parts[parts.len() - 1]);
     if !name.starts_with(first) || name.len() < first.len() + last.len() || !name.ends_with(last) {

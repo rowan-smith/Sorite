@@ -806,6 +806,65 @@ fn settings(theme: &str) {
     shoot(&mut h, "guides/settings/settings-dialog", theme);
 }
 
+fn put(ws: &Workspace, file: &str, text: &str) {
+    std::fs::write(ws.path(file), text).unwrap();
+}
+
+/// Build in a CMake project with three presets: which one it starts.
+fn choose_build_task(theme: &str) {
+    let ws = themed(theme);
+    put(
+        &ws,
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.25)\nproject(orders CXX)\nadd_executable(orders main.cpp)\n",
+    );
+    put(&ws, "main.cpp", "int main() {\n    return 0;\n}\n");
+    let preset = |n: &str| format!("{{\"name\": \"{n}\", \"binaryDir\": \"build/{n}\"}}");
+    let build = |n: &str| format!("{{\"name\": \"{n}\", \"configurePreset\": \"{n}\"}}");
+    let names = ["debug", "release", "address-sanitizer"];
+    put(
+        &ws,
+        "CMakePresets.json",
+        &format!(
+            "{{\"version\": 6, \"configurePresets\": [{}], \"buildPresets\": [{}]}}",
+            names.map(preset).join(", "),
+            names.map(build).join(", ")
+        ),
+    );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("main.cpp"));
+    wait_long(&mut h, "the build tasks", |app| {
+        app.ide.task_configs().len() >= names.len()
+    });
+    command(&mut h, ids::BUILD_TASK);
+    settle(&mut h);
+    assert!(matches!(
+        h.state().dialog,
+        Some(super::Dialog::ChooseTask { .. })
+    ));
+    shoot(&mut h, "guides/tasks/choose-build-task", theme);
+}
+
+/// The Development Environment page with a project that asks for a target
+/// and a component its toolchain lacks.
+fn missing_components(theme: &str) {
+    let ws = example(theme, "rust");
+    put(
+        &ws,
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"stable\"\ncomponents = [\"llvm-tools\"]\ntargets = [\"aarch64-unknown-linux-gnu\"]\n",
+    );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_long(&mut h, "the requirements", |app| {
+        app.ide.toolchains().is_some() && !app.ide.toolchains_discovering()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/missing-components", theme);
+}
+
 /// Who answers the features of a language, beside a real rust-analyzer.
 fn language_features(theme: &str) {
     use ide_core::feature_owners::LanguageFeature;
@@ -3652,6 +3711,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("getting-started/running/trust", trust_prompt, DARK),
     ("guides/editor/completion", rust_completion, BOTH),
     ("guides/tasks/tasks", tasks_view, DARK),
+    ("guides/tasks/choose-build-task", choose_build_task, DARK),
+    ("guides/setup/missing-components", missing_components, DARK),
     ("guides/notifications/plan", run_plan, BOTH),
     (
         "guides/search-and-problems/problems-badge",

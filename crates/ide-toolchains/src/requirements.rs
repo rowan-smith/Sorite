@@ -298,6 +298,9 @@ pub struct Requirement {
     /// (`<PlatformTarget>arm64`, a `linux-x64` runtime identifier).
     #[serde(default)]
     pub architecture: Option<Arch>,
+    /// Components the project asks for ([`crate::components`]), by id.
+    #[serde(default)]
+    pub components: Vec<String>,
 }
 
 /// What [`resolve`] decided.
@@ -601,6 +604,7 @@ fn owned_by_running_host<'a>(
         constraint: Constraint::Any,
         source: requirement.source.clone(),
         architecture: requirement.architecture,
+        components: Vec::new(),
     };
     let host = resolve_version(&host_requirement, snapshot, None);
     let Some(host) = host.chosen() else {

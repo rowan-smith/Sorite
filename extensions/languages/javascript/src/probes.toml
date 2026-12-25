@@ -98,6 +98,14 @@ from = "command"
 args = ["--version"]
 pattern = 'v([0-9][^\s]*)'
 
+# Some Linux packages of Node.js leave npm out.
+[[tool.component]]
+id = "npm"
+name = "npm"
+purpose = "installing packages and running scripts"
+paths = ["bin/npm", "npm.cmd", "npm"]
+repair = "Install npm the way this copy of Node.js was installed."
+
 [[tool]]
 id = "npm"
 kind = "package-manager"

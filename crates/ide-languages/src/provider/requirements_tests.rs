@@ -426,3 +426,39 @@ fn requirement_files_come_from_the_ecosystems_and_the_shared_list() {
         assert!(!is_requirement_file(name), "{name}");
     }
 }
+
+#[test]
+fn components_a_project_asks_for_are_read() {
+    let asked = |name: &str, ecosystem: &str, text: &str, tool: &str| {
+        let got = read_one(name, ecosystem, text);
+        assert!(got.problems.is_empty(), "{:?}", got.problems);
+        let r = got.requirements.into_iter().find(|r| r.tool == tool);
+        r.unwrap_or_else(|| panic!("no {tool}: {text}")).components
+    };
+    let rust = |text: &str| asked("rust-toolchain.toml", "rust", text, "rustc");
+    assert_eq!(
+        rust(
+            "[toolchain]\nchannel = \"1.83.0\"\n\
+             components = [\"clippy\", \"llvm-tools-preview\", \"cargo\", \"a b\"]\n\
+             targets = [\"wasm32-unknown-unknown\"]\n"
+        ),
+        ["clippy", "llvm-tools", "target:wasm32-unknown-unknown"]
+    );
+    // Without a channel any toolchain will do, with these components.
+    assert_eq!(
+        rust("[toolchain]\ncomponents = [\"rust-src\"]\n"),
+        ["rust-src"]
+    );
+    let dotnet = |frameworks: &str| {
+        let text = format!(
+            "<Project><PropertyGroup><TargetFrameworks>{frameworks}</TargetFrameworks>\
+             </PropertyGroup></Project>"
+        );
+        asked("app.csproj", "dotnet", &text, "dotnet-sdk")
+    };
+    assert_eq!(
+        dotnet("net10.0-android;net10.0-ios18.0;net10.0-windows;net8.0"),
+        ["workload:android", "workload:ios"]
+    );
+    assert!(dotnet("net10.0").is_empty());
+}

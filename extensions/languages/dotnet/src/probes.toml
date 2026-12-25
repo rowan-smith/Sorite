@@ -84,6 +84,16 @@ os = ["windows"]
 from = "path"
 pattern = 'sdk/([0-9][^/]*)$'
 
+# Workloads installed with the SDK's own files. Those a Windows installer
+# put in place are recorded in the registry, so nothing is claimed there.
+[[tool.component]]
+id = "workload:*"
+name = "the workload {name}"
+purpose = "compiling to it"
+paths = ["../../metadata/workloads/{band}/InstalledWorkloads/{name}"]
+os = ["linux", "macos"]
+repair = "Run `dotnet workload install {name}` (it may ask for more rights than Sorite has)."
+
 [[tool]]
 id = "dotnet-runtime"
 kind = "runtime"
