@@ -363,7 +363,9 @@ fn revoked_sharing_or_a_new_epoch_cancels_and_blocks_delivery() {
     *host.sharing.lock().unwrap() = false;
     assert_eq!(
         run_until_terminal(&mut s.service, &host, job),
-        [AiEvent::Cancelled]
+        [AiEvent::Withdrawn(
+            "the workspace or its permissions changed".into()
+        )]
     );
     *host.sharing.lock().unwrap() = true;
 
@@ -871,5 +873,185 @@ fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
             .context(&site)
             .unwrap_err()
             .contains("run a build")
+    );
+}
+
+/// Two providers of different kinds, both blocking until cancelled.
+fn two_kinds(
+    remote: &str,
+) -> (
+    AiService,
+    Arc<AtomicUsize>,
+    ide_ai::providers::ModelProviders,
+) {
+    let mut config = config_for(&["m"], &[Purpose::Chat]);
+    let mut near = config.providers[0].clone();
+    near.id = AiProviderId::new("near").unwrap();
+    near.kind = ProviderKind::Local.into();
+    near.endpoint = Endpoint::parse(remote).unwrap();
+    config.providers.push(near);
+    let mut kinds = ide_ai::providers::ModelProviders::built_in();
+    if !Endpoint::parse(remote).unwrap().is_loopback() {
+        kinds.set_off(&ProviderKind::Local.into(), Some("it is disabled".into()));
+    }
+    let created = Arc::new(AtomicUsize::new(0));
+    let registry = AiRegistry::with_providers(
+        config,
+        blocking_factory(&created),
+        Arc::new(|_| None),
+        kinds.clone(),
+    )
+    .unwrap();
+    let service = AiService::new(registry, SchedulerLimits::default(), Arc::new(|| {}));
+    (service, created, kinds)
+}
+
+fn blocking_factory(created: &Arc<AtomicUsize>) -> ClientFactory {
+    let created = Arc::clone(created);
+    Arc::new(move |_, _, _| {
+        created.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(Scripted {
+            script: Script {
+                chunks: vec!["partial"],
+                block_until_cancel: true,
+                ..Script::default()
+            },
+            calls: Arc::default(),
+        }) as Arc<dyn AiProvider>)
+    })
+}
+
+fn to(service: &AiService, host: &Host, provider: &str) -> ide_ai::service::Prepared {
+    service
+        .prepare_request_to(
+            host,
+            Purpose::Chat,
+            Some(&Route {
+                provider: AiProviderId::new(provider).unwrap(),
+                model: ModelId::new("m").unwrap(),
+            }),
+            "question",
+            ide_ai::model::ModelRequest::from_messages(vec![ChatMessage {
+                role: "user",
+                content: "hello".into(),
+            }]),
+            Operation::ShareSelection,
+            Vec::new(),
+        )
+        .unwrap()
+}
+
+/// P4-035: turning one provider kind off ends its requests, clients and
+/// grants only. The other provider's request, the budget, the audit and
+/// earlier previews stay.
+#[test]
+fn turning_a_provider_kind_off_ends_only_its_own_requests() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let host = Host::new();
+    let now = Instant::now();
+    let (mut service, created, mut kinds) = two_kinds("http://127.0.0.1:9/v1");
+    let (near_preview, other_preview) = (to(&service, &host, "near"), to(&service, &host, "local"));
+    let mut grants = Vec::new();
+    for preview in [&near_preview, &other_preview] {
+        grants.push(
+            service
+                .grant(
+                    scope(1),
+                    &preview.route,
+                    Operation::AutomaticCompletion,
+                    PathScope::Under(PathBuf::from("/work")),
+                    now + Duration::from_secs(600),
+                )
+                .unwrap(),
+        );
+    }
+    let near = service.send(&host, near_preview.clone(), now).unwrap();
+    let other = service.send(&host, other_preview.clone(), now).unwrap();
+    let kind = ProviderKind::Local.into();
+    assert_eq!(service.requests_of(&kind).len(), 1);
+    let spent = service.token_budget().spent;
+    assert!(spent > 0);
+
+    kinds.set_off(&kind, Some("its extension is disabled".into()));
+    service.set_providers(kinds.clone(), blocking_factory(&created));
+    assert!(service.requests_of(&kind).is_empty());
+    let mut near_events = Vec::new();
+    let end = Instant::now() + Duration::from_secs(5);
+    while service.active_jobs() > 1 {
+        assert!(Instant::now() < end, "the withdrawn request did not end");
+        for (id, event) in service.poll(&host, Instant::now()) {
+            if id == near {
+                near_events.push(event);
+            }
+        }
+    }
+    let [AiEvent::Withdrawn(reason)] = &near_events[..] else {
+        panic!("only the reason is delivered: {near_events:?}")
+    };
+    assert!(reason.contains("its extension is disabled"), "{reason}");
+    let outcomes: Vec<_> = service.audit().map(|a| a.outcome.clone()).collect();
+    assert_eq!(outcomes.len(), 2, "the audit is kept");
+    assert!(outcomes[0].contains("its extension is disabled"));
+    assert_eq!(outcomes[1], "sent");
+    assert!(service.token_budget().spent >= spent, "the budget is kept");
+    assert!(!service.grants().is_live(grants[0], now));
+    assert!(service.grants().is_live(grants[1], now));
+
+    // Nothing more is sent to it; the other provider's client is reused.
+    let refused = service
+        .send(&host, near_preview.clone(), Instant::now())
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("its extension is disabled"),
+        "{refused}"
+    );
+    service.cancel(other);
+    let again = service.send(&host, other_preview, Instant::now()).unwrap();
+    assert_eq!(created.load(Ordering::SeqCst), 2, "clients: near, other");
+
+    // Back on, without disturbing the other provider.
+    kinds.set_off(&kind, None);
+    service.set_providers(kinds, blocking_factory(&created));
+    let back = service.send(&host, near_preview, Instant::now()).unwrap();
+    assert_eq!(created.load(Ordering::SeqCst), 3);
+    for job in [again, back] {
+        service.cancel(job);
+        assert_eq!(
+            run_until_terminal_text(&mut service, &host, job),
+            AiEvent::Cancelled
+        );
+    }
+}
+
+/// The terminal event of `job`, whatever text came before it.
+fn run_until_terminal_text(service: &mut AiService, host: &Host, job: AiJobId) -> AiEvent {
+    run_until_terminal(service, host, job)
+        .pop()
+        .expect("a terminal event")
+}
+
+/// A kind that comes back with settings that are not valid stays off with
+/// that reason; the other provider keeps running.
+#[test]
+fn a_kind_that_returns_misconfigured_does_not_stop_the_others() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let host = Host::new();
+    let (mut service, created, mut kinds) = two_kinds("https://example.invalid/v1");
+    let preview = to(&service, &host, "local");
+    let other = service.send(&host, preview, Instant::now()).unwrap();
+    kinds.set_off(&ProviderKind::Local.into(), None);
+    service.set_providers(kinds, blocking_factory(&created));
+    let why = service
+        .registry()
+        .providers()
+        .off_reason(&ProviderKind::Local.into())
+        .unwrap();
+    assert!(why.contains("loopback"), "{why}");
+    let _ = service.poll(&host, Instant::now());
+    assert_eq!(service.active_jobs(), 1, "the other request still runs");
+    service.cancel(other);
+    assert_eq!(
+        run_until_terminal_text(&mut service, &host, other),
+        AiEvent::Cancelled
     );
 }

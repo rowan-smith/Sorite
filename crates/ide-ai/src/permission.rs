@@ -219,6 +219,12 @@ impl Grants {
         self.grants.retain(|g| g.operation != operation);
     }
 
+    /// Withdraw every grant for a route `gone` accepts (its provider was
+    /// turned off).
+    pub fn revoke_routes(&mut self, gone: impl Fn(&Route) -> bool) {
+        self.grants.retain(|g| !gone(&g.route));
+    }
+
     pub fn len(&self) -> usize {
         self.grants.len()
     }

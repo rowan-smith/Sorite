@@ -340,6 +340,56 @@ impl AiRegistry {
         Ok(())
     }
 
+    /// Replace the provider kinds, with the factory that serves them. The
+    /// configuration and its generation stay, so routes and previews of
+    /// the kinds that did not change stay valid. Returns the kinds that
+    /// went off, with the reason; their clients are dropped. A kind that
+    /// came back whose configuration is not valid stays off with that
+    /// reason instead of failing the others.
+    pub fn set_providers(
+        &mut self,
+        mut providers: ModelProviders,
+        factory: ClientFactory,
+    ) -> Vec<(ProviderKindId, String)> {
+        for config in &self.config.providers {
+            if self.providers.get(&config.kind).is_some() {
+                continue;
+            }
+            if let Some(entry) = providers.get(&config.kind)
+                && let Err(why) = entry.validate(config)
+            {
+                providers.set_off(&config.kind, Some(why.to_string()));
+            }
+        }
+        let gone: Vec<_> = self
+            .providers
+            .kinds()
+            .into_iter()
+            .filter(|kind| self.providers.get(kind).is_some())
+            .filter_map(|kind| {
+                let why = match (providers.off_reason(&kind), providers.get(&kind)) {
+                    (Some(why), _) => why.to_owned(),
+                    (None, None) => "it is no longer registered".to_owned(),
+                    (None, Some(_)) => return None,
+                };
+                Some((kind, why))
+            })
+            .collect();
+        self.providers = providers;
+        self.factory = factory;
+        let kept: Vec<Route> = self
+            .clients
+            .keys()
+            .filter(|route| {
+                self.provider(&route.provider)
+                    .is_some_and(|p| self.providers.get(&p.kind).is_some())
+            })
+            .cloned()
+            .collect();
+        self.clients.retain(|route, _| kept.contains(route));
+        gone
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.config.enabled != enabled {
             self.config.enabled = enabled;
@@ -402,6 +452,7 @@ impl AiRegistry {
         if route.generation != self.generation {
             return Err(AiError::Stale("the AI configuration changed".into()));
         }
+        self.providers.entry(&route.kind)?;
         if let Some(client) = self.clients.get(&route.route) {
             return Ok(Arc::clone(client));
         }

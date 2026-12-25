@@ -218,8 +218,8 @@ impl AiSession {
     // ---- model providers ------------------------------------------------------
 
     /// Register a model-provider kind from an adapter. The configuration
-    /// still comes only from global settings, and the AI service is
-    /// rebuilt on next use.
+    /// still comes only from global settings, and running requests
+    /// are not disturbed.
     pub fn register_model_provider(
         &mut self,
         entry: std::sync::Arc<dyn ModelProviderEntry>,
@@ -231,8 +231,7 @@ impl AiSession {
             .model_providers
             .register(entry)
             .map_err(|e| e.to_string())?;
-        self.service = None;
-        self.changed();
+        self.follow_providers();
         Ok(())
     }
 

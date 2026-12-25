@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use ide_core::ai::registry::Purpose;
 use ide_core::ai_workbench::{AGENTS_VIEW, ActivationCause, SESSIONS_VIEW};
 use ide_core::config::ConfigPaths;
+use ide_core::extension_disable::OperationKind;
 use ide_core::extensions::ExtensionState;
 use ide_core::{Ide, IdeOptions};
 
@@ -272,4 +273,127 @@ fn a_disabled_provider_kind_sends_nothing_and_the_others_still_work() {
     ask(&mut ide, Purpose::Chat).unwrap();
     let line = requests.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(line.contains("/local/"), "{line}");
+}
+
+/// Holds every connection open after a first piece of text, until told to
+/// finish; tells which path each request used.
+fn serve_held() -> (String, mpsc::Receiver<String>, mpsc::Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !data.windows(7).any(|w| w == b"stream\"") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => data.extend_from_slice(&buf[..n]),
+                }
+            }
+            let line = String::from_utf8_lossy(&data)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"early\"}}]}\n\n",
+            );
+            held.push(stream);
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+        let _ = finished.recv();
+        for mut stream in held {
+            let _ = stream.write_all(
+                b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" late\"}}]}\n\n\
+                 data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                 data: [DONE]\n\n",
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+        }
+    });
+    (url, rx, finish)
+}
+
+/// P4-035: disabling one model provider names and ends its requests only.
+/// Another provider's running request finishes, the audit and the token
+/// budget stay, and nothing late reaches the chat.
+#[test]
+fn disabling_a_provider_ends_only_its_requests() {
+    let (url, requests, finish) = serve_held();
+    let f = fixture(&format!(
+        "[ai]\n\n[[ai.providers]]\nid = \"near\"\nkind = \"local\"\nbase_url = \"{url}/local/v1\"\nmodels = [\"m\"]\n\n[[ai.providers]]\nid = \"other\"\nkind = \"openai-compatible\"\nbase_url = \"{url}/compat/v1\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"near/m\"\n"
+    ));
+    let mut ide = open(&f);
+    let id = ide
+        .with_ai(|ai, ide| ai.ask(ide, None, Purpose::Chat, "hello"))
+        .unwrap();
+    ide.with_ai(|ai, ide| ai.send(ide, id)).unwrap();
+    let line = requests.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(line.contains("/local/"), "{line}");
+    let other = ide.with_ai(|ai, ide| {
+        let service = ai.service_mut().unwrap();
+        let prepared = service
+            .prepare_request_to(
+                ide,
+                Purpose::Chat,
+                Some(&ide_core::ai::registry::Route {
+                    provider: ide_core::ai::registry::AiProviderId::new("other").unwrap(),
+                    model: ide_core::ai::registry::ModelId::new("m").unwrap(),
+                }),
+                "question",
+                ide_core::ai::model::ModelRequest::from_messages(vec![ide_core::ai::ChatMessage {
+                    role: "user",
+                    content: "hello".into(),
+                }]),
+                ide_core::ai::permission::Operation::ShareSelection,
+                Vec::new(),
+            )
+            .unwrap();
+        service.send(ide, prepared, Instant::now()).unwrap()
+    });
+    let line = requests.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(line.contains("/compat/"), "{line}");
+    let spent = ide.ai().token_budget().unwrap().spent;
+
+    // The plan names the request, and only the disabled provider's.
+    let plan = ide.extension_disable_plan("sorite.local-models").unwrap();
+    assert_eq!(plan.operations.len(), 1, "{:?}", plan.operations);
+    assert_eq!(plan.operations[0].kind, OperationKind::AiRequest);
+    assert_eq!(plan.operations[0].title, "near/m");
+
+    ide.set_extension_enabled("sorite.local-models", false)
+        .unwrap();
+    ide.poll(Instant::now());
+    let status = ide.ai().chat.status.clone();
+    assert!(
+        status.starts_with("Cancelled") && status.contains("sorite.local-models"),
+        "{status}"
+    );
+    let service = ide.ai().service().expect("the service is kept");
+    assert_eq!(service.active_jobs(), 1, "the other request runs on");
+    assert!(ide.ai().token_budget().unwrap().spent >= spent);
+
+    finish.send(()).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while ide.ai().service().unwrap().active_jobs() > 0 {
+        assert!(Instant::now() < end, "timed out waiting for the answer");
+        ide.poll(Instant::now());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let audit: Vec<_> = ide.ai().service().unwrap().audit().cloned().collect();
+    assert_eq!(audit.len(), 2);
+    assert!(audit[0].outcome.contains("sorite.local-models"));
+    assert_eq!(audit[1].job, other);
+    assert_eq!(audit[1].outcome, "finished");
+    let shown: String = ide.ai().chat.turns.iter().map(|t| t.text.clone()).collect();
+    assert!(!shown.contains("late"), "{shown}");
 }

@@ -355,6 +355,9 @@ pub enum AiEvent {
     Finished,
     Failed(String),
     Cancelled,
+    /// Cancelled by the host, not by the person, with the reason (its
+    /// provider was turned off, the workspace changed).
+    Withdrawn(String),
 }
 
 impl AiEvent {
@@ -362,7 +365,7 @@ impl AiEvent {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            AiEvent::Finished | AiEvent::Failed(_) | AiEvent::Cancelled
+            AiEvent::Finished | AiEvent::Failed(_) | AiEvent::Cancelled | AiEvent::Withdrawn(_)
         )
     }
 }

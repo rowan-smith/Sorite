@@ -3249,7 +3249,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | Part | State |
 |---|---|
 | A. Local packages, author commands, authoring guide, versioning policy | delivered below |
-| B. Cancelling one model provider's requests; workspace switch lifecycle | open |
+| B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
 | C. Extension profiles and recommendations | open |
 | D. Appearance and icon packs | open |
 | E. Remaining contribution points | open |
@@ -3280,3 +3280,30 @@ Found on the way:
 **Limits.** Packages are not signed, so replacing an extension asks for its permissions again. Work of an extension's dependents is asked to stop but not waited for before the files move. Another open Sorite window sees the change at its next start. No file type is registered with the operating system. The crash test recreates the folder states a crash leaves; no process was killed in the middle of a rename.
 
 **Verification (Linux, 2026-12-25).** `ide-core` 1,292 tests in all its targets: one failed at first, the list of the session's fields, where the package state is now recorded with its reason; that test passes since. `ide-extensions` and `ide-workbench` pass. Desktop 292 with the bridge feature: one failed at first (a number without a token or a reason in the toolbar) and passes since. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`, the docs build, the reference check and the test tiers pass. Windows and macOS runs come from CI and are not claimed here.
+
+### Part B: one provider's requests, and workspace switches {#p4-035-lifecycle}
+
+Closes the EM-011 limit and the two owner requirements of 2026-12-24 (see the [EM-013 owner decisions](extension-management-validation.md#em-013-owner)). Code: `AiRegistry::set_providers`, `AiService::set_providers`, `AiSession::follow_providers`, `extension_scopes.rs`. No new setting, prompt or permission.
+
+| Requirement | Evidence |
+|---|---|
+| Disabling one model provider kind cancels only its requests; the service, audit, token budget, other requests and clients stay | `service::turning_a_provider_kind_off_ends_only_its_own_requests`; through the extension, with real loopback connections, `extension_ai::disabling_a_provider_ends_only_its_requests` |
+| Late output of a cancelled request is not delivered | both tests above; the reason is the only event that arrives |
+| Its grants end, and an open preview for it closes | the service test; `AiSession::follow_providers` |
+| A kind that returns with settings that are not valid stops nobody else | `service::a_kind_that_returns_misconfigured_does_not_stop_the_others` |
+| The disable plan names its running requests, like every other owned operation | `extension_ai::disabling_a_provider_ends_only_its_requests` |
+| A workspace switch stops only affected owned work, keeps unsaved edits, earlier results and settings, drops late results, asks nothing and says why | `extension_disable::a_workspace_switch_stops_only_the_affected_work_and_says_why` |
+
+Changes a person sees:
+
+- A request that Sorite ended itself now says why: *Cancelled: the model provider `local` is off: its extension `sorite.local-models` is disabled*, or *Cancelled: the workspace or its permissions changed*. A request the person cancelled still reads *Cancelled*.
+- Disabling a model provider in the Extensions view while it is answering asks first, as disabling any extension with running work does. A workspace switch never asks; it leaves a notice such as *Stopped run "build": Example is off in this workspace.*
+
+Found on the way:
+
+- Before this change, disabling a provider dropped the service while the chat was waiting for an answer, so the chat never got an end for that request.
+- A workspace without a definition is known by its first folder. Moving another folder to the front, or saving a definition, changed which preferences and grants belonged to the workspace, but they were applied only when a folder was next added or removed. They are applied at once now.
+
+**Limits.** Opening another folder still ends every AI request of the previous workspace, whichever provider it uses, because its context may be sent only from there. Registering an adapter's provider kind no longer disturbs running requests.
+
+**Verification (Linux, 2026-12-25).** `ide-core` 1,294 tests in all its targets, `ide-ai` service tests, `ide-workbench` and the desktop tests with the bridge feature pass; clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu` is clean. Two tests that expected a bare *cancelled* after a permission or workspace change now expect the reason as well. Windows and macOS runs come from CI and are not claimed here.

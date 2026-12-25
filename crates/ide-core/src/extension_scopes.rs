@@ -20,7 +20,12 @@ use crate::Ide;
 use crate::config::{
     DEFAULT_DISABLED_EXTENSIONS, MAX_WORKSPACE_EXTENSION_IDS, MAX_WORKSPACE_PREFERENCES,
 };
-use crate::extension_disable::{DisableChoice, DisableError, DisableOutcome};
+use crate::extension_disable::{
+    DisableChoice, DisableError, DisableOutcome, DisablePlan, OperationKind,
+};
+
+/// How many stopped operations a workspace switch names.
+const MAX_NAMED_OPERATIONS: usize = 3;
 
 /// Where a preference is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -321,10 +326,16 @@ impl Ide {
         let mut changed = false;
         for id in &off {
             match self.extension_disable_plan(id) {
-                Ok(plan) => match self.apply_disable(&plan, false, false) {
-                    Ok(outcome) => changed |= outcome != DisableOutcome::Unchanged,
-                    Err(err) => log::warn!("{id}: not disabled for this workspace: {err}"),
-                },
+                Ok(plan) => {
+                    let stopped = self.stopped_by_switch(&plan);
+                    match self.apply_disable(&plan, false, false) {
+                        Ok(outcome) => {
+                            changed |= outcome != DisableOutcome::Unchanged;
+                            self.notices.extend(stopped.map(crate::Notice::Info));
+                        }
+                        Err(err) => log::warn!("{id}: not disabled for this workspace: {err}"),
+                    }
+                }
                 Err(err) => log::warn!("{id}: not disabled for this workspace: {err}"),
             }
         }
@@ -339,5 +350,43 @@ impl Ide {
             self.extensions_changed();
         }
         changed || enabled
+    }
+
+    /// What a workspace switch is about to stop and why, as a notice:
+    /// nobody is asked, so the person learns it here. Runs that were
+    /// already ending are left out.
+    fn stopped_by_switch(&self, plan: &DisablePlan) -> Option<String> {
+        let ending: Vec<u64> = self
+            .task_runs()
+            .into_iter()
+            .filter(|r| r.state == crate::tasks::RunState::Cancelling)
+            .map(|r| r.id.0)
+            .collect();
+        let stopped: Vec<String> = plan
+            .operations
+            .iter()
+            .filter(|o| o.kind != OperationKind::Task || !ending.contains(&o.id))
+            .map(|o| format!("{} \"{}\"", o.kind.label(), o.title))
+            .collect();
+        if stopped.is_empty() {
+            return None;
+        }
+        let named = stopped.len().min(MAX_NAMED_OPERATIONS);
+        let more = match stopped.len() - named {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        let extension = self
+            .extensions
+            .get(&plan.extension)
+            .map_or(plan.extension.as_str(), |r| {
+                r.manifest
+                    .as_ref()
+                    .map_or(plan.extension.as_str(), |m| m.name.as_str())
+            });
+        Some(format!(
+            "Stopped {}{more}: {extension} is off in this workspace.",
+            stopped[..named].join(", ")
+        ))
     }
 }

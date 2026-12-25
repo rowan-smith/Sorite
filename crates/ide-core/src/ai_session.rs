@@ -473,8 +473,8 @@ impl AiSession {
     }
 
     /// Turn the listed built-in model provider kinds off (their extension
-    /// is disabled) and the others on (EM-011). A change drops the
-    /// service, cancelling its requests; the next use rebuilds it.
+    /// is disabled) and the others on (EM-011). Only the requests of a kind
+    /// that went off end (P4-035).
     pub(crate) fn set_kinds_off(&mut self, off: &[(ide_ai::registry::ProviderKind, String)]) {
         let mut changed = false;
         for (_, kind) in crate::ai_providers::BOUND_KINDS {
@@ -488,9 +488,28 @@ impl AiSession {
                 .set_off(&crate::ai_providers::kind_id(*kind), reason);
         }
         if changed {
-            self.service = None;
-            self.changed();
+            self.follow_providers();
         }
+    }
+
+    /// Give the service the current provider kinds. A preview for a kind
+    /// that went off closes; it could no longer be sent.
+    pub(crate) fn follow_providers(&mut self) {
+        let providers = self.interop.model_providers.clone();
+        if let Some(preview) = self
+            .preview
+            .take_if(|p| providers.get(&p.prepared.route.kind).is_none())
+        {
+            self.run_end(
+                preview.run,
+                RunState::Cancelled,
+                "its model provider was turned off",
+            );
+        }
+        if let Some(service) = self.service.as_mut() {
+            service.set_providers(providers.clone(), factory_for(providers));
+        }
+        self.changed();
     }
 
     // ---- conversation -----------------------------------------------------
@@ -1168,6 +1187,7 @@ impl AiSession {
             }
             AiEvent::Finished => Some((RunState::Completed, None)),
             AiEvent::Cancelled => Some((RunState::Cancelled, Some("cancelled".to_owned()))),
+            AiEvent::Withdrawn(reason) => Some((RunState::Cancelled, Some(reason.clone()))),
             AiEvent::Failed(message) => Some((RunState::Failed, Some(message.clone()))),
             AiEvent::Usage(_) | AiEvent::ToolCall(_) | AiEvent::Stopped(_) => None,
         };
@@ -1228,6 +1248,11 @@ impl AiSession {
             AiEvent::Cancelled => {
                 chat.job = None;
                 chat.status = "Cancelled".into();
+                chat.can_retry = true;
+            }
+            AiEvent::Withdrawn(reason) => {
+                chat.job = None;
+                chat.status = format!("Cancelled: {reason}");
                 chat.can_retry = true;
             }
             AiEvent::Failed(message) => {
@@ -1549,7 +1574,7 @@ impl AiSession {
                     self.inline.ghost = None;
                 }
             }
-            AiEvent::Cancelled | AiEvent::Failed(_) => {
+            AiEvent::Cancelled | AiEvent::Withdrawn(_) | AiEvent::Failed(_) => {
                 self.inline.ghost = None;
             }
             AiEvent::Usage(_) | AiEvent::ToolCall(_) | AiEvent::Stopped(_) => {}

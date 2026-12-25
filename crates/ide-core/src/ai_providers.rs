@@ -99,8 +99,7 @@ impl Ide {
 
     /// Admit the kinds whose extension is enabled (and requirement met)
     /// and turn the rest off, from [`Ide::extensions_changed`] and at
-    /// start-up. A change drops the AI service (running requests are
-    /// cancelled) so the next request is built from the new set.
+    /// start-up. Only the requests of a kind that went off are cancelled.
     pub(crate) fn ai_bind_model_providers(&mut self) {
         let mut admitted = Vec::new();
         for record in self.extensions.records() {

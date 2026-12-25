@@ -64,7 +64,11 @@ impl LanguageProvider for SlowTasks {
                 id: format!("{}#{}", self.id, e.folder()),
                 provider: self.id.clone(),
                 root: snapshot.absolute(e.folder()),
-                language: LanguageId::new("fakelang"),
+                language: LanguageId::new(if self.id.as_str().starts_with("test.other") {
+                    "otherlang"
+                } else {
+                    "fakelang"
+                }),
                 model: Default::default(),
                 toolchain: None,
                 targets: vec![ProjectTarget {
@@ -747,4 +751,115 @@ fn disabling_stops_the_debug_sessions_of_its_languages_only() {
         "another extension's session keeps running"
     );
     ide.debug_stop_session(python);
+}
+
+/// Another extension whose provider runs the same kind of task.
+const OTHER: &str = "manifest_version = 2\nid = \"test.other\"\nname = \"other\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\n\
+    [[contributes.languages]]\nid = \"otherlang\"\nname = \"Other\"\nextensions = [\"ot\"]\n\
+    providers = { project = \"test.other/tasks\", tasks = \"test.other/tasks\" }\n";
+
+/// P4-035: a switch between workspaces with different preferences asks
+/// nothing and stops only what the extension that goes off owns. Another
+/// extension's run, unsaved edits, results that were already there and
+/// settings stay; late results are dropped; the reason is told.
+#[test]
+fn a_workspace_switch_stops_only_the_affected_work_and_says_why() {
+    let f = fixture(&[("fake.proj", ""), ("main.fk", "one\n")]);
+    let second = f._dir.path().join("second");
+    fs::create_dir_all(&second).unwrap();
+    let second = ide_core::workspace::canonicalize(&second).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.extra_extensions = vec![FAKE.into(), OTHER.into()];
+    options.providers = ["test.fake/tasks", "test.other/tasks"]
+        .into_iter()
+        .map(|id| {
+            Arc::new(SlowTasks {
+                id: ProviderId::parse(id).unwrap(),
+                program: fake_proc(),
+            }) as Arc<dyn LanguageProvider>
+        })
+        .collect();
+    let mut ide = Ide::new(options);
+    // The second workspace turns the first extension off.
+    ide.open_workspace(&second).unwrap();
+    ide.set_extension_preference(
+        "test.fake",
+        ide_core::extension_scopes::EnablementScope::Workspace,
+        Some(false),
+        DisableChoice::default(),
+    )
+    .unwrap();
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    assert_eq!(status(&ide, "test.fake"), Status::Active);
+    ide.add_roots(vec![second.clone()]).unwrap();
+    wait(&mut ide, "the second folder", |ide| ide.roots().len() == 2);
+    ide.request_projects().unwrap();
+    wait(&mut ide, "discovery", |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let doc = ide.open_file(&f.root.join("main.fk")).unwrap();
+    ide.edit(doc, EditCommand::Insert("edited ".into()));
+    let mut runs = Vec::new();
+    for provider in ["test.fake/tasks", "test.other/tasks"] {
+        let task = ide
+            .task_configs()
+            .iter()
+            .find(|c| c.id.to_string().contains(provider))
+            .unwrap_or_else(|| panic!("no task of {provider}: {:?}", ide.task_configs()))
+            .id
+            .clone();
+        runs.push(ide.run_task(&task).unwrap());
+    }
+    wait(&mut ide, "the early output", |ide| {
+        runs.iter()
+            .all(|r| !ide.task_run(*r).unwrap().problems.is_empty())
+    });
+    ide.take_notices();
+
+    // The second folder becomes the workspace's first: its preferences
+    // apply, without a question.
+    let id = ide.roots()[1].id();
+    ide.move_root(id, 0).unwrap();
+    let notices: Vec<String> = ide
+        .take_notices()
+        .iter()
+        .map(|n| n.text().to_owned())
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n == "Stopped run \"fake build\": fake is off in this workspace."),
+        "{notices:?}"
+    );
+    wait(&mut ide, "the owned run to end", |ide| {
+        !ide.task_run(runs[0]).unwrap().state.is_active()
+    });
+    assert_eq!(ide.task_run(runs[0]).unwrap().state, RunState::Cancelled);
+    assert_eq!(status(&ide, "test.fake"), Status::Disabled);
+    assert_eq!(status(&ide, "test.other"), Status::Active);
+    assert_eq!(
+        ide.document(doc).unwrap().text.text(),
+        "edited one\n",
+        "unsaved edits are kept"
+    );
+    wait(&mut ide, "the other run to finish by itself", |ide| {
+        !ide.task_run(runs[1]).unwrap().state.is_active()
+    });
+    let messages = |ide: &Ide, run| -> Vec<String> {
+        ide.task_run(run)
+            .unwrap()
+            .problems
+            .iter()
+            .map(|p| p.diagnostic.message.clone())
+            .collect()
+    };
+    assert_eq!(messages(&ide, runs[0]), ["early"], "no late result");
+    // Shown worst first.
+    assert_eq!(messages(&ide, runs[1]), ["late", "early"]);
+    // Only the second workspace's preference was ever recorded.
+    assert!(!ide.settings().disabled_extensions.contains("test.fake"));
+    let id = ide.roots()[1].id();
+    ide.move_root(id, 0).unwrap();
+    assert_eq!(status(&ide, "test.fake"), Status::Active);
 }

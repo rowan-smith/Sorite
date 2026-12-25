@@ -614,7 +614,9 @@ impl Ide {
     }
 
     /// Move a root to position `index` (clamped). Only the order changes:
-    /// ids, labels, documents and running work are kept.
+    /// ids, labels, documents and running work are kept. A workspace
+    /// without a definition is known by its first folder, so a new first
+    /// folder brings its own extension preferences and grants.
     pub fn move_root(&mut self, id: RootId, index: usize) -> Result<(), RootError> {
         let from = self
             .roots
@@ -635,6 +637,7 @@ impl Ide {
         // Project ids and the primary root may differ now.
         self.cancel_discovery();
         self.reset_task_configs();
+        self.extensions_roots_changed();
         Ok(())
     }
 
@@ -658,6 +661,9 @@ impl Ide {
         );
         definition.save(file).map_err(|e| e.to_string())?;
         self.definition = Some(canonicalize(file).unwrap_or_else(|_| file.to_path_buf()));
+        // The workspace is known by its definition from now on: the same
+        // preferences and grants as when it is opened again.
+        self.extensions_roots_changed();
         Ok(())
     }
 

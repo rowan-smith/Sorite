@@ -46,6 +46,8 @@ pub enum OperationKind {
     Refactoring,
     /// A version control operation of a provider it binds (EM-009).
     Vcs,
+    /// A request to a model provider it binds (P4-035).
+    AiRequest,
 }
 
 impl OperationKind {
@@ -55,6 +57,7 @@ impl OperationKind {
             Self::Debug => "debug session",
             Self::Refactoring => "refactoring preview",
             Self::Vcs => "version control operation",
+            Self::AiRequest => "AI request",
         }
     }
 }
@@ -368,6 +371,21 @@ impl Ide {
                     extension: extension.to_owned(),
                 }),
         );
+        if let Some(service) = self.ai.as_deref().and_then(|ai| ai.service()) {
+            for kind in self.ai_kinds_of(extension) {
+                out.extend(
+                    service
+                        .requests_of(&crate::ai_providers::kind_id(kind))
+                        .into_iter()
+                        .map(|(id, route)| OwnedOperation {
+                            kind: OperationKind::AiRequest,
+                            id: id.as_u64(),
+                            title: route.to_string(),
+                            extension: extension.to_owned(),
+                        }),
+                );
+            }
+        }
         if self.refactoring_from(&self.owned_servers(extension)) {
             out.push(OwnedOperation {
                 kind: OperationKind::Refactoring,

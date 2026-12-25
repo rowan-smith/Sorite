@@ -267,7 +267,10 @@ fn revoking_sharing_cancels_a_running_request() {
     assert_eq!(s.service.active_jobs(), 1);
 
     ide.set_workspace_sharing(false).unwrap();
-    assert_eq!(terminal(&mut s, &ide, job), AiEvent::Cancelled);
+    assert_eq!(
+        terminal(&mut s, &ide, job),
+        AiEvent::Withdrawn("the workspace or its permissions changed".into())
+    );
     assert_eq!(s.service.active_jobs(), 0);
     wait(
         || s.saw_cancel.load(Ordering::SeqCst),
@@ -300,7 +303,10 @@ fn changing_workspace_cancels_running_and_invalidates_prepared_requests() {
 
     ide.close_document(doc, true).unwrap();
     ide.open_workspace(&f.other).unwrap();
-    assert_eq!(terminal(&mut s, &ide, job), AiEvent::Cancelled);
+    assert_eq!(
+        terminal(&mut s, &ide, job),
+        AiEvent::Withdrawn("the workspace or its permissions changed".into())
+    );
     wait(
         || s.saw_cancel.load(Ordering::SeqCst),
         "the provider to observe cancellation",

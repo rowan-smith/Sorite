@@ -592,6 +592,9 @@ impl AgentRun {
             AiEvent::Finished => turn.done = Some(Ok(())),
             AiEvent::Failed(message) => turn.done = Some(Err(message.clone())),
             AiEvent::Cancelled => turn.done = Some(Err("the request was cancelled".into())),
+            AiEvent::Withdrawn(reason) => {
+                turn.done = Some(Err(format!("the request was cancelled: {reason}")));
+            }
         }
     }
 

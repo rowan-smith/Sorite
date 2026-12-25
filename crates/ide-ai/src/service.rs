@@ -19,7 +19,8 @@ use crate::context::{ContextBudget, ContextBundle, ContextEngine, Retrieved, UNT
 use crate::host::{AiHost, ContextRequest};
 use crate::model::{Count, ModelRequest};
 use crate::permission::{Denied, GrantId, Grants, Need, Operation, PathScope, WorkspaceScope};
-use crate::registry::{AiProviderId, AiRegistry, Purpose, ResolvedRoute};
+use crate::providers::{ModelProviders, ProviderKindId};
+use crate::registry::{AiProviderId, AiRegistry, ClientFactory, Purpose, ResolvedRoute, Route};
 use crate::workflows::Workflow;
 use crate::{
     AiAction, AiError, AiEvent, AiJob, AiLimits, AiProvider, CancelToken, ChatMessage, Timeouts,
@@ -68,6 +69,12 @@ impl Default for SchedulerLimits {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AiJobId(u64);
+
+impl AiJobId {
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
+}
 
 /// What the user asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +265,12 @@ struct Running {
     job: Option<AiJob>,
     pending: Option<(Arc<dyn AiProvider>, ModelRequest, AiLimits)>,
     kind: JobKind,
+    route: Route,
+    /// The kind of the provider it is sent to.
+    provider: ProviderKindId,
+    /// The provider was turned off: why. The request ends with this
+    /// reason and nothing it still reports is delivered.
+    withdrawn: Option<String>,
     scope: WorkspaceScope,
     deadline: Option<Instant>,
     audit: usize,
@@ -360,6 +373,50 @@ impl AiService {
         self.cancel_all();
         self.grants.revoke_all();
         Ok(())
+    }
+
+    /// Replace the provider kinds (a model provider's extension was
+    /// enabled or disabled, or an adapter registered one). Only the
+    /// requests, clients and grants of kinds that went off end, with the
+    /// reason; the token budget, the audit and every other provider's
+    /// requests stay.
+    pub fn set_providers(&mut self, providers: ModelProviders, factory: ClientFactory) {
+        let gone = self.registry.set_providers(providers, factory);
+        if gone.is_empty() {
+            return;
+        }
+        let registry = &self.registry;
+        self.grants.revoke_routes(|route| {
+            registry
+                .provider(&route.provider)
+                .is_none_or(|p| registry.providers().get(&p.kind).is_none())
+        });
+        let mut withdrew = false;
+        for running in self.jobs.values_mut() {
+            let Some((kind, why)) = gone.iter().find(|(kind, _)| *kind == running.provider) else {
+                continue;
+            };
+            running.pending = None;
+            if let Some(job) = &running.job {
+                job.cancel();
+            }
+            running
+                .withdrawn
+                .get_or_insert_with(|| format!("the model provider `{kind}` is off: {why}"));
+            withdrew = true;
+        }
+        if withdrew {
+            (self.waker)();
+        }
+    }
+
+    /// The requests in flight or queued for `kind`: their ids and routes.
+    pub fn requests_of(&self, kind: &ProviderKindId) -> Vec<(AiJobId, Route)> {
+        self.jobs
+            .iter()
+            .filter(|(_, r)| r.provider == *kind && r.withdrawn.is_none())
+            .map(|(id, r)| (*id, r.route.clone()))
+            .collect()
     }
 
     /// Build the request for `action` and its exact preview. No network.
@@ -823,6 +880,9 @@ impl AiService {
             job: None,
             pending: Some((client, prepared.request, limits)),
             kind: prepared.kind,
+            route: prepared.route.route,
+            provider: prepared.route.kind,
+            withdrawn: None,
             scope: prepared.scope,
             deadline: None,
             audit,
@@ -884,8 +944,23 @@ impl AiService {
                     job.cancel();
                 }
                 running.pending = None;
-                out.push((*id, AiEvent::Cancelled));
-                finished.push((*id, "cancelled: permission changed".to_owned()));
+                let reason = "the workspace or its permissions changed".to_owned();
+                finished.push((*id, format!("cancelled: {reason}")));
+                out.push((*id, AiEvent::Withdrawn(reason)));
+                continue;
+            }
+            if let Some(reason) = running.withdrawn.take() {
+                running.job = None;
+                if !running.settled {
+                    // The text that already arrived was generated.
+                    running.settled = true;
+                    self.budget.spent = self
+                        .budget
+                        .spent
+                        .saturating_add(running.output_bytes.div_ceil(3));
+                }
+                finished.push((*id, format!("cancelled: {reason}")));
+                out.push((*id, AiEvent::Withdrawn(reason)));
                 continue;
             }
             if running.job.is_none() && running.pending.is_none() {
@@ -1010,6 +1085,7 @@ fn outcome_label(event: &AiEvent) -> String {
     match event {
         AiEvent::Finished => "finished".into(),
         AiEvent::Cancelled => "cancelled".into(),
+        AiEvent::Withdrawn(reason) => format!("cancelled: {reason}"),
         // Error text comes from the adapter, which scrubs secrets.
         AiEvent::Failed(message) => format!("failed: {message}"),
         AiEvent::Chunk(_) | AiEvent::ToolCall(_) | AiEvent::Usage(_) | AiEvent::Stopped(_) => {
