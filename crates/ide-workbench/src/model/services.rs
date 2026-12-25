@@ -51,6 +51,10 @@ pub enum NoteKind {
     Info,
     /// Reads the next page when chosen.
     More,
+    /// The person has to allow the connection first.
+    Access,
+    /// The person disconnected it.
+    Disconnected,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,6 +149,8 @@ pub struct ServicesView {
 fn tone_of(state: &ConnectionState) -> (String, Tone) {
     match state {
         ConnectionState::Idle => ("Not connected".into(), Tone::Neutral),
+        ConnectionState::NeedsAccess(_) => ("Not allowed yet".into(), Tone::Warning),
+        ConnectionState::Disconnected => ("Disconnected".into(), Tone::Neutral),
         ConnectionState::Connecting => ("Connecting".into(), Tone::Busy),
         ConnectionState::Connected(_) => ("Connected".into(), Tone::Success),
         ConnectionState::Unavailable(_) => ("Unavailable".into(), Tone::Error),
@@ -325,6 +331,13 @@ impl ServicesView {
                 ConnectionState::Unavailable(why) => {
                     rows.push(note(&key, 2, NoteKind::Error, why.clone()));
                 }
+                ConnectionState::NeedsAccess(why) => {
+                    rows.push(note(&key, 2, NoteKind::Access, why.clone()));
+                }
+                ConnectionState::Disconnected => {
+                    let words = "You disconnected it.".into();
+                    rows.push(note(&key, 2, NoteKind::Disconnected, words));
+                }
                 ConnectionState::Connecting | ConnectionState::Idle => {
                     rows.push(note(&key, 2, NoteKind::Busy, "Connecting…".into()));
                 }
@@ -440,7 +453,7 @@ impl ServicesView {
     /// What to say while there are no connections: also which declared
     /// services this build cannot reach, and why.
     pub fn empty_message(ide: &Ide) -> String {
-        let mut out = "No connections yet. A service appears here once it is connected.".to_owned();
+        let mut out = "No services yet. Add one to see what it runs and to control it.".to_owned();
         for k in ide.service_kinds() {
             if let Some(why) = &k.off {
                 out.push_str(&format!("\n{}: {why}", k.descriptor.title));
@@ -549,11 +562,21 @@ impl ServicesView {
         }
     }
 
-    /// The one selected resource, whose details are shown.
+    /// Choose a connection's own row.
+    pub fn choose_connection(&mut self, connection: ServiceConnectionId) {
+        let key = RowKey {
+            connection,
+            path: Vec::new(),
+        };
+        self.selected = BTreeSet::from([key.clone()]);
+        self.anchor = Some(key.clone());
+        self.focused = Some(key);
+    }
+
+    /// The one selected row, whose details are shown.
     pub fn detail_of(&self) -> Option<&RowKey> {
         let mut all = self.selected.iter();
-        all.next()
-            .filter(|k| !k.path.is_empty() && all.next().is_none())
+        all.next().filter(|_| all.next().is_none())
     }
 
     // ---- narrowing --------------------------------------------------------
@@ -646,7 +669,7 @@ impl ServicesView {
             return;
         };
         self.message = match ide.service_invoke(id, action, &nodes) {
-            Ok(Invoked::Confirm(_) | Invoked::Started(_)) => None,
+            Ok(Invoked::Confirm(_) | Invoked::Started(_) | Invoked::Preparing) => None,
             Err(err) => Some(refusal(&err)),
         };
     }
@@ -879,7 +902,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use ide_core::services::synthetic::{Control, KIND};
+    use ide_core::services::synthetic::Control;
     use ide_core::{IdeOptions, config::ConfigPaths};
 
     struct Fixture {
@@ -894,9 +917,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
         let control = ide.register_synthetic_service();
-        let id = ide
-            .add_service_connection(KIND, "local", "Farm", BTreeMap::new())
-            .unwrap();
+        let id = ide.connect_synthetic_service("Farm");
         Fixture {
             _dir: dir,
             ide,
@@ -946,7 +967,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             ServicesView::empty_message(&ide),
-            "No connections yet. A service appears here once it is connected.\n\
+            "No services yet. Add one to see what it runs and to control it.\n\
              Example farm: this build of Sorite has no provider for it"
         );
         ide.register_synthetic_service();

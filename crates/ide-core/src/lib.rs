@@ -46,6 +46,7 @@ pub mod documents;
 pub mod editorconfig;
 pub mod exclusions;
 pub mod facts;
+mod file_lock;
 pub mod fonts;
 mod fsio;
 pub mod icon_images;

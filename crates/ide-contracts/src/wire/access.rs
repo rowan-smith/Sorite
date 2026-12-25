@@ -31,6 +31,9 @@ pub enum Privilege {
     UnreviewedWrite,
     DebuggerControl,
     Secret,
+    /// Use a service through one connection. Held by the connection, not
+    /// by a folder (ADR 0068).
+    Service(super::ServiceClass),
 }
 
 /// How much a call may do, checked in one place by the core.

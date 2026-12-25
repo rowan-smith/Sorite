@@ -14,9 +14,12 @@
 //! while no Services view is shown: [`IDLE_GRACE`] after the last one is
 //! hidden, watches stop and what was read is dropped.
 //!
-//! Until connections have grants of their own (ADR 0068, DS-004), a
-//! connection may only be read; actions that change anything are refused.
+//! A connection is used for what the person allowed and nothing else
+//! ([`connections`], ADR 0068). Every call is checked against that when it
+//! starts: [`ServicesState::start`] and [`ServicesState::follow`] are the
+//! only two places that reach a provider.
 
+mod connections;
 mod streams;
 #[cfg(any(test, feature = "testing"))]
 pub mod synthetic;
@@ -29,12 +32,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ide_contracts::services::{
-    ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress, OperationSink,
+    CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress, OperationSink,
     ServiceProvider,
 };
 use ide_contracts::{
-    CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline, Detail,
-    DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ResourceNode,
+    ActionNeeds, CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline,
+    Detail, DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ResourceNode,
     ServiceClass, ServiceConnectionId, ServiceFilter, ServiceKindDescriptor, bound_nodes,
     service_line,
 };
@@ -42,6 +45,10 @@ use ide_contracts::{
 use crate::Ide;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
+pub use connections::{
+    Access, AccessAsk, AccessRequest, ConnectionDraft, MAX_SUGGESTIONS, REMOTE_REFUSED,
+    RETRY_FIRST, RETRY_MOST, SUGGESTIONS_FILE, ServiceSuggestion,
+};
 pub use streams::{
     MAX_SAMPLES, MAX_SERIES, MAX_STREAMS, MAX_STREAMS_ALL, MeasuredView, STREAM_GRACE,
     STREAM_INTERVAL, SeriesView, StreamState, StreamView,
@@ -85,6 +92,10 @@ pub enum ConnectionState {
     /// Not in use: nothing shows it.
     #[default]
     Idle,
+    /// The person has to allow it first, and why.
+    NeedsAccess(String),
+    /// The person disconnected it.
+    Disconnected,
     Connecting,
     /// What answered, for people.
     Connected(String),
@@ -104,6 +115,15 @@ pub struct ConnectionView {
     pub id: ServiceConnectionId,
     pub name: String,
     pub kind: Arc<ServiceKindDescriptor>,
+    pub connection_kind: String,
+    pub settings: Arc<BTreeMap<String, String>>,
+    /// Secret fields that have a value.
+    pub secrets: BTreeSet<String>,
+    /// What the person allowed.
+    pub access: Option<Access>,
+    pub target: ide_contracts::ExecutionTarget,
+    /// What the last test by the person said.
+    pub tested: Option<Result<String, String>>,
     pub state: ConnectionState,
     pub filter: ServiceFilter,
     /// Grows when everything read from the service was given up.
@@ -229,14 +249,23 @@ pub struct ServiceConfirmation {
     /// The provider's own sentence, as text.
     pub text: Option<String>,
     pub classes: Vec<ServiceClass>,
+    /// Why it can do more than usual, as the provider says.
+    pub elevated: Option<String>,
+    /// Where the connection leads.
+    pub endpoint: Option<String>,
     /// Names, with ids where they differ.
     pub targets: Vec<String>,
 }
 
+#[derive(Clone)]
 struct PendingConfirmation {
     view: ServiceConfirmation,
     epoch: u64,
     nodes: Vec<(NodeId, String, String)>,
+    /// The person has to agree, or agreed.
+    asks: bool,
+    /// The provider has to say what it really does.
+    prepares: bool,
 }
 
 /// What asking for an action led to.
@@ -246,6 +275,9 @@ pub enum Invoked {
     /// [`Ide::service_confirm`].
     Confirm(Box<ServiceConfirmation>),
     Started(u64),
+    /// The provider is asked what this would really do. Then it asks the
+    /// person ([`Ide::service_confirmation`]), starts, or fails.
+    Preparing,
 }
 
 /// What a thread of its own follows.
@@ -270,8 +302,23 @@ struct Connection {
     kind: String,
     connection_kind: String,
     settings: Arc<BTreeMap<String, String>>,
-    /// What the person allowed (DS-004). Reading only, until then.
-    classes: BTreeSet<ServiceClass>,
+    /// Secret fields that have a value in the credential store.
+    secrets: BTreeSet<String>,
+    /// Where it is reached from.
+    target: ide_contracts::ExecutionTarget,
+    access: Option<Access>,
+    /// Why the last permission was taken back.
+    withdrawn: Option<String>,
+    /// That could not be saved yet.
+    unsaved: bool,
+    /// Grows when how it is reached or used changes.
+    revision: u64,
+    /// The person disconnected it.
+    held: bool,
+    tested: Option<Result<String, String>>,
+    /// Failed connections in a row, and when to try again.
+    tries: u32,
+    retry_at: Option<Instant>,
     state: ConnectionState,
     epoch: u64,
     filter: ServiceFilter,
@@ -340,10 +387,22 @@ struct Kind {
     /// Declared by an extension's manifest, not by this build.
     declared: bool,
     off: Option<String>,
+    /// The installation of the extension that declares it.
+    install: String,
 }
 
 enum Call {
     Connect,
+    /// The person asks whether it answers.
+    Test,
+    /// Where the connection leads, for a question to the person.
+    Endpoint {
+        ask: u64,
+    },
+    /// What an action would really do.
+    Needs {
+        plan: Box<PendingConfirmation>,
+    },
     Children {
         parent: Option<NodeId>,
         filter: ServiceFilter,
@@ -364,7 +423,20 @@ enum Call {
         action: String,
         nodes: Vec<NodeId>,
         sink: OperationSink,
+        plan: Box<PendingConfirmation>,
     },
+}
+
+impl Call {
+    /// What the connection must be allowed for. `None`: nothing in the
+    /// service is reached.
+    fn classes(&self) -> Option<&[ServiceClass]> {
+        match self {
+            Self::Endpoint { .. } => None,
+            Self::Invoke { plan, .. } => Some(&plan.view.classes),
+            _ => Some(&[ServiceClass::Inspect]),
+        }
+    }
 }
 
 struct PendingCall {
@@ -383,6 +455,9 @@ struct Read {
 
 enum Reply {
     Connect(Result<ConnectionInfo, ContractError>),
+    Test(Result<ConnectionInfo, ContractError>),
+    Endpoint(u64, Result<Option<String>, ContractError>),
+    Needs(Box<PendingConfirmation>, Result<ActionNeeds, ContractError>),
     Children(Option<NodeId>, bool, Result<Read, ContractError>),
     Nodes(
         Vec<NodeId>,
@@ -394,6 +469,13 @@ enum Reply {
     FollowEnded(Follows, Result<(), ContractError>),
 }
 
+/// The provider's answer, and where the connection leads when that is not
+/// what the person allowed.
+struct Carried {
+    reply: Reply,
+    moved: Option<String>,
+}
+
 type Followed = Result<(), ContractError>;
 
 struct Answer {
@@ -401,6 +483,7 @@ struct Answer {
     connection: ServiceConnectionId,
     epoch: u64,
     reply: Reply,
+    moved: Option<String>,
 }
 
 struct Running {
@@ -426,6 +509,13 @@ pub(crate) struct ServicesState {
     workers: Workers,
     answers: (Sender<Answer>, Receiver<Answer>),
     confirmation: Option<PendingConfirmation>,
+    store: connections::Store,
+    asking: Option<connections::Asking>,
+    suggestions: Vec<ServiceSuggestion>,
+    secrets: Option<connections::SecretLookup>,
+    secrets_ready: bool,
+    /// Targets that are not connected.
+    offline: BTreeSet<ide_contracts::ExecutionTarget>,
     next: u64,
     shown: bool,
     /// When the grace after the last view was hidden ends.
@@ -451,6 +541,12 @@ impl Default for ServicesState {
             workers: Workers::default(),
             answers: channel(),
             confirmation: None,
+            store: connections::Store::default(),
+            asking: None,
+            suggestions: Vec::new(),
+            secrets: None,
+            secrets_ready: false,
+            offline: BTreeSet::new(),
             next: 1,
             shown: false,
             idle_at: None,
@@ -466,6 +562,9 @@ fn given_up(what: &Call) -> Reply {
     let late = ContractError::TimedOut;
     match what {
         Call::Connect => Reply::Connect(Err(late)),
+        Call::Test => Reply::Test(Err(late)),
+        Call::Endpoint { ask } => Reply::Endpoint(*ask, Err(late)),
+        Call::Needs { plan } => Reply::Needs(plan.clone(), Err(late)),
         Call::Children { parent, from, .. } => {
             Reply::Children(parent.clone(), from.is_some(), Err(late))
         }
@@ -475,9 +574,96 @@ fn given_up(what: &Call) -> Reply {
     }
 }
 
-/// Carry out a call on a worker. The reply is bounded here, off the owner
-/// thread.
+/// Whether the connection still leads where the person allowed. Returns
+/// where it leads now when not.
+fn still_there(
+    provider: &dyn ServiceProvider,
+    cx: &CallContext,
+    to: &ConnectionContext,
+) -> Result<Option<String>, ContractError> {
+    let now = connections::clean_endpoint(provider.endpoint(cx, to))?;
+    if now.as_deref().unwrap_or_default() == &*to.endpoint {
+        Ok(None)
+    } else {
+        Ok(Some(now.unwrap_or_else(|| "an unknown place".into())))
+    }
+}
+
+/// Look once more, just before an operation: it leads to the same place,
+/// is about the same resources and does what the person was told.
+fn checked_again(
+    provider: &dyn ServiceProvider,
+    kind: &ServiceKindDescriptor,
+    cx: &CallContext,
+    to: &ConnectionContext,
+    plan: &PendingConfirmation,
+) -> Result<Option<String>, ContractError> {
+    if let Some(now) = still_there(provider, cx, to)? {
+        return Ok(Some(now));
+    }
+    let ids: Vec<NodeId> = plan.nodes.iter().map(|(id, ..)| id.clone()).collect();
+    if plan.asks {
+        let mut now = provider.nodes(cx, to, &ids)?;
+        bound_nodes(&mut now, kind);
+        let same = plan.nodes.iter().all(|(id, kind, label)| {
+            now.iter()
+                .any(|n| n.id == *id && n.kind == *kind && n.label == *label)
+        });
+        if !same {
+            return Err(ContractError::Stale);
+        }
+    }
+    if plan.prepares {
+        let needs = provider.needs(cx, to, &plan.view.action, &ids)?;
+        if needs.classes.iter().any(|c| !plan.view.classes.contains(c))
+            || needs.elevated.as_deref().map(service_line) != plan.view.elevated
+        {
+            return Err(ContractError::Stale);
+        }
+    }
+    if cx.cancel().is_cancelled() {
+        return Err(ContractError::Cancelled);
+    }
+    Ok(None)
+}
+
+/// Carry out a call on a worker, after the checks that need the provider.
 fn carry_out(
+    provider: &dyn ServiceProvider,
+    kind: &ServiceKindDescriptor,
+    cx: &CallContext,
+    to: &ConnectionContext,
+    call: Call,
+) -> Carried {
+    let check = match &call {
+        Call::Connect | Call::Test | Call::Needs { .. } => still_there(provider, cx, to),
+        Call::Invoke { plan, .. } => checked_again(provider, kind, cx, to, plan),
+        _ => Ok(None),
+    };
+    match check {
+        Ok(None) => Carried {
+            reply: answer(provider, kind, cx, to, call),
+            moved: None,
+        },
+        Ok(Some(now)) => Carried {
+            reply: with_error(
+                given_up(&call),
+                ContractError::Denied {
+                    reason: "it leads somewhere else than you allowed".into(),
+                    needs: None,
+                },
+            ),
+            moved: Some(now),
+        },
+        Err(err) => Carried {
+            reply: with_error(given_up(&call), err),
+            moved: None,
+        },
+    }
+}
+
+/// The reply is bounded here, off the owner thread.
+fn answer(
     provider: &dyn ServiceProvider,
     kind: &ServiceKindDescriptor,
     cx: &CallContext,
@@ -486,6 +672,15 @@ fn carry_out(
 ) -> Reply {
     match call {
         Call::Connect => Reply::Connect(provider.test_connection(cx, to)),
+        Call::Test => Reply::Test(provider.test_connection(cx, to)),
+        Call::Endpoint { ask } => {
+            Reply::Endpoint(ask, connections::clean_endpoint(provider.endpoint(cx, to)))
+        }
+        Call::Needs { plan } => {
+            let ids: Vec<NodeId> = plan.nodes.iter().map(|(id, ..)| id.clone()).collect();
+            let result = provider.needs(cx, to, &plan.view.action, &ids);
+            Reply::Needs(plan, result)
+        }
         Call::Children {
             parent,
             filter,
@@ -551,7 +746,40 @@ fn carry_out(
             action,
             nodes,
             sink,
+            plan: _,
         } => Reply::Invoke(operation, provider.invoke(cx, to, &action, &nodes, &sink)),
+    }
+}
+
+/// What a provider is told about a connection, for one call.
+fn context_for(
+    secrets: &Option<connections::SecretLookup>,
+    id: ServiceConnectionId,
+    c: &Connection,
+) -> ConnectionContext {
+    let names = c.secrets.clone();
+    ConnectionContext {
+        connection: id,
+        connection_kind: c.connection_kind.clone(),
+        settings: Arc::clone(&c.settings),
+        endpoint: c
+            .access
+            .as_ref()
+            .and_then(|a| a.endpoint.as_deref())
+            .unwrap_or_default()
+            .into(),
+        secrets: match secrets {
+            Some(lookup) if !names.is_empty() => {
+                let lookup = Arc::clone(lookup);
+                CallSecrets::new(move |field| {
+                    names
+                        .contains(field)
+                        .then(|| lookup(&connections::secret_name(id, field)))
+                        .flatten()
+                })
+            }
+            _ => CallSecrets::default(),
+        },
     }
 }
 
@@ -651,6 +879,19 @@ impl ServicesState {
         ) else {
             return;
         };
+        if let Some(classes) = p.call.classes()
+            && let Err(refused) = connection.may(classes)
+        {
+            let (id, epoch, ticket) = (p.connection, p.epoch, p.ticket);
+            self.take(
+                cx,
+                id,
+                epoch,
+                ticket,
+                with_error(given_up(&p.call), refused),
+            );
+            return;
+        }
         let cancel = CancelToken::new();
         let operation = match &p.call {
             Call::Invoke { operation, .. } => Some(*operation),
@@ -664,11 +905,7 @@ impl ServicesState {
             cancel.clone(),
             deadline.map_or(Deadline::NONE, Deadline::at),
         );
-        let to = ConnectionContext {
-            connection: p.connection,
-            connection_kind: connection.connection_kind.clone(),
-            settings: Arc::clone(&connection.settings),
-        };
+        let to = context_for(&self.secrets, p.connection, connection);
         if let Some(op) = operation
             && let Some(op) = connection.operations.iter_mut().find(|o| o.view.id == op)
         {
@@ -682,15 +919,20 @@ impl ServicesState {
         let (ticket, id, epoch) = (p.ticket, p.connection, p.epoch);
         let call = p.call;
         let job = Box::new(move || {
-            let reply = catch_unwind(AssertUnwindSafe(|| {
+            let done = catch_unwind(AssertUnwindSafe(|| {
                 carry_out(&*provider, &kind, &context, &to, call)
             }))
-            .unwrap_or_else(|_| with_error(on_panic, stopped()));
+            .unwrap_or_else(|_| Carried {
+                reply: with_error(on_panic, stopped()),
+                moved: None,
+            });
+            to.secrets.end();
             let _ = answers.send(Answer {
                 ticket,
                 connection: id,
                 epoch,
-                reply,
+                reply: done.reply,
+                moved: done.moved,
             });
             waker();
         });
@@ -773,11 +1015,25 @@ impl ServicesState {
     }
 
     fn connect(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
-        let Some(kind) = self.connections.get(&id).map(|c| c.kind.clone()) else {
+        let Some(c) = self.connections.get_mut(&id) else {
             return;
         };
-        let state = if let Err(why) = self.usable(&kind) {
-            ConnectionState::Unavailable(why)
+        c.retry_at = None;
+        let (held, needs_secrets) = (c.held, !c.secrets.is_empty());
+        let why = c.withdrawn.clone();
+        let readable = c.holds(ServiceClass::Inspect);
+        if let Some(why) = self.access_moved(id) {
+            return self.withdraw(cx, id, why);
+        }
+        let state = if held {
+            ConnectionState::Disconnected
+        } else if let Some(state) = self.not_ready(id) {
+            state
+        } else if !readable {
+            ConnectionState::NeedsAccess(why.unwrap_or_else(|| connections::NOT_ALLOWED.into()))
+        } else if needs_secrets && !self.secrets_ready {
+            // The credential store is opening; it says when it is ready.
+            ConnectionState::Idle
         } else if self.connected() >= MAX_CONNECTED {
             ConnectionState::Unavailable(format!(
                 "{MAX_CONNECTED} services are in use already; close one first"
@@ -792,6 +1048,10 @@ impl ServicesState {
             self.let_go(id, ConnectionState::Unavailable(err.to_string()));
         }
         Self::changed(cx, id, Vec::new());
+    }
+
+    fn context(&self, id: ServiceConnectionId, c: &Connection) -> ConnectionContext {
+        context_for(&self.secrets, id, c)
     }
 
     /// Connect what is shown and not connected.
@@ -821,6 +1081,7 @@ impl ServicesState {
     ) -> Result<(u64, CancelToken), ContractError> {
         let ticket = self.id();
         let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
+        c.may(&[ServiceClass::Inspect])?;
         let provider = Arc::clone(
             self.providers
                 .get(&c.kind)
@@ -828,22 +1089,20 @@ impl ServicesState {
         );
         let cancel = CancelToken::new();
         let context = CallContext::new(Caller::User, cancel.clone(), Deadline::NONE);
-        let to = ConnectionContext {
-            connection: id,
-            connection_kind: c.connection_kind.clone(),
-            settings: Arc::clone(&c.settings),
-        };
+        let to = self.context(id, c);
         let (answers, waker, epoch) = (self.answers.0.clone(), Arc::clone(cx.waker), c.epoch);
         std::thread::Builder::new()
             .name("services-follow".into())
             .spawn(move || {
                 let result = catch_unwind(AssertUnwindSafe(|| body(&*provider, &context, &to)))
                     .unwrap_or_else(|_| Err(stopped()));
+                to.secrets.end();
                 let _ = answers.send(Answer {
                     ticket,
                     connection: id,
                     epoch,
                     reply: Reply::FollowEnded(follows, result),
+                    moved: None,
                 });
                 waker();
             })
@@ -906,7 +1165,18 @@ impl ServicesState {
         };
         match reply {
             Reply::Invoke(..) => {}
+            Reply::Endpoint(ask, result) => self.take_endpoint(cx, id, ask, result),
+            Reply::Needs(plan, result) => self.prepared(cx, *plan, result),
+            Reply::Test(result) => {
+                c.tested = Some(
+                    result
+                        .map(|i| service_line(&i.summary))
+                        .map_err(|e| service_line(&e.to_string())),
+                );
+                Self::changed(cx, id, Vec::new());
+            }
             Reply::Connect(Ok(info)) => {
+                c.tries = 0;
                 c.state = ConnectionState::Connected(service_line(&info.summary));
                 let kind = c.kind.clone();
                 if self.reported.insert(kind.clone()) {
@@ -920,6 +1190,7 @@ impl ServicesState {
                     id,
                     ConnectionState::Unavailable(service_line(&err.to_string())),
                 );
+                self.retry_later(cx.now, id);
                 Self::changed(cx, id, Vec::new());
             }
             Reply::Children(parent, appending, result) => {
@@ -1413,7 +1684,7 @@ impl ServicesState {
         let Some(c) = self.connections.get_mut(&id) else {
             return;
         };
-        if !c.classes.contains(&ServiceClass::Inspect) {
+        if !c.holds(ServiceClass::Inspect) {
             return;
         }
         if let Some(d) = c.details.iter_mut().find(|d| d.node == *node)
@@ -1463,12 +1734,7 @@ impl ServicesState {
             }
             known.push((n.id.clone(), n.kind.clone(), n.label.clone()));
         }
-        if let Some(missing) = action.classes.iter().find(|k| !c.classes.contains(k)) {
-            return Err(ContractError::Denied {
-                reason: format!("{} may not be used to {}", c.name, missing.label()),
-                needs: Some(format!("the permission to {}", missing.label())),
-            });
-        }
+        c.may(&action.classes)?;
         Ok(PendingConfirmation {
             view: ServiceConfirmation {
                 id: 0,
@@ -1479,6 +1745,8 @@ impl ServicesState {
                 title: action.title.clone(),
                 text: action.confirm.clone(),
                 classes: action.classes.clone(),
+                elevated: None,
+                endpoint: c.access.as_ref().and_then(|a| a.endpoint.clone()),
                 targets: known
                     .iter()
                     .map(|(id, _, label)| {
@@ -1492,6 +1760,8 @@ impl ServicesState {
             },
             epoch: c.epoch,
             nodes: known,
+            asks: action.needs_confirmation(),
+            prepares: !action.may_need.is_empty(),
         })
     }
 
@@ -1502,21 +1772,114 @@ impl ServicesState {
         action: &str,
         nodes: &[NodeId],
     ) -> Result<Invoked, ContractError> {
-        let mut plan = self.check(id, action, nodes)?;
-        let asks = self
-            .connections
-            .get(&id)
-            .and_then(|c| self.descriptor(&c.kind))
-            .and_then(|k| k.action(action))
-            .is_some_and(ide_contracts::ServiceAction::needs_confirmation);
-        if asks {
+        // Another window may have taken the permission back.
+        self.follow_file(cx);
+        let plan = self.check(id, action, nodes)?;
+        if plan.prepares {
+            self.call(
+                cx,
+                id,
+                Call::Needs {
+                    plan: Box::new(plan),
+                },
+            )?;
+            return Ok(Invoked::Preparing);
+        }
+        self.proceed(cx, plan)
+    }
+
+    /// Ask the person when needed, else start.
+    fn proceed(
+        &mut self,
+        cx: &mut Cx<'_>,
+        mut plan: PendingConfirmation,
+    ) -> Result<Invoked, ContractError> {
+        if plan.asks {
             plan.view.id = self.id();
             let view = plan.view.clone();
             // One question at a time: a newer one replaces it.
             self.confirmation = Some(plan);
+            Self::changed(cx, view.connection, Vec::new());
             return Ok(Invoked::Confirm(Box::new(view)));
         }
         self.begin(cx, plan).map(Invoked::Started)
+    }
+
+    /// The provider said what an action would really do. It counts only
+    /// within what the action declares.
+    fn prepared(
+        &mut self,
+        cx: &mut Cx<'_>,
+        plan: PendingConfirmation,
+        needs: Result<ActionNeeds, ContractError>,
+    ) {
+        let id = plan.view.connection;
+        let ids: Vec<NodeId> = plan.nodes.iter().map(|(n, ..)| n.clone()).collect();
+        let result = needs.and_then(|needs| {
+            let mut now = self.check(id, &plan.view.action, &ids)?;
+            if now.nodes != plan.nodes || now.epoch != plan.epoch {
+                return Err(ContractError::Stale);
+            }
+            let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
+            let action = self
+                .descriptor(&c.kind)
+                .and_then(|k| k.action(&plan.view.action))
+                .ok_or(ContractError::Unsupported)?;
+            if let Some(extra) = needs
+                .classes
+                .iter()
+                .find(|k| !action.classes.contains(k) && !action.may_need.contains(k))
+            {
+                return Err(ContractError::Denied {
+                    reason: format!(
+                        "it would {} too, which its extension does not declare",
+                        extra.label()
+                    ),
+                    needs: None,
+                });
+            }
+            c.may(&needs.classes)?;
+            for class in needs.classes {
+                if !now.view.classes.contains(&class) {
+                    now.view.classes.push(class);
+                }
+            }
+            now.view.elevated = needs.elevated.as_deref().map(service_line);
+            now.asks |= now.view.elevated.is_some()
+                || now.view.classes.iter().any(|c| c.always_confirmed());
+            Ok(now)
+        });
+        if let Err(err) = result.and_then(|now| self.proceed(cx, now)) {
+            // The person asked for it and looked away: it is listed with
+            // the operations.
+            self.refused(cx, plan, &err);
+        }
+    }
+
+    /// Record an operation that was never started.
+    fn refused(&mut self, cx: &mut Cx<'_>, plan: PendingConfirmation, err: &ContractError) {
+        let (id, operation) = (plan.view.connection, self.id());
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if c.operations.len() >= MAX_OPERATIONS {
+            c.operations.pop_front();
+        }
+        c.operations.push_back(Operation {
+            view: OperationView {
+                id: operation,
+                connection: id,
+                title: plan.view.title,
+                targets: plan.nodes.into_iter().map(|(_, _, label)| label).collect(),
+                state: OperationState::Failed(service_line(&err.to_string())),
+                progress: OperationProgress::default(),
+                reconciled: true,
+            },
+            nodes: Vec::new(),
+            ticket: 0,
+            sink: OperationSink::new(Arc::clone(cx.waker)),
+        });
+        Self::changed(cx, id, Vec::new());
     }
 
     /// The person said yes to exactly what [`Self::invoke`] described.
@@ -1524,16 +1887,27 @@ impl ServicesState {
         let Some(asked) = self.confirmation.take_if(|p| p.view.id == confirmation) else {
             return Err(ContractError::Stale);
         };
+        self.follow_file(cx);
         let ids: Vec<NodeId> = asked.nodes.iter().map(|(id, ..)| id.clone()).collect();
         let now = self.check(asked.view.connection, &asked.view.action, &ids)?;
         if now.epoch != asked.epoch
             || now.nodes != asked.nodes
-            || now.view.classes != asked.view.classes
+            || !now
+                .view
+                .classes
+                .iter()
+                .all(|c| asked.view.classes.contains(c))
             || now.view.text != asked.view.text
+            || now.view.endpoint != asked.view.endpoint
         {
             return Err(ContractError::Stale);
         }
-        self.begin(cx, now)
+        self.connections
+            .get(&asked.view.connection)
+            .ok_or(ContractError::Stale)?
+            .may(&asked.view.classes)?;
+        // What the provider said it does is asked again on the worker.
+        self.begin(cx, asked)
     }
 
     fn begin(&mut self, cx: &mut Cx<'_>, plan: PendingConfirmation) -> Result<u64, ContractError> {
@@ -1541,6 +1915,7 @@ impl ServicesState {
         let operation = self.id();
         let nodes: Vec<NodeId> = plan.nodes.iter().map(|(n, ..)| n.clone()).collect();
         let sink = OperationSink::new(Arc::clone(cx.waker));
+        let kept = Box::new(plan.clone());
         let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
         if c.operations.len() >= MAX_OPERATIONS {
             let Some(oldest) = c.operations.iter().position(|o| !o.view.state.is_live()) else {
@@ -1570,6 +1945,7 @@ impl ServicesState {
                 action: plan.view.action,
                 nodes,
                 sink,
+                plan: kept,
             },
         );
         let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
@@ -1695,6 +2071,12 @@ impl ServicesState {
         reads
             .chain(changes)
             .chain(self.idle_at)
+            .chain(
+                self.connections
+                    .values()
+                    .filter(|_| self.shown)
+                    .filter_map(|c| c.retry_at),
+            )
             .chain(self.streams.next_deadline())
             .min()
     }
@@ -1704,6 +2086,9 @@ impl ServicesState {
 fn with_error(reply: Reply, err: ContractError) -> Reply {
     match reply {
         Reply::Connect(_) => Reply::Connect(Err(err)),
+        Reply::Test(_) => Reply::Test(Err(err)),
+        Reply::Endpoint(ask, _) => Reply::Endpoint(ask, Err(err)),
+        Reply::Needs(plan, _) => Reply::Needs(plan, Err(err)),
         Reply::Children(p, a, _) => Reply::Children(p, a, Err(err)),
         Reply::Nodes(ids, op, _) => Reply::Nodes(ids, op, Err(err)),
         Reply::Detail(n, _) => Reply::Detail(n, Err(err)),
@@ -1741,6 +2126,10 @@ impl Subsystem for ServicesState {
                 // dropped.
                 continue;
             }
+            let current = self
+                .connections
+                .get(&answer.connection)
+                .is_some_and(|c| c.epoch == answer.epoch);
             self.take(
                 cx,
                 answer.connection,
@@ -1748,6 +2137,9 @@ impl Subsystem for ServicesState {
                 answer.ticket,
                 answer.reply,
             );
+            if let Some(now) = answer.moved.filter(|_| current) {
+                self.moved(cx, answer.connection, &now);
+            }
         }
         // Reads past their deadline are given up now, whether or not the
         // provider returns.
@@ -1781,12 +2173,13 @@ impl Subsystem for ServicesState {
         self.take_samples(cx);
         self.leave_streams(cx);
         self.dispatch(cx);
+        self.retry(cx);
         if self.idle_at.is_some_and(|at| cx.now >= at) {
             self.idle_at = None;
             let ids: Vec<_> = self
                 .connections
                 .iter()
-                .filter(|(id, c)| c.state != ConnectionState::Idle && !self.streams.kept(**id))
+                .filter(|(id, _)| self.in_use(**id) && !self.streams.kept(**id))
                 .map(|(id, _)| *id)
                 .collect();
             for id in ids {
@@ -1891,6 +2284,7 @@ impl Ide {
                 descriptor: Arc::new(descriptor),
                 declared: false,
                 off: None,
+                install: "sorite".into(),
             },
         );
         Ok(())
@@ -1900,21 +2294,25 @@ impl Ide {
     /// of others go with everything they were doing (ADR 0072). From
     /// [`Ide::extensions_changed`] and at start-up.
     pub(crate) fn services_follow_extensions(&mut self) {
-        let mut declared: BTreeMap<String, Arc<ServiceKindDescriptor>> = BTreeMap::new();
+        let mut declared: BTreeMap<String, (Arc<ServiceKindDescriptor>, String)> = BTreeMap::new();
         for record in self.extensions.records() {
             if let Some(m) = record.manifest.as_ref().filter(|_| record.is_enabled()) {
                 for s in &m.contributes.services {
                     if let Some(d) = s.descriptor(&record.id) {
-                        declared.insert(d.id.as_str().to_owned(), Arc::new(d));
+                        let install = record.install.as_ref().map(|i| i.key().to_owned());
+                        declared.insert(
+                            d.id.as_str().to_owned(),
+                            (Arc::new(d), install.unwrap_or_default()),
+                        );
                     }
                 }
             }
         }
-        let same = declared.iter().all(|(id, d)| {
+        let same = declared.iter().all(|(id, (d, install))| {
             self.service_connections
                 .kinds
                 .get(id)
-                .is_some_and(|k| k.off.is_none() && k.descriptor == *d)
+                .is_some_and(|k| k.off.is_none() && k.descriptor == *d && k.install == *install)
         }) && self
             .service_connections
             .kinds
@@ -1931,9 +2329,11 @@ impl Ide {
                     changed.insert(id.clone());
                 }
             }
-            for (id, descriptor) in declared {
+            for (id, (descriptor, install)) in declared {
                 let kind = state.kinds.get(&id);
-                if kind.is_none_or(|k| k.off.is_some() || k.descriptor != descriptor) {
+                if kind.is_none_or(|k| {
+                    k.off.is_some() || k.descriptor != descriptor || k.install != install
+                }) {
                     changed.insert(id.clone());
                     state.kinds.insert(
                         id,
@@ -1941,6 +2341,7 @@ impl Ide {
                             descriptor,
                             declared: true,
                             off: None,
+                            install,
                         },
                     );
                 }
@@ -1954,15 +2355,7 @@ impl Ide {
             for (id, kind) in ids {
                 let off = state.usable(&kind).err();
                 if off.is_some() {
-                    let live: Vec<u64> = state.connections[&id]
-                        .operations
-                        .iter()
-                        .filter(|o| o.view.state.is_live())
-                        .map(|o| o.view.id)
-                        .collect();
-                    for op in live {
-                        state.cancel_operation(cx, op);
-                    }
+                    state.stop_everything(cx, id);
                 }
                 state.let_go(
                     id,
@@ -1980,6 +2373,7 @@ impl Ide {
     /// Tell extensions about service kinds that answered for the first
     /// time (`onServiceKind`), and people about operations. Once per turn.
     pub(crate) fn services_tick(&mut self) {
+        self.services_follow_session();
         self.services_stream_output();
         let reported = std::mem::take(&mut self.service_connections.newly_reported);
         if !reported.is_empty() {
@@ -2017,77 +2411,6 @@ impl Ide {
         &self.service_connections.reported
     }
 
-    /// Configure a connection. It may only be read (ADR 0068, DS-004).
-    pub fn add_service_connection(
-        &mut self,
-        kind: &str,
-        connection_kind: &str,
-        name: &str,
-        settings: BTreeMap<String, String>,
-    ) -> Result<ServiceConnectionId, String> {
-        let state = &mut self.service_connections;
-        let descriptor = state
-            .descriptor(kind)
-            .ok_or_else(|| format!("`{kind}` is not a service kind"))?;
-        if !descriptor
-            .connection_kinds
-            .iter()
-            .any(|k| k.id == connection_kind)
-        {
-            return Err(format!("{} has no `{connection_kind}`", descriptor.title));
-        }
-        if state.connections.len() >= MAX_CONNECTIONS {
-            return Err(format!("at most {MAX_CONNECTIONS} services"));
-        }
-        let name = service_line(name);
-        if name.trim().is_empty() {
-            return Err("a service needs a name".into());
-        }
-        let id = ServiceConnectionId(state.id());
-        state.connections.insert(
-            id,
-            Connection {
-                name,
-                kind: kind.to_owned(),
-                connection_kind: connection_kind.to_owned(),
-                settings: Arc::new(settings),
-                classes: BTreeSet::from([ServiceClass::Inspect]),
-                state: ConnectionState::Idle,
-                epoch: 0,
-                filter: ServiceFilter::default(),
-                lists: HashMap::new(),
-                details: VecDeque::new(),
-                operations: VecDeque::new(),
-                watch: None,
-                unwatched: None,
-                next_changes: None,
-                reading_changes: false,
-                sampler: None,
-            },
-        );
-        self.with_services(|state, cx| {
-            if state.shown {
-                state.connect_shown(cx);
-            }
-            ServicesState::changed(cx, id, Vec::new());
-            cx.mark(Invalidation::Presentation);
-        });
-        Ok(id)
-    }
-
-    /// Forget a connection. Its work is cancelled; nothing in the service
-    /// is touched.
-    pub fn remove_service_connection(&mut self, id: ServiceConnectionId) {
-        self.with_services(|state, cx| {
-            state.let_go(id, ConnectionState::Idle);
-            state.cancel_calls(id, true);
-            if state.connections.remove(&id).is_some() {
-                ServicesState::changed(cx, id, Vec::new());
-                cx.mark(Invalidation::Presentation);
-            }
-        });
-    }
-
     pub fn service_connections(&self) -> Vec<ConnectionView> {
         let state = &self.service_connections;
         state
@@ -2098,6 +2421,12 @@ impl Ide {
                     id: *id,
                     name: c.name.clone(),
                     kind: Arc::clone(state.descriptor(&c.kind)?),
+                    connection_kind: c.connection_kind.clone(),
+                    settings: Arc::clone(&c.settings),
+                    secrets: c.secrets.clone(),
+                    access: c.access.clone(),
+                    target: c.target.clone(),
+                    tested: c.tested.clone(),
                     state: c.state.clone(),
                     filter: c.filter.clone(),
                     epoch: c.epoch,
@@ -2120,6 +2449,9 @@ impl Ide {
                 None,
             );
         }
+        if shown {
+            self.services_read_suggestions();
+        }
         self.with_services(|state, cx| {
             state.shown = shown;
             if !shown {
@@ -2128,6 +2460,7 @@ impl Ide {
             }
             state.idle_at = (!shown).then(|| cx.now + IDLE_GRACE);
             if shown {
+                state.follow_file(cx);
                 state.connect_shown(cx);
             }
         });
@@ -2293,14 +2626,6 @@ impl Ide {
             .filter(|r| !r.operation && owned(&r.connection))
             .count()
             + s.watches.values().filter(|w| owned(&w.connection)).count()
-    }
-
-    /// Allow a class on a connection, as the person's grant will (DS-004).
-    #[cfg(any(test, feature = "testing"))]
-    pub fn service_allow_for_test(&mut self, id: ServiceConnectionId, class: ServiceClass) {
-        if let Some(c) = self.service_connections.connections.get_mut(&id) {
-            c.classes.insert(class);
-        }
     }
 
     /// End the grace after hiding now.

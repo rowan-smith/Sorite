@@ -132,7 +132,7 @@ The question was which new functions and fields the window did not use yet. Refe
 
 ### CI {#ds-002-ci}
 
-Extended run [51773359012](https://github.com/rowan-smith/Sorite/actions/runs/51773359012) on `83d2a4ae`, state when DS-003 was pushed: Rust passed on Linux and failed on macOS in one test; Windows Rust and three macOS WebView jobs had not finished.
+Extended run [51773359012](https://github.com/rowan-smith/Sorite/actions/runs/51773359012) on `83d2a4ae`, final state: Rust passed on Linux and Windows and failed on macOS in one test. Every other job that ran passed, macOS builds included.
 
 - **macOS, `other_versions_are_refused_and_the_server_goes_on`: harness race.** The test counted the messages the test server had written down before that server had read the last one. The product had sent it. The test now sends one more request and waits until the server has written that down; messages are recorded in order, so all earlier ones are there too. No time limit changed.
 
@@ -180,7 +180,7 @@ Done on 2026-12-25 on Linux. Behaviour and bounds are in [Streams and metrics](.
 | Slow reader | The same flood test writes everything before the first read |
 | Viewer closes mid-stream | `a_stream_nobody_looks_at_stops_after_a_moment_and_starts_over`, `a_log_follows_pauses_searches_and_stops_with_the_window` |
 | Cancellation | `a_stream_that_does_not_stop_is_not_mistaken_for_the_next_one` |
-| Revocation | `removing_the_connection_ends_its_streams_and_forgets_their_text`. Withdrawing a grant is DS-004 and must use the same path |
+| Revocation | `removing_the_connection_ends_its_streams_and_forgets_their_text`. Withdrawing a permission uses the same path ([DS-004](#ds-004)) |
 | Redaction before storage | `a_stream_is_an_output_channel_with_the_times_the_service_gave`, unit test of the cleaner |
 
 R3 and R11 of the plan are met for the generic window; the Docker parts stay open.
@@ -217,3 +217,70 @@ Linux: 814 core tests in the library and 63 test files, 786 tests of the contrac
 - Lines are not wrapped, and are shown in the interface font. A long one is reached by scrolling sideways.
 - Text cannot be selected inside a line; **Copy Line** and **Copy All** are there instead.
 - Not verified: a real screen reader, hardware rendering, and Windows and macOS until the next CI run.
+
+## DS-004: connections and what they may be used for {#ds-004}
+
+Done on 2026-12-25 on Linux. Behaviour is in [Connections](../architecture/platform/services.md#connections) and [What a person allows](../architecture/platform/services.md#access).
+
+![The question before a service is used, in the light theme: where it leads, which computer reaches it, and four classes to choose from. Cancel has the focus.](/img/docs/architecture/services/allow-light.png)
+
+### What changed
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | Contract 1.2: typed fields and `remote` for each way to reach a service, `endpoint`, `needs`, secrets that end with the call; `Privilege::Service` |
+| `crates/ide-core` | `services/connections.rs` (file, permission, endpoint, suggestions), `access::service_use`, `file_lock.rs` (moved out of the recent projects list, which shares it), a view of `services/` secrets; `tests/service_connections.rs` (19 tests) |
+| `crates/ide-extensions` | `fields`, `remote`, `may_need` and `access_note` in `[[contributes.services]]` |
+| `crates/ide-workbench` | `model/service_connections.rs`: the form, the words of the question, a connection's page |
+| `apps/desktop` | `service_connections_ui.rs`, two window tests, five new pictures |
+
+### Decisions
+
+- **Only looking is ticked** when a person is asked, whatever the service declares. It is part of every permission.
+- **Finding out where a connection leads needs no permission**, because the question has to name it. The contract tells providers not to contact the service for it.
+- **A provider that cannot say where a connection leads gets Look at most.** There would be nothing to compare later.
+- **The endpoint is not compared for each read**, only when the connection is made and before operations. ADR 0068 asks for it before privileged operations.
+- **The host-power statement comes from the extension** (`access_note`) and is quoted as such, since the shared layers name no product. The Docker package has to supply it (DS-007).
+- **Secrets are not in the shared file.** The file has their names, the credential store the values.
+- **AI**: the rule admits Inspect at most, and nothing offers it.
+
+### Requirements
+
+| Requirement | Evidence |
+|---|---|
+| Nothing runs without a permission | `no_action_runs_without_every_class_it_needs` takes every declared action against all 16 combinations of classes, extra needs included; `nothing_is_reached_before_the_person_allows_it` |
+| Changed endpoint | `a_connection_that_leads_elsewhere_is_asked_about_again`, `a_question_is_about_the_place_it_named`, `changing_how_it_is_reached_asks_again_unless_it_leads_to_the_same_place` |
+| Withdrawn while in use | `taking_it_back_ends_everything_in_the_same_turn` (log, measurements, operation, question, cached data), `a_narrower_permission_stops_what_it_no_longer_covers`, `a_permission_that_ended_does_not_come_back_from_the_file` |
+| Another installation or target | `another_installation_of_the_extension_does_not_inherit_the_permission`, `a_connection_follows_the_computer_it_is_reached_from` (`TestTarget`) |
+| Effects beyond the declaration | `an_action_that_does_more_than_usual_is_asked_about_with_what_it_does` |
+| Hostile values | `values_are_checked_and_other_computers_wait`, `a_provider_that_cannot_say_where_it_leads_is_only_read` |
+| Secrets | `secrets_go_to_one_call_and_nowhere_else`: not in the file, the debug text or a kept handle |
+| Storage | `connections_and_permissions_are_kept_for_the_person` (two windows), `a_file_that_cannot_be_read_is_never_overwritten` |
+| Workspace suggestions | `a_workspace_can_only_suggest` |
+| Retry | `a_failed_connection_is_tried_again_more_and_more_slowly` |
+| Connection manager | `a_service_is_added_allowed_changed_and_removed_in_the_window`, `hiding_the_window_takes_the_question_back` |
+
+R4 is met for local connections, and R10 for the generic part.
+
+### Found while testing
+
+- **A withdrawn permission could come back.** If it could not be saved, the next change of the file by another window restored it. The window now keeps it withdrawn and saves again. Removing a connection had the same gap: it now stays in the list, without its permission, until the file can be changed.
+- `stopping_an_operation_says_what_that_achieved_and_promises_nothing_more` became unreliable with the new checks: **harness race**. It cancelled when the worker had started, and now that can be before the service has the operation; Sorite then says, correctly, that nothing was done. The test waits until the service has it.
+
+### Sorite used for this work
+
+Session 13 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the finished change: 18 calls, 1 refused ("content modified", while rust-analyzer was still loading). Four waits of up to 45 s, 180 s in all, ran beside other checks. References then took 0.2 to 7.2 s.
+
+The question was whether anything reaches a provider without passing the permission check. References of nine of the ten provider methods gave calls from three kinds of places only: the functions a worker runs for a checked call, the thread bodies behind the other check, and a hook of test builds. References of the stored permission gave every place that sets it. This confirmed the design and changed nothing. A text search covered the refused method (`needs`) and repeated the two answers that were marked incomplete; it found the same calls.
+
+### Checks {#ds-004-checks}
+
+Linux: 834 core tests in the library and 64 test files, 788 tests of the contracts, extensions, workbench, schemas, AI and editor view crates, desktop 312 with the bridge and 308 without, CI's own commands, Clippy for Linux and Windows, docs build. One rule test failed first, because the new file that writes to disk was not in the reviewed list; it was reviewed, added, and that test run again. The whole core suite is left to the extended run.
+
+### Limits
+
+- No real service has used this. The strength of the endpoint check depends on the provider's answer.
+- A window that only reads does not notice at once that another window took the permission back; it does before its next operation, and when Services is shown again.
+- An operation that reached the service may finish there after the permission ended.
+- The list of files that write to disk (`writers.txt`) does not scan modules in folders, `services/connections.rs` among them. It is noted there by hand.
+- Not verified: a real screen reader, the operating systems' credential stores with a service, and Windows and macOS until the next CI run.

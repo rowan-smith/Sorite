@@ -61,12 +61,13 @@ pub use resource::{
     AppFileKind, DocumentId, ExecutionTarget, LooseFileId, Place, RelPath, ResourceId, RootId,
 };
 pub use service::{
-    ActionPlacement, Cell, ChildrenPage, ChildrenRequest, Detail, DetailField, DetailSection,
-    LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS,
-    MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID,
-    MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, MetricUnit, NodeId,
-    OperationEnd, ResourceNode, SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction,
-    ServiceChange, ServiceClass, ServiceConnectionId, ServiceConnectionKind, ServiceFacet,
+    ActionNeeds, ActionPlacement, Cell, ChildrenPage, ChildrenRequest, ConnectionFieldKind, Detail,
+    DetailField, DetailSection, LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES,
+    MAX_CONNECTION_FIELDS, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS, MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT,
+    MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR,
+    MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, MetricUnit, NodeId, OperationEnd, ResourceNode,
+    SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction, ServiceChange, ServiceClass,
+    ServiceConnectionField, ServiceConnectionId, ServiceConnectionKind, ServiceFacet,
     ServiceFacetValue, ServiceFilter, ServiceKindDescriptor, ServiceMetric, ServiceResourceKind,
     ServiceStream, Status, Tone, bound_nodes, reorders_text, service_line, valid_service_local_id,
 };

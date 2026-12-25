@@ -13,8 +13,9 @@ use std::time::SystemTime;
 
 use crate::runtime::CallContext;
 use crate::wire::{
-    ChildrenPage, ChildrenRequest, ContractError, Detail, LineLevel, MAX_CHANGED_NODES, NodeId,
-    OperationEnd, ResourceNode, Sample, ServiceChange, ServiceConnectionId, service_line,
+    ActionNeeds, ChildrenPage, ChildrenRequest, ContractError, Detail, LineLevel,
+    MAX_CHANGED_NODES, NodeId, OperationEnd, ResourceNode, Sample, ServiceChange,
+    ServiceConnectionId, service_line,
 };
 
 /// The connection a call is for, built by the host for that call.
@@ -25,6 +26,48 @@ pub struct ConnectionContext {
     pub connection_kind: String,
     /// The connection's settings, none of them secret.
     pub settings: Arc<BTreeMap<String, String>>,
+    /// Where it leads, as [`ServiceProvider::endpoint`] said when the
+    /// person allowed it: reach exactly this, whatever the environment or
+    /// another program's configuration says now. Empty while it is being
+    /// found out. Since 1.2.
+    pub endpoint: Arc<str>,
+    /// Since 1.2.
+    pub secrets: CallSecrets,
+}
+
+type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+/// The secrets of a connection, for one call: when the call has ended they
+/// are no longer given out. Never printed.
+#[derive(Clone, Default)]
+pub struct CallSecrets(Arc<Mutex<Option<Arc<Lookup>>>>);
+
+impl CallSecrets {
+    pub fn new(lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Some(Arc::new(lookup)))))
+    }
+
+    /// The value of a declared secret field.
+    pub fn get(&self, field: &str) -> Option<String> {
+        let lookup = self
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map(Arc::clone)?;
+        lookup(field)
+    }
+
+    /// The host calls this when the call has ended.
+    pub fn end(&self) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+impl std::fmt::Debug for CallSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallSecrets")
+    }
 }
 
 /// What answered, for people.
@@ -36,6 +79,33 @@ pub struct ConnectionInfo {
 
 /// A service.
 pub trait ServiceProvider: Send + Sync {
+    /// Where the connection leads right now, in words that change when it
+    /// leads somewhere else: an address, with the identity of what secures
+    /// it. Found out without contacting the service. The host compares it
+    /// with what the person allowed each time it connects and before every
+    /// operation, and takes the permission back when it differs. Without
+    /// it, a connection can only be read. Since 1.2.
+    fn endpoint(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+    ) -> Result<String, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// What `action` on these resources really does. Asked before it is
+    /// carried out, for actions that declare `may_need`, and once more
+    /// just before. Since 1.2.
+    fn needs(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _action: &str,
+        _nodes: &[NodeId],
+    ) -> Result<ActionNeeds, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
     /// Reach the service and say what answered.
     fn test_connection(
         &self,

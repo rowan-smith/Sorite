@@ -4,7 +4,6 @@
 //! removed, and hides sensitive values until asked. Every control is
 //! named.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -12,7 +11,7 @@ use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ide_core::contracts::{NodeId, ServiceChange, ServiceClass, ServiceConnectionId};
-use ide_core::services::synthetic::{Control, KIND};
+use ide_core::services::synthetic::Control;
 use ide_workbench::model::services::{SERVICES_VIEW, labels};
 
 use super::SoriteApp;
@@ -21,9 +20,7 @@ use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 pub(super) fn connect(h: &mut Harness<'static, SoriteApp>) -> (Arc<Control>, ServiceConnectionId) {
     let ide = &mut h.state_mut().ide;
     let control = ide.register_synthetic_service();
-    let id = ide
-        .add_service_connection(KIND, "local", "Build farm", BTreeMap::new())
-        .unwrap();
+    let id = ide.connect_synthetic_service("Build farm");
     (control, id)
 }
 
@@ -228,6 +225,157 @@ fn an_action_the_connection_may_not_do_says_why() {
 }
 
 /// Choose the first worker and one of its tabs.
+/// Type into the field `label`.
+fn enter(
+    h: &mut Harness<'static, SoriteApp>,
+    role: egui::accesskit::Role,
+    label: &str,
+    text: &str,
+) {
+    h.get_by_role_and_label(role, label).focus();
+    frames(h, 2);
+    h.event(egui::Event::Text(text.into()));
+    frames(h, 2);
+}
+
+fn state_of(app: &SoriteApp) -> ide_core::services::ConnectionState {
+    app.ide.service_connections()[0].state.clone()
+}
+
+/// Add a service, look at where it leads, allow looking, then test,
+/// disconnect, change and remove it: all with the window's own controls.
+#[test]
+fn a_service_is_added_allowed_changed_and_removed_in_the_window() {
+    use egui::accesskit::Role;
+    use ide_core::services::ConnectionState as S;
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let control = h.state_mut().ide.register_synthetic_service();
+    h.state_mut().shell.change_layout(|l| l.panel_height = 560);
+    h.state_mut().show_view(SERVICES_VIEW);
+    frames(&mut h, 3);
+    h.get_by_label("Add Service…").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    let form = h.state_mut().services.connections.form.as_mut().unwrap();
+    let at = form
+        .ways
+        .iter()
+        .position(|w| w.kind.id == "address")
+        .unwrap();
+    form.choose(at);
+    frames(&mut h, 3);
+    h.get_by_label("Save").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Address is needed.").is_some());
+    enter(&mut h, Role::TextInput, "Address", "farm.example:7000");
+    enter(&mut h, Role::PasswordInput, "Token", "sesame-9431");
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Save").click();
+
+    // The question follows, with only looking ticked, and Cancel focused.
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    frames(&mut h, 3);
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(
+        h.query_by_label("Leads to: farm.example:7000").is_some(),
+        "it says where"
+    );
+    let ticked = h.state().services.connections.ticked.clone().unwrap().1;
+    assert_eq!(
+        ticked.into_iter().collect::<Vec<_>>(),
+        [ServiceClass::Inspect]
+    );
+    assert!(control.reached.lock().unwrap().is_empty());
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 4);
+    assert!(h.state().ide.service_access_request().is_none());
+    assert!(matches!(state_of(h.state()), S::NeedsAccess(_)));
+
+    // Ask again from the connection's page, and allow changes too.
+    let ask = h.get_all_by_label("Allow Access…").next().unwrap().rect();
+    click(&mut h, ask.center(), egui::PointerButton::Primary);
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Change").click();
+    frames(&mut h, 2);
+    h.get_by_label("Allow").click();
+    wait_until(&mut h, "connected", |app| {
+        matches!(state_of(app), S::Connected(_))
+    });
+    frames(&mut h, 3);
+    let access = h.state().ide.service_connections()[0].access.clone();
+    assert_eq!(
+        access.unwrap().classes.into_iter().collect::<Vec<_>>(),
+        [ServiceClass::Inspect, ServiceClass::Operate]
+    );
+    assert_eq!(
+        control.reached.lock().unwrap()[0].1.as_deref(),
+        Some("sesame-9431")
+    );
+    assert!(h.query_by_label("Change: Allowed").is_some());
+    assert!(h.query_by_label("Remove: Not allowed").is_some());
+    assert!(h.query_by_label("Token: In the credential store").is_some());
+
+    h.get_by_label("Test").click();
+    wait_until(&mut h, "the answer", |app| {
+        app.ide.service_connections()[0].tested.is_some()
+    });
+    h.get_by_label("Disconnect").click();
+    frames(&mut h, 4);
+    assert_eq!(state_of(h.state()), S::Disconnected);
+    let again = h.get_all_by_label("Connect").next().unwrap().rect();
+    click(&mut h, again.center(), egui::PointerButton::Primary);
+    wait_until(&mut h, "connected", |app| {
+        matches!(state_of(app), S::Connected(_))
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Take Back").click();
+    frames(&mut h, 4);
+    assert!(matches!(state_of(h.state()), S::NeedsAccess(_)));
+
+    // Its secret is never shown again.
+    h.get_by_label("Edit…").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(h.query_by_label("Forget the saved Token").is_some());
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().services.connections.form.is_none());
+
+    h.get_by_label("Remove…").click();
+    frames(&mut h, 4);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.service_connections().len(), 1, "Cancel");
+    h.get_by_label("Remove…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Remove").click();
+    frames(&mut h, 3);
+    assert!(h.state().ide.service_connections().is_empty());
+}
+
+/// A hidden window has no question open.
+#[test]
+fn hiding_the_window_takes_the_question_back() {
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (_control, id) = connect(&mut h);
+    open_workers(&mut h);
+    h.state_mut().ide.service_ask_access(id);
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    h.state_mut().shell.toggle_view(SERVICES_VIEW, &|_| true);
+    frames(&mut h, 3);
+    assert!(h.state().ide.service_access_request().is_none());
+    assert!(h.state().services.connections.ticked.is_none());
+}
+
 fn open_tab(h: &mut Harness<'static, SoriteApp>, tab: &str) {
     open_workers(h);
     let at = row(h, "mailer").center();

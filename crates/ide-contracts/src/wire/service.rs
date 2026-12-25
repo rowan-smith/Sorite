@@ -7,7 +7,7 @@
 //! cleaned by the functions of this module before anything stores or shows
 //! it. All text is plain text.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 1);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 2);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -33,6 +33,8 @@ pub const MAX_SERVICE_CELLS: usize = 8;
 pub const MAX_SERVICE_TEXT: usize = 256;
 /// Most metrics a service declares: each is one line of a chart.
 pub const MAX_METRICS: usize = 8;
+/// Fields one way to reach a service has.
+pub const MAX_CONNECTION_FIELDS: usize = 16;
 /// Longest page cursor, in bytes.
 pub const MAX_SERVICE_CURSOR: usize = 1024;
 /// Longest filter text, in characters.
@@ -270,6 +272,11 @@ pub struct ServiceAction {
     pub kinds: Vec<String>,
     /// The classes its effects need, at least one.
     pub classes: Vec<ServiceClass>,
+    /// Classes some of its effects may need besides, depending on the
+    /// resource. The provider is asked each time ([`ActionNeeds`]).
+    /// Since 1.2.
+    #[serde(default)]
+    pub may_need: Vec<ServiceClass>,
     /// Empty: the context menu.
     #[serde(default)]
     pub placement: Vec<ActionPlacement>,
@@ -297,12 +304,115 @@ impl ServiceAction {
     }
 }
 
+/// What one action on certain resources really does, as the provider finds
+/// out before it is carried out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionNeeds {
+    /// Besides the declared classes; each one of the action's `may_need`.
+    pub classes: Vec<ServiceClass>,
+    /// Why it can do more than usual (`It can change files of this
+    /// computer`), shown before the person agrees.
+    pub elevated: Option<String>,
+}
+
 /// A way to reach a service of this kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConnectionKind {
     pub id: String,
     pub title: String,
+    /// What the person fills in. Since 1.2.
+    #[serde(default)]
+    pub fields: Vec<ServiceConnectionField>,
+    /// It reaches another computer. Since 1.2.
+    #[serde(default)]
+    pub remote: bool,
+}
+
+/// What a field of a connection holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionFieldKind {
+    #[default]
+    Text,
+    /// One of its `values`.
+    Choice,
+    /// Kept in the credential store and given to the provider for one call
+    /// at a time.
+    Secret,
+}
+
+/// One thing a person fills in to reach a service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConnectionField {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub kind: ConnectionFieldKind,
+    #[serde(default)]
+    pub values: Vec<ServiceFacetValue>,
+    #[serde(default)]
+    pub required: bool,
+    /// What it is when left empty, in words.
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+impl ServiceConnectionKind {
+    pub fn field(&self, id: &str) -> Option<&ServiceConnectionField> {
+        self.fields.iter().find(|f| f.id == id)
+    }
+
+    /// Check the settings of a connection against the declared fields and
+    /// drop empty ones. A secret is never a setting. Whether required ones
+    /// are there is [`Self::missing`]: a connection may be kept unfinished.
+    pub fn check(
+        &self,
+        settings: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let mut out = BTreeMap::new();
+        for (id, value) in settings {
+            let field = self
+                .field(id)
+                .ok_or_else(|| format!("{} has no field `{}`", self.title, one_word(id)))?;
+            if field.kind == ConnectionFieldKind::Secret {
+                return Err(format!("{} is kept in the credential store", field.title));
+            }
+            if value.trim().is_empty() {
+                continue;
+            }
+            if !one_line(value, MAX_SERVICE_TEXT) {
+                return Err(format!(
+                    "{} is one line of at most {MAX_SERVICE_TEXT} characters",
+                    field.title
+                ));
+            }
+            if field.kind == ConnectionFieldKind::Choice
+                && !field.values.iter().any(|v| v.id == *value)
+            {
+                return Err(format!("{} is not one of its choices", field.title));
+            }
+            out.insert(id.clone(), value.trim().to_owned());
+        }
+        Ok(out)
+    }
+
+    /// The first required field that has no value.
+    pub fn missing(
+        &self,
+        settings: &BTreeMap<String, String>,
+        secrets: &BTreeSet<String>,
+    ) -> Option<&ServiceConnectionField> {
+        self.fields
+            .iter()
+            .find(|f| f.required && !settings.contains_key(&f.id) && !secrets.contains(&f.id))
+    }
+}
+
+/// An id somebody else wrote, short enough for a message.
+fn one_word(id: &str) -> String {
+    clean(id, 64, &mut false)
 }
 
 /// A choice that narrows the tree.
@@ -396,9 +506,17 @@ pub struct ServiceKindDescriptor {
     /// Since 1.1.
     #[serde(default)]
     pub metrics: Vec<ServiceMetric>,
+    /// What somebody who may use the service can do to the computer it
+    /// runs on. Shown when access is asked for. Since 1.2.
+    #[serde(default)]
+    pub access_note: Option<String>,
 }
 
 impl ServiceKindDescriptor {
+    pub fn connection_kind(&self, id: &str) -> Option<&ServiceConnectionKind> {
+        self.connection_kinds.iter().find(|k| k.id == id)
+    }
+
     pub fn stream(&self, id: &str) -> Option<&ServiceStream> {
         self.streams.iter().find(|s| s.id == id)
     }
@@ -438,6 +556,19 @@ impl ServiceKindDescriptor {
         title("title".into(), &self.title);
         for (i, k) in self.connection_kinds.iter().enumerate() {
             title(format!("connection_kinds.{i}.title"), &k.title);
+            for (j, f) in k.fields.iter().enumerate() {
+                let at = format!("connection_kinds.{i}.fields.{j}");
+                title(format!("{at}.title"), &f.title);
+                if let Some(hint) = &f.hint {
+                    title(format!("{at}.hint"), hint);
+                }
+                for (n, v) in f.values.iter().enumerate() {
+                    title(format!("{at}.values.{n}.title"), &v.title);
+                }
+            }
+        }
+        if let Some(note) = &self.access_note {
+            title("access_note".into(), note);
         }
         for (i, k) in self.resource_kinds.iter().enumerate() {
             title(format!("resource_kinds.{i}.title"), &k.title);
@@ -511,6 +642,32 @@ impl ServiceKindDescriptor {
             "metrics",
             self.metrics.iter().map(|m| m.id.as_str()),
         );
+        for (i, k) in self
+            .connection_kinds
+            .iter()
+            .take(MAX_KIND_ENTRIES)
+            .enumerate()
+        {
+            let at = format!("connection_kinds.{i}.fields");
+            if k.fields.len() > MAX_CONNECTION_FIELDS {
+                out.push((at.clone(), format!("at most {MAX_CONNECTION_FIELDS}")));
+            }
+            ids(&mut out, &at, k.fields.iter().map(|f| f.id.as_str()));
+            for (j, f) in k.fields.iter().take(MAX_CONNECTION_FIELDS).enumerate() {
+                let choice = f.kind == ConnectionFieldKind::Choice;
+                if choice == f.values.is_empty() {
+                    out.push((
+                        format!("{at}.{j}.values"),
+                        "a choice has values, other fields have none".into(),
+                    ));
+                }
+                ids(
+                    &mut out,
+                    &format!("{at}.{j}.values"),
+                    f.values.iter().map(|v| v.id.as_str()),
+                );
+            }
+        }
         if self.metrics.len() > MAX_METRICS {
             out.push(("metrics".into(), format!("at most {MAX_METRICS}")));
         }
@@ -553,6 +710,12 @@ impl ServiceKindDescriptor {
                 out.push((
                     format!("actions.{i}.classes"),
                     "name what it does: inspect, operate, destroy or execute".into(),
+                ));
+            }
+            if let Some(c) = a.may_need.iter().find(|c| a.classes.contains(c)) {
+                out.push((
+                    format!("actions.{i}.may_need"),
+                    format!("it always needs to {}", c.label()),
                 ));
             }
             if a.placement.len() > 3 {

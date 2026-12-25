@@ -315,7 +315,7 @@ impl ServicesState {
                 reason: format!("{} is not connected", c.name),
             });
         }
-        if !c.classes.contains(&ServiceClass::Inspect) {
+        if !c.holds(ServiceClass::Inspect) {
             return Err(ContractError::Denied {
                 reason: format!("{} may not be read", c.name),
                 needs: None,
@@ -474,7 +474,7 @@ impl ServicesState {
         let mut series = 0;
         if self.shown
             && matches!(c.state, ConnectionState::Connected(_))
-            && c.classes.contains(&ServiceClass::Inspect)
+            && c.holds(ServiceClass::Inspect)
         {
             for node in nodes {
                 let Some(n) = c.node(node) else { continue };

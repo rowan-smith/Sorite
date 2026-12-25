@@ -6,17 +6,19 @@
 //! hidden.
 
 use eframe::egui::{self, Role, WidgetInfo};
-use ide_core::contracts::{ActionPlacement, Detail, DetailSection, Tone};
+use ide_core::contracts::{ActionPlacement, Detail, DetailSection, ServiceConnectionId, Tone};
 use ide_core::services::DetailView;
 use ide_workbench::model::components::{Action, ViewState};
 use ide_workbench::model::declarative::{TreeKey, cell_text};
 use ide_workbench::model::icons::{self as model_icons, Icon};
+use ide_workbench::model::service_connections::{ConnectionForm, suggestion_words};
 use ide_workbench::model::services::{
     self as model, MarkdownLine, NoteKind, Offer, Pick, Revealed, Row, RowKey, RowKind, RunStyle,
     SERVICES_VIEW, ServicesView,
 };
 
 use super::SoriteApp;
+use super::service_connections_ui::{self as connections_ui, About};
 use crate::components::{self, ToolItem};
 use crate::icons;
 use crate::labels::Labels;
@@ -31,6 +33,7 @@ pub(crate) struct ServicesUi {
     cells: std::collections::HashMap<usize, (usize, usize)>,
     /// The stream on screen.
     pub(crate) log: super::service_streams_ui::LogUi,
+    pub(crate) connections: super::service_connections_ui::ConnectionsUi,
     /// Whose details those were.
     detail: Option<RowKey>,
 }
@@ -48,8 +51,14 @@ enum Act {
     Cancel(u64),
     Tab(model::DetailTab),
     Unpin(u64),
+    Add,
+    /// Fill in the form with a suggestion.
+    Suggested(usize),
+    About(ServiceConnectionId, About),
 }
 
+/// Suggestions listed above the tree.
+const SUGGESTIONS: usize = 3;
 /// Operations listed under the tree.
 const OPERATIONS: usize = 3;
 /// Rows of a table before it scrolls by itself.
@@ -88,6 +97,10 @@ impl SoriteApp {
         if self.ide.service_confirmation().is_some() {
             self.ide.service_decline();
         }
+        if self.ide.service_access_request().is_some() {
+            self.ide.service_access_decline();
+        }
+        self.services.connections = Default::default();
         self.services.revealed.keep(&mut self.ide, None);
     }
 
@@ -103,13 +116,18 @@ impl SoriteApp {
         let mut acts = Vec::new();
         let connections = self.ide.service_connections();
         if connections.is_empty() {
-            components::state(
+            self.services_suggestions(ui, &mut acts);
+            let add = ConnectionForm::add(&self.ide).is_some();
+            let pressed = components::state(
                 ui,
                 &ViewState::Empty {
                     message: ServicesView::empty_message(&self.ide),
-                    action: None::<Action>,
+                    action: add.then(|| Action::new("add", "Add Service…")),
                 },
             );
+            if pressed.is_some() {
+                acts.push(Act::Add);
+            }
         } else {
             self.services_bar(ui, &mut acts);
             let t = style::tokens(ui.ctx());
@@ -132,6 +150,7 @@ impl SoriteApp {
                     self.services_detail(ui, key, &mut acts);
                 });
             }
+            self.services_suggestions(ui, &mut acts);
             self.services_operations(ui, &mut acts);
             let tree = tree(ui, &mut self.services.view, &mut self.labels, &self.ide);
             acts.extend(tree);
@@ -140,6 +159,7 @@ impl SoriteApp {
             self.services_act(ui.ctx(), act);
         }
         self.services_question(ui.ctx());
+        self.services_connection_dialogs(ui.ctx());
     }
 
     /// The selection's actions, the filter and the facets.
@@ -157,6 +177,13 @@ impl SoriteApp {
                 priority: 1,
                 enabled: true,
             }];
+            items.push(ToolItem {
+                icon: Icon::Plus,
+                name: "Add service",
+                shortcut: None,
+                priority: 1,
+                enabled: true,
+            });
             items.extend(offers.iter().map(|o| ToolItem {
                 icon: action_icon(o),
                 name: o.refused.as_deref().unwrap_or(&o.action.title),
@@ -180,7 +207,8 @@ impl SoriteApp {
                 .inner;
             match bar {
                 Some(0) => acts.push(Act::Refresh),
-                Some(i) => acts.push(Act::Run(offers[i - 1].action.id.clone())),
+                Some(1) => acts.push(Act::Add),
+                Some(i) => acts.push(Act::Run(offers[i - 2].action.id.clone())),
                 None => {}
             }
             for facet in ServicesView::facet_choices(&self.ide) {
@@ -236,6 +264,31 @@ impl SoriteApp {
         }
     }
 
+    /// What the open folders suggest. Nothing is added by itself.
+    fn services_suggestions(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
+        let c = style::colors(ui.ctx());
+        if let Some(why) = self.ide.service_connections_problem().map(str::to_owned) {
+            said(ui, &why, c.error);
+        }
+        for (i, s) in self
+            .ide
+            .service_suggestions()
+            .iter()
+            .enumerate()
+            .take(SUGGESTIONS)
+        {
+            ui.horizontal(|ui| {
+                if s.problem.is_none() && ui.small_button("Look and Add…").clicked() {
+                    acts.push(Act::Suggested(i));
+                }
+                let words = suggestion_words(s);
+                self.labels
+                    .show(ui, &words, c.muted)
+                    .widget_info(|| WidgetInfo::labeled(Role::Status, true, &words));
+            });
+        }
+    }
+
     /// What runs, or how it ended, above the tree.
     fn services_operations(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         use ide_core::services::OperationState as S;
@@ -271,6 +324,15 @@ impl SoriteApp {
 
     fn services_detail(&mut self, ui: &mut egui::Ui, key: &RowKey, acts: &mut Vec<Act>) {
         let Some(node) = key.node() else {
+            if let Some(c) = self
+                .ide
+                .service_connections()
+                .into_iter()
+                .find(|c| c.id == key.connection)
+                && let Some(act) = connections_ui::page(ui, &mut self.labels, &c)
+            {
+                acts.push(Act::About(c.id, act));
+            }
             return;
         };
         let tabs = self.services.view.tabs(&self.ide);
@@ -336,6 +398,13 @@ impl SoriteApp {
             }
             Act::Unpin(id) => self.ide.service_keep_stream(id, false),
             Act::Tab(tab) => view.tab = tab,
+            Act::Add => self.services.connections.form = ConnectionForm::add(&self.ide),
+            Act::Suggested(at) => {
+                let s = self.ide.service_suggestions().get(at);
+                self.services.connections.form =
+                    s.and_then(|s| ConnectionForm::suggested(&self.ide, s));
+            }
+            Act::About(id, what) => self.services_about(id, what),
             Act::Cancel(id) => self.ide.service_cancel_operation(id),
         }
         ctx.request_repaint();
@@ -373,6 +442,12 @@ impl SoriteApp {
                 ui.add_space(t.spacing.s);
                 for line in model::consequences(&q) {
                     ui.label(line);
+                }
+                if let Some(why) = &q.elevated {
+                    ui.label(format!("It can do more than usual: {why}"));
+                }
+                if let Some(at) = &q.endpoint {
+                    ui.weak(format!("{} leads to {at}.", q.connection_name));
                 }
                 if let Some(text) = &q.text {
                     ui.add_space(t.spacing.s);
@@ -684,6 +759,16 @@ fn note(
             }
             if kind == NoteKind::Error && ui.small_button("Try Again").clicked() {
                 acts.push(Act::Refresh);
+            }
+            let ask = match kind {
+                NoteKind::Access => Some(("Allow Access…", About::Access)),
+                NoteKind::Disconnected => Some(("Connect", About::Connect)),
+                _ => None,
+            };
+            if let Some((words, what)) = ask
+                && ui.small_button(words).clicked()
+            {
+                acts.push(Act::About(row.key.connection, what));
             }
             let color = if kind == NoteKind::Error {
                 c.error

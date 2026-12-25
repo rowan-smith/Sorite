@@ -178,6 +178,12 @@ impl ConfigPaths {
         self.dir.join("breakpoints.toml")
     }
 
+    /// Connections to services and what each may be used for (DS-004). No
+    /// secrets.
+    pub fn service_connections(&self) -> PathBuf {
+        self.dir.join("service-connections.toml")
+    }
+
     /// The credential profile id and the names of the secrets kept in the
     /// operating system's store (no values).
     pub fn credentials_index(&self) -> PathBuf {

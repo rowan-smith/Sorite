@@ -424,7 +424,9 @@ A shown view calls `Ide::request_view_data(view, page)` (the query runs as the p
 
 ### Services {#services}
 
-`sorite.services.resources` 1.1 is in `ide_contracts::wire::service` and `ide_contracts::services`: resources read a group at a time, statuses, actions with classes, details and changes. [Services and service connections](./services.md#as-built) has the shapes and bounds. A frontend uses `Ide::service_connections`, `service_children`, `service_detail`, `service_invoke` and `service_confirm`, and tells the core with `services_shown` whether anyone is looking. For [streams and measurements](./services.md#streams) it uses `service_open_stream`, reads the stream's output channel, and says each frame what is on screen with `service_streams_shown` and `service_measure`.
+`sorite.services.resources` 1.2 is in `ide_contracts::wire::service` and `ide_contracts::services`: resources read a group at a time, statuses, actions with classes, details and changes. [Services and service connections](./services.md#as-built) has the shapes and bounds. A frontend uses `Ide::service_connections`, `service_children`, `service_detail`, `service_invoke` and `service_confirm`, and tells the core with `services_shown` whether anyone is looking. For [streams and measurements](./services.md#streams) it uses `service_open_stream`, reads the stream's output channel, and says each frame what is on screen with `service_streams_shown` and `service_measure`.
+
+Connections are added and changed with `save_service_connection`. `service_ask_access` finds out where one leads, `service_access_request` has the question, and `service_allow` takes the answer to exactly that question; only a prompt of Sorite itself may call it. `service_withdraw_access` ends the permission at once. See [what a person allows](./services.md#access).
 
 ## Subsystems (in `ide-core`)
 

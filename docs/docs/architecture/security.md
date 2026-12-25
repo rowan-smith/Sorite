@@ -42,6 +42,17 @@ A workspace can hold several folders (*roots*). Each root keeps its own decision
 - Removing a root stops its services, tasks, terminals and debugger and closes the documents only it owned. Other roots keep running.
 - Saved workspace files (`*.sorite-workspace`) list folders only, never trust or sharing.
 
+### Services {#services}
+
+A connection to a service, such as a container engine, can be as powerful as an account on the computer it runs on. So workspace trust does not cover it, and it does not replace workspace trust:
+
+- The person allows each connection, for looking, changing, removing or running code separately. Extensions, workspaces and AI cannot.
+- The permission is for one installation of the extension, one computer and one endpoint. When the connection leads somewhere else, Sorite stops using it and asks again.
+- A project can suggest a connection and nothing more.
+- Secrets are in the credential store and reach the provider for one call.
+
+How each part works and its limits: [services](./platform/services.md#access).
+
 ### Authorisation and revocation
 
 Work that needs a permission asks the core for an authorisation when it starts and checks it again before applying results. Any permission change or workspace switch increases a *permission epoch*, which invalidates every earlier authorisation. Authorisations name their owning root and carry that root's epoch, so a change to another root leaves them valid.

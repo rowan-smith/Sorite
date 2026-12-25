@@ -29,7 +29,6 @@
 
 ## Order
 
-- 004 — Service connections and service permission classes (`004-connections-permissions.md`)
 - 005 — Provider terminals and provider run-configuration types (`005-execution-hooks.md`)
 - 006 — Checkpoint A: Services foundations (`006-checkpoint-a.md`)
   - **Checkpoint: stop for owner review.**

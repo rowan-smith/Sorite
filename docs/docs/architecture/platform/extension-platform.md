@@ -180,6 +180,8 @@ Permissions are declared, shown before enabling, stored in the user's configurat
 | `ui.customView` | An isolated custom view | (registration) |
 | `secrets:<name>` | One named secret from the OS store | Privileged |
 
+Services are not in this table. What Sorite may do with a [service](./services.md#access) is allowed for each connection by the person, in four classes, and a manifest cannot ask for it. That permission replaces none of the ones above.
+
 Two conditions must both hold for anything that executes or reads content: the **workspace** is trusted for it, and the **extension** holds the permission. Grants are bound to permission epochs, so revoking trust stops an extension the same way it stops a language server.
 
 There is no permission for: reading outside workspace roots, writing files without review, arbitrary shell, changing trust or security settings, reading other extensions' data, or reaching the model provider's credentials.

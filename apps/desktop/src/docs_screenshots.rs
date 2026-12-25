@@ -2842,16 +2842,13 @@ fn frameworks(theme: &str) {
 /// (No product declares a service yet.)
 fn services(theme: &str) {
     use ide_core::contracts::{ServiceClass, ServiceConnectionId};
-    use ide_core::services::synthetic::KIND;
     use ide_workbench::model::services::{DetailTab, Pick, SERVICES_VIEW};
     let ws = example(theme, "rust");
     let mut h = launch_trusted(&ws);
     open_file(&mut h, &ws.path("src/lib.rs"));
     let ide = &mut h.state_mut().ide;
     let control = ide.register_synthetic_service();
-    let id: ServiceConnectionId = ide
-        .add_service_connection(KIND, "local", "Build farm", Default::default())
-        .unwrap();
+    let id: ServiceConnectionId = ide.connect_synthetic_service("Build farm");
     ide.service_allow_for_test(id, ServiceClass::Operate);
     ide.service_allow_for_test(id, ServiceClass::Destroy);
     h.state_mut().shell.change_layout(|l| l.panel_height = 420);
@@ -2898,6 +2895,57 @@ fn services(theme: &str) {
     app.services.view.act(&mut app.ide, "remove");
     settle(&mut h);
     shoot(&mut h, "architecture/services/confirm", theme);
+}
+
+/// Adding a connection, being asked to allow it, its own page, and what is
+/// said when it leads somewhere else. (The test service again.)
+fn service_connections(theme: &str) {
+    use ide_core::contracts::ServiceClass;
+    use ide_core::services::ConnectionState;
+    use ide_workbench::model::services::SERVICES_VIEW;
+    let ws = example(theme, "rust").file(
+        ".sorite/services.toml",
+        "[[suggest]]\nname = \"Team farm\"\nservice = \"sorite.example/farm\"\n\
+         kind = \"address\"\nsettings = { address = \"farm.example:7000\" }\n",
+    );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let control = h.state_mut().ide.register_synthetic_service();
+    h.state_mut().shell.change_layout(|l| l.panel_height = 420);
+    h.state_mut().show_view(SERVICES_VIEW);
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/suggested", theme);
+    h.get_by_label("Look and Add…").click();
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/add", theme);
+    h.get_by_label("Save").click();
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    settle(&mut h);
+    let ui = &mut h.state_mut().services.connections;
+    ui.ticked.as_mut().unwrap().1.insert(ServiceClass::Operate);
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/allow", theme);
+    h.get_by_label("Allow").click();
+    wait_until(&mut h, "the connection", |app| {
+        matches!(
+            app.ide.service_connections()[0].state,
+            ConnectionState::Connected(_)
+        )
+    });
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/connection", theme);
+    *control.endpoint.lock().unwrap() = Some("other.example:7000".into());
+    h.get_by_label("Test").click();
+    wait_until(&mut h, "the withdrawal", |app| {
+        matches!(
+            app.ide.service_connections()[0].state,
+            ConnectionState::NeedsAccess(_)
+        )
+    });
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/moved", theme);
 }
 
 const FASTAPI_MAIN: &str = r#""""Orders of the shop."""
@@ -3506,6 +3554,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("architecture/services/services", services, BOTH),
+    ("architecture/services/suggested", service_connections, BOTH),
     ("guides/ai/agent-definition", ai_management, BOTH),
     ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
     ("guides/ai/external-agent", ai_external_agent, BOTH),

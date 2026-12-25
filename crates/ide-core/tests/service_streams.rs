@@ -2,7 +2,7 @@
 //! service writes, running only while somebody looks or keeps them open,
 //! and gone with their connection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::contracts::{ContractError, Invalidation, NodeId, ServiceConnectionId};
 use ide_core::output::{MAX_BYTES, MAX_LINES, MAX_PAGE, OutputKind, OutputLevel, OutputLine};
-use ide_core::services::synthetic::{Control, KIND};
+use ide_core::services::synthetic::Control;
 use ide_core::services::{ConnectionState, MAX_SAMPLES, MAX_SERIES, MAX_STREAMS, StreamState};
 use ide_core::{Ide, IdeOptions};
 
@@ -31,9 +31,7 @@ fn fixture() -> Fixture {
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
     let control = ide.register_synthetic_service();
-    let c = ide
-        .add_service_connection(KIND, "local", "Farm", BTreeMap::new())
-        .unwrap();
+    let c = ide.connect_synthetic_service("Farm");
     ide.services_shown(true);
     let mut f = Fixture {
         _dir: dir,

@@ -394,6 +394,37 @@ fn caller_rule(
     }
 }
 
+/// Whether `caller` may use the service behind a connection for `class`
+/// (ADR 0068). `held` says whether the person allowed that class for this
+/// connection. Every call to a service passes here when it starts, beside
+/// and never instead of the folder's trust and the other permissions.
+pub(crate) fn service_use(
+    caller: &Caller,
+    class: ide_contracts::ServiceClass,
+    held: bool,
+    connection: &str,
+) -> Result<(), ContractError> {
+    let person = match caller {
+        Caller::User | Caller::FirstParty(_) => true,
+        // Reading at most; anything more needs the owner's decision.
+        Caller::Agent { .. } => class == ide_contracts::ServiceClass::Inspect,
+        _ => false,
+    };
+    if !person {
+        return Err(denied(
+            format!("only the person may {} {connection}", class.label()),
+            Some("the person does it themselves"),
+        ));
+    }
+    if !held {
+        return Err(denied(
+            format!("{connection} may not be used to {}", class.label()),
+            Some(&format!("the permission to {}", class.label())),
+        ));
+    }
+    Ok(())
+}
+
 fn denied(reason: impl Into<String>, needs: Option<&str>) -> ContractError {
     ContractError::Denied {
         reason: reason.into(),
@@ -656,6 +687,14 @@ impl Access<'_> {
         request: Request<'_>,
         confirm: Option<(&str, Option<Confirmation>)>,
     ) -> Result<Authorization, ContractError> {
+        // A service is allowed for one connection, never for a folder:
+        // `service_use` decides, with that connection's permission.
+        if matches!(
+            request.class,
+            AccessClass::Privileged(Privilege::Service(_))
+        ) {
+            return Err(denied("a service is used through a connection", None));
+        }
         // The agent session axis first: a call in a session is held to
         // its charter before anything else.
         let gate = self.agent_gate(cx, request)?;
@@ -949,6 +988,26 @@ impl Access<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_is_used_by_the_person_within_what_they_allowed() {
+        use ide_contracts::ServiceClass as C;
+        let agent = Caller::Agent {
+            run: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        };
+        for class in C::ALL {
+            assert!(service_use(&Caller::User, class, true, "Farm").is_ok());
+            assert!(service_use(&Caller::User, class, false, "Farm").is_err());
+            assert!(service_use(&agent, class, false, "Farm").is_err());
+            // Allowed for the person is not allowed for an agent.
+            assert_eq!(
+                service_use(&agent, class, true, "Farm").is_ok(),
+                class == C::Inspect
+            );
+        }
+    }
 
     #[test]
     fn every_elevation_has_one_row() {

@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). Stored connections, grants and the execution interface (DS-004), and provider terminals (DS-005) are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). Provider terminals (DS-005) and the brokered execution interface, which comes with the first real provider, are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.1
+## Contract `sorite.services.resources` 1.2
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -101,6 +101,9 @@ pub trait ServiceProvider: Send + Sync {
     fn detail(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId) -> Result<Detail, ContractError>;
     fn invoke(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId], progress: &OperationSink) -> Result<OperationEnd, ContractError>;
     fn watch(&self, cx: &CallContext, c: &ConnectionContext, changes: &ChangeSink) -> Result<(), ContractError>;
+    // 1.2, optional: without `endpoint` a connection can only be read
+    fn endpoint(&self, cx: &CallContext, c: &ConnectionContext) -> Result<String, ContractError>;
+    fn needs(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId]) -> Result<ActionNeeds, ContractError>;
     // 1.1, optional: a provider that declares none is never asked
     fn stream(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId, stream: &str, lines: &LineSink) -> Result<(), ContractError>;
     fn sample(&self, cx: &CallContext, c: &ConnectionContext, nodes: &[NodeId], samples: &SampleSink) -> Result<(), ContractError>;
@@ -114,6 +117,8 @@ What differs from the first sketch, and why:
 - **`invoke` and `watch` block** on their worker and end with the call. A handle would have been a second way to cancel.
 - **An action may name several classes**, because the owner's amendment of 2026-12-11 classifies by effect.
 - **Streams and metrics** joined as version 1.1 ([below](#streams)). `stream` and `sample` block on a thread of their own, like `watch`, and end when told to.
+
+- **Connections** became part of the contract in version 1.2 ([below](#access)): typed fields for each way to reach a service, `endpoint`, and `needs` for actions whose effect depends on the resource.
 
 ### The tool window {#window}
 
@@ -135,7 +140,7 @@ Before something is removed or run, Sorite asks. The title, the list of what is 
 
 ![Sorite asks before removing two workers. It lists both, says they are removed for good, quotes the service, and Cancel has the focus.](/img/docs/architecture/services/confirm-dark.png)
 
-`ConnectionContext` is built by the core: the connection id, its execution target, the non-secret configuration, the granted classes and a way to obtain a named secret **for this call only**. The provider never stores it.
+`ConnectionContext` is built by the core: the connection id, how it is reached, the non-secret settings, the endpoint the person allowed, and a way to obtain a named secret **for this call only**. A provider that keeps the context gets nothing from it once the call has ended.
 
 ![The log of a worker: times, lines, and one in red that was written as error output. Above it are buttons to follow, pause, show times, keep reading and copy, and a search field.](/img/docs/architecture/services/log-dark.png)
 
@@ -250,7 +255,7 @@ Connections are host state, not provider state ([ADR 0068](../../adr/0068-servic
 ```mermaid
 stateDiagram-v2
   [*] --> Configured
-  Configured --> NeedsGrant: no grant for this connection
+  Configured --> NeedsGrant: not allowed, or it leads elsewhere
   NeedsGrant --> Configured: person grants
   Configured --> Connecting: shown or used
   Connecting --> Connected
@@ -258,6 +263,9 @@ stateDiagram-v2
   Connected --> Unavailable: lost
   Unavailable --> Connecting: retry with backoff, or person asks
   Connected --> Idle: nothing shown past grace
+  Connected --> NeedsGrant: taken back, or it leads elsewhere
+  Connected --> Disconnected: person disconnects
+  Disconnected --> Connecting: person connects
   Idle --> Connecting: shown again
   Configured --> [*]: removed
 ```
@@ -267,6 +275,59 @@ stateDiagram-v2
 - **Execution target.** Each connection names the target from which the engine is reached. It defaults to `Local`. It is independent of the workspace's target, so a local workspace may use a remote engine and the reverse.
 - **Secrets.** Referenced by name; stored in the platform credential store (Phase 3 036). The provider receives a secret only inside one call's context.
 - **Several at once.** Each connection has its own state, cache, watch, grants and limits.
+
+### What a person allows {#access}
+
+![Sorite asks whether to allow access to a service. It names the service, where it leads and which computer reaches it. Look is always allowed; Change is ticked; Remove and Run code are not. Cancel has the focus.](/img/docs/architecture/services/allow-dark.png)
+
+Nothing is reached before the person allows it. To ask, the core lets the provider say where the connection leads; a provider must do that without contacting the service. The question is Sorite's own, no theme changes it, and only **Look** or what was allowed before is ticked.
+
+| Class | In the window | Asked again each time |
+|---|---|---|
+| Inspect | Look | No. Part of every permission |
+| Operate | Change | When the action asks for it |
+| Destroy | Remove | Always |
+| Execute | Run code | Always |
+
+A permission belongs to one installation of the extension, one connection, one execution target and one endpoint. It ends, with a reason the person can read, when any of them is another one:
+
+![A connection that Sorite stopped using. It says that it leads to another address now, and which address was allowed.](/img/docs/architecture/services/moved-dark.png)
+
+- **The endpoint is compared** when the connection is made, before each operation, and again on the worker just before the provider acts. A provider that cannot say where a connection leads gets Look at most. Text with control or direction-changing characters, and text over 1,024 bytes, is refused rather than cut.
+- **A question names what it is about.** Just before a confirmed action runs, the core reads the resources again. If a kind or name, the endpoint, or what the provider says the action needs is different, nothing is done.
+- **`needs`** is asked for actions that declare `may_need`. An answer beyond the declaration is refused. An elevated answer is always confirmed, with the provider's reason.
+- **Ending a permission** refuses new calls at once. In the same turn it cancels calls, watches, logs, measurements and operations, and drops everything read. An operation that already reached the service may still finish there; its record says so.
+- **AI callers** may hold Inspect at most in `access::service_use`. No tool or context source offers even that.
+
+### Stored connections {#stored}
+
+![A connection's own page: buttons to disconnect, test, edit and remove it, where it leads, and which of the four classes are allowed.](/img/docs/architecture/services/connection-dark.png)
+
+Connections are in `service-connections.toml` in the configuration folder: name, service, way to reach it, settings, names of secrets, and the permission. At most 64 connections. The file is read up to 512 KiB, changed under a lock and replaced as a whole. A file that is damaged or from a newer Sorite is reported and never overwritten.
+
+- **Several windows** share it. A window follows the others when Services is shown and before each operation, so a permission taken back in one window ends in all before anything is done. A window that only reads goes on reading until then.
+- **If a withdrawal cannot be saved**, it still counts in that window, which tries to save it again.
+- **Secrets** are in the credential store under `services/<number>.<field>`. Numbers are never used again.
+- **A failed connection** is tried again after 2 seconds, then twice as long each time up to 60, and only while the window is shown.
+- **Other computers.** A kind with `remote = true` can be declared, and is refused until remote connections are approved (P4-039).
+
+### What a project can suggest {#suggestions}
+
+![The Services window before anything was added: it says that the project suggests a service, with a button to look and add.](/img/docs/architecture/services/suggested-dark.png)
+
+`.sorite/services.toml` can suggest connections. The window lists them; adding one opens the form with the values filled in, and the permission question follows as for any other. Suggestions need no workspace trust, because nothing in them runs or is contacted.
+
+```toml
+[[suggest]]
+name = "Team farm"
+service = "example.farm/farm"
+kind = "address"
+settings = { address = "farm.example:7000" }
+```
+
+![The form for a new service, filled in from the suggestion: service, name, address, transport and a token that is kept in the credential store. It says that nothing is contacted until the person allows it.](/img/docs/architecture/services/add-dark.png)
+
+The file is read through the anchored reader, up to 64 KiB and 16 suggestions. A secret in it is refused.
 
 ## Sensitive data
 

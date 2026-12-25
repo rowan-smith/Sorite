@@ -70,6 +70,7 @@ pub mod run_configs;
 pub mod search;
 pub mod semantics;
 pub mod service;
+pub mod service_connections;
 pub mod service_log;
 pub mod services;
 pub mod session;

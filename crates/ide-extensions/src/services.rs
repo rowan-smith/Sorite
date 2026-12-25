@@ -40,6 +40,9 @@ pub struct ServiceContribution {
     /// Numbers a resource has over time.
     #[serde(default)]
     pub metrics: Vec<ServiceMetric>,
+    /// What somebody who may use it can do to the computer it runs on.
+    #[serde(default)]
+    pub access_note: Option<String>,
 }
 
 impl ServiceContribution {
@@ -57,6 +60,7 @@ impl ServiceContribution {
             filters_text: self.filters_text,
             streams: self.streams.clone(),
             metrics: self.metrics.clone(),
+            access_note: self.access_note.clone(),
         })
     }
 }

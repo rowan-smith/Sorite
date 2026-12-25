@@ -17,7 +17,7 @@ use ide_core::contracts::{
 use ide_core::extension_disable::{DisableChoice, DisableError, DisableOutcome, OperationKind};
 use ide_core::extensions::{Lifecycle, package};
 use ide_core::notifications::NotificationLevel;
-use ide_core::services::synthetic::{Control, KIND, Synthetic};
+use ide_core::services::synthetic::{Control, Synthetic};
 use ide_core::services::{
     ConnectionState, DetailView, Invoked, MASK, MAX_CACHED_NODES, MAX_CALLS, MAX_CONNECTED,
     MAX_OPERATION_CALLS, MAX_PENDING_CALLS, OperationState,
@@ -44,9 +44,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn add(&mut self, name: &str) -> ServiceConnectionId {
-        self.ide
-            .add_service_connection(KIND, "local", name, BTreeMap::new())
-            .unwrap()
+        self.ide.connect_synthetic_service(name)
     }
 
     fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Ide) -> bool) {
@@ -121,7 +119,7 @@ impl Fixture {
         let nodes: Vec<NodeId> = nodes.iter().map(|n| id(n)).collect();
         match self.ide.service_invoke(c, action, &nodes).unwrap() {
             Invoked::Started(op) => op,
-            Invoked::Confirm(_) => panic!("{action} asked"),
+            other => panic!("{action}: {other:?}"),
         }
     }
 }
@@ -600,7 +598,11 @@ fn stopping_an_operation_says_what_that_achieved_and_promises_nothing_more() {
     // Asked to stop while running: the service is asked.
     f.control.hold();
     let op = f.started(c, "stop", &["workers/0"]);
-    f.wait("it to start", |ide| ide.service_counts().running == 1);
+    // The service has it: until then stopping it undoes nothing.
+    let control = Arc::clone(&f.control);
+    f.wait("it to reach the service", |_| {
+        control.invocations.lock().unwrap().len() == 1
+    });
     f.ide.service_cancel_operation(op);
     assert_eq!(f.operation(op), OperationState::Cancelling);
     f.wait("its end", |ide| {
@@ -677,7 +679,7 @@ fn removing_asks_and_the_answer_counts_only_for_what_was_asked() {
         let nodes = [id("workers/1"), id("workers/0"), id("workers/0")];
         match f.ide.service_invoke(c, "remove", &nodes).unwrap() {
             Invoked::Confirm(q) => q,
-            Invoked::Started(_) => panic!("it did not ask"),
+            other => panic!("it did not ask: {other:?}"),
         }
     };
     let q = ask(&mut f);

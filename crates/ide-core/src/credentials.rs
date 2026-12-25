@@ -184,6 +184,8 @@ impl SharedValues {
 
 /// Accounts the AI registry may read.
 const SHARED_NAMESPACE: &str = "ai/";
+/// Accounts the connections to services may read.
+const SERVICES_NAMESPACE: &str = "services/";
 
 struct Start {
     worker: Worker,
@@ -208,6 +210,8 @@ pub(crate) struct CredentialState {
     /// The values under `ai/`, for the AI registry's key lookup, which
     /// runs where the owner's state cannot be borrowed.
     shared: SharedValues,
+    /// The values under `services/`, for calls on workers.
+    shared_services: SharedValues,
     pending: BTreeMap<u64, Pending>,
     /// Timed-out requests the worker has not answered yet, by id: their
     /// account. Counted against [`MAX_PENDING`].
@@ -264,6 +268,7 @@ impl CredentialState {
             problem: None,
             values: BTreeMap::new(),
             shared: SharedValues::default(),
+            shared_services: SharedValues::default(),
             pending: BTreeMap::new(),
             expired: BTreeMap::new(),
             abandoned: Arc::default(),
@@ -487,19 +492,28 @@ impl CredentialState {
         changed
     }
 
-    /// Refresh the AI view after the values changed.
+    /// Refresh the shared views after the values changed.
     fn publish(&self) {
-        let view: BTreeMap<String, Secret> = self
-            .values
-            .range(SHARED_NAMESPACE.to_owned()..)
-            .take_while(|(k, _)| k.starts_with(SHARED_NAMESPACE))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        *self
-            .shared
-            .0
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
+        for (namespace, shared) in [
+            (SHARED_NAMESPACE, &self.shared),
+            (SERVICES_NAMESPACE, &self.shared_services),
+        ] {
+            let view: BTreeMap<String, Secret> = self
+                .values
+                .range(namespace.to_owned()..)
+                .take_while(|(k, _)| k.starts_with(namespace))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            *shared
+                .0
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
+        }
+    }
+
+    /// The services' view of their secrets.
+    pub(crate) fn shared_services(&self) -> SharedValues {
+        self.shared_services.clone()
     }
 
     /// The AI registry's view of stored keys.

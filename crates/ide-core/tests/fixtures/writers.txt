@@ -41,6 +41,13 @@ coverage.rs disk
 # extension operation.
 credentials.rs disk
 extension_suggestions.rs disk
+# file_lock.rs keeps the lock file beside a settings file of the person
+# (recent projects, connections to services) so that windows merge their
+# changes. services/connections.rs, which this list does not scan because
+# it is in a folder, writes <config>/service-connections.toml through
+# fsio (DS-004). Neither writes a project or is an agent or extension
+# operation.
+file_lock.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk

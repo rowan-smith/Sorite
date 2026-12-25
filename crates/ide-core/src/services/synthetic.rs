@@ -9,15 +9,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ide_contracts::services::{
-    ChangeSink, ConnectionContext, ConnectionInfo, LineSink, OperationSink, SampleSink,
-    ServiceProvider,
+    CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, LineSink, OperationSink,
+    SampleSink, ServiceProvider,
 };
 use ide_contracts::{
-    ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
-    DetailField, DetailSection, LineLevel, MetricUnit, NodeId, OperationEnd, QualifiedId,
-    ResourceNode, Sample, ServiceAction, ServiceChange, ServiceClass, ServiceConnectionKind,
-    ServiceFacet, ServiceFacetValue, ServiceKindDescriptor, ServiceMetric, ServiceResourceKind,
-    ServiceStream, Status, Tone,
+    ActionNeeds, ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest,
+    ConnectionFieldKind, ContractError, Detail, DetailField, DetailSection, LineLevel, MetricUnit,
+    NodeId, OperationEnd, QualifiedId, ResourceNode, Sample, ServiceAction, ServiceChange,
+    ServiceClass, ServiceConnectionField, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
+    ServiceKindDescriptor, ServiceMetric, ServiceResourceKind, ServiceStream, Status, Tone,
 };
 
 /// The kind the synthetic service is registered under.
@@ -30,6 +30,16 @@ pub const JOBS: u64 = 60;
 pub struct Control {
     /// Items in the `jobs` group (0 means [`JOBS`]).
     pub jobs: AtomicU64,
+    /// Where the service is now, when not in memory.
+    pub endpoint: Mutex<Option<String>>,
+    /// It cannot say where it is.
+    pub nowhere: AtomicBool,
+    /// What `clean` would really do.
+    pub needs: Mutex<ActionNeeds>,
+    /// The endpoint and the secret `token` each connection was made with.
+    pub reached: Mutex<Vec<(String, Option<String>)>>,
+    /// The secrets a call got, kept beyond it as a bad provider would.
+    pub kept_secrets: Mutex<Option<CallSecrets>>,
     /// Items that were removed.
     pub removed: Mutex<BTreeSet<String>>,
     /// Items that are stopped.
@@ -259,11 +269,36 @@ impl Synthetic {
 }
 
 impl ServiceProvider for Synthetic {
+    fn endpoint(&self, _: &CallContext, to: &ConnectionContext) -> Result<String, ContractError> {
+        if self.0.nowhere.load(Ordering::SeqCst) {
+            return Err(ContractError::Unsupported);
+        }
+        if let Some(at) = &*lock(&self.0.endpoint) {
+            return Ok(at.clone());
+        }
+        Ok(to
+            .settings
+            .get("address")
+            .map_or_else(|| "the memory of Sorite".into(), Clone::clone))
+    }
+
+    fn needs(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+        _: &str,
+        _: &[NodeId],
+    ) -> Result<ActionNeeds, ContractError> {
+        Ok(lock(&self.0.needs).clone())
+    }
+
     fn test_connection(
         &self,
         cx: &CallContext,
-        _: &ConnectionContext,
+        to: &ConnectionContext,
     ) -> Result<ConnectionInfo, ContractError> {
+        lock(&self.0.reached).push((to.endpoint.to_string(), to.secrets.get("token")));
+        *lock(&self.0.kept_secrets) = Some(to.secrets.clone());
         self.0.wait(cx)?;
         if self.0.unreachable.load(Ordering::SeqCst) {
             return Err(ContractError::Unavailable {
@@ -530,18 +565,59 @@ pub fn descriptor() -> ServiceKindDescriptor {
         icon: Some(icon.into()),
         kinds: vec!["worker".into(), "job".into()],
         classes: vec![class],
+        may_need: Vec::new(),
         placement: vec![ActionPlacement::Toolbar, ActionPlacement::ContextMenu],
         confirm: None,
         max_nodes,
     };
+    let field = |id: &str, title: &str, kind, required| ServiceConnectionField {
+        id: id.into(),
+        title: title.into(),
+        kind,
+        values: Vec::new(),
+        required,
+        hint: (id == "address").then(|| "For example farm.example:7000".into()),
+    };
     ServiceKindDescriptor {
+        access_note: Some(
+            "Somebody who can use the farm can read the files its workers can read.".into(),
+        ),
         id: QualifiedId::parse(KIND).expect("valid"),
         title: "Example farm".into(),
         icon: None,
-        connection_kinds: vec![ServiceConnectionKind {
-            id: "local".into(),
-            title: "This computer".into(),
-        }],
+        connection_kinds: vec![
+            ServiceConnectionKind {
+                id: "local".into(),
+                title: "This computer".into(),
+                fields: Vec::new(),
+                remote: false,
+            },
+            ServiceConnectionKind {
+                id: "address".into(),
+                title: "An address".into(),
+                fields: vec![
+                    field("address", "Address", ConnectionFieldKind::Text, true),
+                    ServiceConnectionField {
+                        values: ["plain", "sealed"]
+                            .into_iter()
+                            .map(|v| ServiceFacetValue {
+                                id: v.into(),
+                                title: format!("{}{}", v[..1].to_uppercase(), &v[1..]),
+                            })
+                            .collect(),
+                        ..field("transport", "Transport", ConnectionFieldKind::Choice, false)
+                    },
+                    field("token", "Token", ConnectionFieldKind::Secret, false),
+                ],
+                remote: false,
+            },
+            ServiceConnectionKind {
+                id: "elsewhere".into(),
+                title: "Another computer".into(),
+                fields: Vec::new(),
+                remote: true,
+            },
+        ],
         resource_kinds: vec![
             kind("group", "Group", "folder"),
             kind("worker", "Worker", "gear"),
@@ -561,6 +637,11 @@ pub fn descriptor() -> ServiceKindDescriptor {
             ServiceAction {
                 confirm: Some("Its history goes too. This cannot be undone.".into()),
                 ..action("remove", "Remove", "close", ServiceClass::Destroy, 5)
+            },
+            ServiceAction {
+                placement: Vec::new(),
+                may_need: vec![ServiceClass::Destroy, ServiceClass::Execute],
+                ..action("clean", "Clean Up", "refresh", ServiceClass::Operate, 5)
             },
         ],
         facets: vec![ServiceFacet {
@@ -612,5 +693,14 @@ impl crate::Ide {
         self.register_service_kind(descriptor())
             .expect("the descriptor is valid");
         control
+    }
+
+    /// Add a connection to the synthetic service that may be read.
+    pub fn connect_synthetic_service(&mut self, name: &str) -> ide_contracts::ServiceConnectionId {
+        let id = self
+            .add_service_connection(KIND, "local", name, BTreeMap::new())
+            .expect("the kind is registered");
+        self.service_allow_for_test(id, ServiceClass::Inspect);
+        id
     }
 }
