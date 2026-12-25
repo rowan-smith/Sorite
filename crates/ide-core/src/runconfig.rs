@@ -391,6 +391,29 @@ impl RunConfiguration {
         }
     }
 
+    /// What this configuration sets that Run and Debug do not use yet, as
+    /// a sentence for the person; `None` when it sets nothing of the kind.
+    pub fn unused_settings(&self) -> Option<String> {
+        let set: Vec<&str> = [
+            (
+                self.build_configuration.is_some(),
+                "the build configuration",
+            ),
+            (self.adapter.is_some(), "the debug adapter"),
+            (self.console != Console::default(), "the console"),
+            (self.browser.is_some(), "the browser page"),
+        ]
+        .into_iter()
+        .filter_map(|(set, what)| set.then_some(what))
+        .collect();
+        (!set.is_empty()).then(|| {
+            format!(
+                "Run and Debug do not use {} yet: it starts as if not set.",
+                set.join(", ")
+            )
+        })
+    }
+
     /// This configuration with the current platform's overrides applied.
     pub fn for_platform(&self, platform: &str) -> RunConfiguration {
         let mut out = self.clone();
@@ -1056,6 +1079,9 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
             ),
         ));
     }
+    if let Some(unused) = config.unused_settings() {
+        issues.push(Issue::warning(Some(id), unused));
+    }
     if let Some(browser) = &config.browser
         && !(browser.starts_with("http://") || browser.starts_with("https://"))
     {
@@ -1347,9 +1373,36 @@ components = [
 "#;
 
     #[test]
+    fn a_setting_that_does_nothing_yet_is_reported() {
+        let mut c = RunConfiguration::new("api", "API", RunKind::Launch);
+        c.program = Some("main.py".into());
+        assert_eq!(check(&c, Scope::Shared), []);
+        c.build_configuration = Some("Release".into());
+        c.console = Console::Terminal;
+        assert_eq!(
+            check(&c, Scope::Shared),
+            [Issue::warning(
+                Some("api"),
+                "Run and Debug do not use the build configuration, the console yet: \
+                 it starts as if not set."
+            )]
+        );
+        c.adapter = Some("other".into());
+        c.browser = Some("http://localhost:5000".into());
+        let said = c.unused_settings().unwrap();
+        assert!(said.contains("the debug adapter, the console, the browser page"));
+    }
+
+    #[test]
     fn a_shared_file_parses_and_round_trips() {
         let file = parse_shared(SHARED);
-        assert_eq!(file.issues, []);
+        assert_eq!(
+            file.issues,
+            [Issue::warning(
+                Some("web"),
+                "Run and Debug do not use the browser page yet: it starts as if not set."
+            )]
+        );
         assert!(!file.read_only);
         assert_eq!(file.configurations.len(), 3);
         let api = &file.configurations[0];

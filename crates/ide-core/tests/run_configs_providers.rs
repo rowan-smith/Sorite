@@ -1034,6 +1034,28 @@ fn two_variants_of_one_target_keep_their_own_arguments() {
 /// A launch profile used to be kept in the form and ignored. Run and
 /// Debug both start with its values; the configuration's own win.
 #[test]
+fn a_preview_names_settings_that_do_nothing_yet() {
+    let mut f = fixture();
+    let mut config = RunConfiguration::new("release", "Release", RunKind::Launch);
+    config.project = Some(project_of(&f.ide, "apia"));
+    config.target = Some("app".into());
+    config.build_configuration = Some("Release".into());
+    f.ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    for mode in [RunMode::Run, RunMode::Debug] {
+        let preview = f.ide.run_configuration_preview("release", mode).unwrap();
+        let notes = &preview.components[0].notes;
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("do not use the build configuration yet")),
+            "{notes:?}"
+        );
+    }
+}
+
+#[test]
 fn a_launch_profile_reaches_run_and_debug_alike() {
     let mut f = fixture();
     let mut config = RunConfiguration::new("local", "Local", RunKind::Launch);

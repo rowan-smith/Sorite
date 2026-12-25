@@ -19,6 +19,8 @@ A **run configuration** is a named, saved way to run or debug something: an API 
 
 Every configuration also takes a description, folder, project, target, toolchain requirement, build configuration, arguments, working folder, environment, steps before (task ids or other configurations), adapter, launch profile, console, browser and per-platform overrides (`[configuration.platform.windows]` and so on).
 
+**Not used yet:** build configuration, adapter, console and browser are kept and checked, but Run and Debug start as if they were not set. A configuration that sets one says so in its checks and in the preview (`RunConfiguration::unused_settings`), and the form shows these fields only where a file already sets them. P4-037 makes them work.
+
 ## Files and precedence
 
 ```mermaid

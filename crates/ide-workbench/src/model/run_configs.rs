@@ -50,6 +50,15 @@ pub enum Field {
 }
 
 impl Field {
+    /// Kept in the file and checked, but Run and Debug do not use it yet
+    /// ([`RunConfiguration::unused_settings`]).
+    pub fn unused(self) -> bool {
+        matches!(
+            self,
+            Field::BuildConfiguration | Field::Adapter | Field::Console | Field::Browser
+        )
+    }
+
     /// The label beside the control.
     pub fn label(self, kind: &RunKind) -> &'static str {
         match self {
@@ -373,6 +382,9 @@ pub struct Draft {
     pub root: Option<String>,
     pub provider: Option<String>,
     pub platform: BTreeMap<String, PlatformOverride>,
+    /// Fields that Run and Debug do not use yet and that were set when the
+    /// form opened: shown so that they can be seen and cleared.
+    pub set_unused: Vec<Field>,
 }
 
 /// An id from a name: lower-case letters, digits and `-`.
@@ -493,7 +505,25 @@ impl Draft {
             root: config.root.clone(),
             provider: config.provider.clone(),
             platform: config.platform.clone(),
+            set_unused: [
+                (
+                    Field::BuildConfiguration,
+                    config.build_configuration.is_some(),
+                ),
+                (Field::Adapter, config.adapter.is_some()),
+                (Field::Console, config.console != Console::default()),
+                (Field::Browser, config.browser.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(field, set)| set.then_some(field))
+            .collect(),
         }
+    }
+
+    /// Whether the form shows `field`. One that Run and Debug do not use
+    /// yet is not offered, only shown where a file already sets it.
+    pub fn shows(&self, field: Field) -> bool {
+        !field.unused() || self.set_unused.contains(&field)
     }
 
     /// A form for a configuration in the list.
@@ -1027,6 +1057,11 @@ mod tests {
         assert!(draft.env[1].secret && draft.env[1].value.is_empty());
         assert_eq!(draft.to_config().unwrap(), c);
         assert!(draft.new_secrets().is_empty());
+        // What does nothing yet is shown where it is set, never offered.
+        assert_eq!(draft.set_unused, [Field::Console, Field::Browser]);
+        assert!(draft.shows(Field::Console) && !draft.shows(Field::Adapter));
+        let new = Draft::new(RunKind::Launch, &[]);
+        assert!(new.shows(Field::LaunchProfile) && !new.shows(Field::BuildConfiguration));
     }
 
     #[test]

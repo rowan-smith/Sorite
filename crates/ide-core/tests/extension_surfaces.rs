@@ -72,7 +72,10 @@ impl Fixture {
     fn changed(&self, change: impl Fn(String) -> String) -> PathBuf {
         let folder = self.dir.path().join("changed");
         std::fs::create_dir_all(&folder).unwrap();
-        let text = std::fs::read_to_string(example().join("extension.toml")).unwrap();
+        let text = std::fs::read_to_string(example().join("extension.toml"))
+            .unwrap()
+            // A Windows checkout may end lines with `\r\n`.
+            .replace("\r\n", "\n");
         let text = change(text).replacen("version = \"1.0.0\"", "version = \"1.0.1\"", 1);
         std::fs::write(folder.join("extension.toml"), text).unwrap();
         std::fs::create_dir_all(folder.join("schemas")).unwrap();

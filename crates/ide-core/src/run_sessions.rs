@@ -286,6 +286,7 @@ impl Ide {
                     "The launch profile `{profile}` is read when it starts: its variables, and its arguments when none are set here."
                 ));
             }
+            notes.extend(config.unused_settings());
             let toolchain = match &config.toolchain {
                 Some(req) => match self.run_toolchain(req) {
                     Ok((described, _)) => Some(described),

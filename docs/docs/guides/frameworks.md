@@ -140,7 +140,7 @@ The finding is **axum/duplicate-route**: two routes built in the same function a
 - Razor and Blazor editing intelligence (completion and diagnostics inside `.razor` files) is not provided: the Razor language tooling runs inside Microsoft's Roslyn language server, which needs the host proposed in ADR 0108. Only routes are read from Razor files.
 - Package versions kept centrally in `Directory.Packages.props` are not read; the version then shows as unknown.
 - A solution or workspace is detected as a whole: the framework list is the union of its project files, and facts are read only from the packages a framework was detected in.
-- Configuration keys are not yet linked to `appsettings.json`; framework completion and run-configuration types are not contributed.
+- Framework completion covers [configuration keys](./editor.md) only; routes, models and components are not offered as suggestions.
 - A scan reads at most 20,000 files of the project, 1 MiB each, and keeps at most 10,000 facts; when it stops early the window says so.
 - **Angular and Vue template intelligence** (completion, diagnostics and navigation inside templates) is not provided. Their language services were evaluated: Vue's language server 3 needs the editor to forward TypeScript requests to a separate TypeScript server, and Angular's needs an HTML language and a second server; Sorite has neither yet. Templates are read only for their file links.
 - **React props navigation** is not a framework fact: go to a component's definition, and its props type, with the TypeScript server's navigation.

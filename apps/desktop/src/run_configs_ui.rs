@@ -463,7 +463,11 @@ fn form(
     }
     components::setting_text(ui, "Description", &mut d.description);
     let kind = d.kind.clone();
-    for &field in model::fields(&kind) {
+    let shown: Vec<_> = (model::fields(&kind).iter())
+        .copied()
+        .filter(|f| d.shows(*f))
+        .collect();
+    for field in shown {
         let label = field.label(&kind);
         match field {
             Field::Project => hinted(ui, label, &mut d.project, field.hint(&kind)),
