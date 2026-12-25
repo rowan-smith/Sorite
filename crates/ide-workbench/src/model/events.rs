@@ -64,7 +64,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Profiling => &["profiler"],
         Invalidation::HttpClient => &["http"],
         Invalidation::Documentation => &["documentation"],
-        Invalidation::Services { .. } => &["services"],
+        Invalidation::Services { .. } | Invalidation::ServiceSamples { .. } => &["services"],
         Invalidation::Notifications => &["notifications"],
         Invalidation::Extensions | Invalidation::ExtensionSettings { .. } => &["extensions"],
         Invalidation::Output { .. }

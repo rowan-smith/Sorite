@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 0);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 1);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -31,6 +31,8 @@ pub const MAX_CHANGED_NODES: usize = 256;
 pub const MAX_SERVICE_CELLS: usize = 8;
 /// Longest label, description, status, heading, key or cell, in characters.
 pub const MAX_SERVICE_TEXT: usize = 256;
+/// Most metrics a service declares: each is one line of a chart.
+pub const MAX_METRICS: usize = 8;
 /// Longest page cursor, in bytes.
 pub const MAX_SERVICE_CURSOR: usize = 1024;
 /// Longest filter text, in characters.
@@ -319,6 +321,56 @@ pub struct ServiceFacetValue {
     pub title: String,
 }
 
+/// Text a resource keeps writing (a log), followed while it is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceStream {
+    pub id: String,
+    pub title: String,
+    /// The resource kinds that have it.
+    pub kinds: Vec<String>,
+}
+
+/// What a metric's numbers count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricUnit {
+    Count,
+    Percent,
+    Bytes,
+    BytesPerSecond,
+    Milliseconds,
+}
+
+/// A number a resource has over time, measured while it is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceMetric {
+    pub id: String,
+    pub title: String,
+    pub unit: MetricUnit,
+    /// The resource kinds that have it.
+    pub kinds: Vec<String>,
+}
+
+/// Where a line of a stream came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineLevel {
+    #[default]
+    Normal,
+    /// Written to the error output, or marked as an error.
+    Error,
+}
+
+/// One measurement of one metric of one resource.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    pub node: NodeId,
+    pub metric: String,
+    pub value: f64,
+}
+
 /// Everything a service kind declares, as data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -338,9 +390,23 @@ pub struct ServiceKindDescriptor {
     /// it, the host filters what has been read.
     #[serde(default)]
     pub filters_text: bool,
+    /// Since 1.1.
+    #[serde(default)]
+    pub streams: Vec<ServiceStream>,
+    /// Since 1.1.
+    #[serde(default)]
+    pub metrics: Vec<ServiceMetric>,
 }
 
 impl ServiceKindDescriptor {
+    pub fn stream(&self, id: &str) -> Option<&ServiceStream> {
+        self.streams.iter().find(|s| s.id == id)
+    }
+
+    pub fn metric(&self, id: &str) -> Option<&ServiceMetric> {
+        self.metrics.iter().find(|m| m.id == id)
+    }
+
     pub fn extension(&self) -> ExtensionId {
         ExtensionId::parse(self.id.extension()).expect("part of a qualified id")
     }
@@ -388,6 +454,12 @@ impl ServiceKindDescriptor {
                 title(format!("facets.{i}.values.{j}.title"), &v.title);
             }
         }
+        for (i, s) in self.streams.iter().enumerate() {
+            title(format!("streams.{i}.title"), &s.title);
+        }
+        for (i, m) in self.metrics.iter().enumerate() {
+            title(format!("metrics.{i}.title"), &m.title);
+        }
         fn ids<'a>(
             out: &mut Vec<(String, String)>,
             field: &str,
@@ -429,6 +501,39 @@ impl ServiceKindDescriptor {
             "facets",
             self.facets.iter().map(|f| f.id.as_str()),
         );
+        ids(
+            &mut out,
+            "streams",
+            self.streams.iter().map(|s| s.id.as_str()),
+        );
+        ids(
+            &mut out,
+            "metrics",
+            self.metrics.iter().map(|m| m.id.as_str()),
+        );
+        if self.metrics.len() > MAX_METRICS {
+            out.push(("metrics".into(), format!("at most {MAX_METRICS}")));
+        }
+        let of = |list: &str, i: usize, kinds: &[String]| {
+            if kinds.is_empty() || kinds.len() > MAX_KIND_ENTRIES {
+                Some((
+                    format!("{list}.{i}.kinds"),
+                    format!("1 to {MAX_KIND_ENTRIES} resource kinds"),
+                ))
+            } else {
+                let unknown = kinds.iter().find(|k| self.resource_kind(k).is_none())?;
+                Some((
+                    format!("{list}.{i}.kinds"),
+                    format!("`{unknown}` is not a resource kind of this service"),
+                ))
+            }
+        };
+        for (i, s) in self.streams.iter().take(MAX_KIND_ENTRIES).enumerate() {
+            out.extend(of("streams", i, &s.kinds));
+        }
+        for (i, m) in self.metrics.iter().take(MAX_KIND_ENTRIES).enumerate() {
+            out.extend(of("metrics", i, &m.kinds));
+        }
         if self.resource_kinds.is_empty() {
             out.push(("resource_kinds".into(), "a service has at least one".into()));
         }
@@ -498,6 +603,10 @@ pub fn valid_service_local_id(id: &str) -> bool {
 }
 
 /// Characters that reorder text and could make it read as something else.
+pub fn reorders_text(c: char) -> bool {
+    reorders(c)
+}
+
 fn reorders(c: char) -> bool {
     matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

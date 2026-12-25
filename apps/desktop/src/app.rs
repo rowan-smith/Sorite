@@ -5039,6 +5039,8 @@ mod change_impact_ui;
 mod history_context_ui;
 #[path = "refactoring_ui.rs"]
 mod refactoring_ui;
+#[path = "service_streams_ui.rs"]
+mod service_streams_ui;
 #[path = "services_ui.rs"]
 mod services_ui;
 

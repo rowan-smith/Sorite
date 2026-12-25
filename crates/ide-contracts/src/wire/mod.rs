@@ -62,11 +62,12 @@ pub use resource::{
 };
 pub use service::{
     ActionPlacement, Cell, ChildrenPage, ChildrenRequest, Detail, DetailField, DetailSection,
-    MAX_ACTION_NODES, MAX_CHANGED_NODES, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS, MAX_DETAIL_SECTIONS,
-    MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_NODE_ID, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR,
-    MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, NodeId, OperationEnd, ResourceNode, SERVICES_CONTRACT,
-    SERVICES_VERSION, ServiceAction, ServiceChange, ServiceClass, ServiceConnectionId,
-    ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter, ServiceKindDescriptor,
-    ServiceResourceKind, Status, Tone, bound_nodes, service_line, valid_service_local_id,
+    LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS,
+    MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID,
+    MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, MetricUnit, NodeId,
+    OperationEnd, ResourceNode, SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction,
+    ServiceChange, ServiceClass, ServiceConnectionId, ServiceConnectionKind, ServiceFacet,
+    ServiceFacetValue, ServiceFilter, ServiceKindDescriptor, ServiceMetric, ServiceResourceKind,
+    ServiceStream, Status, Tone, bound_nodes, reorders_text, service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

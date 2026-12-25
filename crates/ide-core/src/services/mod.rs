@@ -17,6 +17,7 @@
 //! Until connections have grants of their own (ADR 0068, DS-004), a
 //! connection may only be read; actions that change anything are refused.
 
+mod streams;
 #[cfg(any(test, feature = "testing"))]
 pub mod synthetic;
 mod workers;
@@ -41,6 +42,10 @@ use ide_contracts::{
 use crate::Ide;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
+pub use streams::{
+    MAX_SAMPLES, MAX_SERIES, MAX_STREAMS, MAX_STREAMS_ALL, MeasuredView, STREAM_GRACE,
+    STREAM_INTERVAL, SeriesView, StreamState, StreamView,
+};
 use workers::Workers;
 
 /// Resources kept of one connection.
@@ -243,10 +248,21 @@ pub enum Invoked {
     Started(u64),
 }
 
-/// A watch that is running, or was told to stop and has not returned.
+/// What a thread of its own follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follows {
+    Changes,
+    /// A stream, by its number.
+    Stream(u64),
+    Samples,
+}
+
+/// A watch, stream or sampler that is running, or was told to stop and has
+/// not returned.
 struct Watch {
     connection: ServiceConnectionId,
     cancel: CancelToken,
+    follows: Follows,
 }
 
 struct Connection {
@@ -268,6 +284,7 @@ struct Connection {
     next_changes: Option<Instant>,
     /// A read of changed resources is on its way.
     reading_changes: bool,
+    sampler: Option<streams::Sampler>,
 }
 
 impl Connection {
@@ -374,8 +391,10 @@ enum Reply {
     ),
     Detail(NodeId, Result<Detail, ContractError>),
     Invoke(u64, Result<OperationEnd, ContractError>),
-    WatchEnded(Result<(), ContractError>),
+    FollowEnded(Follows, Result<(), ContractError>),
 }
+
+type Followed = Result<(), ContractError>;
 
 struct Answer {
     ticket: u64,
@@ -403,6 +422,7 @@ pub(crate) struct ServicesState {
     pending: VecDeque<PendingCall>,
     running: HashMap<u64, Running>,
     watches: HashMap<u64, Watch>,
+    streams: streams::Streams,
     workers: Workers,
     answers: (Sender<Answer>, Receiver<Answer>),
     confirmation: Option<PendingConfirmation>,
@@ -427,6 +447,7 @@ impl Default for ServicesState {
             pending: VecDeque::new(),
             running: HashMap::new(),
             watches: HashMap::new(),
+            streams: streams::Streams::default(),
             workers: Workers::default(),
             answers: channel(),
             confirmation: None,
@@ -728,6 +749,8 @@ impl ServicesState {
                 watch.cancel.cancel();
             }
         }
+        self.stop_measuring(id);
+        self.close_streams(id);
         if self
             .confirmation
             .as_ref()
@@ -784,16 +807,26 @@ impl ServicesState {
         }
     }
 
-    fn start_watch(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+    /// Run `body` on a thread of its own for `id` until it returns; its
+    /// end comes back as [`Reply::FollowEnded`]. Returns its ticket and
+    /// what cancels it.
+    fn follow(
+        &mut self,
+        cx: &Cx<'_>,
+        id: ServiceConnectionId,
+        follows: Follows,
+        body: impl FnOnce(&dyn ServiceProvider, &CallContext, &ConnectionContext) -> Followed
+        + Send
+        + 'static,
+    ) -> Result<(u64, CancelToken), ContractError> {
         let ticket = self.id();
-        let Some(c) = self.connections.get_mut(&id) else {
-            return;
-        };
-        let Some(provider) = self.providers.get(&c.kind).map(Arc::clone) else {
-            return;
-        };
+        let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
+        let provider = Arc::clone(
+            self.providers
+                .get(&c.kind)
+                .ok_or(ContractError::Unsupported)?,
+        );
         let cancel = CancelToken::new();
-        let sink = ChangeSink::new(Arc::clone(cx.waker));
         let context = CallContext::new(Caller::User, cancel.clone(), Deadline::NONE);
         let to = ConnectionContext {
             connection: id,
@@ -801,33 +834,48 @@ impl ServicesState {
             settings: Arc::clone(&c.settings),
         };
         let (answers, waker, epoch) = (self.answers.0.clone(), Arc::clone(cx.waker), c.epoch);
-        let reports = sink.clone();
-        let started = std::thread::Builder::new()
-            .name("services-watch".into())
+        std::thread::Builder::new()
+            .name("services-follow".into())
             .spawn(move || {
-                let result =
-                    catch_unwind(AssertUnwindSafe(|| provider.watch(&context, &to, &reports)))
-                        .unwrap_or_else(|_| Err(stopped()));
+                let result = catch_unwind(AssertUnwindSafe(|| body(&*provider, &context, &to)))
+                    .unwrap_or_else(|_| Err(stopped()));
                 let _ = answers.send(Answer {
                     ticket,
                     connection: id,
                     epoch,
-                    reply: Reply::WatchEnded(result),
+                    reply: Reply::FollowEnded(follows, result),
                 });
                 waker();
-            });
-        match started {
-            Ok(_) => {
-                c.watch = Some((ticket, sink));
-                self.watches.insert(
-                    ticket,
-                    Watch {
-                        connection: id,
-                        cancel,
-                    },
-                );
+            })
+            .map_err(|err| ContractError::Failed {
+                reason: format!("could not start a thread: {err}"),
+            })?;
+        self.watches.insert(
+            ticket,
+            Watch {
+                connection: id,
+                cancel: cancel.clone(),
+                follows,
+            },
+        );
+        Ok((ticket, cancel))
+    }
+
+    fn following(&self, which: impl Fn(Follows) -> bool) -> usize {
+        self.watches.values().filter(|w| which(w.follows)).count()
+    }
+
+    fn start_watch(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+        let sink = ChangeSink::new(Arc::clone(cx.waker));
+        let reports = sink.clone();
+        let started = self.follow(cx, id, Follows::Changes, move |provider, context, to| {
+            provider.watch(context, to, &reports)
+        });
+        if let Some(c) = self.connections.get_mut(&id) {
+            match started {
+                Ok((ticket, _)) => c.watch = Some((ticket, sink)),
+                Err(err) => c.unwatched = Some(service_line(&err.to_string())),
             }
-            Err(err) => c.unwatched = Some(format!("could not start a thread: {err}")),
         }
     }
 
@@ -937,7 +985,13 @@ impl ServicesState {
                     Self::changed(cx, id, vec![node]);
                 }
             }
-            Reply::WatchEnded(result) => {
+            Reply::FollowEnded(Follows::Stream(stream), result) => {
+                self.stream_ended(cx, stream, ticket, result);
+            }
+            Reply::FollowEnded(Follows::Samples, result) => {
+                self.measuring_ended(cx, id, ticket, result);
+            }
+            Reply::FollowEnded(Follows::Changes, result) => {
                 if c.watch.as_ref().is_some_and(|(t, _)| *t == ticket) {
                     c.watch = None;
                     c.unwatched = Some(match result {
@@ -1638,7 +1692,11 @@ impl ServicesState {
                 .then_some(c.next_changes)
                 .flatten()
         });
-        reads.chain(changes).chain(self.idle_at).min()
+        reads
+            .chain(changes)
+            .chain(self.idle_at)
+            .chain(self.streams.next_deadline())
+            .min()
     }
 }
 
@@ -1650,7 +1708,7 @@ fn with_error(reply: Reply, err: ContractError) -> Reply {
         Reply::Nodes(ids, op, _) => Reply::Nodes(ids, op, Err(err)),
         Reply::Detail(n, _) => Reply::Detail(n, Err(err)),
         Reply::Invoke(op, _) => Reply::Invoke(op, Err(err)),
-        Reply::WatchEnded(_) => Reply::WatchEnded(Err(err)),
+        Reply::FollowEnded(f, _) => Reply::FollowEnded(f, Err(err)),
     }
 }
 
@@ -1672,7 +1730,7 @@ fn masked(detail: &Detail, revealed: &BTreeSet<(usize, usize)>) -> Detail {
 impl Subsystem for ServicesState {
     fn poll(&mut self, cx: &mut Cx<'_>) {
         while let Ok(answer) = self.answers.1.try_recv() {
-            if let Reply::WatchEnded(_) = &answer.reply {
+            if let Reply::FollowEnded(..) = &answer.reply {
                 self.watches.remove(&answer.ticket);
             } else if self
                 .running
@@ -1720,13 +1778,15 @@ impl Subsystem for ServicesState {
             }
         }
         self.take_changes(cx);
+        self.take_samples(cx);
+        self.leave_streams(cx);
         self.dispatch(cx);
         if self.idle_at.is_some_and(|at| cx.now >= at) {
             self.idle_at = None;
             let ids: Vec<_> = self
                 .connections
                 .iter()
-                .filter(|(_, c)| c.state != ConnectionState::Idle)
+                .filter(|(id, c)| c.state != ConnectionState::Idle && !self.streams.kept(**id))
                 .map(|(id, _)| *id)
                 .collect();
             for id in ids {
@@ -1765,6 +1825,8 @@ pub struct ServiceCounts {
     pub running: usize,
     pub waiting: usize,
     pub watches: usize,
+    pub streams: usize,
+    pub samplers: usize,
     pub cached_nodes: usize,
 }
 
@@ -1778,7 +1840,9 @@ impl Ide {
             service_connections,
             ..
         } = self.parts(Instant::now());
-        step(service_connections, &mut cx)
+        let out = step(service_connections, &mut cx);
+        self.services_forget_output();
+        out
     }
 
     /// The service kinds extensions declare.
@@ -1916,6 +1980,7 @@ impl Ide {
     /// Tell extensions about service kinds that answered for the first
     /// time (`onServiceKind`), and people about operations. Once per turn.
     pub(crate) fn services_tick(&mut self) {
+        self.services_stream_output();
         let reported = std::mem::take(&mut self.service_connections.newly_reported);
         if !reported.is_empty() {
             self.extensions_services_found(&reported);
@@ -1997,6 +2062,7 @@ impl Ide {
                 unwatched: None,
                 next_changes: None,
                 reading_changes: false,
+                sampler: None,
             },
         );
         self.with_services(|state, cx| {
@@ -2056,6 +2122,10 @@ impl Ide {
         }
         self.with_services(|state, cx| {
             state.shown = shown;
+            if !shown {
+                state.stop_all_measuring(cx);
+                state.view_streams(cx, &BTreeSet::new());
+            }
             state.idle_at = (!shown).then(|| cx.now + IDLE_GRACE);
             if shown {
                 state.connect_shown(cx);
@@ -2190,7 +2260,9 @@ impl Ide {
             calls: s.calls,
             running: s.running.len(),
             waiting: s.pending.len(),
-            watches: s.watches.len(),
+            watches: s.following(|f| f == Follows::Changes),
+            streams: s.following(|f| matches!(f, Follows::Stream(_))),
+            samplers: s.following(|f| f == Follows::Samples),
             cached_nodes: s.connections.values().map(Connection::cached).sum(),
         }
     }

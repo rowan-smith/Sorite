@@ -9,13 +9,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ide_contracts::services::{
-    ChangeSink, ConnectionContext, ConnectionInfo, OperationSink, ServiceProvider,
+    ChangeSink, ConnectionContext, ConnectionInfo, LineSink, OperationSink, SampleSink,
+    ServiceProvider,
 };
 use ide_contracts::{
     ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
-    DetailField, DetailSection, NodeId, OperationEnd, QualifiedId, ResourceNode, ServiceAction,
-    ServiceChange, ServiceClass, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
-    ServiceKindDescriptor, ServiceResourceKind, Status, Tone,
+    DetailField, DetailSection, LineLevel, MetricUnit, NodeId, OperationEnd, QualifiedId,
+    ResourceNode, Sample, ServiceAction, ServiceChange, ServiceClass, ServiceConnectionKind,
+    ServiceFacet, ServiceFacetValue, ServiceKindDescriptor, ServiceMetric, ServiceResourceKind,
+    ServiceStream, Status, Tone,
 };
 
 /// The kind the synthetic service is registered under.
@@ -44,6 +46,15 @@ pub struct Control {
     pub deaf: AtomicBool,
     /// How the next operation ends, when not as asked.
     pub outcome: Mutex<Option<Result<OperationEnd, ContractError>>>,
+    /// Lines a new stream writes at once, after its usual start.
+    pub flood: AtomicU64,
+    /// Streams and samplers that were started.
+    pub stream_calls: AtomicU64,
+    pub sample_calls: AtomicU64,
+    streams: Mutex<BTreeMap<u64, LineSink>>,
+    samplers: Mutex<BTreeMap<u64, (Vec<NodeId>, SampleSink)>>,
+    follows: AtomicU64,
+    rounds: AtomicU64,
     /// Reads and operations wait while held.
     held: Mutex<bool>,
     released: Condvar,
@@ -76,6 +87,39 @@ impl Control {
         for sink in lock(&self.changes).values() {
             sink.report(change.clone());
         }
+    }
+
+    /// Write a line to every open stream.
+    pub fn write(&self, text: &str) {
+        for sink in lock(&self.streams).values() {
+            sink.push(LineLevel::Normal, None, text);
+        }
+    }
+
+    pub fn open_streams(&self) -> usize {
+        lock(&self.streams).len()
+    }
+
+    /// One round of measurements from every sampler.
+    pub fn measure(&self) {
+        let round = self.rounds.fetch_add(1, Ordering::SeqCst) as f64;
+        for (nodes, sink) in lock(&self.samplers).values() {
+            sink.report(nodes.iter().flat_map(|node| {
+                let sample = |metric: &str, value| Sample {
+                    node: node.clone(),
+                    metric: metric.into(),
+                    value,
+                };
+                [
+                    sample("load", 45.0 + 30.0 * (round / 7.0).sin()),
+                    sample("memory", (180.0 + round) * 1024.0 * 1024.0),
+                ]
+            }));
+        }
+    }
+
+    pub fn samplers(&self) -> usize {
+        lock(&self.samplers).len()
     }
 
     pub fn watches(&self) -> usize {
@@ -399,13 +443,78 @@ impl ServiceProvider for Synthetic {
         if self.0.unwatched.load(Ordering::SeqCst) {
             return Err(ContractError::Unsupported);
         }
-        let (done, ended) = std::sync::mpsc::channel::<()>();
         lock(&self.0.changes).insert(to.connection.0, changes.clone());
-        cx.cancel().on_cancel(move || drop(done));
-        let _ = ended.recv();
+        until_cancelled(cx);
         lock(&self.0.changes).remove(&to.connection.0);
         Ok(())
     }
+
+    /// `log` starts with some lines and goes on; `history` ends.
+    fn stream(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        node: &NodeId,
+        stream: &str,
+        lines: &LineSink,
+    ) -> Result<(), ContractError> {
+        self.0.stream_calls.fetch_add(1, Ordering::SeqCst);
+        if self.0.broken.load(Ordering::SeqCst) {
+            return Err(ContractError::Failed {
+                reason: "the log could not be opened".into(),
+            });
+        }
+        // 2026-12-25 08:30:00 UTC.
+        let start = std::time::UNIX_EPOCH + Duration::from_secs(1_798_187_400);
+        for i in 0..40u64 {
+            let at = Some(start + Duration::from_millis(i * 1370));
+            if stream == "log" && i % 13 == 9 {
+                let text = format!("could not reach queue-{}, trying again", i % 4);
+                lines.push(LineLevel::Error, at, &text);
+            } else {
+                let text = format!(
+                    "{node}: handled job {:05} in {} ms",
+                    700 + i,
+                    12 + i * 7 % 40
+                );
+                lines.push(LineLevel::Normal, at, &text);
+            }
+        }
+        if stream != "log" {
+            return Ok(());
+        }
+        for i in 0..self.0.flood.load(Ordering::SeqCst) {
+            lines.push(LineLevel::Normal, None, &format!("flood line {i:06}"));
+        }
+        let number = self.0.follows.fetch_add(1, Ordering::SeqCst);
+        lock(&self.0.streams).insert(number, lines.clone());
+        until_cancelled(cx);
+        lock(&self.0.streams).remove(&number);
+        let _ = self.0.wait(cx);
+        Ok(())
+    }
+
+    fn sample(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        nodes: &[NodeId],
+        samples: &SampleSink,
+    ) -> Result<(), ContractError> {
+        self.0.sample_calls.fetch_add(1, Ordering::SeqCst);
+        let number = self.0.follows.fetch_add(1, Ordering::SeqCst);
+        lock(&self.0.samplers).insert(number, (nodes.to_vec(), samples.clone()));
+        until_cancelled(cx);
+        lock(&self.0.samplers).remove(&number);
+        Ok(())
+    }
+}
+
+/// Wait until `cx` is cancelled.
+fn until_cancelled(cx: &CallContext) {
+    let (done, ended) = std::sync::mpsc::channel::<()>();
+    cx.cancel().on_cancel(move || drop(done));
+    let _ = ended.recv();
 }
 
 /// What the synthetic service declares, as a manifest would.
@@ -466,6 +575,32 @@ pub fn descriptor() -> ServiceKindDescriptor {
                 .collect(),
         }],
         filters_text: true,
+        streams: vec![
+            ServiceStream {
+                id: "log".into(),
+                title: "Log".into(),
+                kinds: vec!["worker".into(), "job".into()],
+            },
+            ServiceStream {
+                id: "history".into(),
+                title: "History".into(),
+                kinds: vec!["worker".into()],
+            },
+        ],
+        metrics: vec![
+            ServiceMetric {
+                id: "load".into(),
+                title: "Processor".into(),
+                unit: MetricUnit::Percent,
+                kinds: vec!["worker".into()],
+            },
+            ServiceMetric {
+                id: "memory".into(),
+                title: "Memory".into(),
+                unit: MetricUnit::Bytes,
+                kinds: vec!["worker".into()],
+            },
+        ],
     }
 }
 

@@ -227,6 +227,153 @@ fn an_action_the_connection_may_not_do_says_why() {
     );
 }
 
+/// Choose the first worker and one of its tabs.
+fn open_tab(h: &mut Harness<'static, SoriteApp>, tab: &str) {
+    open_workers(h);
+    let at = row(h, "mailer").center();
+    click(h, at, egui::PointerButton::Primary);
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, tab)
+        .click();
+    frames(h, 3);
+}
+
+fn log_lines(h: &Harness<'static, SoriteApp>) -> Vec<String> {
+    h.get_all_by_role(egui::accesskit::Role::Label)
+        .filter_map(|n| {
+            let n = n.accesskit_node();
+            n.label().or(n.value())
+        })
+        .filter(|l| l.contains("job ") || l.contains("line ") || l.contains(", trying"))
+        .collect()
+}
+
+#[test]
+fn a_log_follows_pauses_searches_and_stops_with_the_window() {
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (control, _) = connect(&mut h);
+    open_tab(&mut h, "Log");
+    wait_until(&mut h, "its lines", |app| {
+        app.services.log.view.line(39).is_some()
+    });
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    let seen = log_lines(&h);
+    assert!(
+        seen.len() < 40 && !seen.is_empty(),
+        "only what is in view: {}",
+        seen.len()
+    );
+    control.write("line 41 of it");
+    wait_until(&mut h, "the line", |app| {
+        app.services.log.view.line(40).is_some()
+    });
+    frames(&mut h, 3);
+    let newest = log_lines(&h).pop().unwrap();
+    assert!(newest.ends_with(": line 41 of it"), "{newest}");
+
+    // Going up stops following: a new line does not move what is read.
+    let log = h
+        .get_all_by_role(egui::accesskit::Role::Log)
+        .next()
+        .unwrap()
+        .rect();
+    click(
+        &mut h,
+        log.left_top() + egui::vec2(60.0, 10.0),
+        egui::PointerButton::Primary,
+    );
+    h.key_press(egui::Key::Home);
+    frames(&mut h, 3);
+    assert!(!h.state().services.log.view.follow);
+    let top = log_lines(&h);
+    assert!(top[0].contains("job 00700"), "{top:?}");
+    control.write("line 42 of it");
+    wait_until(&mut h, "the line", |app| {
+        app.services.log.view.line(41).is_some()
+    });
+    frames(&mut h, 2);
+    assert_eq!(log_lines(&h), top);
+    h.get_by_label("Follow the newest line").click();
+    frames(&mut h, 3);
+    assert!(log_lines(&h).pop().unwrap().ends_with("line 42 of it"));
+    // At the end already, it can still be turned off.
+    h.get_by_label("Follow the newest line").click();
+    frames(&mut h, 3);
+    assert!(!h.state().services.log.view.follow);
+
+    h.get_by_label("Pause").click();
+    control.write("line 43 of it");
+    wait_until(&mut h, "the note", |app| {
+        let s = app.services.view.stream(&app.ide).unwrap();
+        app.services.log.view.waiting(&app.ide, s) == 1
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Paused. New lines: 1.");
+    h.get_by_label("Search Log").click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("TRYING".into()));
+    frames(&mut h, 3);
+    let found = log_lines(&h);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains("error output"), "never colour alone");
+
+    // Pinned: it goes on beside another tab, says so, and can be ended.
+    h.get_by_label("Keep reading while this is not shown")
+        .click();
+    frames(&mut h, 2);
+    let details = egui::accesskit::Role::Tab;
+    h.get_by_role_and_label(details, "Details").click();
+    frames(&mut h, 3);
+    h.get_by_label("Still reading Build farm: mailer, Log");
+    h.get_by_label("Stop Reading").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Stop Reading").is_none());
+    h.get_by_role_and_label(details, "Log").click();
+    frames(&mut h, 3);
+
+    // Hidden: the stream is let go after a moment.
+    assert_eq!(control.open_streams(), 1);
+    h.state_mut().shell.toggle_view(SERVICES_VIEW, &|_| true);
+    frames(&mut h, 2);
+    h.state_mut().ide.service_streams_leave_now_for_test();
+    wait_until(&mut h, "it to stop", |app| {
+        app.ide.service_counts().streams == 0
+    });
+    assert_eq!(control.open_streams(), 0);
+}
+
+#[test]
+fn charts_say_what_they_show_and_measure_only_while_shown() {
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (control, _) = connect(&mut h);
+    open_workers(&mut h);
+    frames(&mut h, 5);
+    assert_eq!(control.sample_calls.load(Ordering::SeqCst), 0);
+    open_tab(&mut h, "Measurements");
+    h.get_by_label("Waiting for the first measurement.");
+    let c = Arc::clone(&control);
+    wait_until(&mut h, "the sampler", move |_| c.samplers() == 1);
+    for _ in 0..20 {
+        control.measure();
+        h.step();
+    }
+    frames(&mut h, 3);
+    assert_every_control_named(h.root().accesskit_node());
+    let charts: Vec<String> = h
+        .get_all_by_role(egui::accesskit::Role::GraphicsObject)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(charts.len(), 2, "{charts:?}");
+    assert!(charts[1].starts_with("Memory: ") && charts[1].contains(" MiB now, "));
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Details")
+        .click();
+    let c = Arc::clone(&control);
+    wait_until(&mut h, "it to stop", move |_| c.samplers() == 0);
+    assert_eq!(control.sample_calls.load(Ordering::SeqCst), 1);
+}
+
 /// The window with details in both themes as a scene summary (roles, names
 /// and fills; text runs left out). After an intended change:
 /// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop services::the_services_scene`.
@@ -340,6 +487,76 @@ fn frame_time_with_a_large_changing_tree() {
             times[times.len() * 95 / 100],
             times[times.len() - 1],
             control.children_calls.load(Ordering::SeqCst)
+        );
+    }
+}
+
+/// How long a frame takes, and what is kept, while a service writes
+/// 50,000 lines a second (advisory; the figures are in the DS-003
+/// ledger). Run with `--ignored --nocapture`, in a release build for
+/// figures.
+#[test]
+#[ignore = "a measurement"]
+fn frame_time_with_a_flooded_log() {
+    use std::time::{Duration, Instant};
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (control, _) = connect(&mut h);
+    open_tab(&mut h, "Log");
+    wait_until(&mut h, "its lines", |app| {
+        app.services.log.view.line(39).is_some()
+    });
+    for (what, rate) in [("quiet", 0u64), ("50,000 lines/s", 50_000)] {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let (control, done) = (Arc::clone(&control), Arc::clone(&done));
+            std::thread::spawn(move || {
+                let begun = Instant::now();
+                let mut sent = 0u64;
+                while !done.load(Ordering::SeqCst) {
+                    let due = begun.elapsed().as_millis() as u64 * rate / 1000;
+                    while sent < due {
+                        control.write(&format!(
+                            "line {sent} of a service that writes a great deal of text, all the time"
+                        ));
+                        sent += 1;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                sent
+            })
+        };
+        let mut times = Vec::new();
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(8) {
+            let t = Instant::now();
+            h.step();
+            times.push(t.elapsed());
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(t.elapsed()));
+        }
+        done.store(true, Ordering::SeqCst);
+        let sent = writer.join().unwrap();
+        times.sort();
+        let app = h.state();
+        let stream = app.services.view.stream(&app.ide).unwrap();
+        let mut after = 0;
+        let (mut kept, mut bytes) = (0, 0);
+        while let Some(page) =
+            app.ide
+                .output_since(&stream.channel, after, ide_core::output::MAX_PAGE)
+            && let Some(last) = page.lines.last()
+        {
+            after = last.seq;
+            kept += page.lines.len();
+            bytes += page.lines.iter().map(|l| l.text.len()).sum::<usize>();
+        }
+        assert!(bytes <= ide_core::output::MAX_BYTES);
+        println!(
+            "{what}: written {sent}, frames {}, p50 {:?}, p95 {:?}, max {:?}, kept {kept} lines, {bytes} bytes",
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1],
         );
     }
 }

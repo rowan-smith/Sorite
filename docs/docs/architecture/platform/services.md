@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)). Streams and metrics (DS-003), stored connections, grants and the execution interface (DS-004), and provider terminals (DS-005) are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). Stored connections, grants and the execution interface (DS-004), and provider terminals (DS-005) are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.0
+## Contract `sorite.services.resources` 1.1
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -101,6 +101,9 @@ pub trait ServiceProvider: Send + Sync {
     fn detail(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId) -> Result<Detail, ContractError>;
     fn invoke(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId], progress: &OperationSink) -> Result<OperationEnd, ContractError>;
     fn watch(&self, cx: &CallContext, c: &ConnectionContext, changes: &ChangeSink) -> Result<(), ContractError>;
+    // 1.1, optional: a provider that declares none is never asked
+    fn stream(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId, stream: &str, lines: &LineSink) -> Result<(), ContractError>;
+    fn sample(&self, cx: &CallContext, c: &ConnectionContext, nodes: &[NodeId], samples: &SampleSink) -> Result<(), ContractError>;
 }
 ```
 
@@ -110,7 +113,7 @@ What differs from the first sketch, and why:
 - **`nodes()` is new.** A change names a few resources; the core reads those and not their whole group.
 - **`invoke` and `watch` block** on their worker and end with the call. A handle would have been a second way to cancel.
 - **An action may name several classes**, because the owner's amendment of 2026-12-11 classifies by effect.
-- **Streams and metrics** join the contract as version 1.1 (DS-003).
+- **Streams and metrics** joined as version 1.1 ([below](#streams)). `stream` and `sample` block on a thread of their own, like `watch`, and end when told to.
 
 ### The tool window {#window}
 
@@ -125,13 +128,20 @@ The window is offered while an extension declares a service. The pictures show t
 | Actions | Buttons above the tree, beside the chosen row and in the context menu show what applies to everything selected. One that is not allowed is greyed out and says why |
 | Filter | The service filters when it can. Otherwise Sorite filters what was already read, and says so |
 | Details | Of the one selected resource. A sensitive value stays hidden until the person asks to see it, and is hidden again when another resource is chosen |
-| Hidden window | Reads nothing. A question that was open is taken back |
+| Tabs | **Details**, each declared stream, and **Measurements** when the kind of the resource has any. Only the shown tab is read |
+| Hidden window | Reads nothing, except a log the person pinned. A question that was open is taken back |
 
 Before something is removed or run, Sorite asks. The title, the list of what is affected and the consequence are Sorite's own words; the provider's sentence is quoted under its name. **Cancel** has the focus. If anything the person was told about changed before they agreed, nothing is done.
 
 ![Sorite asks before removing two workers. It lists both, says they are removed for good, quotes the service, and Cancel has the focus.](/img/docs/architecture/services/confirm-dark.png)
 
 `ConnectionContext` is built by the core: the connection id, its execution target, the non-secret configuration, the granted classes and a way to obtain a named secret **for this call only**. The provider never stores it.
+
+![The log of a worker: times, lines, and one in red that was written as error output. Above it are buttons to follow, pause, show times, keep reading and copy, and a search field.](/img/docs/architecture/services/log-dark.png)
+
+A log follows its newest line until the person scrolls up. **Pause** stops taking lines in and counts what waits. Search shows only the lines that hold the text. Times are the service's own, in UTC. The arrows, **Page Up**, **Page Down**, **Home** and **End** move through it. The pin keeps a log open while something else is shown; a line above the tree then names it, with **Stop Reading**.
+
+![Two charts of a worker, processor and memory. Each has a sentence above it with the value now and the range.](/img/docs/architecture/services/measurements-dark.png)
 
 ### Execution interface (brokered)
 
@@ -193,14 +203,31 @@ An operation whose result is unknown (the process was killed, the connection dro
 - Frontends re-request only expanded nodes that changed. A reconnection or an overflowing event queue is treated as `All` for that connection and advances its epoch, the same way a target resynchronises (ADR 0057).
 - With no Services view shown for a connection, its watch stops after a grace period (30 s). Nothing polls while hidden.
 
-### Streams and metrics
+### Streams and metrics {#streams}
 
-- **Streams** reuse the output channel store (PF-011): each stream is a channel `services/<connection>/<stream>` with the existing bounds (2,000 lines, 512 KiB), pulled by sequence number. A stream is opened by a shown view or an explicit follow action, and closed when its last viewer goes away (logs may keep a bounded tail). When the reader falls behind, the provider's sink applies backpressure: lines are dropped oldest-first and the gap is marked, never buffered without bound.
-- **Metrics** are rings of at most 120 samples per series and at most 32 series per connection. Sampling runs only while a metrics view is shown, and stops within one interval of it being hidden.
+A **stream** is lines of text from one resource, such as a log. A **metric** is a number measured again and again. Both are declared in the manifest with the kinds they belong to; the core refuses any other.
+
+```mermaid
+flowchart LR
+  P[Provider thread] -- lines --> K[Sink<br/>2,000 lines, 512 KiB]
+  K -- 10 times a second --> C[Clean, hide known secrets] --> O[Output channel<br/>same bounds]
+  O -- by number --> V[Log in the window]
+```
+
+- **Bounded from the start.** The sink holds as much as a channel does. When the provider writes faster than the session reads, the oldest lines go. They keep their numbers, so a reader sees that lines are missing. The provider is never held up, and never fills memory.
+- **Output channels.** Each stream is the channel `services/<connection>/<stream>`, so it can also be read in the Output window.
+- **Open only while used.** A stream nobody shows stops after 5 seconds. What was read stays, and showing it again starts over. A pinned stream goes on, and keeps its connection.
+- **Measured only while shown.** One call for each connection measures the resources whose charts are on screen. Hiding them ends it at once and forgets the samples. Nothing is sampled for a hidden window.
+- **Gone with the connection.** Removing or disconnecting it, or disabling its extension, ends every stream and drops the text.
+- **Cleaned before it is kept.** Terminal codes, control characters and private key blocks are removed, and the secrets Sorite knows or recognises are replaced.
+
+:::warning
+
+Hiding secrets is not a guarantee. A program can print a password in a form that nothing recognises. Treat every log as possibly sensitive, above all before copying or sharing it. AI is not given streams or measurements.
+
+:::
 
 ### Bounds
-
-The rows for streams and series are for DS-003; the others are in force.
 
 | What | Bound | Overflow |
 |---|---|---|
@@ -209,10 +236,12 @@ The rows for streams and series are for DS-003; the others are in force.
 | Pending change ids | 256 per connection | Collapses to `All` |
 | Detail size | 256 KiB, 64 sections, 1,000 rows | Cut and marked truncated |
 | Concurrent calls | 8 per connection, 32 overall | Queued, then refused with a typed error |
-| Streams | 16 open per connection | Oldest unviewed closed |
+| Streams | 16 per connection, 32 overall | The oldest that is neither shown nor pinned is closed, else refused |
+| A stream | 2,000 lines, 512 KiB, 2,000 bytes a line | Oldest lines dropped, long lines cut |
+| Series | 32 per connection, 120 samples each | Further series ignored, oldest samples dropped |
 | Operation history | 100 per connection | Oldest finished dropped |
 
-Global limits apply on top, across every connection and provider: at most 8 connected connections, 32 concurrent calls, 64 open streams, 256 metric series, 128 pending jobs and 100,000 cached nodes. When a global limit is reached, the least recently shown work is released first, and new requests beyond it are refused with a typed error rather than queued without bound.
+Global limits apply on top, across every connection and provider: at most 8 connected connections, 32 concurrent calls, 32 open streams (the core has 64 output channels for everything), 256 metric series, 128 pending jobs and 100,000 cached nodes. When a global limit is reached, the least recently shown work is released first, and new requests beyond it are refused with a typed error rather than queued without bound.
 
 ## Connections
 

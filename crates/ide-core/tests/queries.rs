@@ -230,10 +230,15 @@ fn other_versions_are_refused_and_the_server_goes_on() {
         );
         // Not asked again, and never asked about a document.
         inspect(&mut ide, id);
+        assert!(ide.goto_definition(id).is_ok(), "the server still serves");
+        // The server writes down what it receives in order: once this one
+        // is there, so is everything sent before it.
+        wait(&mut ide, "the server to receive the request", |_| {
+            f.received("textDocument/definition") == 1
+        });
         assert_eq!(f.received("server/_vs_activateExtension"), 1);
         assert_eq!(f.received("server/_vs_deactivateExtension"), 1);
         assert_eq!(f.received("textDocument/_vs_dispatchExtensionMessage"), 0);
-        assert!(ide.goto_definition(id).is_ok(), "the server still serves");
     }
 }
 

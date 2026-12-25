@@ -6,7 +6,7 @@
 
 use ide_contracts::{
     QualifiedId, ServiceAction, ServiceConnectionKind, ServiceFacet, ServiceKindDescriptor,
-    ServiceResourceKind,
+    ServiceMetric, ServiceResourceKind, ServiceStream,
 };
 use serde::Deserialize;
 
@@ -34,6 +34,12 @@ pub struct ServiceContribution {
     /// The service narrows its own answers to the filter's text.
     #[serde(default)]
     pub filters_text: bool,
+    /// Text a resource keeps writing.
+    #[serde(default)]
+    pub streams: Vec<ServiceStream>,
+    /// Numbers a resource has over time.
+    #[serde(default)]
+    pub metrics: Vec<ServiceMetric>,
 }
 
 impl ServiceContribution {
@@ -49,6 +55,8 @@ impl ServiceContribution {
             actions: self.actions.clone(),
             facets: self.facets.clone(),
             filters_text: self.filters_text,
+            streams: self.streams.clone(),
+            metrics: self.metrics.clone(),
         })
     }
 }

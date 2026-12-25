@@ -5,7 +5,9 @@
 //! - `language/<server id>` holds a server's `window/logMessage` lines and
 //!   the (redacted) lines it writes to stderr;
 //! - `network` holds one line per outbound request (PF-012): purpose,
-//!   caller, host, bytes and outcome, never a body or a credential.
+//!   caller, host, bytes and outcome, never a body or a credential;
+//! - `services/<connection>/<number>` holds a stream of a service's
+//!   resource (DS-003), as it is followed. It goes with its connection.
 //!
 //! An [`OutputLine`] is one message with one level and time; a message that
 //! spans several lines (a compiler error with context) stays one entry, so
@@ -49,6 +51,8 @@ pub enum OutputKind {
     Language,
     /// The outbound request log (PF-012).
     Network,
+    /// A stream of a service's resource (DS-003).
+    Service,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +140,36 @@ pub(crate) struct Appended {
 }
 
 impl OutputLog {
+    /// Make room for channel `id` and create it. Whether it is new.
+    fn open(&mut self, id: &str, label: &str, kind: OutputKind) -> bool {
+        if self.channels.contains_key(id) {
+            return false;
+        }
+        if self.channels.len() >= MAX_CHANNELS {
+            let oldest = self
+                .channels
+                .iter()
+                .filter(|(name, _)| name.as_str() != NOTICES)
+                .min_by_key(|(_, c)| c.touched)
+                .map(|(name, _)| name.clone());
+            if let Some(oldest) = oldest {
+                self.channels.remove(&oldest);
+            }
+        }
+        self.channels.insert(
+            id.to_owned(),
+            Channel {
+                label: label.to_owned(),
+                kind,
+                lines: VecDeque::new(),
+                bytes: 0,
+                last_seq: 0,
+                touched: 0,
+            },
+        );
+        true
+    }
+
     /// Append the message `text` to `id`, creating the channel.
     pub(crate) fn append(
         &mut self,
@@ -145,32 +179,9 @@ impl OutputLog {
         level: OutputLevel,
         text: &str,
     ) -> Appended {
-        let mut appended = Appended::default();
-        if !self.channels.contains_key(id) {
-            if self.channels.len() >= MAX_CHANNELS {
-                let oldest = self
-                    .channels
-                    .iter()
-                    .filter(|(name, _)| name.as_str() != NOTICES)
-                    .min_by_key(|(_, c)| c.touched)
-                    .map(|(name, _)| name.clone());
-                if let Some(oldest) = oldest {
-                    self.channels.remove(&oldest);
-                }
-            }
-            self.channels.insert(
-                id.to_owned(),
-                Channel {
-                    label: label.to_owned(),
-                    kind,
-                    lines: VecDeque::new(),
-                    bytes: 0,
-                    last_seq: 0,
-                    touched: 0,
-                },
-            );
-            appended.registry_changed = true;
-        }
+        let appended = Appended {
+            registry_changed: self.open(id, label, kind),
+        };
         self.clock += 1;
         let channel = self.channels.get_mut(id).expect("inserted above");
         channel.touched = self.clock;
@@ -190,6 +201,52 @@ impl OutputLog {
             channel.bytes -= old.text.len();
         }
         appended
+    }
+
+    /// Append lines a service wrote, with the times it gave them.
+    /// `dropped` older ones never got here: they take their numbers with
+    /// them, so a reader sees that lines are missing and how many.
+    pub(crate) fn extend_service(
+        &mut self,
+        id: &str,
+        label: &str,
+        dropped: u64,
+        lines: impl IntoIterator<Item = (OutputLevel, Option<SystemTime>, String)>,
+    ) -> Appended {
+        let kind = OutputKind::Service;
+        let appended = Appended {
+            registry_changed: self.open(id, label, kind),
+        };
+        if dropped > 0
+            && let Some(channel) = self.channels.get_mut(id)
+        {
+            // Only a full batch drops lines, so nothing older stays.
+            channel.lines.clear();
+            channel.bytes = 0;
+            channel.last_seq += dropped;
+        }
+        for (level, at, text) in lines {
+            self.append(id, label, kind, level, &text);
+            if let Some(at) = at
+                && let Some(line) = self.channels.get_mut(id).and_then(|c| c.lines.back_mut())
+            {
+                line.at = at;
+            }
+        }
+        appended
+    }
+
+    /// Forget what a channel holds, or the channel itself. Numbers go on
+    /// from where they were while the channel stays.
+    pub(crate) fn empty(&mut self, id: &str) {
+        if let Some(channel) = self.channels.get_mut(id) {
+            channel.lines.clear();
+            channel.bytes = 0;
+        }
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) -> bool {
+        self.channels.remove(id).is_some()
     }
 
     pub fn channels(&self) -> Vec<OutputChannelInfo> {

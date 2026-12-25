@@ -44,6 +44,10 @@ Button "Build farm may not be used to operate"
 Button "Build farm may not be used to destroy"
 ComboBox "Filter by Status"
 SearchInput "Filter services"
+Tab "Details"
+Tab "Log"
+Tab "History"
+Tab "Measurements"
 Label "mailer"
 Heading "Overview"
 Label "Name"
@@ -104,6 +108,7 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 792 372 tab 20 #dce7faff
 552 416 684 24 #ffffffff
 676 448 556 332 #eef1f5ff
+684 448 tab 24 #dce7faff
 308 500 372 24 #dce7faff
 300 44 944 316 #f8f9fbff
 308 52 792 40 #dfdad0ff

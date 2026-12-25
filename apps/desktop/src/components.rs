@@ -97,7 +97,7 @@ pub fn context_menu_at(
 
 /// Keep arrow keys (and Escape, when asked) on a focused control instead
 /// of letting them move focus.
-fn keep_keys(ui: &egui::Ui, id: egui::Id, escape: bool) {
+pub(crate) fn keep_keys(ui: &egui::Ui, id: egui::Id, escape: bool) {
     ui.memory_mut(|m| {
         m.set_focus_lock_filter(
             id,
@@ -1275,6 +1275,67 @@ pub fn grid(
                 }
             }
         });
+}
+
+/// A small chart of one series over time, oldest on the left, from zero
+/// to `top`. `name` says in words what it shows and stands above it; the
+/// value under the pointer is shown beside it.
+pub fn chart(
+    ui: &mut egui::Ui,
+    name: &str,
+    samples: &[f64],
+    top: f64,
+    amount: impl Fn(f64) -> String,
+) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    ui.add(egui::Label::new(egui::RichText::new(name).color(c.text)).wrap());
+    let size = egui::vec2(
+        ui.available_width().min(t.sizes.list_max),
+        2.0 * t.sizes.row, // not a size: two rows
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::GraphicsObject, true, name));
+    let line = egui::Stroke::new(t.shape.border, c.border);
+    let painter = ui.painter_at(rect.expand(t.spacing.xs));
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], line);
+    let step = rect.width() / (ide_core::services::MAX_SAMPLES - 1) as f32;
+    let top = if top > 0.0 { top } else { 1.0 };
+    let first = rect.right() - step * samples.len().saturating_sub(1) as f32;
+    let at = |i: usize| {
+        let part = (samples[i] / top).clamp(0.0, 1.0) as f32;
+        egui::pos2(
+            first + step * i as f32,
+            rect.bottom() - part * rect.height(),
+        )
+    };
+    let stroke = egui::Stroke::new(2.0, c.accent); // not a size: a line of a chart
+    match samples.len() {
+        0 => {}
+        1 => {
+            painter.circle_filled(at(0), t.spacing.xs, c.accent);
+        }
+        n => {
+            painter.add(egui::Shape::line((0..n).map(at).collect(), stroke));
+        }
+    }
+    if let Some(p) = response.hover_pos()
+        && !samples.is_empty()
+    {
+        let i = ((p.x - first) / step).round().max(0.0) as usize;
+        let i = i.min(samples.len() - 1);
+        let on = at(i);
+        painter.line_segment(
+            [
+                egui::pos2(on.x, rect.top()),
+                egui::pos2(on.x, rect.bottom()),
+            ],
+            line,
+        );
+        painter.circle_filled(on, t.spacing.xs, c.accent);
+        return response.on_hover_text_at_pointer(amount(samples[i]));
+    }
+    response
 }
 
 /// What a tree row asks for after a frame.

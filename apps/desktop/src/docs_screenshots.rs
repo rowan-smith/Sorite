@@ -2843,12 +2843,12 @@ fn frameworks(theme: &str) {
 fn services(theme: &str) {
     use ide_core::contracts::{ServiceClass, ServiceConnectionId};
     use ide_core::services::synthetic::KIND;
-    use ide_workbench::model::services::{Pick, SERVICES_VIEW};
+    use ide_workbench::model::services::{DetailTab, Pick, SERVICES_VIEW};
     let ws = example(theme, "rust");
     let mut h = launch_trusted(&ws);
     open_file(&mut h, &ws.path("src/lib.rs"));
     let ide = &mut h.state_mut().ide;
-    let _control = ide.register_synthetic_service();
+    let control = ide.register_synthetic_service();
     let id: ServiceConnectionId = ide
         .add_service_connection(KIND, "local", "Build farm", Default::default())
         .unwrap();
@@ -2873,6 +2873,26 @@ fn services(theme: &str) {
     h.state_mut().services.view.pick(at, Pick::Only);
     settle(&mut h);
     shoot(&mut h, "architecture/services/services", theme);
+    h.state_mut().services.view.tab = DetailTab::Stream("log".into());
+    wait_until(&mut h, "the log", |app| {
+        app.services.log.view.line(39).is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/log", theme);
+    h.state_mut().services.view.tab = DetailTab::Measurements;
+    wait_until(&mut h, "the sampler", |app| {
+        app.ide.service_counts().samplers == 1
+    });
+    while control.samplers() == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for _ in 0..ide_core::services::MAX_SAMPLES {
+        control.measure();
+        h.step();
+    }
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/measurements", theme);
+    h.state_mut().services.view.tab = DetailTab::Details;
     h.state_mut().services.view.pick(at + 1, Pick::Range);
     let app = h.state_mut();
     app.services.view.act(&mut app.ide, "remove");

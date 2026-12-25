@@ -249,6 +249,8 @@ pub enum Invalidation {
     Target { target: ExecutionTarget },
     /// Resources of a service connection changed: at most 256 ids, or none for all of it (1.23, DS-002).
     Services { connection: ServiceConnectionId, nodes: Vec<NodeId> },
+    /// A stream's state or a measurement of a connection changed; its resources did not (1.24, DS-003).
+    ServiceSamples { connection: ServiceConnectionId },
 }
 
 pub enum RegistryKind { Commands, Providers, Capabilities, Presentation }
@@ -422,7 +424,7 @@ A shown view calls `Ide::request_view_data(view, page)` (the query runs as the p
 
 ### Services {#services}
 
-`sorite.services.resources` 1.0 is in `ide_contracts::wire::service` and `ide_contracts::services`: resources read a group at a time, statuses, actions with classes, details and changes. [Services and service connections](./services.md#as-built) has the shapes and bounds. A frontend uses `Ide::service_connections`, `service_children`, `service_detail`, `service_invoke` and `service_confirm`, and tells the core with `services_shown` whether anyone is looking.
+`sorite.services.resources` 1.1 is in `ide_contracts::wire::service` and `ide_contracts::services`: resources read a group at a time, statuses, actions with classes, details and changes. [Services and service connections](./services.md#as-built) has the shapes and bounds. A frontend uses `Ide::service_connections`, `service_children`, `service_detail`, `service_invoke` and `service_confirm`, and tells the core with `services_shown` whether anyone is looking. For [streams and measurements](./services.md#streams) it uses `service_open_stream`, reads the stream's output channel, and says each frame what is on screen with `service_streams_shown` and `service_measure`.
 
 ## Subsystems (in `ide-core`)
 

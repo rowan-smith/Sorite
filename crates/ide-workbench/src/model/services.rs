@@ -15,7 +15,8 @@ use ide_core::contracts::{
 };
 pub use ide_core::services::SERVICES_VIEW;
 use ide_core::services::{
-    ConnectionState, ConnectionView, Invoked, OperationState, ServiceConfirmation,
+    ConnectionState, ConnectionView, Invoked, OperationState, ServiceConfirmation, StreamState,
+    StreamView,
 };
 
 use super::declarative::cell_text;
@@ -61,6 +62,8 @@ pub struct Row {
     /// `None`: nothing can be under it.
     pub expanded: Option<bool>,
     pub icon: Option<String>,
+    /// Its declared kind; `None` unless it is a resource.
+    pub resource_kind: Option<String>,
     pub label: String,
     pub description: String,
     pub status: Option<(String, Tone)>,
@@ -105,8 +108,24 @@ pub enum Pick {
     Range,
 }
 
+/// What is shown of the chosen resource.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DetailTab {
+    #[default]
+    Details,
+    /// A declared stream.
+    Stream(String),
+    Measurements,
+}
+
 #[derive(Debug, Default)]
 pub struct ServicesView {
+    /// The tab last chosen: kept for the next resource that has it.
+    pub tab: DetailTab,
+    /// The stream on screen.
+    stream: Option<u64>,
+    /// Why there is none.
+    pub stream_refused: Option<String>,
     collapsed: BTreeSet<ServiceConnectionId>,
     expanded: BTreeSet<RowKey>,
     selected: BTreeSet<RowKey>,
@@ -153,11 +172,84 @@ impl ServicesView {
         for key in self.expanded.iter().filter(|k| self.visible(k)) {
             ide.service_expand(key.connection, key.node());
         }
-        if let Some(key) = self.detail_of()
+        self.follow_tab(ide);
+    }
+
+    /// Read what the chosen tab shows, and only that.
+    fn follow_tab(&mut self, ide: &mut Ide) {
+        self.stream = None;
+        self.stream_refused = None;
+        let mut measured = None;
+        if let Some(key) = self.detail_of().cloned()
             && let Some(node) = key.node()
         {
-            ide.service_open_detail(key.connection, node);
+            match self.current_tab(ide) {
+                DetailTab::Details => ide.service_open_detail(key.connection, node),
+                DetailTab::Stream(stream) => {
+                    match ide.service_open_stream(key.connection, node, &stream) {
+                        Ok(id) => self.stream = Some(id),
+                        Err(err) => self.stream_refused = Some(refusal(&err)),
+                    }
+                }
+                DetailTab::Measurements => measured = Some((key.connection, node.clone())),
+            }
         }
+        ide.service_streams_shown(&self.stream.into_iter().collect());
+        for c in ide.service_connections() {
+            let nodes = measured
+                .as_ref()
+                .filter(|(id, _)| *id == c.id)
+                .map(|(_, n)| std::slice::from_ref(n));
+            ide.service_measure(c.id, nodes.unwrap_or_default());
+        }
+    }
+
+    /// The tabs of the chosen resource, by what its kind declares.
+    pub fn tabs(&self, ide: &Ide) -> Vec<(DetailTab, String)> {
+        let mut out = vec![(DetailTab::Details, "Details".to_owned())];
+        let Some(key) = self.detail_of() else {
+            return out;
+        };
+        let (Some(c), Some(node)) = (
+            ide.service_connections()
+                .into_iter()
+                .find(|c| c.id == key.connection),
+            self.rows
+                .iter()
+                .find(|r| r.key == *key && r.selectable())
+                .and_then(|r| r.resource_kind.as_ref()),
+        ) else {
+            return out;
+        };
+        for s in c.kind.streams.iter().filter(|s| s.kinds.contains(node)) {
+            out.push((DetailTab::Stream(s.id.clone()), s.title.clone()));
+        }
+        if c.kind.metrics.iter().any(|m| m.kinds.contains(node)) {
+            out.push((DetailTab::Measurements, "Measurements".to_owned()));
+        }
+        out
+    }
+
+    /// The chosen tab, or the details when this resource has no such tab.
+    pub fn current_tab(&self, ide: &Ide) -> DetailTab {
+        if self.tab != DetailTab::Details && self.tabs(ide).iter().any(|(t, _)| *t == self.tab) {
+            self.tab.clone()
+        } else {
+            DetailTab::Details
+        }
+    }
+
+    /// Pinned streams that go on out of sight, by id and words.
+    pub fn pinned(&self, ide: &Ide) -> Vec<(u64, String)> {
+        ide.service_streams()
+            .filter(|s| s.kept && Some(s.id) != self.stream)
+            .filter(|s| s.state == StreamState::Following)
+            .map(|s| (s.id, format!("Still reading {}", s.label)))
+            .collect()
+    }
+
+    pub fn stream<'a>(&self, ide: &'a Ide) -> Option<&'a StreamView> {
+        ide.service_stream(self.stream?)
     }
 
     fn visible(&self, key: &RowKey) -> bool {
@@ -211,6 +303,7 @@ impl ServicesView {
                 level: 1,
                 expanded: Some(open),
                 icon: c.kind.icon.clone(),
+                resource_kind: None,
                 label: c.name.clone(),
                 description,
                 status: Some(tone_of(&c.state)),
@@ -331,6 +424,7 @@ impl ServicesView {
             level,
             expanded: n.has_children.then_some(open),
             icon: c.kind.resource_kind(&n.kind).and_then(|k| k.icon.clone()),
+            resource_kind: Some(n.kind.clone()),
             label: n.label.clone(),
             description: n.description.clone().unwrap_or_default(),
             status: n.status.as_ref().map(|s| (s.label.clone(), s.tone)),
@@ -616,6 +710,7 @@ fn note(parent: &RowKey, level: usize, kind: NoteKind, words: String) -> Row {
         level,
         expanded: None,
         icon: None,
+        resource_kind: None,
         label: words,
         description: String::new(),
         status: None,
@@ -908,6 +1003,76 @@ mod tests {
         let group = f.at("Stores");
         f.view.pick(group, Pick::Only);
         assert!(f.view.offers(&f.ide, ActionPlacement::Toolbar).is_empty());
+    }
+
+    #[test]
+    fn tabs_follow_the_resource_and_only_the_shown_one_is_read() {
+        use std::sync::atomic::Ordering;
+        let mut f = fixture();
+        f.wait("groups", |r| r.len() == 4);
+        f.toggle("Workers");
+        f.toggle("Stores");
+        f.wait("both", |r| {
+            r.contains(&"    mailer".into()) && r.contains(&"    store-1".into())
+        });
+        let mailer = f.at("mailer");
+        f.view.pick(mailer, Pick::Only);
+        let titles = |f: &Fixture| -> Vec<String> {
+            f.view.tabs(&f.ide).into_iter().map(|(_, t)| t).collect()
+        };
+        assert_eq!(titles(&f), ["Details", "Log", "History", "Measurements"]);
+        f.view.tab = DetailTab::Stream("log".into());
+        let details = f.control.detail_calls.load(Ordering::SeqCst);
+        let mut log = crate::model::service_log::LogView::default();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while log.matches().len() < 40 {
+            f.view.shown(&mut f.ide);
+            f.ide.poll(Instant::now());
+            if let Some(s) = f.view.stream(&f.ide) {
+                log.pull(&f.ide, s);
+            }
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(f.control.detail_calls.load(Ordering::SeqCst), details);
+        assert!(!log.left_out());
+        log.search = "TRYING".into();
+        assert_eq!(log.matches().len(), 3);
+        assert_eq!(
+            log.text().lines().next().unwrap(),
+            "08:30:12 could not reach queue-1, trying again"
+        );
+        // Paused: what comes is counted, not shown.
+        log.paused = true;
+        f.control.write("trying once more");
+        let s = f.view.stream(&f.ide).unwrap().clone();
+        while log.waiting(&f.ide, &s) == 0 {
+            f.ide.poll(Instant::now());
+            assert!(Instant::now() < deadline);
+        }
+        log.pull(&f.ide, &s);
+        assert_eq!(log.matches().len(), 3);
+        log.paused = false;
+        log.pull(&f.ide, &s);
+        assert_eq!(log.matches().len(), 4);
+
+        // A store has no log: its details are shown, and the log is back
+        // with the next worker.
+        let store = f.at("store-1");
+        f.view.pick(store, Pick::Only);
+        assert_eq!(titles(&f), ["Details"]);
+        assert_eq!(f.view.current_tab(&f.ide), DetailTab::Details);
+        f.view.pick(mailer, Pick::Only);
+        assert_eq!(f.view.current_tab(&f.ide), DetailTab::Stream("log".into()));
+        f.view.tab = DetailTab::Measurements;
+        f.view.shown(&mut f.ide);
+        while f.control.samplers() == 0 {
+            assert!(Instant::now() < deadline);
+        }
+        f.view.tab = DetailTab::Details;
+        f.view.shown(&mut f.ide);
+        while f.control.samplers() != 0 {
+            assert!(Instant::now() < deadline);
+        }
     }
 
     #[test]

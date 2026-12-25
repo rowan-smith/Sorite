@@ -7,13 +7,14 @@
 //! drops what arrives later. A provider keeps nothing the host needs to
 //! stay correct, and it starts no programs itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use crate::runtime::CallContext;
 use crate::wire::{
-    ChildrenPage, ChildrenRequest, ContractError, Detail, MAX_CHANGED_NODES, NodeId, OperationEnd,
-    ResourceNode, ServiceChange, ServiceConnectionId, service_line,
+    ChildrenPage, ChildrenRequest, ContractError, Detail, LineLevel, MAX_CHANGED_NODES, NodeId,
+    OperationEnd, ResourceNode, Sample, ServiceChange, ServiceConnectionId, service_line,
 };
 
 /// The connection a call is for, built by the host for that call.
@@ -85,6 +86,189 @@ pub trait ServiceProvider: Send + Sync {
         connection: &ConnectionContext,
         changes: &ChangeSink,
     ) -> Result<(), ContractError>;
+
+    /// Follow a declared stream of a resource until it ends or is
+    /// cancelled, on a thread of its own. Start with what is worth
+    /// seeing of the past. Pushing never waits: the oldest lines go when
+    /// the host cannot keep up. Since 1.1.
+    fn stream(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _node: &NodeId,
+        _stream: &str,
+        _lines: &LineSink,
+    ) -> Result<(), ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// Measure the declared metrics of these resources, about once a
+    /// second, until cancelled, on a thread of its own: one for each
+    /// connection, and only while somebody looks. Since 1.1.
+    fn sample(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _nodes: &[NodeId],
+        _samples: &SampleSink,
+    ) -> Result<(), ContractError> {
+        Err(ContractError::Unsupported)
+    }
+}
+
+/// Lines a stream keeps for the host, and the bytes of their text. As much
+/// as an output channel holds.
+pub const MAX_STREAM_LINES: usize = 2000;
+pub const MAX_STREAM_BYTES: usize = 512 * 1024;
+/// Measurements waiting for the host.
+pub const MAX_WAITING_SAMPLES: usize = 256;
+
+/// A line of a stream, cleaned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamLine {
+    pub level: LineLevel,
+    /// When the service says it was written.
+    pub at: Option<SystemTime>,
+    pub text: String,
+}
+
+/// Lines nobody took yet.
+#[derive(Debug, Default)]
+pub struct PendingLines {
+    pub lines: VecDeque<StreamLine>,
+    bytes: usize,
+    /// Older lines that were dropped to make room.
+    pub dropped: u64,
+}
+
+impl PendingLines {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.dropped == 0
+    }
+}
+
+/// Cleans a line before anything keeps it, or drops it (`None`).
+pub type LineCleaner = Box<dyn FnMut(&str) -> Option<String> + Send>;
+
+struct LineState {
+    pending: PendingLines,
+    clean: LineCleaner,
+}
+
+/// Where a stream writes. Never waits and never grows: when the host is
+/// slow the oldest lines go, and their number is told.
+#[derive(Clone)]
+pub struct LineSink {
+    state: Arc<Mutex<LineState>>,
+    wake: Wake,
+}
+
+impl std::fmt::Debug for LineSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LineSink").finish_non_exhaustive()
+    }
+}
+
+impl LineSink {
+    /// `clean` runs on the provider's thread. The host hides secrets and
+    /// cuts long lines there.
+    pub fn new(wake: Wake, clean: LineCleaner) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(LineState {
+                pending: PendingLines::default(),
+                clean,
+            })),
+            wake,
+        }
+    }
+
+    pub fn push(&self, level: LineLevel, at: Option<SystemTime>, text: &str) {
+        let first = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(text) = (state.clean)(text) else {
+                return;
+            };
+            let pending = &mut state.pending;
+            let first = pending.is_empty();
+            pending.bytes += text.len();
+            pending.lines.push_back(StreamLine { level, at, text });
+            while pending.lines.len() > MAX_STREAM_LINES || pending.bytes > MAX_STREAM_BYTES {
+                let Some(old) = pending.lines.pop_front() else {
+                    break;
+                };
+                pending.bytes -= old.text.len();
+                pending.dropped += 1;
+            }
+            first
+        };
+        if first {
+            (self.wake)();
+        }
+    }
+
+    /// For the host: the lines since the last call.
+    pub fn take(&self) -> PendingLines {
+        std::mem::take(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()).pending)
+    }
+
+    /// For the host: whether [`Self::take`] would return anything.
+    pub fn has_lines(&self) -> bool {
+        !self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pending
+            .is_empty()
+    }
+}
+
+/// Where a sampler reports. Keeps the newest [`MAX_WAITING_SAMPLES`].
+#[derive(Clone)]
+pub struct SampleSink {
+    waiting: Arc<Mutex<VecDeque<Sample>>>,
+    wake: Wake,
+}
+
+impl std::fmt::Debug for SampleSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SampleSink").finish_non_exhaustive()
+    }
+}
+
+impl SampleSink {
+    pub fn new(wake: Wake) -> Self {
+        Self {
+            waiting: Arc::default(),
+            wake,
+        }
+    }
+
+    /// One round of measurements. Values that are not numbers are left
+    /// out.
+    pub fn report(&self, samples: impl IntoIterator<Item = Sample>) {
+        let first = {
+            let mut waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
+            let empty = waiting.is_empty();
+            for sample in samples.into_iter().take(MAX_WAITING_SAMPLES) {
+                if !sample.value.is_finite() {
+                    continue;
+                }
+                if waiting.len() == MAX_WAITING_SAMPLES {
+                    waiting.pop_front();
+                }
+                waiting.push_back(sample);
+            }
+            empty && !waiting.is_empty()
+        };
+        if first {
+            (self.wake)();
+        }
+    }
+
+    /// For the host: the measurements since the last call, oldest first.
+    pub fn take(&self) -> VecDeque<Sample> {
+        std::mem::take(&mut *self.waiting.lock().unwrap_or_else(|p| p.into_inner()))
+    }
 }
 
 /// The changes a watch reported and nobody took yet, at most

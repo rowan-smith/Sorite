@@ -309,6 +309,8 @@ Consent and supervision are not a sandbox. An approved program runs with your fu
 | `connection_kinds` | At least one: how a service is reached (`id`, `title`) |
 | `resource_kinds` | What there is (`id`, `title`, `icon`) |
 | `actions` | `id`, `title`, `icon`, the `kinds` it applies to, its `classes` (`inspect`, `operate`, `destroy`, `execute`), its `placement` (`toolbar`, `context_menu`, `inline`), an optional `confirm` sentence, and `max_nodes`. `destroy` and `execute` are always asked about |
+| `streams` | Text of a resource that is read live (`id`, `title`, `kinds`) |
+| `metrics` | What is measured (`id`, `title`, `kinds`, `unit`: `count`, `percent`, `bytes`, `bytes_per_second` or `milliseconds`) |
 | `facets` | Choices that narrow the tree (`id`, `title`, `values`) |
 | `filters_text` | The service filters by text itself |
 

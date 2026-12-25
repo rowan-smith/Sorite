@@ -105,7 +105,7 @@ Done on 2026-12-25 on Linux. The shapes and behaviour are in [Services and servi
 | Id | State | Evidence |
 |---|---|---|
 | R2 | Part | Kinds are manifest data; a declared service without code says so (`an_empty_window_says_which_services_cannot_be_reached`). The Docker package is DS-007 |
-| R3 | Part | Tree, status, badges, toolbar, menu, filter, selection and details (`services_tests.rs`). Streams and metrics are DS-003 |
+| R3 | Part | Tree, status, badges, toolbar, menu, filter, selection and details (`services_tests.rs`). Streams and measurements: [DS-003](#ds-003) |
 | R10 | Part | Confirmation in Sorite's words with Cancel focused; a stale question does nothing; sensitive values masked in the core; replies bounded and cleaned |
 | R11 | Part | A page for each opened group, reads only while shown, every bound tested |
 | R4, R5 | Open | DS-004 and later |
@@ -130,6 +130,12 @@ Session 11 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 
 The question was which new functions and fields the window did not use yet. References showed that `service_kinds` had only a test as its caller, so the window never said why a declared service could not be reached. That led to reading the other declared data, and to actions placed beside a row, which nothing drew. Both are fixed and tested. A text search would have found the same; no gain is claimed.
 
+### CI {#ds-002-ci}
+
+Extended run [51773359012](https://github.com/rowan-smith/Sorite/actions/runs/51773359012) on `83d2a4ae`, state when DS-003 was pushed: Rust passed on Linux and failed on macOS in one test; Windows Rust and three macOS WebView jobs had not finished.
+
+- **macOS, `other_versions_are_refused_and_the_server_goes_on`: harness race.** The test counted the messages the test server had written down before that server had read the last one. The product had sent it. The test now sends one more request and waits until the server has written that down; messages are recorded in order, so all earlier ones are there too. No time limit changed.
+
 ### Checks
 
 Linux: 797 core tests in the library and 61 test files, the contracts, extensions, workbench, schemas, AI and editor view crates, desktop 308 with the bridge and 304 without, CI's own commands, Clippy for Linux and Windows, docs build. The whole core suite was left to the extended run.
@@ -139,3 +145,75 @@ Linux: 797 core tests in the library and 61 test files, the contracts, extension
 - No real service has used the contract.
 - Windows and macOS: compiled by Clippy for Windows here; tests run in CI.
 - Not verified: a real screen reader, and hardware rendering (ADR 0098).
+
+## DS-003: streams and measurements {#ds-003}
+
+Done on 2026-12-25 on Linux. Behaviour and bounds are in [Streams and metrics](../architecture/platform/services.md#streams).
+
+![Two charts of a worker in the light theme, processor and memory, each with a sentence that gives the value now and the range.](/img/docs/architecture/services/measurements-light.png)
+
+### What changed
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | Contract 1.1: declared streams and metrics, `stream` and `sample` on the provider trait, `LineSink` and `SampleSink` with their bounds; `Invalidation::ServiceSamples` (1.24) |
+| `crates/ide-core` | `services/streams.rs`; output channels of kind `Service`, with the service's own times; `tests/service_streams.rs` (11 tests) |
+| `crates/ide-extensions` | `streams` and `metrics` in `[[contributes.services]]` |
+| `crates/ide-workbench` | `model/service_log.rs`: reading, pausing, searching and copying a log, units, chart sentences; tabs in `model/services.rs` |
+| `apps/desktop` | `service_streams_ui.rs`, a shared `components::chart`, two window tests |
+
+### Decisions
+
+- **32 streams overall, not the 64 of the plan.** The core has 64 output channels for everything; services may use half.
+- **The provider is not held up.** The sink drops the oldest lines instead. A call that blocks its caller could not be cancelled in time.
+- **Lines that were dropped keep their numbers.** That is how a reader learns of the gap, so no extra line is written into the log.
+- **Showing a stopped log again reads it from the start**, instead of joining two texts with an unknown gap between them.
+- **A measurement does not rebuild the tree.** It has an invalidation of its own.
+- **AI gets nothing.** No tool or context source reads streams or samples.
+
+### Requirements
+
+| Requirement | Evidence |
+|---|---|
+| Hidden views run no sampler | `measuring_runs_only_while_a_chart_is_shown` counts zero calls, and none after hiding; `charts_say_what_they_show_and_measure_only_while_shown` in the window |
+| A flood stays within 512 KiB | `a_flood_keeps_the_newest_lines_within_the_limits_and_says_what_went` (200,000 lines), `dropped_lines_are_counted_where_they_are_missing` |
+| Slow reader | The same flood test writes everything before the first read |
+| Viewer closes mid-stream | `a_stream_nobody_looks_at_stops_after_a_moment_and_starts_over`, `a_log_follows_pauses_searches_and_stops_with_the_window` |
+| Cancellation | `a_stream_that_does_not_stop_is_not_mistaken_for_the_next_one` |
+| Revocation | `removing_the_connection_ends_its_streams_and_forgets_their_text`. Withdrawing a grant is DS-004 and must use the same path |
+| Redaction before storage | `a_stream_is_an_output_channel_with_the_times_the_service_gave`, unit test of the cleaner |
+
+R3 and R11 of the plan are met for the generic window; the Docker parts stay open.
+
+### Measurements {#ds-003-measurements}
+
+**Unoptimised** test build, headless window (kittest) on the Linux VM with 4 cores, 8 seconds each. Advisory; no gate. An optimised build was not measured, because these figures already leave room in a frame.
+
+| Measurement | Result |
+|---|---|
+| Frame with a quiet log (498 frames) | median 2.4 ms, 95% within 2.7 ms, longest 3.2 ms |
+| Frame while 50,000 lines a second are written (400,450 lines, 498 frames) | median 2.5 ms, 95% within 7.4 ms, longest 10.9 ms |
+| Kept at the end | 2,000 lines, 142,000 bytes |
+
+Command: `cargo test -p sorite-desktop --features dev-agent-bridge --bin sorite -- frame_time_with_a_flooded --ignored --nocapture`.
+
+### Found while testing
+
+- With egui 0.38, a scroll position beyond the end that the area knew from the frame before springs back. A log that followed its newest line therefore lost it whenever a line came. The log now moves to the known end and reaches the new line one frame later. The window test covers it.
+
+### Sorite used for this work
+
+Session 12 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the unfinished change: 12 calls, 1 refused because it ran past 10 s while rust-analyzer was still loading. Loading took 86 s over two waits; references then took 0.25 to 6.5 s.
+
+The question was again which new functions nothing uses. `service_streams` had only a test as its caller. So a pinned log could go on with nothing on screen that said so, and the person had to find its resource again to stop it. The window now lists pinned logs above the tree with **Stop Reading**, and a test covers it. A text search would have found this too; no gain is claimed.
+
+### Checks {#ds-003-checks}
+
+Linux: 814 core tests in the library and 63 test files, 786 tests of the contracts, extensions, workbench, schemas, AI and editor view crates, desktop 310 with the bridge and 306 without, CI's own commands, Clippy for Linux and Windows, docs build. The whole core suite is left to the extended run.
+
+### Limits
+
+- No real service has written a stream or a sample.
+- Lines are not wrapped, and are shown in the interface font. A long one is reached by scrolling sideways.
+- Text cannot be selected inside a line; **Copy Line** and **Copy All** are there instead.
+- Not verified: a real screen reader, hardware rendering, and Windows and macOS until the next CI run.

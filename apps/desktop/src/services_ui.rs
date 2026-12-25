@@ -29,6 +29,8 @@ pub(crate) struct ServicesUi {
     revealed: Revealed,
     /// The current cell of each table of the shown details.
     cells: std::collections::HashMap<usize, (usize, usize)>,
+    /// The stream on screen.
+    pub(crate) log: super::service_streams_ui::LogUi,
     /// Whose details those were.
     detail: Option<RowKey>,
 }
@@ -44,6 +46,8 @@ enum Act {
     Filter,
     Reveal(RowKey, (usize, usize)),
     Cancel(u64),
+    Tab(model::DetailTab),
+    Unpin(u64),
 }
 
 /// Operations listed under the tree.
@@ -68,7 +72,7 @@ fn row_id(key: &RowKey) -> egui::Id {
     egui::Id::unique(("sorite-services-row", key))
 }
 
-fn said(ui: &mut egui::Ui, words: &str, color: egui::Color32) {
+pub(super) fn said(ui: &mut egui::Ui, words: &str, color: egui::Color32) {
     let r = ui.label(egui::RichText::new(words).color(color));
     r.widget_info(|| WidgetInfo::labeled(Role::Status, true, words));
 }
@@ -252,12 +256,42 @@ impl SoriteApp {
                     .widget_info(|| WidgetInfo::labeled(Role::Status, true, &words));
             });
         }
+        // Pinned logs go on: say so, and let the person end them.
+        for (id, words) in self.services.view.pinned(&self.ide) {
+            ui.horizontal(|ui| {
+                if ui.small_button("Stop Reading").clicked() {
+                    acts.push(Act::Unpin(id));
+                }
+                self.labels
+                    .show(ui, &words, c.muted)
+                    .widget_info(|| WidgetInfo::labeled(Role::Status, true, &words));
+            });
+        }
     }
 
     fn services_detail(&mut self, ui: &mut egui::Ui, key: &RowKey, acts: &mut Vec<Act>) {
         let Some(node) = key.node() else {
             return;
         };
+        let tabs = self.services.view.tabs(&self.ide);
+        let shown = self.services.view.current_tab(&self.ide);
+        if tabs.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for (tab, title) in tabs {
+                    let on = tab == shown;
+                    let r = ui.selectable_label(on, &title);
+                    r.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, &title));
+                    if r.clicked() {
+                        acts.push(Act::Tab(tab));
+                    }
+                }
+            });
+        }
+        match shown {
+            model::DetailTab::Details => {}
+            model::DetailTab::Stream(_) => return self.services_stream(ui),
+            model::DetailTab::Measurements => return self.services_measured(ui, key),
+        }
         match self.ide.service_detail(key.connection, node) {
             None | Some(DetailView::Loading) => {
                 components::state(
@@ -300,6 +334,8 @@ impl SoriteApp {
             Act::Reveal(key, field) => {
                 self.services.revealed.toggle(&mut self.ide, &key, field);
             }
+            Act::Unpin(id) => self.ide.service_keep_stream(id, false),
+            Act::Tab(tab) => view.tab = tab,
             Act::Cancel(id) => self.ide.service_cancel_operation(id),
         }
         ctx.request_repaint();
