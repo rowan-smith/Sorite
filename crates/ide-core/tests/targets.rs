@@ -424,3 +424,83 @@ fn language_servers_follow_their_target_without_restart_loops() {
     });
     assert_eq!(ide.services_spawned(), spawned + 1);
 }
+
+/// P4-039: nothing of a folder on a target without a transport starts on
+/// this machine: not a task, a terminal or a version control command, none
+/// of which names a target. Closing the folder ends that.
+#[test]
+fn nothing_of_a_folder_elsewhere_starts_here() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{RunState, TaskCommand, TaskConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("ws");
+    fs::create_dir_all(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .status()
+        .is_ok_and(|s| s.success());
+    // This test program, listing its tests: it exists on every system.
+    let program = std::env::current_exe().unwrap();
+    let add = |ide: &mut Ide| {
+        let mut config = TaskConfig::custom("list", TaskAction::Run, program.to_string_lossy());
+        if let TaskCommand::Custom { args, .. } = &mut config.command {
+            args.push("--list".into());
+        }
+        ide.add_custom_task(config).unwrap()
+    };
+    let run = |ide: &mut Ide| {
+        let task = add(ide);
+        let run = ide.run_task(&task).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            ide.poll(Instant::now());
+            let state = ide.task_run(run).unwrap().state;
+            if state.is_finished() {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "{state:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert!(matches!(
+        run(&mut ide),
+        RunState::Exited { code: Some(0), .. }
+    ));
+
+    let id = ide.workspace().unwrap().id();
+    let _remote = TestTarget::attach_without_transport(&mut ide, id, "no-transport");
+    match run(&mut ide) {
+        RunState::Failed(why) => assert!(why.contains("no transport"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let refused = ide.open_terminal(24, 80).unwrap_err();
+    assert!(refused.contains("no transport"), "{refused}");
+
+    // Git, where this machine has it: its command says the same.
+    if git {
+        ide.vcs_refresh();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            ide.poll(Instant::now());
+            let seen = format!("{:?}", ide.vcs_repositories());
+            if seen.contains("no transport") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{seen}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    ide.remove_root(id).unwrap();
+    ide.open_workspace(&root).unwrap();
+    assert!(matches!(
+        run(&mut ide),
+        RunState::Exited { code: Some(0), .. }
+    ));
+}

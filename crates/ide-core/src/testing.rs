@@ -66,13 +66,21 @@ impl std::fmt::Debug for TestTarget {
 impl TestTarget {
     /// Serve `root` through a synthetic target named `name`.
     pub fn attach(ide: &mut Ide, root: RootId, name: &str) -> Self {
+        let this = Self::attach_without_transport(ide, root, name);
+        // Its processes run here, keyed by the target, as they would run
+        // on it.
+        ide_process::emulate_target_locally(this.target.clone());
+        this
+    }
+
+    /// The same, but no process can start on it: the state of a target
+    /// whose transport this build does not have. `name` must not be one
+    /// that [`TestTarget::attach`] was given.
+    pub fn attach_without_transport(ide: &mut Ide, root: RootId, name: &str) -> Self {
         let target = ExecutionTarget::Named {
             id: ide_contracts::wire::TargetId::parse(name).expect("a valid target name"),
         };
         let link = Arc::new(TestLink::default());
-        // Its supervised services (language servers, debug adapters) run
-        // here, keyed by the target, as they would run on it.
-        ide_process::emulate_target_locally(target.clone());
         ide.attach_target(root, target.clone(), link.clone());
         TestTarget { target, link }
     }

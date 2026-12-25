@@ -60,7 +60,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 037: Toolchain and environment maturity: done 2026-12-25 (ledger #p4-037).
 - 037A: Launched application monitor and profiler integration: done 2026-12-25 (ledger #p4-037a).
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037). **Recognition and assessments done 2026-12-25; build and start blocked by DS-007**
-- 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
+- 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038). **Delivered 2026-12-25; waits for the owner's decision on ADR 0117**
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
 - AG-018 (only if database tooling is approved and P4-029 is complete; otherwise deferred explicitly), then AG-019 final agentic checkpoint. Gated or optional AG packages unfinished here move behind P4-043 with the owner's agreement and never block P4-040 to P4-043
 - AW-013 (performance and resource validation; needs EM-011's `sorite.ai` packaging) and AW-014 final agentic workbench checkpoint, before P4-040

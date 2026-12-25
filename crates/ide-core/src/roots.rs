@@ -602,6 +602,7 @@ impl Ide {
         }
         self.reset_semantics();
         self.roots.remove(index);
+        self.targets.detach(id);
         if self.roots.is_empty() {
             self.definition = None;
             self.workspace_epoch += 1;
@@ -684,7 +685,9 @@ impl Ide {
         self.cancel_discovery();
         self.debug_kill(why);
         self.permission_epoch += 1;
-        self.roots.clear();
+        for root in std::mem::take(&mut self.roots) {
+            self.targets.detach(root.id());
+        }
         self.subsystems_roots_changed();
         self.definition = None;
         self.cancel_search();

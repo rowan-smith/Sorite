@@ -372,6 +372,9 @@ impl Terminal {
     /// Start `spec` in a new pseudo-terminal. Never blocks on the program.
     pub fn spawn(spec: TerminalSpec, waker: Waker) -> Result<Self, TerminalError> {
         let (rows, cols) = size(spec.rows, spec.cols);
+        let wanted = spec.program.clone().unwrap_or_else(default_shell);
+        ide_process::check_folder(&wanted.display().to_string(), &spec.cwd)
+            .map_err(|e| TerminalError::Unsupported(e.to_string()))?;
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows: rows.get(),
@@ -380,7 +383,7 @@ impl Terminal {
                 pixel_height: 0,
             })
             .map_err(|e| TerminalError::Unsupported(e.to_string()))?;
-        let program = spec.program.clone().unwrap_or_else(default_shell);
+        let program = wanted;
         let program_text = program.display().to_string();
         let mut command = CommandBuilder::new(&program);
         command.args(&spec.args);

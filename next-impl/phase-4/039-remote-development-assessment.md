@@ -96,3 +96,7 @@ The owner approved remote Kubernetes cluster connections through explicitly sele
 ## Amendment (owner, 2026-12-23): off-machine debugger attach
 
 Debugger attach to endpoints on other computers was deferred here (P4-026 decision card). Until this package's architecture and security review, only loopback endpoints are accepted (`attach.rs` `parse_endpoint`/`check_endpoint`). The review decides transport, authentication, exposure checks and the security notice for remote endpoints.
+
+## Blocker note 2026-12-25
+
+The assessment, the proposed ADR 0117, the launch rule and its tests are delivered (/docs/docs/roadmap/phase-4-validation.md#p4-039). **Open: the owner's decision on ADR 0117 (R1 to R6).** Record it in the ADR and the ledger, then delete this file. A slice needs a package of its own.

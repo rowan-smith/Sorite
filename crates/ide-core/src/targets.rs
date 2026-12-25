@@ -99,7 +99,9 @@ struct Entry {
     target: ExecutionTarget,
     state: TargetState,
     epoch: u64,
-    roots: Vec<RootId>,
+    /// Its folders. The guard makes every process started for one go to
+    /// this target, also from code that never asks (P4-039).
+    roots: Vec<(RootId, ide_process::PlacedFolder)>,
     link: Arc<dyn Link>,
 }
 
@@ -141,7 +143,7 @@ impl Targets {
     pub(crate) fn target_of_root(&self, root: RootId) -> ExecutionTarget {
         self.entries
             .iter()
-            .find(|e| e.roots.contains(&root))
+            .find(|e| e.roots.iter().any(|(r, _)| *r == root))
             .map_or(ExecutionTarget::Local, |e| e.target.clone())
     }
 
@@ -158,6 +160,13 @@ impl Targets {
             state: e.state,
             epoch: e.epoch,
         })
+    }
+
+    /// `root` was closed or moves to another target.
+    pub(crate) fn detach(&mut self, root: RootId) {
+        for entry in &mut self.entries {
+            entry.roots.retain(|(r, _)| *r != root);
+        }
     }
 
     pub(crate) fn has_remote(&self) -> bool {
@@ -277,19 +286,21 @@ impl Ide {
             target != ExecutionTarget::Local,
             "local needs no attachment"
         );
-        for entry in &mut self.targets.entries {
-            entry.roots.retain(|r| *r != root);
-        }
+        self.targets.detach(root);
+        let Some(folder) = self.root(root).map(|r| r.root().to_path_buf()) else {
+            return;
+        };
+        let placed = ide_process::place_folder(folder, target.clone());
         match self.targets.entry_mut(&target) {
             Some(entry) => {
-                entry.roots.push(root);
+                entry.roots.push((root, placed));
                 entry.link = link;
             }
             None => self.targets.entries.push(Entry {
                 target: target.clone(),
                 state: TargetState::Connected,
                 epoch: 0,
-                roots: vec![root],
+                roots: vec![(root, placed)],
                 link,
             }),
         }

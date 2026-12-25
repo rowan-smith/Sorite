@@ -307,6 +307,47 @@ fn only_the_local_target_launches() {
     assert!(handle.wait_timeout(Duration::from_secs(10)).is_some());
 }
 
+/// P4-039: a caller that names no target cannot start a folder's program
+/// on this machine when the folder belongs elsewhere.
+#[test]
+fn a_folder_on_another_target_starts_nothing_here() {
+    let supervisor = Supervisor::new();
+    let named = |name: &str| ide_process::ExecutionTarget::Named {
+        id: ide_contracts::wire::TargetId::parse(name).unwrap(),
+    };
+    let base = tempfile::tempdir().unwrap();
+    let (there, inner) = (base.path().join("there"), base.path().join("there/inner"));
+    std::fs::create_dir_all(&inner).unwrap();
+    let start = |cwd: &std::path::Path, workspace: &std::path::Path| {
+        let mut s = spec(&["exit", "0"]);
+        s.cwd = cwd.to_path_buf();
+        s.owner.workspace = workspace.to_path_buf();
+        supervisor.spawn(s, None)
+    };
+    let refused = |result: Result<ide_process::ProcessHandle, SpawnError>, name: &str| match result
+    {
+        Err(SpawnError::Target { target, .. }) => assert_eq!(target, named(name)),
+        other => panic!("{other:?}"),
+    };
+    let placed = ide_process::place_folder(there.clone(), named("far"));
+    refused(start(&there, base.path()), "far");
+    refused(start(&inner, base.path()), "far");
+    // Started elsewhere on this machine, but for that folder.
+    refused(start(base.path(), &there), "far");
+    assert!(ide_process::check_folder("sh", &inner).is_err());
+    // The innermost folder decides, and its neighbours stay local.
+    let nested = ide_process::place_folder(inner.clone(), named("farther"));
+    refused(start(&inner, &there), "farther");
+    drop(nested);
+    refused(start(&inner, &there), "far");
+    for local in [base.path().to_path_buf(), base.path().join("there2")] {
+        std::fs::create_dir_all(&local).unwrap();
+        start(&local, &local).unwrap();
+    }
+    drop(placed);
+    start(&there, &there).unwrap();
+}
+
 #[test]
 fn merged_output_keeps_the_order_the_child_wrote() {
     use std::io::Read;

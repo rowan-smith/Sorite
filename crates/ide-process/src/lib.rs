@@ -160,6 +160,8 @@ pub struct ProcessSpec {
     /// Where the process runs. Only [`ExecutionTarget::Local`] can be
     /// launched: there is no remote transport (PF-011); any other target
     /// is refused with [`SpawnError::Target`], never run here instead.
+    /// Left at `Local`, it becomes the target of the folder the process
+    /// works in or for ([`place_folder`]).
     pub target: ExecutionTarget,
 }
 
@@ -216,6 +218,57 @@ pub fn emulate_target_locally(target: ExecutionTarget) {
     let mut emulated = EMULATED.lock().unwrap_or_else(|e| e.into_inner());
     if !emulated.contains(&target) {
         emulated.push(target);
+    }
+}
+
+/// Folders that belong to another target than this machine.
+static ELSEWHERE: Mutex<Vec<(u64, PathBuf, ExecutionTarget)>> = Mutex::new(Vec::new());
+
+/// Holds a folder on its target ([`place_folder`]); dropping it brings the
+/// folder back to this machine.
+#[derive(Debug)]
+pub struct PlacedFolder(u64);
+
+impl Drop for PlacedFolder {
+    fn drop(&mut self) {
+        let mut placed = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+        placed.retain(|(id, ..)| *id != self.0);
+    }
+}
+
+/// Say that `folder` belongs to `target`: every process started for it that
+/// names no target itself gets that one, so a caller that never thought of
+/// targets cannot start it here instead.
+pub fn place_folder(folder: PathBuf, target: ExecutionTarget) -> PlacedFolder {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut placed = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+    placed.push((id, folder, target));
+    PlacedFolder(id)
+}
+
+/// The target `folder` belongs to: that of the innermost placed folder
+/// around it, else this machine.
+pub fn target_of_folder(folder: &std::path::Path) -> ExecutionTarget {
+    let placed = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+    placed
+        .iter()
+        .filter(|(_, root, _)| folder.starts_with(root))
+        .max_by_key(|(_, root, _)| root.components().count())
+        .map_or(ExecutionTarget::Local, |(_, _, target)| target.clone())
+}
+
+/// Refuse to start `program` in `folder` when that folder's target has no
+/// transport. For what does not start through a [`Supervisor`]
+/// (pseudo-terminals).
+pub fn check_folder(program: &str, folder: &std::path::Path) -> Result<(), SpawnError> {
+    let target = target_of_folder(folder);
+    match launchable(&target) {
+        true => Ok(()),
+        false => Err(SpawnError::Target {
+            program: program.to_owned(),
+            target,
+        }),
     }
 }
 
@@ -552,13 +605,20 @@ impl Supervisor {
     /// called from a background thread when the process ends.
     pub fn spawn(
         &self,
-        spec: ProcessSpec,
+        mut spec: ProcessSpec,
         waker: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<ProcessHandle, SpawnError> {
         if lock(&self.registry).closed {
             return Err(SpawnError::ShuttingDown);
         }
         let program = spec.program.display().to_string();
+        // A caller that names no target gets that of the folder it works
+        // in, or works for.
+        for folder in [&spec.cwd, &spec.owner.workspace] {
+            if spec.target == ExecutionTarget::Local {
+                spec.target = target_of_folder(folder);
+            }
+        }
         if !launchable(&spec.target) {
             return Err(SpawnError::Target {
                 program,

@@ -7,7 +7,7 @@ sidebar_label: Remote development
 
 :::info[Status]
 
-Accepted in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). **Existing**: the execution-target foundation (PF-006A: target states, epochs, the synthetic test target) and execution targets on process specifications and services (PF-011); only the local target launches anything. **Nothing remote is implemented or approved**: the transport and the architecture decision belong to P4-039 (remote, SSH and WSL) and P4-038 (containers).
+Accepted in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). **Existing**: the execution-target foundation (PF-006A: target states, epochs, the synthetic test target) and execution targets on process specifications and services (PF-011); every launch follows its folder's target (P4-039); only the local target launches anything. **Nothing remote is implemented or approved**: the transport and the architecture decision belong to P4-039 (remote, SSH and WSL) and P4-038 (containers).
 
 :::
 
@@ -57,7 +57,7 @@ Left to P4-039, and not decided here: remote persistence, semantic synchronisati
 
 ### The open question: where documents live
 
-Two shapes are possible, and P4-039 is the package that assesses them:
+Two shapes are possible. [P4-039 compared them](../../roadmap/remote-development-assessment.md) and recommends the second ([ADR 0117](../../adr/0117-remote-development.md), proposed; the owner decides):
 
 - **Tools remote, files local.** The platform host keeps the documents and reads files through a mount (the WSL case can work this way). Only process launches cross the boundary.
 - **Workspace host owns files and documents.** The frontend's machine holds a replica, as the WebView editor does today with the core.
@@ -116,7 +116,7 @@ Assessed in P4-038, from the code as it is. **Result: not delivered.** Sorite ex
 | Needed | Today |
 |---|---|
 | A transport that starts a program in the container and owns its process tree | None. `ide-process` refuses every target but this machine. An engine's `exec` returns output and an exit code, but ending the client does not end the program inside, so supervision needs an answer first |
-| Each launch names its target | Only language servers and debug adapters pass one on. Tasks, runs, tests, terminals, Git, probes and installs use this machine |
+| Each launch goes to its folder's target | Yes since P4-039: [one rule](../../roadmap/remote-development-assessment.md#contract) for every process. Discovery and installs still mean this machine |
 | Paths translated both ways | None. A server in the container knows `/workspaces/shop`, the editor knows the folder here. Requests, diagnostics, stack frames, coverage and task output all carry paths |
 | Discovery inside the container | Possible: discovery already reads a replaceable `Host`; nobody has written one for a container |
 | Consent for a new trust boundary | Trust is per folder **and** target. Building runs what the folder defines, and an image comes from a named registry. Both need their own question |
