@@ -5,6 +5,7 @@
 //! Controls go to the row's owner through the core, never to a process.
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::program_history::ProgramId;
 use ide_core::resource_monitor::{MemoryMeasure, ResourceAction, ResourceRow, Sampling};
 use ide_workbench::model::resource_monitor::{self as model, Monitor};
 
@@ -12,13 +13,17 @@ use ide_workbench::model::icons::Icon;
 
 use super::SoriteApp;
 use crate::labels::Labels;
-use crate::style;
+use crate::{components, style};
 
 enum Act {
     Refresh,
     WhenHidden(bool),
     Toggle(String),
     Do(ResourceAction),
+    ToggleProgram(ProgramId),
+    /// Show the program's output or its debugger.
+    Open(ProgramId),
+    ClearEnded,
 }
 
 impl SoriteApp {
@@ -41,6 +46,7 @@ impl SoriteApp {
             when_hidden,
             &mut acts,
         );
+        let mut open = None;
         let m = &mut self.resource_monitor;
         for act in acts {
             match act {
@@ -48,7 +54,23 @@ impl SoriteApp {
                 Act::WhenHidden(on) => m.sample_when_hidden(&mut self.ide, on),
                 Act::Toggle(id) => m.toggle(&id),
                 Act::Do(action) => m.act(&mut self.ide, &action),
+                Act::ToggleProgram(id) => m.toggle_program(id),
+                Act::ClearEnded => m.clear_ended(&mut self.ide),
+                Act::Open(id) => open = Some(id),
             }
+        }
+        match open {
+            Some(ProgramId::Task(run)) => {
+                self.tasks.show_run(run);
+                self.show_view("tasks");
+            }
+            Some(ProgramId::Debug(id)) => {
+                if let Err(e) = self.ide.debug_focus(id) {
+                    self.resource_monitor.error = Some(e);
+                }
+                self.show_view("debug");
+            }
+            None => {}
         }
     }
 }
@@ -83,6 +105,7 @@ fn show(
         .id_salt("resources")
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            programs(ui, m, labels, acts);
             match &view.sample {
                 None => {
                     ui.weak(if view.sampling == Sampling::Off {
@@ -139,6 +162,66 @@ fn show(
                 }
             }
         });
+}
+
+/// The tasks and debug sessions, with what the open one has used over time.
+fn programs(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, acts: &mut Vec<Act>) {
+    if m.programs.is_empty() {
+        return;
+    }
+    let c = style::colors(ui.ctx());
+    let sp = style::spacing(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new("Your programs").strong());
+        if m.programs.iter().any(|p| p.ended) && ui.button("Clear Ended").clicked() {
+            acts.push(Act::ClearEnded);
+        }
+    });
+    for p in &m.programs {
+        let open = m.open_program == Some(p.id);
+        ui.horizontal(|ui| {
+            let icon = if open { Icon::Down } else { Icon::Chevron };
+            if crate::icons::button(ui, icon, &format!("{} over time", p.label)).clicked() {
+                acts.push(Act::ToggleProgram(p.id));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (text, what) = match p.id {
+                    ProgramId::Task(_) => ("Output", "Show the output of"),
+                    ProgramId::Debug(_) => ("Debugger", "Show the debugger of"),
+                };
+                let b = ui.button(text);
+                let name = format!("{what} {}", p.label);
+                b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if b.clicked() {
+                    acts.push(Act::Open(p.id));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let room = ui.available_width();
+                    labels.show_within(ui, &p.label, c.text, room);
+                });
+            });
+        });
+        ui.indent(("program", p.id), |ui| {
+            ui.weak(&p.state);
+            if !open {
+                return;
+            }
+            for chart in &p.charts {
+                components::timeline(ui, &chart.text, &chart.points, chart.top, chart.amount);
+                ui.add_space(sp.s);
+            }
+            if let Some(counts) = &p.counts {
+                ui.label(counts);
+            }
+            for process in &p.processes {
+                labels.show(ui, process, c.muted);
+            }
+            for note in &p.notes {
+                ui.weak(note);
+            }
+        });
+    }
+    ui.add_space(sp.m);
 }
 
 /// One row: its name and measures on one line, the owner's controls, and

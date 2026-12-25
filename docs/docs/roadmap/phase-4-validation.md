@@ -3749,6 +3749,25 @@ Done on 2026-12-25. An evaluation: nothing in the product changed and nothing is
 
 Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe boundary check covers the new workspace; docs build. The language matrices do not change.
 
+## P4-037A: launched application monitor {#p4-037a}
+
+| Part | Content | State |
+|---|---|---|
+| 1 | CPU, memory, processes and threads of each program over time | Done |
+| 2 | What was started: program, arguments, folder and environment with secrets hidden; exit reason; stop and restart; compound parts; links from Run, Debug and Profiler | Open |
+| 3 | Profiler controls beside the program, and one real live collector or a recorded blocker | Open |
+
+### Part 1: a program over time {#p4-037a-history}
+
+The Resources window lists each task and debug session with its CPU and memory over time ([guide](../guides/profiling-and-resources.md#your-programs), [design](../architecture/resource-monitor.md#programs)). It uses the samples the monitor already took: no new sampler, thread, timer or process walk.
+
+- **Core tests:** four of the history (what counts below the debugger, highest values, bounds of 900 points, eight ended programs and 8 MiB, gaps) and `a_programs_history_comes_from_the_monitors_own_samples` with a real process.
+- **Window tests:** three of the view model with Linux, Windows-like and macOS-like figures, and `a_running_program_is_shown_over_time`, which runs a real command, opens its output, stops it and clears it.
+- **Real program:** the guide's screenshot is a Python script whose memory rises to 208 MiB.
+- **Not verified:** the window with real figures on Windows and macOS until the extended run, a real debugger on any system, and the cost of a full history (P4H-010).
+
+**Sorite used on this change**, session 17 of the [persistent CLI](#persistent-cli), by the development agent: 10 calls, none refused, 98.2 s waiting, of which 91.4 s for rust-analyzer to load; six references took 0.2 to 1.9 s. The question was which recorded figures nothing shows. Thread counts were recorded, with their highest value, and read by nothing but their own arithmetic. The window now shows them. A text search for `threads` gives many unrelated matches, so the references were the shorter way here; one case, no general gain is claimed.
+
 ## P4-037: toolchain and environment maturity {#p4-037}
 
 In progress since 2026-12-25; delivered in parts. The package file stays until the last one.

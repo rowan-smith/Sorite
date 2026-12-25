@@ -62,6 +62,7 @@ pub mod output;
 pub mod pool;
 pub mod presentation;
 pub mod profile;
+pub mod program_history;
 pub mod project_env;
 pub mod proposals;
 pub mod run_configs;

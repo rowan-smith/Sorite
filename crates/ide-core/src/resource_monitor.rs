@@ -31,7 +31,7 @@
 //!   [`MAX_PROCESSES`] processes every [`SAMPLE_INTERVAL`], and measures
 //!   its own cost.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +43,7 @@ use ide_languages::lsp::{ServiceKey, ServiceState};
 use super::Ide;
 use crate::invalidations::Invalidation;
 use crate::metrics::{self, ProcessSample};
+use crate::program_history::{ProgramHistory, ProgramId, Programs};
 use crate::subsystem::{Cx, Subsystem};
 use crate::tasks::RunId;
 use crate::terminals::TerminalId;
@@ -252,6 +253,22 @@ impl MemoryMeasure {
     }
 }
 
+/// One process of a task or debug session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessFigure {
+    pub pid: u32,
+    pub parent: Option<u32>,
+    pub name: String,
+    /// The process Sorite started itself; the others are below it.
+    pub started_by_sorite: bool,
+    pub threads: Option<u64>,
+    /// Percent of one CPU since the previous sample. `None` also where the
+    /// system gives only the CPU of the whole tree (Windows), which is then
+    /// the row's.
+    pub cpu_percent: Option<f64>,
+    pub memory: Memory,
+}
+
 /// One line of the monitor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResourceRow {
@@ -273,6 +290,9 @@ pub struct ResourceRow {
     /// The extensions whose features started it (EM-015): one owns it,
     /// several share it, none for Sorite's own and the person's.
     pub extensions: Vec<String>,
+    /// Each process of a task or debug session (P4-037A); empty for the
+    /// other kinds.
+    pub members: Vec<ProcessFigure>,
 }
 
 /// Disk used by a store Sorite manages.
@@ -397,6 +417,8 @@ pub fn attribute(
     let mut rows: Vec<ResourceRow> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut partial: HashMap<usize, Partial> = HashMap::new();
+    // Rows whose processes' CPU is known only together.
+    let mut together: HashSet<usize> = HashSet::new();
 
     for sample in samples {
         if let Some(t) = sample.cpu_ns {
@@ -462,6 +484,30 @@ pub fn attribute(
                 (secs > 0.0).then(|| now.saturating_sub(then) as f64 / 1e9 / secs * 100.0)
             })
         };
+        if let Claim::Owned(i) = &row
+            && matches!(rows[at].kind, ResourceKind::Task | ResourceKind::Debugger)
+        {
+            rows[at].members.push(ProcessFigure {
+                pid: sample.pid,
+                parent: sample.parent,
+                name: sample.name.clone(),
+                started_by_sorite: sample.pid == owned[*i].pid,
+                threads: sample.threads.map(u64::from),
+                // Decided below for a tree whose CPU is counted together.
+                cpu_percent: cpu,
+                memory: Memory {
+                    pss_kib: sample.pss_kib,
+                    private_kib: sample.private_kib,
+                    rss_kib: sample.rss_kib,
+                    working_set_kib: sample.working_set_kib,
+                    private_commit_kib: sample.private_commit_kib,
+                    phys_footprint_kib: sample.phys_footprint_kib,
+                },
+            });
+            if sample.cpu_counted_with.is_some() {
+                together.insert(at);
+            }
+        }
         partial
             .entry(at)
             .or_default()
@@ -482,6 +528,11 @@ pub fn attribute(
             private_commit_kib: p.private_commit,
             phys_footprint_kib: single(p.footprint),
         };
+    }
+    for at in together {
+        for member in &mut rows[at].members {
+            member.cpu_percent = None;
+        }
     }
     rows.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.label.cmp(&b.label)));
     (rows, ticks)
@@ -592,6 +643,7 @@ fn empty_row() -> ResourceRow {
         facts: Vec::new(),
         actions: Vec::new(),
         extensions: Vec::new(),
+        members: Vec::new(),
     }
 }
 
@@ -1008,6 +1060,8 @@ pub(crate) struct ResourceMonitor {
     now: bool,
     /// Samplers started (tests: hidden starts none).
     started: u64,
+    /// What the samples said about each task and debug session (P4-037A).
+    programs: Programs,
 }
 
 impl ResourceMonitor {
@@ -1021,6 +1075,7 @@ impl ResourceMonitor {
             latest: None,
             now: false,
             started: 0,
+            programs: Programs::default(),
         }
     }
 
@@ -1146,6 +1201,7 @@ impl Ide {
     /// Once per turn, after the subsystems polled: start or stop the
     /// sampler, and hand it the next request with the owners' processes.
     pub(crate) fn resources_tick(&mut self) {
+        self.programs_tick();
         if self.resource_sampling() == Sampling::Off {
             self.resource_monitor.halt();
             self.resource_monitor.since = None;
@@ -1186,6 +1242,56 @@ impl Ide {
         } else {
             self.resource_monitor.halt();
         }
+    }
+
+    /// Keep what a new sample says about each task and debug session, and
+    /// note those that ended. Costs nothing while there are none.
+    fn programs_tick(&mut self) {
+        let program = |row: &ResourceRow| {
+            row.actions.iter().find_map(|a| match a {
+                ResourceAction::CancelTask(run) => Some(ProgramId::Task(*run)),
+                ResourceAction::StopDebugSession(id) => Some(ProgramId::Debug(*id)),
+                _ => None,
+            })
+        };
+        let ResourceMonitor {
+            latest, programs, ..
+        } = &mut self.resource_monitor;
+        if let Some(sample) = latest
+            && programs.is_new(sample.taken)
+        {
+            let rows = sample.rows.iter();
+            programs.record(
+                sample.taken,
+                rows.filter_map(|r| Some((program(r)?, r.label.as_str(), &r.members[..]))),
+            );
+        }
+        if programs.list().iter().all(|p| p.ended.is_some()) {
+            return;
+        }
+        let (tasks, sessions) = (&self.tasks, &self.debug.sessions);
+        let running = |id| match id {
+            ProgramId::Task(run) => tasks.is_active(run),
+            ProgramId::Debug(id) => sessions
+                .iter()
+                .any(|s| s.id == id && s.session.state().is_live()),
+        };
+        let programs = &mut self.resource_monitor.programs;
+        if programs.settle(Instant::now(), running) {
+            self.mark(Invalidation::Resources);
+        }
+    }
+
+    /// What each task and debug session has used since the monitor first
+    /// saw it, oldest first (P4-037A).
+    pub fn program_histories(&self) -> &[ProgramHistory] {
+        self.resource_monitor.programs.list()
+    }
+
+    /// Forget the programs that ended.
+    pub fn clear_ended_programs(&mut self) {
+        self.resource_monitor.programs.clear_ended();
+        self.mark(Invalidation::Resources);
     }
 
     /// What the monitor shows: the last sample and the in-process work.

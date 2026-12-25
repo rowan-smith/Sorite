@@ -490,6 +490,75 @@ fn owned_trees_are_attributed_and_controls_reach_only_their_owner() {
     ide.shutdown();
 }
 
+/// P4-037A: a task's samples are kept from the one sampler, with the process
+/// Sorite started told apart from those below it; nothing is kept while the
+/// monitor is hidden, and the end of the task is noticed then too.
+#[test]
+fn a_programs_history_comes_from_the_monitors_own_samples() {
+    use ide_core::program_history::ProgramId;
+    let f = fixture();
+    let mut ide = trusted(&f);
+    let run = tree_task(&mut ide);
+    assert!(ide.program_histories().is_empty(), "nothing is sampled yet");
+    ide.set_resource_monitor_visible(true);
+    let samples = |ide: &Ide| {
+        (ide.program_histories().iter())
+            .find(|p| p.id == ProgramId::Task(run))
+            .map_or(0, |p| p.points().len())
+    };
+    wait(&mut ide, "two samples of the task", |ide| {
+        let n = samples(ide);
+        if n == 1 {
+            ide.refresh_resources();
+        }
+        n >= 2
+    });
+    assert_eq!(ide.resource_samplers_started(), 1);
+    let program = &ide.program_histories()[0];
+    assert_eq!(program.label, "tree");
+    assert_eq!(
+        program
+            .processes
+            .iter()
+            .filter(|p| p.started_by_sorite)
+            .count(),
+        1
+    );
+    assert!(program.processes[0].started_by_sorite);
+    let last = program.last().unwrap();
+    assert_eq!(last.all.processes, last.below.processes + 1);
+    assert!(
+        last.below.processes >= 1,
+        "its child: {:?}",
+        program.processes
+    );
+    assert_eq!(
+        program.processes.len(),
+        last.all.processes as usize,
+        "{:?}",
+        program.processes
+    );
+    if cfg!(target_os = "linux") {
+        assert!(last.all.memory.pss_kib > last.below.memory.pss_kib);
+        assert!(program.peaks.all.memory.pss_kib >= last.all.memory.pss_kib);
+    }
+
+    // Hidden: no sample is added, and the end is noticed all the same.
+    ide.set_resource_monitor_visible(false);
+    ide.poll(Instant::now());
+    let kept = samples(&ide);
+    ide.cancel_task(run);
+    wait(&mut ide, "the end of the task", |ide| {
+        ide.program_histories()[0].ended.is_some()
+    });
+    assert_eq!(samples(&ide), kept);
+    assert!(ide.program_histories()[0].processes.is_empty());
+    let points: Vec<_> = ide.program_histories()[0].points().copied().collect();
+    assert!(points.windows(2).all(|w| w[0].at < w[1].at));
+    ide.clear_ended_programs();
+    assert!(ide.program_histories().is_empty());
+}
+
 fn fake_server() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap().parent().unwrap();

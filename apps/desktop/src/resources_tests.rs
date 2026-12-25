@@ -123,3 +123,51 @@ fn the_resources_window_samples_only_while_shown() {
         "hiding the window stops sampling"
     );
 }
+
+/// P4-037A: a running command's CPU and memory over time, from the same
+/// samples, with a way to its output; it stays after it ended until cleared.
+#[test]
+fn a_running_program_is_shown_over_time() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let (mut h, _ws) = launch();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    // Something every system has that runs until it is stopped.
+    let (program, arguments): (_, &[&str]) = if cfg!(windows) {
+        ("ping", &["-n", "300", "127.0.0.1"])
+    } else {
+        ("sleep", &["300"])
+    };
+    let mut config = TaskConfig::custom("sleeper", TaskAction::Run, program);
+    if let TaskCommand::Custom { args, .. } = &mut config.command {
+        *args = arguments.iter().map(|a| (*a).to_owned()).collect();
+    }
+    let ide = &mut h.state_mut().ide;
+    let task = ide.add_custom_task(config).unwrap();
+    let run = ide.run_task(&task).unwrap();
+    h.state_mut().show_view("resources");
+    wait_until(&mut h, "the program", |app| {
+        app.resource_monitor
+            .programs
+            .first()
+            .is_some_and(|p| p.charts.len() == 2 || !p.notes.is_empty())
+    });
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Your programs").is_some());
+    assert!(h.query_all_by_label_contains("CPU: ").next().is_some());
+    assert!(h.query_by_label("Clear Ended").is_none());
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Show the output of sleeper").click();
+    frames(&mut h, 3);
+    assert!(h.state().shell_view_shown("tasks"));
+
+    h.state_mut().ide.cancel_task(run);
+    wait_until(&mut h, "the end", |app| {
+        app.resource_monitor.programs.iter().all(|p| p.ended)
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Clear Ended").click();
+    wait_until(&mut h, "the program to go", |app| {
+        app.resource_monitor.programs.is_empty()
+    });
+}

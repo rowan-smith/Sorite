@@ -62,6 +62,7 @@ pub mod output;
 pub mod palette;
 pub mod problems;
 pub mod profiler;
+pub mod program_monitor;
 pub mod queries;
 pub mod references;
 pub mod resource_monitor;

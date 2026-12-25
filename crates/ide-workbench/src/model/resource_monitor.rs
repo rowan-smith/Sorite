@@ -8,12 +8,16 @@
 //! system does not give reads *unavailable*, never zero.
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use ide_core::Ide;
+use ide_core::program_history::ProgramId;
 use ide_core::resource_monitor::{
     DiskUse, Memory, MemoryMeasure, MonitorCost, ResourceAction, ResourceKind, ResourceRow,
     ResourceView, Sampling,
 };
+
+use super::program_monitor::ProgramView;
 
 /// What a missing measure reads.
 pub const UNAVAILABLE: &str = "unavailable";
@@ -29,6 +33,12 @@ pub struct Monitor {
     /// Rows whose facts are unfolded, by row id (bounded by the rows
     /// listed: ids no longer listed are dropped on each read).
     pub expanded: BTreeSet<String>,
+    /// The tasks and debug sessions measured, the latest first (P4-037A).
+    pub programs: Vec<ProgramView>,
+    /// The program whose charts are shown.
+    pub open_program: Option<ProgramId>,
+    /// The latest program seen: a newer one opens by itself.
+    newest: Option<ProgramId>,
     /// The last refusal or failure, shown until the next action.
     pub error: Option<String>,
     /// Reads of the core's view (tests: none while hidden).
@@ -66,7 +76,24 @@ impl Monitor {
             .collect();
         self.expanded.retain(|id| ids.contains(id.as_str()));
         self.view = Some(view);
+        self.programs = super::program_monitor::programs(ide, Instant::now());
+        let newest = self.programs.first().map(|p| p.id);
+        if newest != self.newest {
+            self.newest = newest;
+            self.open_program = newest;
+        }
         self.reads += 1;
+    }
+
+    /// Show or fold a program's charts.
+    pub fn toggle_program(&mut self, id: ProgramId) {
+        self.open_program = (self.open_program != Some(id)).then_some(id);
+    }
+
+    /// Forget the programs that ended.
+    pub fn clear_ended(&mut self, ide: &mut Ide) {
+        ide.clear_ended_programs();
+        self.stale = true;
     }
 
     /// Sample now.
@@ -230,6 +257,7 @@ mod tests {
     fn row(id: &str, kind: ResourceKind, processes: usize) -> ResourceRow {
         ResourceRow {
             extensions: Vec::new(),
+            members: Vec::new(),
             id: id.into(),
             kind,
             label: id.into(),

@@ -297,7 +297,10 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("project_templates", &["project_templates.rs"]),
     ("proposals", &["proposals.rs"]),
     ("recent_projects", &["recent_projects.rs"]),
-    ("resource_monitor", &["resource_monitor.rs"]),
+    (
+        "resource_monitor",
+        &["resource_monitor.rs", "program_history.rs"],
+    ),
     ("run_configs", &["run_configs.rs"]),
     (
         "services",

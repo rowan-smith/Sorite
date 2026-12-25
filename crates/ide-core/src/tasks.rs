@@ -680,6 +680,12 @@ impl TaskState {
         self.runs.iter().find(|r| r.id == id)
     }
 
+    /// Whether the run is known and has not ended.
+    pub(crate) fn is_active(&self, id: RunId) -> bool {
+        self.run(id)
+            .is_some_and(|r| lock(&r.inner).state.is_active())
+    }
+
     pub(crate) fn running(&self) -> usize {
         self.runs
             .iter()

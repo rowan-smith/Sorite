@@ -84,6 +84,20 @@ Sorite never runs `sudo`, never changes `kernel.perf_event_paranoid` and never a
 
 ## Resources
 
+### Your programs {#your-programs}
+
+While you run or debug something, **Your programs** at the top of the **Resources** window shows how it uses CPU and memory over time.
+
+![The Resources window beside a Python script that builds a list in steps: its CPU use goes up and down while its memory rises to 208 MiB, with its one process listed under the charts and an Output button.](/img/docs/guides/profiling-and-resources/program-dark.png)
+
+- Each chart says the value now and the highest one seen. 100% CPU is one core fully used. The window looks every 2 seconds while it is shown, so a short peak can be missed.
+- A break in a line means nothing was measured then, for example while the window was hidden.
+- **Output** opens the run's output and **Debugger** the debug session. Under the charts are the number of processes and threads (Windows gives no thread count) and a line for each process.
+- Under a debugger only your program is counted, not the debugger. A program that was already running when you attached is not measured, because Sorite did not start it.
+- A program that ended stays listed with its charts until you choose **Clear Ended**. Sorite keeps the last eight and forgets them when it closes; nothing is written to disk.
+
+### Everything Sorite started
+
 The **Resources** window (**View → Resources**, right dock) lists Sorite and everything it started, grouped by owner: language servers, builds and tests, debug sessions, terminals and package operations.
 
 - Each row shows CPU, memory and threads, using the platform's own measures: PSS and private memory on Linux, private commit and working set on Windows, footprint and RSS on macOS. A figure the system does not give reads *unavailable*, never zero.

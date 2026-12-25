@@ -2658,6 +2658,45 @@ fn resources_view(theme: &str) {
     );
 }
 
+/// A program of the person's own over time: it takes more memory in steps
+/// and works a little in between.
+fn program_over_time(theme: &str) {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let ws = example(theme, "python");
+    std::fs::write(
+        ws.path("import_orders.py"),
+        "import time\n\n\
+         orders = []\n\
+         for batch in range(40):\n    \
+             orders.extend({\"id\": n, \"price\": n * 3} for n in range(20_000))\n    \
+             sum(o[\"price\"] for o in orders)\n    \
+             time.sleep(0.25)\n\
+         time.sleep(60)\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("import_orders.py"));
+    let mut config = TaskConfig::custom("Import orders", TaskAction::Run, "python3");
+    if let TaskCommand::Custom { args, .. } = &mut config.command {
+        *args = vec!["import_orders.py".into()];
+    }
+    let ide = &mut h.state_mut().ide;
+    let task = ide.add_custom_task(config).unwrap();
+    let run = ide.run_task(&task).unwrap();
+    h.state_mut().show_view("resources");
+    for samples in 1..=24 {
+        wait_long(&mut h, "samples of the program", |app| {
+            (app.ide.program_histories().first()).is_some_and(|p| p.points().len() >= samples)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        h.state_mut().ide.refresh_resources();
+    }
+    settle(&mut h);
+    shoot(&mut h, "guides/profiling-and-resources/program", theme);
+    h.state_mut().ide.cancel_task(run);
+}
+
 fn dependencies_view(theme: &str) {
     // The .NET example: a test project with three NuGet packages.
     tool_window_expanded(
@@ -4242,6 +4281,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/notifications/notifications",
         notifications_view,
+        DARK,
+    ),
+    (
+        "guides/profiling-and-resources/program",
+        program_over_time,
         DARK,
     ),
     (

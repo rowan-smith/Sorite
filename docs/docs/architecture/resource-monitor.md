@@ -75,8 +75,19 @@ The native workbench's **Resources** tool window (right dock, hidden until opene
 - **Refresh** samples now; **Sample while hidden** sets `resources.sample_when_hidden`. A refused control shows the owner's reason.
 - The last line under the rows is the monitor's own cost: the last sample's wall time, the processes it read, the samples taken and the sampler's CPU time.
 
+## A program over time {#programs}
+
+The window's **Your programs** section shows each task and debug session over time (P4-037A, part 1). It adds no sampler, thread or timer: `ide_core::program_history` keeps figures from the samples above.
+
+- **Whose processes.** A sample's row for a task or debug session names its members (`ResourceRow::members`), found by the ownership rule above. Two figures are kept for each sample: every member, and only those below the process Sorite started. A task shows the first. A debug session shows the second, because the process Sorite started is the debug adapter.
+- **What cannot be told apart is said.** Windows gives a tree's CPU as one number, so a debug session's CPU is labelled as including the debugger. macOS footprints do not add up, so there is a memory chart only while the program is one process. A program the debugger only attached to is not below the adapter and is not measured.
+- **Unknown is a gap.** A figure is missing when any process lacks it. A pause of more than two and a half sampling intervals breaks the line instead of joining it.
+- **Bounds.** 900 points a program (30 minutes), after which the oldest go and the window says so; the highest values are kept. Eight ended programs and 8 MiB together, ended ones going first. Histories live in memory only, for the session.
+- When a program ends, its last figures stay and nothing reads its processes again.
+
 ## API
 
+- `Ide::program_histories()` and `Ide::clear_ended_programs()`.
 - `Ide::set_resource_monitor_visible(bool)`: the frontend says whether the view is shown.
 - `Ide::resource_view()`: sampling state, the last sample and the in-process rows.
 - `Ide::refresh_resources()`: sample now.
@@ -118,4 +129,4 @@ Owner-approved P4-037A extends ADR 0087 to a run-specific **Application Monitor*
 - Environment is the redacted final launch-plan record from the existing owner/credential path (name, safe value, source, masked secret reference, selected runtime, configuration and overrides). Never retain secret values in this projection; never export to clipboard/logs/AI/history or reconstruct the live environment by scraping processes. A child may change its environment; label launch-plan versus actual runtime values, unknown if not observed. Sensitive args/paths redacted; changes to run configuration affect next launch. Do not imply complete environment for wrapper/adapter launches if not available.
 - Offer compatible profilers/live counters from existing profiling role, discover/provision optional dependencies through toolchains with consent. Explicit user-owned local target only; identity and permissions rechecked before attachment; no implicit attach, elevation, agent permission widening or remote transport. Stop attached collector without stopping app; target exit finalises/incompletes capture; launch-under-profiler retains normal lifecycle and requires explicit restart when needed. Present tool availability, runtime/OS compatibility, capture mode and overhead. Link to existing Profiler views rather than duplicating flame graphs or storage.
 
-Detailed package: /next-impl/phase-4/037A-launched-application-monitor.md. P4-040–043 validate lifecycle, privacy, cross-platform evidence and independent acceptance; P4H-010/011 measure monitor and collector overhead, history/storage bounds; P4E-042 is an optional enhancement of this same foundation, not another sampler; P5-008/013 polish existing native views. Preserve physical-verification and release gates. This is a queued specification, not a claim that live run histories, environment view or attach already exist.
+Detailed package: /next-impl/phase-4/037A-launched-application-monitor.md. P4-040–043 validate lifecycle, privacy, cross-platform evidence and independent acceptance; P4H-010/011 measure monitor and collector overhead, history/storage bounds; P4E-042 is an optional enhancement of this same foundation, not another sampler; P5-008/013 polish existing native views. Preserve physical-verification and release gates. Live run histories exist ([above](#programs)). The launch environment, the profiler controls in the run context, live counters and attachment do not yet.
