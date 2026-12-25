@@ -449,6 +449,8 @@ impl Ide {
                 wanted.push((dir, true));
             }
         }
+        let containers = self.setup_container_folders();
+        wanted.extend(containers.into_iter().map(|d| (d, true)));
         for doc in self.documents.values() {
             if let Some(dir) = doc.path.parent() {
                 wanted.push((dir.to_path_buf(), true));

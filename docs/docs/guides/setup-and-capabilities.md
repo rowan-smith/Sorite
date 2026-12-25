@@ -22,6 +22,19 @@ When you open a folder you don't know, Sorite reads its project files and works 
 
 This works offline and in Restricted Mode. Nothing of the folder is run and nothing is downloaded. Projects deeper than four folders are not looked for.
 
+### Development containers {#dev-containers}
+
+If the folder has a `devcontainer.json`, the same page explains it. Sorite looks for `.devcontainer/devcontainer.json`, `.devcontainer.json` and one folder below `.devcontainer`.
+
+![A development container named Shop: its image, a command it would run on this machine, the rights it asks for, its commands, features, ports and variables.](/img/docs/guides/setup/dev-container-dark.png)
+
+- You see the image, build file or services it is made from, what it runs, adds, mounts and opens.
+- Lines in the warning colour reach outside the container: a command on your machine, a mounted folder or socket, or more rights than usual.
+- Variables are listed by name only, so a password in the file is not shown.
+- **Open Definition** opens the file. Sorite [completes and checks it](../languages/supporting-files.md#schemas).
+
+**Sorite can't build or start the container yet.** It reads the file and runs nothing. Use your container tool to start it.
+
 ## The Development Environment view
 
 The settings pages **Build, Execution and Deployment** (projects) and **Languages and Frameworks** (installations) are the place where tools are set up, for every language:

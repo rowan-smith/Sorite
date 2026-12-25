@@ -32,6 +32,7 @@ use ide_toolchains::{Installation, Snapshot};
 
 use super::project_setup::ProjectTasks;
 use super::{Ide, IdeEvent, ProjectsState};
+use ide_languages::dev_container::{self, DevContainer};
 
 /// Projects whose files are read in one run.
 pub const MAX_PROJECTS: usize = 256;
@@ -60,6 +61,7 @@ enum Message {
     Done {
         generation: u64,
         read: Vec<(String, ProjectRequirements, ProjectTasks)>,
+        containers: Vec<DevContainer>,
     },
     Effective(Vec<(EffectiveKey, Effective)>),
 }
@@ -96,6 +98,8 @@ pub(crate) struct RequirementState {
     read: HashMap<String, Arc<ProjectRequirements>>,
     /// What each project's tasks need (P4-037).
     tasks: HashMap<String, ProjectTasks>,
+    /// The development containers the folders define (P4-038).
+    containers: Vec<DevContainer>,
     /// The set of open folders whose missing tools were said.
     announced: Option<u64>,
     wanted: bool,
@@ -115,6 +119,7 @@ impl Default for RequirementState {
         Self {
             read: HashMap::new(),
             tasks: HashMap::new(),
+            containers: Vec::new(),
             announced: None,
             wanted: false,
             running: false,
@@ -230,6 +235,22 @@ impl Ide {
                 used.display()
             ));
         }
+    }
+
+    /// The development containers of the open folders, as read last.
+    pub(crate) fn setup_containers(&self) -> &[DevContainer] {
+        &self.requirements.containers
+    }
+
+    /// The folders of those definitions, for the watcher (one stat a
+    /// root; none before the requirements are wanted).
+    pub(crate) fn setup_container_folders(&self) -> Vec<PathBuf> {
+        if !self.requirements.wanted {
+            return Vec::new();
+        }
+        (self.roots.iter())
+            .flat_map(|r| dev_container::watched(r.root(), &self.requirements.containers))
+            .collect()
     }
 
     /// What `project`'s tasks need, once it was read.
@@ -440,6 +461,9 @@ impl Ide {
         let generation = self.requirements.generation;
         let tx = self.requirements.tx.clone();
         let waker = Arc::clone(&self.waker);
+        let folders: Vec<PathBuf> = (self.roots.iter())
+            .map(|r| r.root().to_path_buf())
+            .collect();
         let spawned = std::thread::Builder::new()
             .name("project-requirements".into())
             .spawn(move || {
@@ -462,7 +486,15 @@ impl Ide {
                         )
                     })
                     .collect();
-                let _ = tx.send(Message::Done { generation, read });
+                let containers = folders
+                    .iter()
+                    .flat_map(|f| dev_container::find(f))
+                    .collect();
+                let _ = tx.send(Message::Done {
+                    generation,
+                    read,
+                    containers,
+                });
                 waker();
             });
         if let Err(e) = spawned {
@@ -476,11 +508,16 @@ impl Ide {
         let mut changed = false;
         while let Ok(message) = self.requirements.rx.try_recv() {
             match message {
-                Message::Done { generation, read } => {
+                Message::Done {
+                    generation,
+                    read,
+                    containers,
+                } => {
                     self.requirements.running = false;
                     if generation != self.requirements.generation {
                         continue;
                     }
+                    self.requirements.containers = containers;
                     self.requirements.read.clear();
                     self.requirements.tasks.clear();
                     for (id, r, tasks) in read {
@@ -519,6 +556,7 @@ impl Ide {
             p.file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(is_requirement_file)
+                || dev_container::concerns(p)
         };
         if paths.iter().any(relevant) {
             self.requirements_reread();

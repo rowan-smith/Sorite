@@ -109,6 +109,36 @@ The owner's amendments to [ADR 0044](../../adr/0044-native-workbench-and-editor.
 | Local and remote language services together | Services carry their target; the service key gains the target | A local formatter and a remote server can serve one document. |
 | Remote debugging, terminals, tasks | Launched by the workspace host's supervisor | Output and state reach the platform host as queries and invalidations. |
 
+## Containers as a place for Sorite's tools {#containers}
+
+Assessed in P4-038, from the code as it is. **Result: not delivered.** Sorite explains [development container definitions](../../guides/setup-and-capabilities.md#dev-containers) and starts nothing in a container.
+
+| Needed | Today |
+|---|---|
+| A transport that starts a program in the container and owns its process tree | None. `ide-process` refuses every target but this machine. An engine's `exec` returns output and an exit code, but ending the client does not end the program inside, so supervision needs an answer first |
+| Each launch names its target | Only language servers and debug adapters pass one on. Tasks, runs, tests, terminals, Git, probes and installs use this machine |
+| Paths translated both ways | None. A server in the container knows `/workspaces/shop`, the editor knows the folder here. Requests, diagnostics, stack frames, coverage and task output all carry paths |
+| Discovery inside the container | Possible: discovery already reads a replaceable `Host`; nobody has written one for a container |
+| Consent for a new trust boundary | Trust is per folder **and** target. Building runs what the folder defines, and an image comes from a named registry. Both need their own question |
+
+The first shape above (tools remote, files local) fits a container whose sources are mounted. The second fits one that keeps its sources in a volume. [P4-039](../../roadmap/phase-4.md) decides between them for every kind of target; a container should not get a design of its own.
+
+**Order when it is approved:** the transport with ownership of the process tree, then path translation, then one task and one language server, then the rest of the table.
+
+### Other engines {#other-engines}
+
+Podman is the one assessed. It can be a further provider of [Services](./services.md); it should not be treated as Docker under another name.
+
+- Its command line is close to Docker's. Microsoft's container documentation calls version 5 and later [mostly compatible](https://code.visualstudio.com/remote/advancedcontainers/docker-options).
+- `podman compose` is [a thin wrapper](https://docs.podman.io/en/stable/markdown/podman-compose.1.html) that starts another program, `docker-compose` or `podman-compose`, whichever it finds. A provider has to find out which one, and the two do not behave the same.
+- Without root, files of a mounted folder can belong to nobody inside the container unless the user is mapped (`--userns=keep-id`), as [another tool's notes](https://fgrehm.github.io/crib/contributing/implementation-notes) report. A development container on Podman needs that setting.
+
+Nothing here was run: this machine has no Podman. A provider needs its own tests with the real program before Sorite says it works.
+
+### Profiles for an environment {#environment-profiles}
+
+There is no separate kind of profile. What differs between environments on this machine is already kept: a [run configuration](../../guides/tasks.md#run-settings) has its own variables, build configuration and adapter, and a project has [variables of its own](../../guides/setup-and-capabilities.md#project-variables) and one chosen toolchain. A profile for a container would add one field, the target. It comes with the first target that can start something, so that nobody can choose what does not work.
+
 ## Security notes specific to remote
 
 - A remote target is a trust boundary. The platform host treats everything from it as untrusted input: bounded, validated, revision-checked.

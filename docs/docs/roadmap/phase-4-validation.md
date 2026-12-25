@@ -4135,3 +4135,39 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 - **Windows, agent files page.** The reading is the one the page makes when the system reports a change in its folders. The likeliest cause is a late report of the files the test had just written; it was not reproduced on Linux, so this is inferred. **Harness:** the test now needs one round of 50 turns without any reading, allows at most two readings before it, and still fails for a page that keeps reading.
 - **Desktop workflows.** Since part 1, Build and Test ask once when several tasks fit, and these tests did not answer. **Harness:** they now take the first task with Enter. On the Linux VM the Rust and the mixed workspace workflows pass to the end with real tools. C#, Python and Java got past the question or were stopped by tools this machine lacks (netcoredbg, a system debugpy, JDT LS); the next run has to show them.
+
+## P4-038: development containers {#p4-038}
+
+**State: partly delivered, blocked for the rest.** The package was narrowed by the owner's decision D6 (11 December 2026). Building and starting a container needs the Docker provider (DS-007), which waits for the DS-006 checkpoint and ADR 0116. The package file stays with that note.
+
+| Requirement | Result |
+|---|---|
+| Recognise development container definitions | Done: `ide-languages/src/dev_container.rs`, read on the worker that reads project requirements, shown under [What this folder needs](../guides/setup-and-capabilities.md#dev-containers) |
+| Schema support | Done: a schema of Sorite's own, written from the public list of properties (containers.dev) |
+| Explicit action to build and start | **Blocked** by DS-007. The page says that Sorite can't do it yet |
+| Containers as execution targets | [Assessed](../architecture/platform/remote.md#containers), not delivered: there is no transport, and seven kinds of launch still use this machine only |
+| Other engines | [Podman assessed](../architecture/platform/remote.md#other-engines) from documentation; nothing was run |
+| Environment-specific execution profiles | [Assessed](../architecture/platform/remote.md#environment-profiles): existing settings cover this machine; a target field comes with the first target that works |
+
+**Decisions.**
+
+- Reading works in Restricted Mode, because nothing is run. A definition that a link takes out of the folder is not read.
+- At most 256 KiB a file, 16 definitions a folder, 32 lines a heading and 300 characters a line.
+- Variables are named without their values. Commands are shown as written, since they are what a person has to judge.
+- The definitions' folders are watched, one check for each open folder, and only after the requirements were asked for. Without that a change went unnoticed; the test found it.
+- The published schema is only in another repository, so it was not copied. Properties Sorite does not know are accepted.
+
+**Tests.** Five unit tests of the reader; `a_development_container_is_explained_and_never_started` (the folder is unchanged afterwards, and an edit is followed) and `a_folder_without_projects_shows_its_container` in the core; `development_containers_are_checked` for the schema; `a_development_container_is_explained_in_the_settings` in the native window.
+
+**Interface.** Part of an existing settings page, with its components and tokens; no new command, no setting, nothing drawn or polled while the page is closed.
+
+**Sorite used on this change**, session 19 of the [persistent CLI](#persistent-cli), by the development agent: 10 calls, 2 refused, 123.9 s waiting, of which 106 s for rust-analyzer to load, 15 KiB of answers. The question was which launches could go to a container. References of `ExecutionTarget` gave more than a hundred places; references of the field `ProcessSpec::target` gave eight and settled it: only the language server client and the debug adapter connection set it. A text search for the same assignment returned twenty lines about unrelated fields and missed both, because its output was cut at twenty. The answer agrees with the list kept since PF-011. Problems: the first request for that field ran past its ten seconds, the same request took 1.1 s later; one path was guessed wrong and one line number was wrong, both by the agent.
+
+### CI: run 51850957076 (extended, `884efa46`) {#p4-038-ci}
+
+| Jobs | Result |
+|---|---|
+| Linux jobs, with the debugger acceptance and the real browser test; WebView candidate and preview host on three systems | Passed |
+| Rust (Windows) | **Failed**: `the_branch_selector_follows_the_repository`. The test's own `git checkout` was refused, reason not recorded. **Unresolved**, listed in P4-040; the test now prints Git's message |
+| Rust (macOS), WebView and native development builds for Apple silicon | **Cancelled, not verified** |
+| Native development build for Intel Macs | Still running when this was written |

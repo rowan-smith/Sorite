@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+pub use ide_languages::dev_container::DevContainer;
 use ide_languages::provider::{
     LanguageProvider, ProjectDescriptor, ProviderRole, TaskAction, TaskDescriptor, ToolchainStatus,
 };
@@ -138,6 +139,9 @@ pub struct WorkspaceSetup {
     /// What the projects' files say that Sorite does not support or could
     /// not read, each with its project.
     pub notes: Vec<(PathBuf, String)>,
+    /// Development containers the folder defines, read and not started
+    /// (P4-038).
+    pub containers: Vec<DevContainer>,
 }
 
 impl WorkspaceSetup {
@@ -315,12 +319,14 @@ impl crate::Ide {
         let ProjectsState::Ready(report) = &self.projects else {
             return WorkspaceSetup {
                 reading: view.reading,
+                containers: self.setup_containers().to_vec(),
                 ..WorkspaceSetup::default()
             };
         };
         let snapshot = self.toolchains().unwrap_or_default();
         let mut setup = WorkspaceSetup {
             reading: view.reading,
+            containers: self.setup_containers().to_vec(),
             ..WorkspaceSetup::default()
         };
         let mut languages: BTreeMap<String, (usize, Needs)> = BTreeMap::new();

@@ -14,9 +14,9 @@ The files around your code (configuration, documentation, lock files, Git files 
 | `.gitignore`, `.gitattributes`, `.gitmodules`, Git config | completion of attribute names and keys; ignore patterns list the files they match |
 | `.editorconfig` | completion of keys and values; the settings are applied while you type and save |
 
-## Schemas
+## Schemas {#schemas}
 
-Common files are checked against bundled schemas (GitHub workflows, Cargo, `pyproject.toml`, `package.json`, `tsconfig.json`, `global.json`, Docker Compose, CMake presets, vcpkg, Kubernetes, OpenAPI and Sorite's own settings). A value the schema rejects offers a quick fix to an allowed one, which you review before it is applied. The status bar shows which schema applies and why. A file can name its own schema (`$schema` in JSON, a `yaml-language-server: $schema=` comment in YAML, `#:schema` in TOML); a project can map files in `.sorite/schemas.toml`; you can add your own associations in `settings.toml`:
+Common files are checked against bundled schemas (GitHub workflows, Cargo, `pyproject.toml`, `package.json`, `tsconfig.json`, `global.json`, Docker Compose, development containers, CMake presets, vcpkg, Kubernetes, OpenAPI and Sorite's own settings). A value the schema rejects offers a quick fix to an allowed one, which you review before it is applied. The status bar shows which schema applies and why. A file can name its own schema (`$schema` in JSON, a `yaml-language-server: $schema=` comment in YAML, `#:schema` in TOML); a project can map files in `.sorite/schemas.toml`; you can add your own associations in `settings.toml`:
 
 ```toml
 [schemas]

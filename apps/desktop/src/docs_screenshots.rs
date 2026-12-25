@@ -1128,6 +1128,31 @@ fn folder_needs(theme: &str) {
     shoot(&mut h, "guides/setup/folder-needs", theme);
 }
 
+/// A development container definition, explained.
+fn dev_container(theme: &str) {
+    let ws = example(theme, "rust");
+    put(
+        &ws,
+        ".devcontainer/devcontainer.json",
+        "{\n  \"name\": \"Shop\",\n  \"image\": \"mcr.example.com/devcontainers/rust:1\",\n  \"features\": { \"ghcr.io/devcontainers/features/node:1\": {} },\n  \"forwardPorts\": [8080, \"db:5432\"],\n  \"containerEnv\": { \"DATABASE_URL\": \"postgres://db/shop\" },\n  \"initializeCommand\": \"make certificates\",\n  \"postCreateCommand\": \"cargo fetch\",\n  \"capAdd\": [\"SYS_PTRACE\"]\n}\n",
+    );
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.request_projects().unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_long(&mut h, "the summary", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => {
+            !s.toolchains.setup.containers.is_empty()
+                && !s.toolchains.setup.languages.is_empty()
+                && !s.toolchains.setup.reading
+                && !app.ide.toolchains_discovering()
+        }
+        _ => false,
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/dev-container", theme);
+}
+
 /// A tool Sorite installed, with what can be done about it.
 fn managed_tools(theme: &str) {
     let ws = example(theme, "typescript");
@@ -4323,6 +4348,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/tasks/tasks", tasks_view, DARK),
     ("guides/tasks/choose-build-task", choose_build_task, DARK),
     ("guides/setup/folder-needs", folder_needs, DARK),
+    ("guides/setup/dev-container", dev_container, DARK),
     ("guides/setup/managed-tools", managed_tools, DARK),
     ("guides/setup/missing-components", missing_components, DARK),
     ("guides/setup/project-variables", project_variables, DARK),

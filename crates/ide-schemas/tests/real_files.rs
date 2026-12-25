@@ -441,3 +441,48 @@ fn project_data_validates_from_format_6_on() {
         );
     }
 }
+
+/// P4-038: the example of the specification's properties passes, and the
+/// mistakes people make are named where they are.
+#[test]
+fn development_containers_are_checked() {
+    let good = r#"{
+  "name": "Shop",
+  "build": { "dockerfile": "Dockerfile", "context": "..", "args": { "V": "1" } },
+  "features": { "ghcr.io/devcontainers/features/node:1": { "version": "22" } },
+  "forwardPorts": [3000, "db:5432"],
+  "portsAttributes": { "3000": { "label": "web", "onAutoForward": "openPreview" } },
+  "remoteEnv": { "PATH": "${containerEnv:PATH}:/extra", "OLD": null },
+  "mounts": ["source=v,target=/v,type=volume", { "type": "bind", "source": "/a", "target": "/b" }],
+  "postCreateCommand": { "server": "npm start", "db": ["mysql", "-u", "root"] },
+  "hostRequirements": { "cpus": 2, "memory": "4gb", "gpu": "optional" },
+  "customizations": { "any.tool": { "settings": {} } },
+  "aNewProperty": true
+}"#;
+    assert_eq!(
+        problems("devcontainer", Format::Jsonc, good),
+        Vec::<String>::new()
+    );
+    let compose = r#"{ "dockerComposeFile": ["../compose.yaml"], "service": "app" }"#;
+    assert_eq!(
+        problems("devcontainer", Format::Jsonc, compose),
+        Vec::<String>::new()
+    );
+    for (bad, at) in [
+        (r#"{ "name": "x" }"#, "image"),
+        (r#"{ "dockerComposeFile": "compose.yaml" }"#, "service"),
+        (r#"{ "image": "a", "forwardPorts": [70000] }"#, "70000"),
+        (r#"{ "image": "a", "waitFor": "never" }"#, "never"),
+        (
+            r#"{ "image": "a", "hostRequirements": { "memory": "4 GB" } }"#,
+            "4 GB",
+        ),
+        (
+            r#"{ "image": "a", "workspaceMount": "x" }"#,
+            "workspaceMount",
+        ),
+    ] {
+        let found = problems("devcontainer", Format::Jsonc, bad);
+        assert!(found.iter().any(|p| p.contains(at)), "{bad}: {found:?}");
+    }
+}

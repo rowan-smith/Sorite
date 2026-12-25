@@ -366,3 +366,64 @@ fn loose_scripts_ask_for_nothing() {
     assert_eq!(node.purpose, Purpose::LooseFiles);
     assert!(setup.missing().is_empty() && notices(&ide).is_empty());
 }
+
+/// P4-038: a development container definition is read and explained, and
+/// follows its file. Nothing it names is started.
+#[test]
+fn a_development_container_is_explained_and_never_started() {
+    let m = Machine::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/lib.rs", ""),
+        (
+            ".devcontainer/devcontainer.json",
+            "{ // the shop\n \"name\": \"Shop\", \"image\": \"rust:1\",\n \"initializeCommand\": \"touch started\", }",
+        ),
+    ]);
+    let before = files_below(&m.base.join("ws"));
+    let mut ide = m.open();
+    let setup = settle(&mut ide);
+    let [container] = &setup.containers[..] else {
+        panic!("{:#?}", setup.containers)
+    };
+    assert_eq!(container.name, "Shop");
+    assert_eq!(container.made_from, "the image rust:1");
+    assert_eq!(container.problem, None);
+    assert!(
+        container
+            .cautions
+            .iter()
+            .any(|c| c.contains("this machine")),
+        "{container:#?}"
+    );
+    assert_eq!(files_below(&m.base.join("ws")), before);
+
+    let file = m.base.join("ws/.devcontainer/devcontainer.json");
+    fs::write(&file, "{\"name\": \"Shop 2\", \"image\": \"rust:2\"}").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        ide.poll(Instant::now());
+        let now = ide.workspace_setup().containers;
+        if now.first().is_some_and(|c| c.name == "Shop 2") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not read again: {now:#?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A folder without a project Sorite knows still shows its container.
+#[test]
+fn a_folder_without_projects_shows_its_container() {
+    let m = Machine::new(&[(".devcontainer.json", "{\"image\": \"alpine\"}")]);
+    let mut ide = m.open();
+    ide.request_projects().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ide.workspace_setup().containers.is_empty() {
+        ide.poll(Instant::now());
+        assert!(Instant::now() < deadline, "{:#?}", ide.workspace_setup());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

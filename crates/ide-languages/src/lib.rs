@@ -7,6 +7,7 @@
 
 pub mod contracts;
 pub mod declarations;
+pub mod dev_container;
 pub mod formats;
 mod language;
 mod lexical;

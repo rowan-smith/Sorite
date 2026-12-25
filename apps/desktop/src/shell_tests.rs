@@ -1658,7 +1658,14 @@ fn the_branch_selector_follows_the_repository() {
     let branch = h.get_by_role_and_label(Role::ComboBox, "Branches…");
     assert_eq!(branch.accesskit_node().value().as_deref(), Some("main"));
 
-    assert!(git(&["checkout", "-q", "-b", "feature"]));
+    // Git's own words: this command failed once on Windows, without them.
+    let made = std::process::Command::new("git")
+        .args(["checkout", "-q", "-b", "feature"])
+        .current_dir(&ws.root)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{}: {said}", made.status);
     // The watcher sees the change; a refresh (as on window focus) makes it
     // prompt.
     h.state_mut().ide.vcs_refresh();

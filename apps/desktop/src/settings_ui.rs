@@ -50,6 +50,7 @@ pub(super) enum Act {
     LeaveEnv,
     Scope(ide_core::settings_catalogue::SettingScope),
     Command(String),
+    OpenFile(PathBuf),
     Apply,
     Ok,
     Cancel,
@@ -210,6 +211,11 @@ impl SoriteApp {
                     open = false;
                     let ctx = ctx.clone();
                     self.run_command(&id, &ctx);
+                }
+                Act::OpenFile(path) => {
+                    s.cancel(&mut self.ide);
+                    open = false;
+                    self.open_file(&path);
                 }
                 Act::Apply => {
                     s.apply(&mut self.ide);
@@ -902,8 +908,42 @@ fn setup_summary(ui: &mut egui::Ui, t: &tc::Toolchains, acts: &mut Vec<Act>) {
     for (path, note) in &t.setup.notes {
         ui.weak(format!("{}: {note}", path.display()));
     }
+    for container in &t.setup.containers {
+        ui.add_space(sp.s);
+        dev_container(ui, container, &t.roots, acts);
+    }
     installing(ui, t, acts);
     ui.add_space(sp.m);
+}
+
+/// A development container the folder defines: what building and starting
+/// it would do.
+fn dev_container(ui: &mut egui::Ui, d: &tc::DevContainer, roots: &[PathBuf], acts: &mut Vec<Act>) {
+    let c = style::colors(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(format!("Development container · {}", d.name)).strong());
+        let r = ui.button("Open Definition");
+        let name = format!("Open the definition of {}", d.name);
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+        if r.clicked() {
+            acts.push(Act::OpenFile(d.path.clone()));
+        }
+    });
+    let place = tc::place(&d.path, roots);
+    ui.weak(match d.made_from.is_empty() {
+        true => place,
+        false => format!("{place}, made from {}", d.made_from),
+    });
+    if let Some(problem) = &d.problem {
+        ui.colored_label(c.warning, problem);
+    }
+    for caution in &d.cautions {
+        ui.colored_label(c.warning, caution);
+    }
+    for (title, lines) in &d.facts {
+        ui.label(format!("{title}: {}", lines.join(", ")));
+    }
+    ui.weak("Sorite reads the definition only. It can't build or start the container yet.");
 }
 
 /// Build, Execution and Deployment: what each project needs and what

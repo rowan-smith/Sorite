@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use ide_core::Ide;
 use ide_core::project_env::{EnvSource, PreviewVariable};
 use ide_core::project_requirements::RequirementsView;
+pub use ide_core::project_setup::DevContainer;
 pub use ide_core::project_setup::{NeedState as State, requirement_state};
 use ide_core::project_setup::{SetupLanguage, SetupNeed, WorkspaceSetup};
 use ide_core::toolchain_install::{CatalogueEntry, JobAction, JobView, ManagedView, PlanView};
@@ -159,7 +160,7 @@ pub fn need_lines(
 
 /// A project folder as the person knows it: inside the open folder, or
 /// that folder's name.
-fn place(project: &Path, roots: &[PathBuf]) -> String {
+pub fn place(project: &Path, roots: &[PathBuf]) -> String {
     let inside = roots.iter().find_map(|r| project.strip_prefix(r).ok());
     match inside {
         Some(p) if p.as_os_str().is_empty() => "the top folder".to_owned(),

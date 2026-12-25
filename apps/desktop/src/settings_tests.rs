@@ -824,3 +824,33 @@ fn the_settings_scene_in_both_themes() {
         }
     }
 }
+
+/// P4-038: the folder's development container is explained in the summary,
+/// says that it is not started, and its file opens.
+#[test]
+fn a_development_container_is_explained_in_the_settings() {
+    use egui_kittest::kittest::by;
+    let ws = Workspace::new().file(
+        ".devcontainer/devcontainer.json",
+        "{\"name\": \"Shop\", \"image\": \"rust:1\", \"forwardPorts\": [8080],\n\"initializeCommand\": \"make keys\"}",
+    );
+    let mut h = ws.open();
+    h.state_mut().ide.request_projects().unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_until(&mut h, "the definition", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => !s.toolchains.setup.containers.is_empty(),
+        _ => false,
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Development container · Shop");
+    h.get_by_label_contains("made from the image rust:1");
+    h.get_by_label_contains("8080");
+    h.get_by_label_contains("outside the container");
+    h.get_by_label_contains("can't build or start the container yet");
+    into_view(&mut h, by().label("Open the definition of Shop"));
+    h.get_by_label("Open the definition of Shop").click();
+    wait_until(&mut h, "the file", |app| {
+        app.dialog.is_none() && app.ide.documents().next().is_some()
+    });
+}
