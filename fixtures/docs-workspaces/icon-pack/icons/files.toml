@@ -1,0 +1,45 @@
+# Which icon each file and folder gets. Sorite asks the tables from the
+# most to the least specific: names, roles, extensions, languages, then
+# the defaults. What is not mapped here keeps Sorite's own icon.
+
+[defaults]
+file = "file"
+folder = "folder"
+folder_open = "folder-open"
+root = "folder"
+root_open = "folder-open"
+
+[assets]
+file = { svg = "icons/svg/file.svg" }
+text = { svg = "icons/svg/text.svg" }
+rust = { svg = "icons/svg/rust.svg" }
+package = { svg = "icons/svg/package.svg" }
+lock = { svg = "icons/svg/lock.svg" }
+markdown = { svg = "icons/svg/markdown.svg" }
+test = { svg = "icons/svg/test.svg" }
+config = { svg = "icons/svg/config.svg" }
+folder = { svg = "icons/svg/folder.svg" }
+folder-open = { svg = "icons/svg/folder-open.svg" }
+folder-src = { svg = "icons/svg/folder-src.svg" }
+folder-src-open = { svg = "icons/svg/folder-src-open.svg" }
+folder-test = { svg = "icons/svg/folder-test.svg" }
+
+[names]
+"Cargo.toml" = "package"
+
+[extensions]
+"txt" = "text"
+
+[folders]
+"src" = "folder-src"
+"src.open" = "folder-src-open"
+"tests" = "folder-test"
+
+# Roles and languages come from Sorite: a test file is a test in every
+# language, so it needs no list of names here.
+[map]
+"role.test" = "test"
+"role.lockfile" = "lock"
+"role.config" = "config"
+"language.rust" = "rust"
+"language.markdown" = "markdown"

@@ -144,6 +144,7 @@ ide-profiling = { path = "crates/ide-profiling" }
 ide-http = { path = "crates/ide-http" }
 ide-editor-decorations = { path = "extensions/editor/rainbow" }
 ide-schemas = { path = "crates/ide-schemas" }
+ide-svg = { path = "crates/ide-svg" }
 ide-toolchains = { path = "crates/ide-toolchains" }
 
 ropey = "1.6.1"
@@ -217,7 +218,7 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2"]
 tempfile = "3.27"
 # Index store engine (P4-003, ADR 0100). Pure Rust, default features only.
 redb = "5.0"
-rustix = { version = "1.1", features = ["fs", "std"] }
+rustix = { version = "1.1", features = ["fs", "process", "std", "thread", "time"] }
 win32job = "2.1"
 # Safe signal handling through a self-pipe for the agent process supervisor
 # (ADR 0102); no default features.

@@ -2246,6 +2246,7 @@ dependencies = [
  "ide-process",
  "ide-profiling",
  "ide-schemas",
+ "ide-svg",
  "ide-sys",
  "ide-terminal",
  "ide-text",

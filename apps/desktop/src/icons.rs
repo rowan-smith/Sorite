@@ -5,13 +5,29 @@
 //! tooltip (U21).
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
-use ide_workbench::model::file_icons::FileIcon;
+use ide_workbench::model::file_icons::{FileIcon, PackImage};
 use ide_workbench::model::icons::{self, Icon, MARK};
 
-use crate::style;
+use crate::{pack_icons, style};
 
 /// Stroke an icon into `rect` (square or not: it is centred).
 pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
+    let icon = match pack_icons::replacement(painter.ctx(), icon) {
+        Some(own) => {
+            if let Some(image) = &own.image
+                && pack_icons::paint(painter, rect, image, color)
+            {
+                return;
+            }
+            own.glyph
+        }
+        None => icon,
+    };
+    outline(painter, rect, icon, color);
+}
+
+/// The built-in drawing of `icon`.
+fn outline(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
     let tokens = style::tokens(painter.ctx());
     let side = rect.width().min(rect.height());
     let scale = side / 24.0;
@@ -65,7 +81,15 @@ pub fn paint_file(
         Some(tone) => style::color(t.palette.tone(tone)),
         None => style::color(t.palette.text_muted),
     };
+    let own = |image: &PackImage, rect| {
+        let color = match image.tone {
+            Some(tone) => style::color(t.palette.tone(tone)),
+            None => style::color(t.palette.text_muted),
+        };
+        pack_icons::paint(painter, rect, image, color)
+    };
     match &icon.badge {
+        _ if icon.image.as_ref().is_some_and(|i| own(i, rect)) => {}
         Some(badge) => {
             let ctx = painter.ctx().clone();
             let small = labels.at(&ctx, t.text.badge);
@@ -74,15 +98,17 @@ pub fn paint_file(
             let size = crate::labels::Labels::size(&ctx, &label);
             small.paint(painter, rect.center() - size / 2.0, &label);
         }
-        None => paint(painter, rect, icon.glyph, color),
+        None => outline(painter, rect, icon.glyph, color),
     }
     // A mark over the base (generated, excluded, a link): a quarter of
     // the icon in its lower right corner.
+    let side = rect.width() / 2.0; // not a size: half the icon
+    let mark = egui::Rect::from_min_size(rect.max - egui::vec2(side, side), egui::vec2(side, side));
     if let Some(overlay) = icon.overlay {
-        let side = rect.width() / 2.0; // not a size: half the icon
-        let mark =
-            egui::Rect::from_min_size(rect.max - egui::vec2(side, side), egui::vec2(side, side));
-        paint(painter, mark, overlay, color);
+        outline(painter, mark, overlay, color);
+    }
+    if let Some(overlay) = &icon.overlay_image {
+        own(overlay, mark);
     }
 }
 

@@ -27,7 +27,8 @@ the rules forbid (the Architecture guide).
 
 `extension` is the example of the extension authoring guide: one
 `extension.toml` and a sample file. `crates/ide-core/tests/extension_packages.rs`
-packs and installs it.
+packs and installs it. `icon-pack` is the example of its icon pack section,
+tested in `crates/ide-core/tests/icon_packs.rs` and in the native window.
 
 The breakpoint line is the call to the VAT function inside the basket total.
 The mixed workspace is not stored separately: the generator puts `rust`,

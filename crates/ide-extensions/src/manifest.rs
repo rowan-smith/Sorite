@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ide_contracts::appearance::Slot;
 use regex::RegexBuilder;
 use semver::{Version, VersionReq};
 use serde::Deserialize;
@@ -37,7 +38,7 @@ use crate::permissions::{MAX_PERMISSION_REASON, MAX_PERMISSIONS, Permission};
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
 /// The newest manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 5;
+pub const MANIFEST_FORMAT: u32 = 6;
 /// The oldest manifest format still accepted.
 pub const MIN_MANIFEST_FORMAT: u32 = 1;
 /// Upper bound on `requires` entries.
@@ -76,6 +77,8 @@ pub enum ManifestError {
     NeedsFormat4(&'static str),
     #[error("`{0}` needs manifest_version 5")]
     NeedsFormat5(&'static str),
+    #[error("`{0}` needs manifest_version 6")]
+    NeedsFormat6(&'static str),
     #[error("{0}")]
     InvalidMetadata(String),
     #[error("{0}")]
@@ -309,6 +312,109 @@ pub struct Contributes {
     /// Groups that order an extension's settings (format 5, EM-004A).
     #[serde(default)]
     pub setting_groups: Vec<SettingGroup>,
+    /// Icon packs (format 6, P4-035).
+    #[serde(default)]
+    pub icon_packs: Vec<IconPackContribution>,
+}
+
+/// An icon pack (format 6; ADR 0065): data only. The mapping file and its
+/// assets are read and checked by the core, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconPackContribution {
+    pub id: String,
+    pub label: String,
+    /// The slots it can be chosen for (`file-icons`, `project-icons`,
+    /// `workbench-icons`, `symbol-icons`).
+    pub slots: Vec<String>,
+    /// The mapping file, relative to the extension's folder.
+    pub mapping: String,
+    /// Semantic key registry version it was written for.
+    #[serde(default = "first_registry")]
+    pub registry: u32,
+    /// Another pack that answers what this one does not map, one level:
+    /// `publisher.extension/id`, or the id of a pack of this extension.
+    #[serde(default)]
+    pub extends: Option<String>,
+    /// SPDX expression of the icons' licence, shown and not interpreted.
+    #[serde(default)]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub attribution: Option<String>,
+}
+
+fn first_registry() -> u32 {
+    1
+}
+
+/// Longest pack label and attribution, in characters.
+const MAX_PACK_LABEL: usize = 256;
+const MAX_ATTRIBUTION: usize = 1024;
+
+/// Text a person reads as the pack's: one line without control characters
+/// or characters that change the direction of what follows.
+fn plain(text: &str, max: usize) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= max
+        && !text.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+impl IconPackContribution {
+    /// The slots it serves, in the host's order.
+    pub fn icon_slots(&self) -> Vec<Slot> {
+        Slot::ICONS
+            .into_iter()
+            .filter(|s| self.slots.iter().any(|n| n == s.as_str()))
+            .collect()
+    }
+
+    fn problem(&self) -> Option<String> {
+        if !plain(&self.label, MAX_PACK_LABEL) {
+            return Some(format!(
+                "`label` is one line of at most {MAX_PACK_LABEL} characters"
+            ));
+        }
+        if self.slots.is_empty()
+            || self.slots.len() > Slot::ICONS.len()
+            || self.icon_slots().len() != self.slots.len()
+        {
+            return Some(format!(
+                "`slots` names each of {} at most once",
+                Slot::ICONS.map(Slot::as_str).join(", ")
+            ));
+        }
+        if !self.mapping.ends_with(".toml") || !crate::package::is_package_path(&self.mapping) {
+            return Some("`mapping` is a `.toml` file in the extension's folder".into());
+        }
+        if self.registry == 0 {
+            return Some("`registry` starts at 1".into());
+        }
+        if let Some(parent) = &self.extends {
+            let ok = match parent.split_once('/') {
+                Some((extension, id)) => valid_extension_id(extension) && valid_local_id(id),
+                None => valid_local_id(parent) && *parent != self.id,
+            };
+            if !ok {
+                return Some("`extends` names another pack, as `publisher.extension/id`".into());
+            }
+        }
+        if let Some(license) = &self.license
+            && let Err(message) = crate::metadata::check_license(license)
+        {
+            return Some(message);
+        }
+        if let Some(attribution) = &self.attribution
+            && !plain(attribution, MAX_ATTRIBUTION)
+        {
+            return Some(format!(
+                "`attribution` is one line of at most {MAX_ATTRIBUTION} characters"
+            ));
+        }
+        None
+    }
 }
 
 /// A titled group of settings (format 5).
@@ -1120,6 +1226,12 @@ impl RawManifest {
                 }
             }
         }
+        if format < 6 && !self.contributes.icon_packs.is_empty() {
+            p.error(
+                "contributes.icon_packs",
+                ManifestError::NeedsFormat6("contributes.icon_packs"),
+            );
+        }
         let metadata = metadata.validate(p);
 
         let host = match (format, self.host, self.engine) {
@@ -1512,6 +1624,21 @@ impl Manifest {
                         ),
                     );
                 }
+            }
+        }
+
+        check_ids(
+            p,
+            "icon pack",
+            "icon_packs",
+            c.icon_packs.iter().map(|d| d.id.as_str()),
+        );
+        for (i, pack) in c.icon_packs.iter().enumerate() {
+            if let Some(message) = pack.problem() {
+                p.error(
+                    format!("contributes.icon_packs.{i}"),
+                    invalid("icon pack", &pack.id, message),
+                );
             }
         }
 

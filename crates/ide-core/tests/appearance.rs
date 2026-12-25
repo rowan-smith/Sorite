@@ -101,6 +101,7 @@ fn badge(text: &str, tone: IconTone) -> IconRef {
         },
         tint: Tint::Tone(tone),
         overlay: None,
+        placeholder: None,
     }
 }
 
@@ -109,6 +110,7 @@ fn glyph(glyph: Glyph) -> IconRef {
         base: AssetRef::glyph(glyph),
         tint: Tint::Text,
         overlay: None,
+        placeholder: None,
     }
 }
 
@@ -361,7 +363,7 @@ fn bad_overrides_and_missing_packs_fall_back_and_are_reported() {
         "modifiers are only drawn as overlays",
         "`#ff0000` is not a tint",
         "1 to 3 characters",
-        "icon pack `acme.icons/files` is not installed; using the built-in pack",
+        "icon pack `acme.icons/files` is not installed or its extension is off; using the built-in pack",
     ] {
         assert!(diagnostics.contains(expect), "{expect}\n{diagnostics}");
     }

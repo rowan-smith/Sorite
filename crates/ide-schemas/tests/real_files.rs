@@ -112,7 +112,8 @@ fn repository_files_validate_cleanly() {
             manifests.push(entry.unwrap().path());
         }
     }
-    assert!(manifests.len() >= 26);
+    manifests.push(repo().join("fixtures/docs-workspaces/icon-pack/extension.toml"));
+    assert!(manifests.len() >= 27);
     for path in manifests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
@@ -181,6 +182,36 @@ fn broken_files_get_real_problems() {
     assert!(!problems("sorite-extension", Format::Toml, &javascript).is_empty());
     let upper = v5.replace("[\"go\"]", "[\"Go\"]");
     assert!(!problems("sorite-extension", Format::Toml, &upper).is_empty());
+}
+
+#[test]
+fn icon_packs_validate_from_format_6_on() {
+    let header = |v: u32| {
+        format!(
+            "manifest_version = {v}\nid = \"acme.icons\"\nname = \"Icons\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n"
+        )
+    };
+    let pack = "[[contributes.icon_packs]]\nid = \"files\"\nlabel = \"Files\"\nslots = [\"file-icons\"]\nmapping = \"icons/files.toml\"\n";
+    let v6 = format!("{}{pack}", header(6));
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v6),
+        Vec::<String>::new()
+    );
+    let v5 = format!("{}{pack}", header(5));
+    assert!(!problems("sorite-extension", Format::Toml, &v5).is_empty());
+    for (from, to) in [
+        ("[\"file-icons\"]", "[]"),
+        ("[\"file-icons\"]", "[\"file-icons\", \"file-icons\"]"),
+        ("[\"file-icons\"]", "[\"safety-icons\"]"),
+        ("files.toml", "files.json"),
+        ("label = \"Files\"\n", ""),
+    ] {
+        let bad = v6.replace(from, to);
+        assert!(
+            !problems("sorite-extension", Format::Toml, &bad).is_empty(),
+            "{to}"
+        );
+    }
 }
 
 #[test]

@@ -114,6 +114,8 @@ pub(crate) enum Job {
     Resources(crate::session::resources::ResourceJob),
     /// Check, install or remove an extension package (P4-035).
     ExtensionPackage(crate::session::extension_packages::PackageJob),
+    /// Read the mapping file of a chosen icon pack (P4-035).
+    IconPack(crate::icon_packs::LoadJob),
     /// Write a transaction's documents as one journalled change, or
     /// resolve an interrupted one.
     SaveSet(crate::session::transaction_save::SaveSetJob),
@@ -193,6 +195,7 @@ pub(crate) enum Outcome {
     History(crate::session::history::HistoryOutcome),
     Resources(crate::session::resources::ResourceOutcome),
     ExtensionPackage(crate::session::extension_packages::PackageOutcome),
+    IconPack(crate::icon_packs::LoadOutcome),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
     Skipped,
@@ -517,6 +520,7 @@ fn run(job: Job) -> Outcome {
         Job::History(job) => Outcome::History(job.run()),
         Job::Resources(job) => Outcome::Resources(job.run()),
         Job::ExtensionPackage(job) => Outcome::ExtensionPackage(job.run()),
+        Job::IconPack(job) => Outcome::IconPack(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {

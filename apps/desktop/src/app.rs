@@ -4843,6 +4843,7 @@ impl eframe::App for SoriteApp {
             self.applied_theme = look;
         }
         self.process_events(&ctx);
+        crate::pack_icons::begin_frame(&ctx, &self.ide);
         #[cfg(feature = "dev-agent-bridge")]
         self.bridge_frame(&ctx);
         self.open_shown_restored();

@@ -5,7 +5,7 @@ title: Appearance packs and semantic icons
 # Appearance packs and semantic icons
 
 :::info Accepted with conditions
-This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13, see [Implemented so far](#implemented-so-far)); third-party packs come in P4-035. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
+This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13), and so are icon packs from extensions (P4-035); see [Implemented so far](#implemented-so-far). Colour themes, typography and bundles as packs are not done yet. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
 :::
 
 Sorite lets a person choose, independently, how files, projects, workbench actions and code symbols are drawn, which colours the editor and the workbench use, and which typography profile applies. Each choice is an **appearance pack** contributed as data through the existing extension platform (ADR 0055, Tier 0) and the presentation registry (ADR 0051). Built-in and third-party packs use the same contracts. No code from a pack ever runs.
@@ -18,10 +18,28 @@ Sorite lets a person choose, independently, how files, projects, workbench actio
 | `Invalidation::Appearance { slot }` | `ide_contracts` (invalidation version 1.4) | `None` means every slot |
 | Language `classify` rules | Format 4 language contributions | Bundled language modules use them |
 | `linguist-generated` | Git's ignore rules, through `Exclusions::generated` | Macros and quoted patterns are not read |
-| `Appearance` subsystem, resolver, built-in packs, overrides, `[appearance]` | `ide_core::appearance`, `builtin/appearance/*.toml` | Overrides, then the built-in pack; selected and `extends` layers come with P4-035 |
+| `Appearance` subsystem, resolver, built-in packs, overrides, `[appearance]` | `ide_core::appearance`, `builtin/appearance/*.toml` | Overrides, the selected pack, the one it extends, then the built-in pack, tier by tier |
+| `[[contributes.icon_packs]]` | `ide_extensions` (manifest format 6) | Ids are local to the extension; chosen as `publisher.extension/id` |
+| Mapping files, loading, offers | `ide_core::icon_packs`, `appearance_packs` | Read on a worker; one mistake refuses the whole pack |
+| Checking and drawing SVG | `ide_svg` | Leaf crate without `unsafe` |
+| Icon thread, image cache, slow icons | `ide_core::icon_images` | See [as built](#as-built) |
+| Textures and drawing | `apps/desktop/src/pack_icons.rs` | Pages of 512 by 512 pixels, two normally and at most eight |
 | `Ide::classify_path`, `set_appearance`, `restore_appearance_defaults` | `ide_core` | `set_theme` writes `[appearance] color_theme` |
 
 The built-in file pack maps no roles yet, so items look as they did before (language badges, generic glyphs); P5-002 completes the family.
+
+### As built {#as-built}
+
+Where the implementation of icon packs differs from the sections below, this list applies.
+
+- **Digests.** A package's listing already has the SHA-256 of every file, so `sha256` keys in the mapping are optional there. An extension folder copied in by hand has no listing: its mapping must give each file's digest, or the pack is refused with a message that says so.
+- **Tints.** A built-in glyph is drawn in the text colour unless it says otherwise; an SVG file keeps its own colours unless it says otherwise. The key is `tint`, not `tone`.
+- **Protected glyphs.** A pack cannot replace the alert, shield, eye and sparkle glyphs, which mark warnings, trust, sharing and AI.
+- **Text.** A label or attribution with control or direction characters is refused instead of cleaned.
+- **No cache of parsed trees.** An icon is parsed again for another size. Its image is cached, and sizes change rarely.
+- **Slow icons.** An icon that takes more than 50 ms of processor time is tried once more, because one slow run on a busy machine says little. The second time it is given up. The two-second watchdog also counts processor time where the platform tells it (Linux); elsewhere it allows fifteen times as much elapsed time.
+- **Priority.** The icon thread lowers its own priority on Linux only. It ends after ten idle seconds.
+- **Not used yet.** No view draws `symbol-icons`, and buttons ask for their glyph's key and not for `command.*` keys. Overlays keep their own colours.
 
 ## 1. Model
 
@@ -158,13 +176,13 @@ Folders use the same tiers with `folders` tables and folder roles; symbols use t
 
 ## 6. Contribution schema
 
-Appearance contributions need **manifest format 5** (P4-035). Formats 1 to 4 load unchanged; a format 4 manifest using a format 5 kind is refused with the existing "needs format" error. Language `classify` rules (section 4) are an additive field of format 4 language contributions, like `icon` (NF-R10), because the classification contract comes before format 5 (plan, section 4).
+Appearance contributions need **manifest format 6** (P4-035; format 5 was taken by discovery metadata). Formats 1 to 5 load unchanged; an older manifest using a format 6 kind is refused with the existing "needs format" error. Language `classify` rules (section 4) are an additive field of format 4 language contributions, like `icon` (NF-R10), because the classification contract comes before format 6 (plan, section 4).
 
 ```toml
-format = 5
+manifest_version = 6
 
 [[contributes.icon_packs]]
-id = "acme.icons/acme-files"
+id = "acme-files"                      # chosen as acme.icons/acme-files
 label = "Acme Files"
 slots = ["file-icons", "project-icons"]
 mapping = "icons/acme-files.toml"      # relative, inside the package
@@ -206,7 +224,7 @@ folder_open = "folder-open"
 [assets]                          # asset name -> source, with its digest
 file = { svg = "svg/file.svg", sha256 = "…", tint = "text" }
 rust = { svg = "svg/rust.svg", dark = "svg/rust-dark.svg", sha256 = "…", sha256_dark = "…", tint = "original" }
-manifest = { glyph = "file", badge = "MF", tone = "orange" }   # built-in glyph, no file
+manifest = { glyph = "file", badge = "MF", tint = "orange" }   # built-in glyph, no file
 
 [names]                           # tiers 1 and 2
 "Cargo.toml" = "manifest"
@@ -327,7 +345,7 @@ All third-party manifests, mapping files and assets are untrusted.
 
 ## 11. Offline importer
 
-`sorite pack import <folder or .vsix>` (P5-010) converts a **VS Code file icon theme** into an ordinary format 5 Sorite package, which then goes through the same validation as any package. Nothing from VS Code is loaded or executed at run time.
+`sorite pack import <folder or .vsix>` (P5-010) converts a **VS Code file icon theme** into an ordinary format 6 Sorite package, which then goes through the same validation as any package. Nothing from VS Code is loaded or executed at run time.
 
 | VS Code | Sorite |
 |---|---|
@@ -364,7 +382,7 @@ Targets, to be verified; none is an established result. Advisory, recorded with 
 
 | Requirement | Tests |
 |---|---|
-| Manifest and asset validation | Unit tests per rule and limit; format 4 refusal of format 5 kinds |
+| Manifest and asset validation | Unit tests per rule and limit; refusal of format 6 kinds in older formats |
 | Precedence and fallback | Property tests of the resolver as a pure function: tier and layer order, roles beating extensions, overlays, `extends`, variants, high-contrast fallback, unknown and forward keys, generic coverage of the built-in pack |
 | Classification | Fixture workspaces per ecosystem: roles from `classify` rules, test targets, generated paths, symbols from the fake language server; independence from the selected pack; role overflow order; interner limit |
 | Missing, malformed, incompatible | Missing files, broken SVG, newer registry, wrong host range, digest mismatch, file replaced after install: refused or falls through; the IDE starts |

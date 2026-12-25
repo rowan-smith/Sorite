@@ -119,6 +119,20 @@ Select it and press **Remove…**. The prompt lists what stops and which extensi
 
 To make one yourself, see [Write an extension](./extension-authoring.md).
 
+## Icon packs {#icon-packs}
+
+An extension can bring its own icons for files and folders, for project items or for Sorite's buttons. Installing it changes nothing yet: you choose the pack in **Settings > Appearance**, separately for **File icons**, **Project icons**, **Workbench icons** and **Symbol icons**.
+
+![The Paper example pack: its own icons for Rust files, the manifest, the lockfile, the README and folders, in the project tree and in the tabs.](/img/docs/guides/extensions/icon-pack-dark.png)
+
+- An item the pack has no icon for keeps Sorite's own. So does every item for the short moment before its icon has been read.
+- Icons for trust, warnings, sharing and AI approval are always Sorite's, so that a pack cannot disguise them.
+- With high contrast on, only icons the pack made for high contrast are used.
+- If you turn the extension off or remove it, Sorite's icons return and your choice is kept. The pack is used again when the extension is back.
+- A pack with a mistake in it is not used at all, and a notification says what is wrong.
+
+No view shows symbol icons from a pack yet. To make a pack, see [Write an extension](./extension-authoring.md#icon-packs).
+
 ## Settings
 
 An extension that has settings shows a settings button (the cog) beside **Enable** or **Disable**, also while it is off. The settings replace the list in the same tool window, and the header reads *Extensions > Name > Settings*. Choose **Extensions** in the header to go back: the search, filters, selection and scroll position are as you left them.

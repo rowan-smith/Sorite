@@ -294,7 +294,7 @@ fn valid_tag(tag: &str) -> bool {
 
 /// An SPDX licence expression (SPDX 2 syntax and identifiers, `NOASSERTION`
 /// and `LicenseRef-` allowed), checked with the `spdx` crate.
-fn check_license(text: &str) -> Result<(), String> {
+pub(crate) fn check_license(text: &str) -> Result<(), String> {
     if text.is_empty() || text.len() > MAX_LICENSE {
         return Err(format!(
             "a licence needs 1 to {MAX_LICENSE} bytes (an SPDX expression)"

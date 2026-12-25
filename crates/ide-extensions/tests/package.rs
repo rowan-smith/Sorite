@@ -183,7 +183,7 @@ fn oversized_packages_are_refused_by_what_comes_out() {
     assert!(why(read(&together)).contains("16 MiB"));
     let names: Vec<String> = (0..=MAX_FILES).map(|n| format!("f{n}")).collect();
     let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
-    assert!(why(read(&f.archive(&[&[manifest], &many[..]].concat()))).contains("512 files"));
+    assert!(why(read(&f.archive(&[&[manifest], &many[..]].concat()))).contains("2560 files"));
     fs::write(f.at("big"), vec![0u8; 17 * 1024 * 1024]).unwrap();
     assert!(why(read(&f.at("big"))).contains("larger than 16 MiB"));
 }
@@ -236,11 +236,11 @@ fn a_newer_package_or_manifest_format_is_named() {
     assert!(why(read(&path)).contains("package format 2"));
     // Whatever shape a later format gives a key this build knows.
     let newer = MANIFEST
-        .replace("manifest_version = 5", "manifest_version = 6")
+        .replace("manifest_version = 5", "manifest_version = 7")
         .replace("name = \"Lines\"", "name = { en = \"Lines\" }");
     let path = f.archive(&[("extension.toml", newer.as_bytes())]);
     let message = why(read(&path));
-    assert!(message.contains("versions 1 to 5"), "{message}");
+    assert!(message.contains("versions 1 to 6"), "{message}");
 }
 
 #[test]

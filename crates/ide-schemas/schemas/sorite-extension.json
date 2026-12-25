@@ -2,12 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://sorite.dev/schemas/extension.json",
   "title": "Sorite extension manifest",
-  "description": "An extension's `extension.toml`, formats 1 to 5: data only, never code. Sorite checks more than this schema (`ide_extensions::validate`).",
+  "description": "An extension's `extension.toml`, formats 1 to 6: data only, never code. Sorite checks more than this schema (`ide_extensions::validate`).",
   "type": "object",
   "additionalProperties": false,
   "required": ["manifest_version", "id", "name", "version"],
   "properties": {
-    "manifest_version": {"type": "integer", "enum": [1, 2, 3, 4, 5], "description": "Manifest format version; 5 is current."},
+    "manifest_version": {"type": "integer", "enum": [1, 2, 3, 4, 5, 6], "description": "Manifest format version; 6 is current, 5 is enough without icon packs."},
     "id": {"$ref": "#/definitions/extensionId", "description": "`publisher.name`, such as `acme.todo-marks`. `sorite.*` is reserved for Sorite's own extensions."},
     "name": {"type": "string", "minLength": 1, "maxLength": 1024},
     "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "description": "Semantic version of the extension."},
@@ -278,11 +278,42 @@
               }
             }
           }
+        },
+        "icon_packs": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: an icon pack, chosen in Settings under Appearance (`publisher.extension/id`). Data only; the mapping file names the icons and what they stand for.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "slots", "mapping"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "minLength": 1, "maxLength": 256},
+              "slots": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "description": "What the pack can be chosen for.",
+                "items": {"enum": ["file-icons", "project-icons", "workbench-icons", "symbol-icons"]}
+              },
+              "mapping": {"type": "string", "pattern": "\\.toml$", "maxLength": 200, "description": "The mapping file, relative to the extension's folder."},
+              "registry": {"type": "integer", "minimum": 1, "description": "Version of the semantic key registry the pack was written for (1 when left out)."},
+              "extends": {"type": "string", "maxLength": 256, "description": "A pack that answers what this one does not map, one level: `publisher.extension/id`, or the id of a pack of this extension."},
+              "license": {"type": "string", "minLength": 1, "maxLength": 128, "description": "SPDX expression of the icons' licence."},
+              "attribution": {"type": "string", "maxLength": 1024, "description": "One line crediting the icons."}
+            }
+          }
         }
       }
     }
   },
   "allOf": [
+    {
+      "if": {"properties": {"manifest_version": {"maximum": 5}}},
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}}}}}
+    },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},
       "then": {

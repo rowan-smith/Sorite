@@ -57,11 +57,11 @@ pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
     COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
     Contributes, DecorationContribution, DecorationStyle, Dependency, EXTENSION_API_VERSION,
-    HOST_LIMITS, Host, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
-    MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
-    Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
-    SettingContribution, SettingGroup, SettingLiteral, SettingScope, SettingValue,
-    ThemeContribution, ThemeKind, VisibleWhen, check,
+    HOST_LIMITS, Host, IconPackContribution, LanguageContribution, Limits, MANIFEST_FORMAT,
+    MAX_COMMAND_CATEGORY, MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES,
+    MIN_MANIFEST_FORMAT, Manifest, ManifestError, MenuLocation, PermissionRequest, Problem,
+    ProviderRefs, RunsOn, SettingContribution, SettingGroup, SettingLiteral, SettingScope,
+    SettingValue, ThemeContribution, ThemeKind, VisibleWhen, check,
 };
 pub use permissions::Permission;
 pub use query::ExtensionQuery;
@@ -245,6 +245,8 @@ pub struct ActiveContributions {
     pub adapters: Vec<Contributed<AdapterContribution>>,
     /// Named base keymaps (data; enabled extensions).
     pub keymaps: Vec<Contributed<crate::manifest::KeymapContribution>>,
+    /// Icon packs (data; enabled extensions).
+    pub icon_packs: Vec<Contributed<crate::manifest::IconPackContribution>>,
 }
 
 impl ActiveContributions {
@@ -260,6 +262,7 @@ impl ActiveContributions {
             || self.capabilities.iter().any(|c| by(&c.extension_id))
             || self.adapters.iter().any(|c| by(&c.extension_id))
             || self.keymaps.iter().any(|c| by(&c.extension_id))
+            || self.icon_packs.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -1161,6 +1164,11 @@ impl ExtensionRegistry {
                 }));
             out.keymaps
                 .extend(c.keymaps.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.icon_packs
+                .extend(c.icon_packs.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),
                     item,
                 }));

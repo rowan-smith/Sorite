@@ -55,10 +55,10 @@ Turning on an extension that asks for permissions shows them, with the manifest'
 Tier 0 extensions run no code, so today a grant only decides whether the extension is enabled. The access check already applies grants to any `Caller::Extension`, so executable tiers start from the same records.
 :::
 
-## Manifest reference (format 5)
+## Manifest reference {#manifest-reference}
 
 ```toml
-manifest_version = 5                # required: 1 to 5
+manifest_version = 5                # required: 1 to 6 (6 for icon packs)
 id = "example.todo"                 # required, publisher.name
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
@@ -216,7 +216,7 @@ sequenceDiagram
 
 | Rule | Detail |
 |---|---|
-| Bounds | 16 MiB a package and its content, 4 MiB a file, 512 files, 8 folders deep; sizes in headers are not trusted |
+| Bounds | 16 MiB a package and its content, 4 MiB a file, 2,560 files (raised from 512 for icon packs), a listing of 1 MiB, 8 folders deep; sizes in headers are not trusted |
 | Names | Portable ASCII only; no parent folders, hidden files, device names, streams, or names that differ only in case. Links are refused |
 | Identity | Another package is a new installation without permissions, whatever id it declares. The identical package keeps them. Removing forgets them |
 | Failure | Before the files change, nothing is lost and the old version is turned on again. After a crash the next start puts back the old files or keeps the new ones |
@@ -284,6 +284,10 @@ sequenceDiagram
 :::warning
 Consent and supervision are not a sandbox. An approved program runs with your full privileges, as every language server and debugger does today. The prompt says so.
 :::
+
+### Icon packs {#icon-packs}
+
+`[[contributes.icon_packs]]` (format 6) names a pack for one or more icon slots and its mapping file. The `[appearance]` settings choose packs by `publisher.extension/id`. `ide_core::icon_packs` reads the mapping on a worker and refuses a pack with any mistake as a whole; `ide_core::icon_images` reads, checks and draws single icons when they are first shown. Format, precedence, limits and security are in [appearance packs](./appearance-packs.md); how to write one is in the [authoring guide](../guides/extension-authoring.md#icon-packs).
 
 ### Keymaps
 

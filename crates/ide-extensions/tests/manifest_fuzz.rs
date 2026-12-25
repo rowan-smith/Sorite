@@ -21,7 +21,12 @@ use std::time::{Duration, Instant};
 use ide_extensions::{Manifest, Severity, check, validate};
 
 const DICTIONARY: &[&str] = &[
+    "manifest_version = 6\n",
     "manifest_version = 5\n",
+    "[[contributes.icon_packs]]\nid = \"a\"\nlabel = \"A\"\nslots = [\"file-icons\"]\nmapping = \"icons/a.toml\"\n",
+    "slots = [\"file-icons\", \"symbol-icons\", \"file-icons\"]\n",
+    "mapping = \"../../a.toml\"\nregistry = 4294967295\n",
+    "extends = \"acme.icons/files\"\n",
     "manifest_version = 4\n",
     "manifest_version = 3\n",
     "license = \"(MIT OR Apache-2.0) AND\"\n",
@@ -92,6 +97,9 @@ impl Rng {
     }
 }
 
+/// The example of an icon pack (format 6).
+const ICON_PACK: &str = "../../fixtures/docs-workspaces/icon-pack/extension.toml";
+
 fn seeds() -> Vec<Vec<u8>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
@@ -111,6 +119,7 @@ fn seeds() -> Vec<Vec<u8>> {
             }
         }
     }
+    out.push(fs::read(root.join(ICON_PACK)).unwrap());
     assert!(out.len() >= 10);
     out
 }

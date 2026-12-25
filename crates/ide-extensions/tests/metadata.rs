@@ -405,3 +405,36 @@ fn a_language_without_files_needs_an_analyser_for_embedded_use() {
     );
     assert!(errors(&embedded).is_empty(), "{:?}", errors(&embedded));
 }
+
+#[test]
+fn icon_packs_need_format_6_and_are_checked_before_their_mapping_is_read() {
+    let pack = |change: &dyn Fn(String) -> String| {
+        change(
+            "[[contributes.icon_packs]]\nid = \"files\"\nlabel = \"Files\"\nslots = [\"file-icons\"]\nmapping = \"icons/files.toml\"\nlicense = \"MIT\"\n"
+                .into(),
+        )
+    };
+    let v6 = |tables: &str| v5("", tables).replace("manifest_version = 5", "manifest_version = 6");
+    let good = pack(&|p| p);
+    assert_eq!(errors(&v6(&good)), []);
+    assert!(
+        errors(&v5("", &good)).contains(&ManifestError::NeedsFormat6("contributes.icon_packs"))
+    );
+    for (from, to) in [
+        ("[\"file-icons\"]", "[]"),
+        ("[\"file-icons\"]", "[\"file-icons\", \"file-icons\"]"),
+        ("[\"file-icons\"]", "[\"safety-icons\"]"),
+        ("icons/files.toml", "../files.toml"),
+        ("icons/files.toml", "/etc/files.toml"),
+        ("icons/files.toml", "icons/files.svg"),
+        ("\"MIT\"", "\"free for all\""),
+        ("\"MIT\"", "\"MIT\"\nregistry = 0"),
+        ("\"MIT\"", "\"MIT\"\nextends = \"files\""),
+        ("\"Files\"", "\"two\\nlines\""),
+    ] {
+        let bad = pack(&|p| p.replace(from, to));
+        assert!(!errors(&v6(&bad)).is_empty(), "{to}");
+    }
+    let twice = format!("{good}{good}");
+    assert!(!errors(&v6(&twice)).is_empty(), "an id names one pack");
+}

@@ -177,6 +177,8 @@ pub mod agent_revisions;
 pub mod ai_providers;
 #[path = "analysis_leases.rs"]
 pub mod analysis_leases;
+#[path = "appearance_packs.rs"]
+mod appearance_packs;
 #[path = "declared_adapters.rs"]
 pub(crate) mod declared_adapters;
 #[path = "extension_diagnostics.rs"]
@@ -553,6 +555,8 @@ enum PendingJob {
     },
     /// An extension package being checked, installed or removed (P4-035).
     ExtensionPackage,
+    /// The mapping file of a chosen icon pack, by id (P4-035).
+    IconPack(String),
     /// A journalled save of a transaction (or the resolution of an
     /// interrupted one).
     SaveSet(transaction_save::SavePending),
@@ -576,6 +580,7 @@ impl PendingJob {
             | PendingJob::History { .. }
             | PendingJob::Resources { .. }
             | PendingJob::ExtensionPackage
+            | PendingJob::IconPack(_)
             | PendingJob::SaveSet(_) => None,
         }
     }
@@ -711,6 +716,8 @@ pub struct Ide {
     pub(crate) subjects: crate::subjects::Subjects,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
+    /// Icons of contributed packs, drawn on a thread of their own.
+    icon_images: Arc<crate::icon_images::IconImages>,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -1003,6 +1010,7 @@ impl Ide {
             workspace_session: crate::workspace_session::WorkspaceSession::default(),
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
+            icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
                 &base_languages,
@@ -3290,6 +3298,7 @@ impl Ide {
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
         self.extension_packages_tick();
+        self.icon_packs_tick();
         self.extension_suggestions_tick();
         self.agent_cleanup_tick(now);
         self.flush_structured();
@@ -3730,6 +3739,10 @@ impl Ide {
                 }
                 (PendingJob::ExtensionPackage, outcome) => {
                     self.finish_extension_package(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::IconPack(id), outcome) => {
+                    self.finish_icon_pack(&id, outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::SaveSet(pending), Outcome::SaveSet(outcome)) => {
@@ -4653,6 +4666,7 @@ impl Ide {
             self.theme = theme;
         }
         self.persist_settings();
+        self.icon_packs_tick();
         for slot in slots {
             self.mark(crate::invalidations::Invalidation::Appearance { slot });
         }
@@ -4892,8 +4906,11 @@ impl Ide {
             }
         }
         self.apply_language_changes();
-        // Language badges, ids and classification rules.
+        // Language badges, ids and classification rules; icon packs.
+        self.appearance
+            .set_offers(self.icon_pack_offers(&contributions));
         self.appearance.rebuild(&self.languages);
+        self.icon_packs_tick();
         self.mark(crate::invalidations::Invalidation::Appearance { slot: None });
 
         let mut themes = vec![theme::builtin_dark(), theme::builtin_light()];
@@ -5677,6 +5694,7 @@ impl Ide {
 
 impl Drop for Ide {
     fn drop(&mut self) {
+        self.icon_images.close();
         self.credentials.settle(Duration::from_secs(1));
         self.debug.shutdown();
         self.prediction.shutdown();

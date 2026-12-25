@@ -46,6 +46,8 @@ pub mod editorconfig;
 pub mod exclusions;
 pub mod facts;
 mod fsio;
+pub mod icon_images;
+pub mod icon_packs;
 pub mod index_store;
 pub mod indexing;
 pub mod inspections;

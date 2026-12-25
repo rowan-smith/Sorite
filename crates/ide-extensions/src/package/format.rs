@@ -19,12 +19,12 @@ pub const PACKAGE_EXTENSION: &str = "sorite-extension";
 pub const PACKAGE_FORMAT: u32 = 1;
 
 /// Files in one package, the manifest included and the listing not.
-pub const MAX_FILES: usize = 512;
+pub const MAX_FILES: usize = 2560;
 /// Bytes of one file.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Bytes of all files together, and of the package file itself.
 pub const MAX_PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_LISTING_BYTES: u64 = 256 * 1024;
+const MAX_LISTING_BYTES: u64 = 1024 * 1024;
 const MAX_PATH: usize = 200;
 const MAX_DEPTH: usize = 8;
 /// Folders and files looked at when building from a folder.
@@ -97,7 +97,7 @@ struct ListingFormat {
 }
 
 /// Every file by its path in the package.
-pub(super) type Contents = BTreeMap<String, Vec<u8>>;
+pub type Contents = BTreeMap<String, Vec<u8>>;
 
 /// Check the package at `path` without writing anything.
 pub fn read(path: &Path) -> Result<Package, PackageError> {
@@ -106,7 +106,7 @@ pub fn read(path: &Path) -> Result<Package, PackageError> {
 
 /// Read and check a package. The bytes returned are the ones checked, so
 /// what is installed cannot differ from what was checked.
-pub(super) fn load(path: &Path) -> Result<(Package, Contents), PackageError> {
+pub fn load(path: &Path) -> Result<(Package, Contents), PackageError> {
     let file = File::open(path).map_err(|e| PackageError::io("could not open the package", &e))?;
     let meta = file
         .metadata()
@@ -319,6 +319,12 @@ fn check_name(name: &str) -> Result<(), PackageError> {
     Ok(())
 }
 
+/// Whether `path` can name a file inside a package: relative, below the
+/// extension's folder, and stored as written on every platform.
+pub fn is_package_path(path: &str) -> bool {
+    check_name(path).is_ok()
+}
+
 /// One path component without anything a platform reads differently:
 /// parent folders, hidden files, drive and stream names, device names.
 pub(super) fn portable(part: &str) -> bool {
@@ -419,9 +425,15 @@ fn listing_of(manifest: &Manifest, contents: &Contents) -> Result<Vec<u8>, Packa
 
 /// Check an extension's folder as if it were packed, without writing.
 pub fn read_folder(folder: &Path) -> Result<Package, PackageError> {
+    load_folder(folder).map(|(package, _)| package)
+}
+
+/// As [`read_folder`], with the files that were checked.
+pub fn load_folder(folder: &Path) -> Result<(Package, Contents), PackageError> {
     let contents = folder_contents(folder)?;
     let (manifest, _, _) = manifest_of(&contents)?;
-    verify(&listing_of(&manifest, &contents)?, &contents)
+    let package = verify(&listing_of(&manifest, &contents)?, &contents)?;
+    Ok((package, contents))
 }
 
 /// Pack `folder` into `into`, named after the extension's id and version.
@@ -462,6 +474,29 @@ pub fn build(folder: &Path, into: &Path) -> Result<(PathBuf, Package), PackageEr
         return Err(PackageError::io("could not write the package", &err));
     }
     Ok((out, package))
+}
+
+/// The SHA-256 (in hexadecimal) of every file the package installed at
+/// `folder` listed, by path. `None` when it did not come from a package.
+/// Says what the files should be, not what they are.
+pub fn listed_digests(folder: &Path) -> Option<BTreeMap<String, String>> {
+    let mut bytes = Vec::new();
+    File::open(folder.join(LISTING_FILE))
+        .ok()?
+        .take(MAX_LISTING_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_LISTING_BYTES {
+        return None;
+    }
+    let listing: Listing = toml::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
+    (listing.format == PACKAGE_FORMAT).then(|| {
+        listing
+            .files
+            .into_iter()
+            .map(|f| (f.path, f.sha256))
+            .collect()
+    })
 }
 
 /// `folder` still holds exactly what its package listed: nothing changed,

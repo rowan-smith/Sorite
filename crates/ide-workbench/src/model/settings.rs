@@ -17,7 +17,8 @@
 //! continuous testing (an experiment).
 
 use ide_core::Ide;
-use ide_core::appearance::{AppearanceSettings, IconSize};
+use ide_core::appearance::{AppearanceSettings, IconSize, builtin_pack};
+use ide_core::contracts::appearance::Slot;
 use ide_core::settings_catalogue::{
     Editable, ScopeKind, SettingCategory, SettingDescriptor, SettingKind, SettingOrigin,
     SettingScope, SettingValue,
@@ -300,6 +301,10 @@ pub const MAX_LIST_TEXT: usize = 4096;
 /// catalogue's.
 const OWN_FIELDS: &[&str] = &[
     "appearance.color_theme",
+    "appearance.file_icons",
+    "appearance.project_icons",
+    "appearance.workbench_icons",
+    "appearance.symbol_icons",
     "appearance.icon_size",
     "appearance.high_contrast",
     "keymap",
@@ -441,6 +446,33 @@ pub fn section(category: Category) -> Option<(&'static str, &'static str)> {
 }
 
 const THEME: &str = "appearance.colorTheme";
+/// The icon packs, one setting for each slot.
+const ICON_PACKS: [(&str, Slot, &str, &str); 4] = [
+    (
+        "appearance.fileIcons",
+        Slot::FileIcons,
+        "File icons",
+        "Icons of files and folders, in the project tree, tabs and lists.",
+    ),
+    (
+        "appearance.projectIcons",
+        Slot::ProjectIcons,
+        "Project icons",
+        "Icons of projects, their groups and their targets.",
+    ),
+    (
+        "appearance.workbenchIcons",
+        Slot::WorkbenchIcons,
+        "Workbench icons",
+        "Icons of buttons and tool windows. Warnings keep Sorite's own.",
+    ),
+    (
+        "appearance.symbolIcons",
+        Slot::SymbolIcons,
+        "Symbol icons",
+        "Icons of classes, methods and other symbols. No view shows them yet.",
+    ),
+];
 const ICON_SIZE: &str = "appearance.iconSize";
 const HIGH_CONTRAST: &str = "appearance.highContrast";
 const KEYMAP: &str = "keymap";
@@ -614,22 +646,63 @@ impl Settings {
             .keymap
             .as_ref()
             .is_some_and(|k| !ide.keymaps().iter().any(|m| &m.id == k));
-        let mut out = vec![
-            Field {
-                id: THEME,
+        let mut out = vec![Field {
+            id: THEME,
+            category: Category::Appearance,
+            title: "Colour theme",
+            description: "The colours of the workbench and the editor.".into(),
+            value: Value::Choice {
+                selected: theme,
+                options: themes,
+            },
+            origin: origin(d.appearance.color_theme.is_none()).into(),
+            changed: d.appearance.color_theme != o.appearance.color_theme,
+            live: true,
+            restart: false,
+            scoped: false,
+        }];
+        for (id, slot, title, description) in ICON_PACKS {
+            let chosen = d.appearance.selected(slot).unwrap_or_default();
+            let builtin = builtin_pack(slot);
+            let mut options = vec![(builtin.to_owned(), "Sorite".to_owned())];
+            let packs = ide.appearance().icon_packs();
+            options.extend(
+                packs
+                    .iter()
+                    .filter(|p| p.slots.contains(&slot))
+                    .map(|p| (p.id.clone(), p.label.clone())),
+            );
+            // Say why the chosen icons are not on the screen.
+            let missing = !options.iter().any(|(id, _)| id == chosen);
+            if missing {
+                options.push((chosen.to_owned(), format!("{chosen} (missing)")));
+            }
+            let problem = ide
+                .appearance()
+                .diagnostics()
+                .iter()
+                .find_map(|p| p.strip_prefix(&format!("{}: ", slot.as_str())))
+                .filter(|_| chosen == ide.appearance().settings().selected(slot).unwrap_or(""));
+            out.push(Field {
+                id,
                 category: Category::Appearance,
-                title: "Colour theme",
-                description: "The colours of the workbench and the editor.".into(),
-                value: Value::Choice {
-                    selected: theme,
-                    options: themes,
+                title,
+                description: match problem {
+                    Some(problem) => format!("{description} Now: {problem}."),
+                    None => description.into(),
                 },
-                origin: origin(d.appearance.color_theme.is_none()).into(),
-                changed: d.appearance.color_theme != o.appearance.color_theme,
+                value: Value::Choice {
+                    selected: chosen.to_owned(),
+                    options,
+                },
+                origin: origin(chosen == builtin).into(),
+                changed: d.appearance.selected(slot) != o.appearance.selected(slot),
                 live: true,
                 restart: false,
                 scoped: false,
-            },
+            });
+        }
+        out.extend([
             Field {
                 id: ICON_SIZE,
                 category: Category::Appearance,
@@ -709,7 +782,7 @@ impl Settings {
                 restart: false,
                 scoped: false,
             },
-        ];
+        ]);
         for (server, _) in ide.experimental_servers() {
             let on = |v: &Values| v.experimental_servers.get(server.id).copied() == Some(true);
             out.push(Field {
@@ -884,6 +957,15 @@ impl Settings {
             (THEME, Set::Choice(theme)) => {
                 let mut a = d.appearance.clone();
                 a.color_theme = Some(theme);
+                self.preview(ide, a);
+            }
+            (id, Set::Choice(pack)) if ICON_PACKS.iter().any(|p| p.0 == id) => {
+                let mut a = d.appearance.clone();
+                for (known, slot, ..) in ICON_PACKS {
+                    if known == id {
+                        a.select(slot, pack.clone());
+                    }
+                }
                 self.preview(ide, a);
             }
             (ICON_SIZE, Set::Choice(size)) => {

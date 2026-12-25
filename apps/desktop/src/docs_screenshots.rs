@@ -854,6 +854,38 @@ fn extension_ai(theme: &str) {
     shoot(&mut h, "guides/extensions/ai-extensions", theme);
 }
 
+/// A contributed icon pack in the project tree and the tabs (P4-035).
+fn extension_icon_pack(theme: &str) {
+    let ws = example(theme, "rust");
+    let out = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/docs-workspaces/icon-pack");
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_long(&mut h, "the package check", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_long(&mut h, "the package", |app| {
+        !app.ide.extension_package().is_busy()
+    });
+    h.state_mut().ide.dismiss_extension_package();
+    let mut settings = h.state().ide.appearance().settings().clone();
+    settings.file_icons = "example.paper-icons/files".into();
+    h.state_mut().ide.set_appearance(settings).unwrap();
+    open_file(&mut h, &ws.path("Cargo.toml"));
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_long(&mut h, "the icons", |app| {
+        app.ide.icon_images().stats().images > 3
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/icon-pack", theme);
+}
+
 /// The Profiles page for a .NET project that uses Entity Framework Core,
 /// with SQL turned off (P4-035).
 fn extension_profiles(theme: &str) {
@@ -3164,6 +3196,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/extensions/profiles", extension_profiles, DARK),
+    ("guides/extensions/icon-pack", extension_icon_pack, DARK),
     ("guides/extensions/diagnostics", extension_diagnostics, DARK),
 ];
 

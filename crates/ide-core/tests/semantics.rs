@@ -13,6 +13,7 @@ use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
+use ide_core::semantics::SemanticRefreshes;
 use ide_core::text::{EditCommand, Movement, Selection, Utf16Position};
 use ide_core::{Ide, IdeEvent, IdeOptions, Notice, SemanticStatus};
 
@@ -1565,14 +1566,19 @@ fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
     let mut f = fixture(&["--semantic", "--indexing"], &[("src/main.rs", source)]);
     let main = open(&mut f, "src/main.rs");
     let end = source.chars().count();
-    assert_eq!(f.ide.semantic_refreshes(main), 0);
+    assert_eq!(f.ide.semantic_refreshes(main), SemanticRefreshes::default());
+    let once = SemanticRefreshes {
+        tokens: 1,
+        hints: 1,
+        lenses: 1,
+    };
     f.ide.request_inlay_hints(main, 0..end).unwrap();
     f.ide.request_code_lenses(main).unwrap();
     f.ide.request_semantic_tokens(main).unwrap();
     f.ide.take_invalidations();
     // One refresh each for hints, lenses and tokens.
     poll_until(&mut f.ide, "the refreshes", |ide, _| {
-        ide.semantic_refreshes(main) == 3
+        ide.semantic_refreshes(main) == once
     });
     let marks = f.ide.take_invalidations();
     assert!(
@@ -1594,7 +1600,7 @@ fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
             && ide.code_lenses(main).is_some_and(|l| !l.is_empty())
             && ide.semantic_tokens(main).is_some()
     });
-    assert_eq!(f.ide.semantic_refreshes(main), 3);
+    assert_eq!(f.ide.semantic_refreshes(main), once);
 }
 
 #[test]

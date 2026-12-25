@@ -1,0 +1,21 @@
+manifest_version = 6
+id = "example.paper-icons"
+name = "Paper Icons"
+version = "1.0.0"
+publisher = "example"
+description = "A small set of file and folder icons, as an example of an icon pack."
+categories = ["icon-packs"]
+tags = ["icons", "example"]
+license = "MIT"
+
+[host]
+api = "^0.1"
+
+[[contributes.icon_packs]]
+id = "files"
+label = "Paper"
+slots = ["file-icons"]
+mapping = "icons/files.toml"
+registry = 1
+license = "MIT"
+attribution = "Drawn for Sorite's documentation"

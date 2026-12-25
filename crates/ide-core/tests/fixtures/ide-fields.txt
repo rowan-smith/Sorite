@@ -102,6 +102,9 @@ scaffolds
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance
+
+# Images of contributed icons: a bounded store and its own thread (P4-035).
+icon_images
 waker
 syntax
 supporting

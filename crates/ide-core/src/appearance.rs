@@ -7,33 +7,36 @@
 //!   kinds). It never depends on the selected pack.
 //! - [`Appearance::resolve`] says *how it looks*: it walks the tiers of
 //!   the specification (name with parent, name, role, compound extension,
-//!   extension, language, project, generic) through the layers (the
-//!   person's overrides, then the selected pack), then the built-in pack.
-//!   It allocates nothing.
+//!   extension, language, project, generic), asking the layers (the
+//!   person's overrides, the selected pack, the pack it extends) in each
+//!   tier, then the built-in pack. It allocates nothing.
 //!
 //! Built-in packs are data in the mapping schema of packs
 //! (`builtin/appearance/*.toml`) plus the language modules' badges
-//! (NF-R10). Third-party packs, manifest format 5 and SVG assets come in
-//! P4-035; until then every slot resolves to its built-in pack.
+//! (NF-R10). Packs that extensions contribute (manifest format 6) are
+//! read by [`crate::icon_packs`] when they are chosen; until one is ready,
+//! and whenever it cannot be used, its slot resolves to the built-in pack.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use ide_contracts::IconTone;
 use ide_contracts::appearance::{
     AssetRef, Badge, Classification, ClassifyRule, Family, Glyph, IconRef, ItemKind, Key,
-    MAX_INTERNED_KEYS, ParsedKey, RuleMatch, Slot, Tint, parse_key,
+    MAX_INTERNED_KEYS, RuleMatch, Slot, Tint,
 };
 use ide_languages::LanguageRegistry;
 use ide_languages::lsp::lsp_types::{CompletionItemKind, SymbolKind};
 use ide_languages::provider::TargetKind;
 use serde::{Deserialize, Serialize};
 
+use crate::icon_packs::{
+    Entry, IconPackOffer, LoadJob, LoadOutcome, LoadedPack, Pack, fold, short,
+};
 use crate::subsystem::Subsystem;
 
 /// Longest name (or `parent/name`) the name and extension tiers look at.
-const MAX_NAME: usize = 255;
+pub(crate) const MAX_NAME: usize = 255;
 /// Most folders above an item that folder rules look at.
 const MAX_RULE_DEPTH: usize = 32;
 /// Most overrides per table in `[appearance.overrides]`.
@@ -43,6 +46,11 @@ const FILES: &str = include_str!("builtin/appearance/files.toml");
 const PROJECTS: &str = include_str!("builtin/appearance/projects.toml");
 const WORKBENCH: &str = include_str!("builtin/appearance/workbench.toml");
 const SYMBOLS: &str = include_str!("builtin/appearance/symbols.toml");
+
+/// Whether `id` names one of the packs built into Sorite.
+fn is_builtin(id: &str) -> bool {
+    Slot::ICONS.into_iter().any(|s| builtin_pack(s) == id)
+}
 
 /// The built-in pack id of each icon slot.
 pub fn builtin_pack(slot: Slot) -> &'static str {
@@ -178,242 +186,21 @@ impl AppearanceSettings {
         }
     }
 
+    /// Choose the pack of an icon slot. The colour theme and typography
+    /// are not packs of icons and stay as they are.
+    pub fn select(&mut self, slot: Slot, pack: String) {
+        match slot {
+            Slot::FileIcons => self.file_icons = pack,
+            Slot::ProjectIcons => self.project_icons = pack,
+            Slot::WorkbenchIcons => self.workbench_icons = pack,
+            Slot::SymbolIcons => self.symbol_icons = pack,
+            Slot::ColorTheme | Slot::Typography => {}
+        }
+    }
+
     /// Whether this is the default (written as an empty table).
     pub fn is_default(&self) -> bool {
         self == &AppearanceSettings::default()
-    }
-}
-
-// ---------------------------------------------------------------------
-// Packs
-// ---------------------------------------------------------------------
-
-/// A mapping file (the schema of section 6, built-in glyph assets only).
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct MappingFile {
-    defaults: BTreeMap<String, String>,
-    assets: BTreeMap<String, AssetSpec>,
-    names: BTreeMap<String, String>,
-    extensions: BTreeMap<String, String>,
-    folders: BTreeMap<String, String>,
-    map: BTreeMap<String, String>,
-    overlays: BTreeMap<String, String>,
-}
-
-/// One drawable entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Entry {
-    asset: AssetRef,
-    tint: Tint,
-}
-
-impl AssetSpec {
-    fn entry(&self) -> Result<Entry, String> {
-        let glyph = Glyph::parse(&self.glyph)
-            .ok_or_else(|| format!("`{}` is not a built-in glyph", short(&self.glyph)))?;
-        let badge = self.badge.as_deref().map(Badge::new).transpose()?;
-        let tint = match self.tint.as_deref() {
-            None | Some("text") => Tint::Text,
-            Some("original") => Tint::Original,
-            Some(tone) => Tint::Tone(
-                IconTone::parse(tone).ok_or_else(|| format!("`{}` is not a tint", short(tone)))?,
-            ),
-        };
-        Ok(Entry {
-            asset: AssetRef::Builtin { glyph, badge },
-            tint,
-        })
-    }
-}
-
-fn short(text: &str) -> String {
-    text.chars().take(64).collect()
-}
-
-/// Lowercase ASCII, as every name and extension table is keyed.
-fn fold(text: &str) -> String {
-    text.to_ascii_lowercase()
-}
-
-/// A pack's tables, keyed for allocation-free lookups.
-#[derive(Debug, Default)]
-struct Pack {
-    /// Folded `name` and `parent/name`.
-    names: HashMap<Box<str>, Entry>,
-    /// Folded `ext`, `compound.ext` and `parent/ext`.
-    extensions: HashMap<Box<str>, Entry>,
-    /// Folded folder names, with `.open` variants.
-    folders: HashMap<Box<str>, Entry>,
-    /// Closed keys.
-    map: HashMap<Key, Entry>,
-    /// Open-family keys by family, kept as identifiers: bound whenever the
-    /// identifier is registered.
-    open: HashMap<Family, HashMap<Box<str>, Entry>>,
-    /// Roles and modifiers drawn as overlays.
-    overlays: HashMap<Key, Entry>,
-}
-
-/// Problems found loading a pack or the overrides.
-#[derive(Debug, Default)]
-struct Report {
-    errors: Vec<String>,
-    /// Keys of a newer registry: ignored.
-    ignored: Vec<String>,
-}
-
-impl Pack {
-    fn parse(text: &str) -> Result<(Pack, Report), String> {
-        let file: MappingFile = toml::from_str(text).map_err(|e| e.to_string())?;
-        let mut report = Report::default();
-        let mut assets = HashMap::new();
-        for (name, spec) in &file.assets {
-            match spec.entry() {
-                Ok(entry) => {
-                    assets.insert(name.as_str(), entry);
-                }
-                Err(e) => report.errors.push(format!("asset `{}`: {e}", short(name))),
-            }
-        }
-        let asset = |report: &mut Report, name: &str| {
-            let found = assets.get(name).copied();
-            if found.is_none() {
-                report
-                    .errors
-                    .push(format!("`{}` is not an asset of this pack", short(name)));
-            }
-            found
-        };
-        let mut pack = Pack::default();
-        for (default, name) in &file.defaults {
-            let key = match default.as_str() {
-                "file" => "resource.file",
-                "folder" => "resource.folder",
-                "folder_open" => "resource.folder.open",
-                "root" => "resource.root",
-                "root_open" => "resource.root.open",
-                other => {
-                    report
-                        .errors
-                        .push(format!("`{}` is not a default", short(other)));
-                    continue;
-                }
-            };
-            if let Some(entry) = asset(&mut report, name) {
-                pack.map.insert(Key::of(key), entry);
-            }
-        }
-        let tables = [
-            (&file.names, &mut pack.names, "names"),
-            (&file.extensions, &mut pack.extensions, "extensions"),
-            (&file.folders, &mut pack.folders, "folders"),
-        ];
-        for (from, into, table) in tables {
-            for (name, target) in from {
-                if let Some(entry) = asset(&mut report, target) {
-                    insert_folded(&mut report, into, table, name, entry);
-                }
-            }
-        }
-        for (key, target) in &file.map {
-            if let Some(entry) = asset(&mut report, target) {
-                pack.insert_key(&mut report, key, entry, false);
-            }
-        }
-        for (key, target) in &file.overlays {
-            if let Some(entry) = asset(&mut report, target) {
-                pack.insert_key(&mut report, key, entry, true);
-            }
-        }
-        Ok((pack, report))
-    }
-
-    fn from_overrides(overrides: &Overrides) -> (Pack, Report) {
-        let mut report = Report::default();
-        let mut pack = Pack::default();
-        let tables = [
-            (&overrides.names, &mut pack.names, "names"),
-            (&overrides.extensions, &mut pack.extensions, "extensions"),
-            (&overrides.folders, &mut pack.folders, "folders"),
-        ];
-        for (from, into, table) in tables {
-            for (name, spec) in from.iter().take(MAX_OVERRIDES) {
-                match spec.entry() {
-                    Ok(entry) => insert_folded(&mut report, into, table, name, entry),
-                    Err(e) => report
-                        .errors
-                        .push(format!("{table} `{}`: {e}", short(name))),
-                }
-            }
-        }
-        for (overlay, from) in [(false, &overrides.map), (true, &overrides.overlays)] {
-            for (key, spec) in from.iter().take(MAX_OVERRIDES) {
-                match spec.entry() {
-                    Ok(entry) => pack.insert_key(&mut report, key, entry, overlay),
-                    Err(e) => report.errors.push(format!("`{}`: {e}", short(key))),
-                }
-            }
-        }
-        (pack, report)
-    }
-
-    fn insert_key(&mut self, report: &mut Report, key: &str, entry: Entry, overlay: bool) {
-        match parse_key(key) {
-            Ok(ParsedKey::Closed(k)) => {
-                let modifier = matches!(k.family(), Some(Family::Modifier | Family::Visibility));
-                if overlay {
-                    if k.is_role() || modifier {
-                        self.overlays.insert(k, entry);
-                    } else {
-                        report
-                            .errors
-                            .push(format!("`{key}`: only roles and modifiers are overlays"));
-                    }
-                } else if modifier {
-                    report
-                        .errors
-                        .push(format!("`{key}`: modifiers are only drawn as overlays"));
-                } else {
-                    self.map.insert(k, entry);
-                }
-            }
-            Ok(ParsedKey::Open { family, id }) if !overlay => {
-                self.open
-                    .entry(family)
-                    .or_default()
-                    .insert(id.into(), entry);
-            }
-            Ok(ParsedKey::Open { .. }) => report
-                .errors
-                .push(format!("`{key}`: only roles and modifiers are overlays")),
-            Ok(ParsedKey::Forward(_)) => report.ignored.push(key.to_owned()),
-            Err(e) => report.errors.push(e.to_string()),
-        }
-    }
-
-    fn open_entry(&self, family: Family, id: &str) -> Option<Entry> {
-        self.open.get(&family)?.get(id).copied()
-    }
-}
-
-fn insert_folded(
-    report: &mut Report,
-    into: &mut HashMap<Box<str>, Entry>,
-    table: &str,
-    name: &str,
-    entry: Entry,
-) {
-    if name.is_empty() || name.len() > MAX_NAME {
-        report
-            .errors
-            .push(format!("{table}: `{}` is empty or too long", short(name)));
-        return;
-    }
-    if into.insert(fold(name).into(), entry).is_some() {
-        report.errors.push(format!(
-            "{table}: `{}` is mapped twice (names compare without case)",
-            short(name)
-        ));
     }
 }
 
@@ -590,6 +377,34 @@ struct Tables {
     rules: Rules,
     builtin: [Pack; 4],
     overrides: Pack,
+    /// The selected pack of each icon slot, then the one it extends.
+    layers: [Layers; 4],
+}
+
+type Layers = [Option<Arc<LoadedPack>>; 2];
+
+impl Tables {
+    /// The packs asked before the built-in one, first first.
+    fn layers(&self, slot: usize) -> [Option<&Pack>; 3] {
+        let [selected, parent] = &self.layers[slot];
+        [
+            Some(&self.overrides),
+            selected.as_ref().map(|p| &p.pack),
+            parent.as_ref().map(|p| &p.pack),
+        ]
+    }
+}
+
+/// A chosen pack, from its choice to its tables.
+#[derive(Debug)]
+enum PackState {
+    /// Its mapping file has to be read, or is being read as `serial`.
+    Loading {
+        serial: u32,
+        asked: bool,
+    },
+    Ready(Arc<LoadedPack>),
+    Failed(Vec<String>),
 }
 
 fn slot_index(slot: Slot) -> Option<usize> {
@@ -616,6 +431,16 @@ pub struct Appearance {
     interner: Interner,
     tables: Arc<Tables>,
     diagnostics: Vec<String>,
+    /// The packs of the enabled extensions.
+    offers: Vec<IconPackOffer>,
+    /// The extensions were read: a choice without an offer is missing.
+    offers_known: bool,
+    /// The chosen ones and those they extend, by id.
+    chosen: BTreeMap<String, (IconPackOffer, PackState)>,
+    next_serial: u32,
+    /// Choices that could not be used and were said to be so once.
+    told: BTreeSet<String>,
+    notices: Vec<String>,
 }
 
 impl std::fmt::Debug for Appearance {
@@ -637,8 +462,15 @@ impl Appearance {
                 rules: Rules::default(),
                 builtin: Default::default(),
                 overrides: Pack::default(),
+                layers: Default::default(),
             }),
             diagnostics: Vec::new(),
+            offers: Vec::new(),
+            offers_known: false,
+            chosen: BTreeMap::new(),
+            next_serial: 0,
+            told: BTreeSet::new(),
+            notices: Vec::new(),
         };
         appearance.rebuild(languages);
         appearance
@@ -674,7 +506,7 @@ impl Appearance {
         .into_iter()
         .enumerate()
         {
-            match Pack::parse(text) {
+            match Pack::builtin(text) {
                 Ok((pack, report)) => {
                     // Built-in data is checked by tests; report rather
                     // than panic in a release build.
@@ -699,13 +531,13 @@ impl Appearance {
             {
                 files.open.entry(Family::Language).or_default().insert(
                     id.into(),
-                    Entry {
-                        asset: AssetRef::Builtin {
+                    Entry::builtin(
+                        AssetRef::Builtin {
                             glyph: Glyph::File,
                             badge: Some(badge),
                         },
-                        tint: Tint::Tone(icon.tone()),
-                    },
+                        Tint::Tone(icon.tone()),
+                    ),
                 );
             }
         }
@@ -725,23 +557,222 @@ impl Appearance {
                 short(&key)
             ));
         }
-        for slot in Slot::ICONS {
-            let selected = self.settings.selected(slot).unwrap_or_default();
-            if selected != builtin_pack(slot) {
-                diagnostics.push(format!(
-                    "{}: icon pack `{}` is not installed; using the built-in pack",
-                    slot.as_str(),
-                    short(selected)
-                ));
-            }
-        }
+        let layers = self.choose_packs(&mut diagnostics);
         self.tables = Arc::new(Tables {
             generation: self.tables.generation + 1,
             rules: Rules::build(languages),
             builtin,
             overrides,
+            layers,
         });
         self.diagnostics = diagnostics;
+    }
+
+    /// The layers of every slot from the packs chosen now. Packs no
+    /// longer chosen are dropped, new ones wait to be read.
+    fn choose_packs(&mut self, diagnostics: &mut Vec<String>) -> [Layers; 4] {
+        let mut layers: [Layers; 4] = Default::default();
+        if !self.offers_known {
+            return layers;
+        }
+        let mut wanted = BTreeSet::new();
+        for (i, slot) in Slot::ICONS.into_iter().enumerate() {
+            let selected = self.settings.selected(slot).unwrap_or_default().to_owned();
+            if selected == builtin_pack(slot) {
+                continue;
+            }
+            let offer = self.offers.iter().find(|o| o.id == selected).cloned();
+            let problem = match &offer {
+                None => Some("is not installed or its extension is off".to_owned()),
+                Some(o) if !o.slots.contains(&slot) => {
+                    Some(format!("has no {}", slot.as_str().replace('-', " ")))
+                }
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.unusable(diagnostics, slot, &selected, &problem);
+                continue;
+            }
+            let offer = offer.expect("no problem without one");
+            wanted.insert(selected.clone());
+            layers[i][0] = self.pack(&offer);
+            match self.chosen.get(&selected) {
+                Some((_, PackState::Failed(problems))) => {
+                    let problem = format!("cannot be used: {}", problems.join("; "));
+                    self.unusable(diagnostics, slot, &selected, &problem);
+                }
+                Some((_, PackState::Ready(pack))) => {
+                    self.told.remove(&selected);
+                    if offer.newer || !pack.ignored.is_empty() {
+                        diagnostics.push(format!(
+                            "{}: icon pack `{}` was written for a newer Sorite; {} of its keys are not known here",
+                            slot.as_str(),
+                            short(&selected),
+                            pack.ignored.len()
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            // The built-in packs answer last anyway.
+            let Some(parent) = offer.extends.as_ref().filter(|p| !is_builtin(p)) else {
+                continue;
+            };
+            let found = self.offers.iter().find(|o| o.id == *parent).cloned();
+            let problem = match found {
+                None => Some("is not installed or its extension is off".to_owned()),
+                Some(offer) => {
+                    wanted.insert(parent.clone());
+                    layers[i][1] = self.pack(&offer);
+                    match self.chosen.get(parent) {
+                        Some((_, PackState::Failed(p))) => {
+                            Some(format!("cannot be used: {}", p.join("; ")))
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(problem) = problem {
+                diagnostics.push(format!(
+                    "{}: `{}`, which `{}` extends, {problem}",
+                    slot.as_str(),
+                    short(parent),
+                    short(&selected)
+                ));
+            }
+        }
+        self.chosen.retain(|id, _| wanted.contains(id));
+        layers
+    }
+
+    /// The tables of `offer` when they are ready; otherwise it is loading
+    /// or failed. Read again when the extension it comes from changed.
+    fn pack(&mut self, offer: &IconPackOffer) -> Option<Arc<LoadedPack>> {
+        match self.chosen.get(&offer.id) {
+            Some((known, state)) if known == offer => match state {
+                PackState::Ready(pack) => Some(pack.clone()),
+                PackState::Loading { .. } | PackState::Failed(_) => None,
+            },
+            _ => {
+                self.next_serial += 1;
+                let state = PackState::Loading {
+                    serial: self.next_serial,
+                    asked: false,
+                };
+                self.chosen.insert(offer.id.clone(), (offer.clone(), state));
+                None
+            }
+        }
+    }
+
+    /// The slot keeps its built-in icons and the choice stays recorded;
+    /// said once until the pack works again.
+    fn unusable(&mut self, diagnostics: &mut Vec<String>, slot: Slot, id: &str, problem: &str) {
+        let id = short(id);
+        diagnostics.push(format!(
+            "{}: icon pack `{id}` {problem}; using the built-in pack",
+            slot.as_str()
+        ));
+        if self.told.insert(id.clone()) {
+            self.notices.push(format!(
+                "Icon pack `{id}` {problem}. Sorite's own icons are shown; the choice is kept."
+            ));
+        }
+    }
+
+    /// The packs the enabled extensions contribute; rebuild after it.
+    pub(crate) fn set_offers(&mut self, offers: Vec<IconPackOffer>) {
+        self.offers = offers;
+        self.offers_known = true;
+    }
+
+    /// The icon packs that can be chosen, besides the built-in ones.
+    pub fn icon_packs(&self) -> &[IconPackOffer] {
+        &self.offers
+    }
+
+    /// Read the packs of `extension` again: its files changed.
+    pub(crate) fn forget_packs(&mut self, extension: &str) {
+        self.chosen.retain(|_, (o, _)| o.extension != extension);
+    }
+
+    /// The next chosen pack nothing reads yet.
+    pub(crate) fn next_load(&mut self) -> Option<LoadJob> {
+        self.chosen.iter_mut().find_map(|(id, (offer, state))| {
+            let PackState::Loading { serial, asked } = state else {
+                return None;
+            };
+            (!std::mem::replace(asked, true)).then(|| LoadJob {
+                id: id.clone(),
+                serial: *serial,
+                folder: offer.folder.clone(),
+                mapping: offer.mapping.clone(),
+            })
+        })
+    }
+
+    /// The job [`Self::next_load`] gave could not be handed over.
+    pub(crate) fn load_later(&mut self, id: &str) {
+        if let Some((_, PackState::Loading { asked, .. })) = self.chosen.get_mut(id) {
+            *asked = false;
+        }
+    }
+
+    /// A pack was read. Whether it is still the one asked for; the tables
+    /// are rebuilt then.
+    pub(crate) fn loaded(&mut self, outcome: LoadOutcome, languages: &LanguageRegistry) -> bool {
+        let Some((_, state)) = self.chosen.get_mut(&outcome.id) else {
+            return false;
+        };
+        if !matches!(state, PackState::Loading { serial, .. } if *serial == outcome.serial) {
+            return false;
+        }
+        *state = match outcome.result {
+            Ok(pack) => PackState::Ready(pack),
+            Err(problems) => PackState::Failed(problems),
+        };
+        self.rebuild(languages);
+        true
+    }
+
+    /// Whether icons other than the built-in packs' may be drawn: a pack
+    /// was chosen, or the person overrode something.
+    pub fn has_own_icons(&self) -> bool {
+        !self.chosen.is_empty() || !self.settings.overrides.is_empty()
+    }
+
+    /// A chosen pack is still being read.
+    pub fn is_loading(&self) -> bool {
+        self.chosen
+            .values()
+            .any(|(_, s)| matches!(s, PackState::Loading { .. }))
+    }
+
+    /// The packs in use, each once.
+    pub(crate) fn loaded_packs(&self) -> Vec<Arc<LoadedPack>> {
+        self.chosen
+            .values()
+            .filter_map(|(_, s)| match s {
+                PackState::Ready(pack) => Some(pack.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the person should be told, once.
+    pub(crate) fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Estimated memory of the tables of contributed packs.
+    pub fn pack_bytes(&self) -> usize {
+        self.chosen
+            .values()
+            .map(|(_, s)| match s {
+                PackState::Ready(pack) => pack.pack.bytes(),
+                _ => 0,
+            })
+            .sum()
     }
 
     /// Replace the settings; returns the slots whose look changed.
@@ -809,18 +840,20 @@ impl Appearance {
     /// `workbench.<glyph>`.
     pub fn workbench(&self, command: Option<&str>, glyph: Glyph) -> IconRef {
         let t = &*self.tables;
-        let pack = &t.builtin[slot_index(Slot::WorkbenchIcons).unwrap_or(0)];
+        let slot = slot_index(Slot::WorkbenchIcons).unwrap_or(0);
+        let layers = t.layers(slot);
         let key = Key::closed(&workbench_key(glyph));
         let find = |p: &Pack| {
             command
                 .and_then(|c| p.open_entry(Family::Command, c))
                 .or_else(|| key.and_then(|k| p.map.get(&k).copied()))
         };
-        let entry = find(&t.overrides).or_else(|| find(pack)).unwrap_or(Entry {
-            asset: AssetRef::glyph(glyph),
-            tint: Tint::Text,
-        });
-        finish(entry, None, self.settings.high_contrast)
+        let builtin = || {
+            find(&t.builtin[slot])
+                .unwrap_or_else(|| Entry::builtin(AssetRef::glyph(glyph), Tint::Text))
+        };
+        let base = layers.into_iter().flatten().find_map(find);
+        finish(base, builtin, None, self.settings.high_contrast)
     }
 }
 
@@ -1016,65 +1049,76 @@ fn resolve(
     item: &Item<'_>,
     high_contrast: bool,
 ) -> IconRef {
-    let builtin = &t.builtin[slot_index(slot).unwrap_or(0)];
-    // The overrides layer, then the selected pack (the built-in until
-    // P4-035 installs others).
-    let layers: [&Pack; 1] = [&t.overrides];
+    let slot = slot_index(slot).unwrap_or(0);
+    let builtin = [Some(&t.builtin[slot]), None, None];
+    let layers = t.layers(slot);
     let overlay = class.roles().iter().chain(class.modifiers()).find_map(|k| {
         layers
             .iter()
+            .chain(&builtin)
+            .flatten()
             .find_map(|p| p.overlays.get(k).copied())
-            .or_else(|| builtin.overlays.get(k).copied())
     });
-    if item.unreadable
-        && let Some(entry) = layers
-            .iter()
-            .copied()
-            .chain([builtin])
-            .find_map(|p| p.map.get(&Key::of("resource.unreadable")).copied())
-    {
-        return finish(entry, None, high_contrast);
+    if item.unreadable {
+        let key = Key::of("resource.unreadable");
+        let find = |packs: [Option<&Pack>; 3]| {
+            packs
+                .into_iter()
+                .flatten()
+                .find_map(|p| p.map.get(&key).copied())
+        };
+        if let Some(own) = find(builtin) {
+            return finish(find(layers), || own, None, high_contrast);
+        }
     }
-    let base = layers
-        .iter()
-        .find_map(|p| tier_walk(p, interner, class, item))
-        .or_else(|| tier_walk(builtin, interner, class, item))
-        .unwrap_or(Entry {
-            asset: AssetRef::glyph(Glyph::File),
-            tint: Tint::Text,
-        });
-    // A colour asset without a high-contrast variant falls back to the
-    // built-in procedural icon.
-    let base = if high_contrast && base.tint == Tint::Original {
-        tier_walk(builtin, interner, class, item).unwrap_or(base)
-    } else {
-        base
-    };
-    finish(base, overlay, high_contrast)
+    finish(
+        tier_walk(layers, interner, class, item),
+        || {
+            tier_walk(builtin, interner, class, item)
+                .unwrap_or_else(|| Entry::builtin(AssetRef::glyph(Glyph::File), Tint::Text))
+        },
+        overlay,
+        high_contrast,
+    )
 }
 
-fn finish(base: Entry, overlay: Option<Entry>, high_contrast: bool) -> IconRef {
-    let tint = match base.tint {
+/// The answer: `found` in the layers, else the built-in entry. In high
+/// contrast, tones are drawn in the text role, and an icon in its own
+/// colours needs a file made for it, else the built-in icon is drawn.
+fn finish(
+    found: Option<Entry>,
+    builtin: impl Fn() -> Entry,
+    overlay: Option<Entry>,
+    high_contrast: bool,
+) -> IconRef {
+    let tint = |tint: Tint| match tint {
         Tint::Tone(_) if high_contrast => Tint::Text,
         tint => tint,
     };
+    let own = |e: &Entry| !high_contrast || e.tint != Tint::Original || e.high_contrast;
+    let base = found.filter(own).unwrap_or_else(&builtin);
+    let placeholder = matches!(base.asset, AssetRef::Pack(_)).then(|| {
+        let entry = builtin();
+        (entry.asset, tint(entry.tint))
+    });
     IconRef {
         base: base.asset,
-        tint,
+        tint: tint(base.tint),
         overlay: overlay.map(|o| o.asset),
+        placeholder,
     }
 }
 
-/// Tiers 1 to 8 in one pack. The specification walks tiers outside and
-/// layers inside; with the overrides as the only layer before the built-in
-/// pack the two orders give the same answer. P4-035, adding the selected
-/// and `extends` layers, must interleave them per tier.
+/// Tiers 1 to 8, asking every pack of `packs` in each tier before the
+/// next: a role the extended pack maps wins over an extension the
+/// selected one maps.
 fn tier_walk(
-    pack: &Pack,
+    packs: [Option<&Pack>; 3],
     interner: &Interner,
     class: &Classification,
     item: &Item<'_>,
 ) -> Option<Entry> {
+    let first = |find: &dyn Fn(&Pack) -> Option<Entry>| packs.into_iter().flatten().find_map(find);
     let mut buf = [0u8; MAX_NAME];
     let folder = class.kind.is_folder_like();
     let named = !item.name.is_empty()
@@ -1083,7 +1127,6 @@ fn tier_walk(
             ItemKind::File | ItemKind::Folder | ItemKind::Root | ItemKind::Symlink
         );
     if named {
-        let table = if folder { &pack.folders } else { &pack.names };
         // Tiers 1 and 2: name with parent, then name (folders try their
         // `.open` entry first when expanded).
         for parent in [item.parent, None] {
@@ -1092,16 +1135,19 @@ fn tier_walk(
             } else {
                 &[""]
             };
-            for open in opens {
-                let parts: &[&str] = match parent {
-                    Some(p) => &[p, "/", item.name, open],
-                    None => &[item.name, open],
-                };
-                if let Some(key) = fold_into(&mut buf, parts)
-                    && let Some(e) = table.get(key)
-                {
-                    return Some(*e);
-                }
+            let found = first(&|pack| {
+                let table = if folder { &pack.folders } else { &pack.names };
+                let mut buf = [0u8; MAX_NAME];
+                opens.iter().find_map(|open| {
+                    let parts: &[&str] = match parent {
+                        Some(p) => &[p, "/", item.name, open],
+                        None => &[item.name, open],
+                    };
+                    table.get(fold_into(&mut buf, parts)?).copied()
+                })
+            });
+            if found.is_some() {
+                return found;
             }
             if parent.is_none() {
                 break;
@@ -1111,8 +1157,8 @@ fn tier_walk(
     // Tier 3: semantic roles in classification order (overlays never
     // stop the walk: they are not in `map`).
     for role in class.roles() {
-        if let Some(e) = pack.map.get(role) {
-            return Some(*e);
+        if let Some(e) = first(&|pack| pack.map.get(role).copied()) {
+            return Some(e);
         }
     }
     if named && !folder {
@@ -1133,9 +1179,9 @@ fn tier_walk(
                     None => &[ext],
                 };
                 if let Some(key) = fold_into(&mut buf, parts)
-                    && let Some(e) = pack.extensions.get(key)
+                    && let Some(e) = first(&|pack| pack.extensions.get(key).copied())
                 {
-                    return Some(*e);
+                    return Some(e);
                 }
                 if parent.is_none() {
                     break;
@@ -1146,24 +1192,25 @@ fn tier_walk(
     // Tier 6: language.
     if let Some(language) = class.language()
         && let Some((family, id)) = interner.name(language)
-        && let Some(e) = pack.open_entry(family, id)
+        && let Some(e) = first(&|pack| pack.open_entry(family, id))
     {
         return Some(e);
     }
     // Tier 7: project, framework and target keys.
     for key in class.project() {
         let found = match key.closed_name() {
-            Some(_) => pack.map.get(key).copied(),
+            Some(_) => first(&|pack| pack.map.get(key).copied()),
             None => interner
                 .name(*key)
-                .and_then(|(family, id)| pack.open_entry(family, id)),
+                .and_then(|(family, id)| first(&|pack| pack.open_entry(family, id))),
         };
         if found.is_some() {
             return found;
         }
     }
     // Tier 8: generic.
-    pack.map.get(&class.generic(item.open)).copied()
+    let generic = class.generic(item.open);
+    first(&|pack| pack.map.get(&generic).copied())
 }
 
 /// The classification of a path the caller knows the kind of, from the

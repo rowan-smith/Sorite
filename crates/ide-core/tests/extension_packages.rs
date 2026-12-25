@@ -341,7 +341,7 @@ fn an_extension_turned_off_stays_off_when_it_is_installed_again() {
 fn every_supported_manifest_format_installs() {
     let f = Fixture::new();
     let mut ide = f.ide();
-    for format in 0..=6u32 {
+    for format in 0..=7u32 {
         let head = format!(
             "manifest_version = {format}\nid = \"acme.f{format}\"\nname = \"F\"\nversion = \"1.0.0\"\n"
         );
@@ -352,7 +352,7 @@ fn every_supported_manifest_format_installs() {
         };
         let source = f.source(&format!("f{format}"), &text);
         let (report, passed) = pack_report(&source, f.dir.path());
-        assert_eq!(passed, (1..=5).contains(&format), "{format}: {report}");
+        assert_eq!(passed, (1..=6).contains(&format), "{format}: {report}");
         if passed {
             let path = f
                 .dir
@@ -366,7 +366,7 @@ fn every_supported_manifest_format_installs() {
                     .is_enabled()
             );
         } else {
-            assert!(report.contains("versions 1 to 5"), "{report}");
+            assert!(report.contains("versions 1 to 6"), "{report}");
         }
     }
 }

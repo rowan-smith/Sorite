@@ -645,6 +645,12 @@ jobs:
           # A new seed each run; a failure prints it for replay.
           SVG_FUZZ_SEED: ${{ github.run_id }}
         run: cargo test --locked --release -p ide-svg --test svg_fuzz -- --ignored --nocapture
+      - name: Icon mapping fuzzing (long campaign, P4-035)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          MAPPING_FUZZ_ITERATIONS: "1000000"
+          MAPPING_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-core --features testing --lib icon_packs::tests -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'core' }}

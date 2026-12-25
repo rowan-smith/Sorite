@@ -3258,7 +3258,7 @@ In progress. The package is delivered in parts; its file in `next-impl/phase-4/`
 | A. Local packages, author commands, authoring guide, versioning policy | delivered below |
 | B. Cancelling one model provider's requests; workspace switch lifecycle | delivered below |
 | C. Extension profiles and recommendations | delivered below |
-| D. Appearance and icon packs | open |
+| D. Appearance and icon packs | icon packs delivered below; colour themes, typography, bundles and high contrast themes open |
 | E. Remaining contribution points | open |
 
 ### Part A: local packages {#p4-035-packages}
@@ -3341,3 +3341,34 @@ Found on the way:
 
 **Not delivered or not verified.** Profiles in third-party manifests; advice on unused extensions; detection results kept over a restart; measurements of the time to a suggestion and of idle use (Phase 4H, P4H-001). NeoForge is matched by its library dependency only, not by its Gradle plugin. Version ranges are supported by the format, and no bundled profile uses one yet. Not yet run on Windows or macOS.
 
+### Part D, first half: icon packs {#p4-035-icon-packs}
+
+Decisions: [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md) (accepted 2026-12-11); differences from the specification are listed in [as built](../architecture/appearance-packs.md#as-built). Code: `ide-svg` (leaf crate), `ide-extensions` manifest format 6, `ide-core` `icon_packs.rs`, `icon_images.rs`, `appearance_packs.rs`, `appearance.rs`, `ide-workbench` `model/file_icons.rs` and `model/settings.rs`, `apps/desktop/src/pack_icons.rs`. New dependencies: `resvg` with `usvg` and `tiny-skia` ([record](../development/dependencies.md#svg-icons)), approved with ADR 0065. No new process, listener or permission.
+
+| Requirement | Evidence |
+|---|---|
+| Strict SVG subset, bounded work | `ide-svg` `tests/icons.rs`, `tests/svg_fuzz.rs` (found one hang, fixed) |
+| Manifest format 6, refused in older formats, schema | `ide-extensions` `tests/metadata.rs`, `tests/manifest_fuzz.rs`; `ide-schemas` `tests/real_files.rs` |
+| Selected pack, the pack it extends, then built-in, tier by tier | `icon_packs::every_tier_asks_the_pack_then_the_one_it_extends_before_the_next` |
+| Never used in part; reported before installing | `…a_pack_with_a_mistake_is_not_used_in_part`, `…packages_say_what_is_wrong_with_their_icons_before_they_are_installed` |
+| Choice kept while the extension is away | `…a_chosen_pack_answers_until_its_extension_goes_and_again_when_it_returns` |
+| High contrast takes only what was made for it; protected icons stay | `…high_contrast_takes_only_what_was_made_for_it`; the refusal of protected glyphs is part of `…a_pack_with_a_mistake_is_not_used_in_part` |
+| Bytes checked are the bytes drawn; links not followed | `…links_out_of_the_extension_are_not_followed`, unit tests of `icon_images` |
+| Mapping files from strangers | `icon_packs::tests` (3,000 inputs per run, 1,000,000 in the scheduled run) |
+| Drawn in the native window and released afterwards | native `a_chosen_icon_pack_is_drawn_and_leaves_nothing_behind`; screenshot scene `guides/extensions/icon-pack` |
+
+**Measured** (development machine, release build, one run of `measure_a_pack_at_its_limits`; advisory). Resolution of one item: 139 ns built in, 170 ns with a pack of 8,192 entries (target 1 µs). Choosing that pack with 1,000 files until its tables are ready: 9.3 ms (target 50 ms). Reading, checking and drawing 1,000 small icons at 32 px: 38 ms in all (target 2 ms each). Process memory: 1.6 MiB more with the tables, 1.9 MiB with the images (target 2 MiB, which also counts textures; those were not part of this run). Not measured: scrolling a tree of 100,000 entries, live switch, texture memory, binary size.
+
+**Verification (Linux, 2026-12-25).** `ide-core`: every target passes. `writers_are_enumerated_and_agents_only_propose` failed at first because a test helper that writes files stood outside the test module; it was moved, and the list of writers did not change. `ide-extensions`, `ide-contracts`, `ide-svg`, `ide-schemas` and `ide-workbench` pass; desktop 294. Clippy with `-D warnings` for Linux and `x86_64-pc-windows-gnu`. Documentation build without broken links. Not yet run on Windows or macOS.
+
+### Extended run on parts A to C {#p4-035-run-1}
+
+Run 51706512195 on `0c318b58` failed. Rust tests on Linux passed. The macOS jobs were cancelled without a runner: **not verified**.
+
+| Failure | Class | Cause and fix |
+|---|---|---|
+| WebView builds, WebView acceptance, unsafe boundary check | Harness | Lock files of the separate workspaces lacked the package reader's dependency; `bf817744` |
+| Windows `results_asked_while_the_server_indexed_are_asked_again_when_it_refreshes` | **Product defect**, small | A server's refresh of one kind of result (colours, hints, lenses) also asked again for the other kinds that were still unanswered. `Ide::semantic_refreshes` now counts each kind. The fake server can leave a gap between its refreshes (`--refresh-gap`), so the old behaviour fails every time. The test's clock stands still, so a second try after two slow seconds is not counted as a refresh; the bounds became exact |
+| Windows `agent_sessions_are_chartered_shown_and_controlled_natively` | Harness race | The plan's row arrived between the pointer's move and its press and moved the button away. Reproduced by delaying the plan; the test waits for the plan |
+
+No time limit or budget was raised. Both fixes still need a Windows run.

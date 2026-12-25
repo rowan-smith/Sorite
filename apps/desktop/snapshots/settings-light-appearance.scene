@@ -54,28 +54,28 @@ Label "Colour theme"
 ComboBox "Colour theme: Sorite Light"
 Label "The colours of the workbench and the editor."
 Label "Set by: Default"
+Label "File icons"
+ComboBox "File icons: Sorite"
+Label "Icons of files and folders, in the <root> tree, tabs and lists."
+Label "Set by: Default"
+Label "Project icons"
+ComboBox "Project icons: Sorite"
+Label "Icons of <root>s, their groups and their targets."
+Label "Set by: Default"
+Label "Workbench icons"
+ComboBox "Workbench icons: Sorite"
+Label "Icons of buttons and tool windows. Warnings keep Sorite's own."
+Label "Set by: Default"
+Label "Symbol icons"
+ComboBox "Symbol icons: Sorite"
+Label "Icons of classes, methods and other symbols. No view shows them yet."
+Label "Set by: Default"
 Label "Icon size"
 ComboBox "Icon size: Medium"
 Label "Icons in rows, tabs and buttons: small 14, medium 16 or large 20 points."
 Label "Set by: Default"
 CheckBox "High-contrast icons"
 Label "Draw icon tones in the text colour."
-Label "Set by: Default"
-Label "File icons"
-TextInput "File icons"
-Label "File icon pack id."
-Label "Set by: Default"
-Label "Project icons"
-TextInput "Project icons"
-Label "Project icon pack id."
-Label "Set by: Default"
-Label "Workbench icons"
-TextInput "Workbench icons"
-Label "Workbench icon pack id."
-Label "Set by: Default"
-Label "Symbol icons"
-TextInput "Symbol icons"
-Label "Symbol icon pack id."
 Label "Set by: Default"
 Label "Caret"
 TextInput "Caret"
@@ -102,9 +102,9 @@ Button "OK"
 184 76 912 648 #eef1f5ff
 192 164 tab 24 #dce7faff
 480 152 320 24 #d5dbe4ff
-452 220 320 24 #d5dbe4ff
-456 360 320 24 #ffffffff
-476 432 320 24 #ffffffff
-500 500 320 24 #ffffffff
-476 572 320 24 #ffffffff
+456 220 320 24 #d5dbe4ff
+476 292 320 24 #d5dbe4ff
+500 360 320 24 #d5dbe4ff
+476 432 320 24 #d5dbe4ff
+452 500 320 24 #d5dbe4ff
 432 640 320 24 #ffffffff

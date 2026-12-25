@@ -826,6 +826,16 @@ impl Glyph {
     pub fn parse(name: &str) -> Option<Glyph> {
         Glyph::ALL.iter().copied().find(|g| g.as_str() == name)
     }
+
+    /// Whether the workbench uses it to warn, or to say what a statement
+    /// rests on. A contributed pack cannot replace these: they have to
+    /// mean the same whatever is installed (ADR 0065, protected chrome).
+    pub fn is_protected(self) -> bool {
+        matches!(
+            self,
+            Glyph::Alert | Glyph::Shield | Glyph::Eye | Glyph::Sparkle
+        )
+    }
 }
 
 /// A short badge (1 to 3 visible characters) stored inline.
@@ -860,8 +870,19 @@ impl std::fmt::Debug for Badge {
     }
 }
 
-/// What to draw: a built-in glyph, optionally with a badge. Third-party
-/// pack assets are added with manifest format 5 (P4-035).
+/// An asset of a contributed icon pack (manifest format 6, P4-035): a
+/// handle the core turns into pixels, meaningful only while that pack is
+/// loaded. A handle from an earlier load finds nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PackAsset {
+    /// The load of the pack, never used twice in a process.
+    pub pack: u32,
+    /// The asset in that pack.
+    pub asset: u16,
+}
+
+/// What to draw: a built-in glyph, optionally with a badge, or an asset
+/// of a contributed pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum AssetRef {
@@ -869,6 +890,9 @@ pub enum AssetRef {
     /// text (at the badge type size) in place of the glyph, as the
     /// language file-type icons of NF-R10.
     Builtin { glyph: Glyph, badge: Option<Badge> },
+    /// An asset that has to be read and rasterised before it can be drawn.
+    /// [`IconRef::placeholder`] stands in until then, or when it cannot be.
+    Pack(PackAsset),
 }
 
 impl AssetRef {
@@ -897,6 +921,9 @@ pub struct IconRef {
     /// A small mark drawn over the base (a role listed as an overlay, or a
     /// modifier).
     pub overlay: Option<AssetRef>,
+    /// The built-in icon to draw while `base` is a pack asset that is not
+    /// ready, or that failed. `None` when `base` is built in.
+    pub placeholder: Option<(AssetRef, Tint)>,
 }
 
 #[cfg(test)]

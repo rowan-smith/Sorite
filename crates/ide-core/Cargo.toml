@@ -13,6 +13,9 @@ ide-text.workspace = true
 ide-contracts.workspace = true
 ide-languages.workspace = true
 ide-schemas.workspace = true
+# Icons of contributed packs (ADR 0065, P4-035).
+ide-svg.workspace = true
+sha2.workspace = true
 ide-toolchains.workspace = true
 serde_json.workspace = true
 ide-process = { workspace = true, features = ["outbound"] }
@@ -67,7 +70,6 @@ ide-core = { path = ".", features = ["testing"] }
 serde_json.workspace = true
 flate2.workspace = true
 tar.workspace = true
-sha2.workspace = true
 zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]

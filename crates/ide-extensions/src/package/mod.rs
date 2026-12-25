@@ -16,8 +16,9 @@ mod format;
 mod store;
 
 pub use format::{
-    LISTING_FILE, MAX_FILE_BYTES, MAX_FILES, MAX_PACKAGE_BYTES, PACKAGE_EXTENSION, PACKAGE_FORMAT,
-    Package, PackageError, build, folder_unchanged, read, read_folder,
+    Contents, LISTING_FILE, MAX_FILE_BYTES, MAX_FILES, MAX_PACKAGE_BYTES, PACKAGE_EXTENSION,
+    PACKAGE_FORMAT, Package, PackageError, build, folder_unchanged, is_package_path,
+    listed_digests, load, load_folder, read, read_folder,
 };
 pub use store::{Folders, Installed, Kept, install, recover, remove};
 

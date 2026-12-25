@@ -157,6 +157,11 @@ fn main() {
     // `--indexing`: like a server still indexing, answer inlay hints, code
     // lenses and semantic tokens with nothing until each has been asked
     // once, then ask the client to refresh all three and answer normally.
+    // `--refresh-gap <ms>` waits before the second and third request, so
+    // what the client asks again after the first is still unanswered then.
+    let refresh_gap = value_of("--refresh-gap")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
     let mut indexing: Option<Vec<&str>> = args.iter().any(|a| a == "--indexing").then(Vec::new);
     let delays: HashMap<String, std::time::Duration> = args
         .windows(2)
@@ -364,6 +369,9 @@ fn main() {
                                 .iter()
                                 .enumerate()
                             {
+                                if let Some(gap) = refresh_gap.filter(|_| i > 0) {
+                                    std::thread::sleep(gap);
+                                }
                                 let _ = Message::Request(lsp_server::Request::new(
                                     format!("refresh-{i}").into(),
                                     format!("workspace/{kind}/refresh"),

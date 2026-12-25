@@ -587,6 +587,15 @@ impl DiagnosticStore {
     }
 }
 
+/// How often a server asked for each kind of result to be fetched again,
+/// for one document ([`Ide::semantic_refreshes`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SemanticRefreshes {
+    pub tokens: u64,
+    pub hints: u64,
+    pub lenses: u64,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct SemanticState {
     pending: HashMap<SemanticOp, Pending>,
@@ -623,7 +632,7 @@ pub(crate) struct SemanticState {
     /// Per open document: how many `workspace/*/refresh` requests of its
     /// server dropped held results ([`Ide::semantic_refreshes`]). Only
     /// grows while the document is open.
-    refreshes: HashMap<DocumentId, u64>,
+    refreshes: HashMap<DocumentId, SemanticRefreshes>,
     /// A usages or implementations query also asked of the servers of
     /// dependent projects (P4-011).
     fanout: Option<navigation::Fanout>,
@@ -986,7 +995,13 @@ impl Ide {
             RefreshKind::Diagnostics => {}
         }
         for id in docs {
-            *self.semantic.refreshes.entry(id).or_default() += 1;
+            let counts = self.semantic.refreshes.entry(id).or_default();
+            match kind {
+                RefreshKind::InlayHints => counts.hints += 1,
+                RefreshKind::CodeLenses => counts.lenses += 1,
+                RefreshKind::SemanticTokens => counts.tokens += 1,
+                RefreshKind::Diagnostics => {}
+            }
             self.mark(crate::invalidations::Invalidation::Semantics {
                 doc: crate::invalidations::document(id),
             });
@@ -995,11 +1010,15 @@ impl Ide {
     }
 
     /// How many server refresh requests have dropped results held for
-    /// `id` (inlay hints, code lenses, semantic tokens) since it opened.
-    /// A frontend that remembers asking for a revision asks again, once,
-    /// when this moves.
-    pub fn semantic_refreshes(&self, id: DocumentId) -> u64 {
-        self.semantic.refreshes.get(&id).copied().unwrap_or(0)
+    /// `id` since it opened, by kind. A frontend that remembers asking for
+    /// a revision asks for a kind again, once, when that kind's count
+    /// moves; the other kinds may still be in flight and are left alone.
+    pub fn semantic_refreshes(&self, id: DocumentId) -> SemanticRefreshes {
+        self.semantic
+            .refreshes
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The documents that hold semantic state (popups, outline, folds,

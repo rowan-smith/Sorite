@@ -2658,6 +2658,62 @@ fn an_extension_package_is_installed_and_removed_through_native_prompts() {
     assert!(!listed(&h));
 }
 
+/// An icon pack (P4-035): installed, chosen in Settings, drawn from a
+/// texture, and gone from the screen and from memory with Sorite's own.
+#[test]
+fn a_chosen_icon_pack_is_drawn_and_leaves_nothing_behind() {
+    use ide_core::contracts::appearance::Slot;
+    use ide_workbench::model::settings::Set;
+    let f = fixture();
+    let mut h = launch(&f);
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docs-workspaces/icon-pack");
+    let out = tempfile::tempdir().unwrap();
+    let (package, _) = ide_core::extensions::package::build(&example, out.path()).unwrap();
+    let idle = |app: &SoriteApp| !app.ide.extension_package().is_busy();
+    h.state_mut().ide.check_extension_package(&package).unwrap();
+    wait_until(&mut h, "the package", idle);
+    h.state_mut()
+        .ide
+        .install_extension_package(Default::default())
+        .unwrap();
+    wait_until(&mut h, "the package", idle);
+    frames(&mut h, 3);
+    let pages = |h: &Harness<'static, SoriteApp>| crate::pack_icons::pages(&h.ctx);
+    assert_eq!(pages(&h), 0, "installing chooses nothing");
+
+    let id = "example.paper-icons/files";
+    let choose = |h: &mut Harness<'static, SoriteApp>, pack: &str| {
+        let app = h.state_mut();
+        let mut s = ide_workbench::model::settings::Settings::open(&app.ide, None);
+        s.set(
+            &mut app.ide,
+            "appearance.fileIcons",
+            Set::Choice(pack.into()),
+        );
+    };
+    choose(&mut h, id);
+    let slot = |app: &SoriteApp| {
+        app.ide
+            .appearance()
+            .settings()
+            .selected(Slot::FileIcons)
+            .map(str::to_owned)
+    };
+    assert_eq!(slot(h.state()).as_deref(), Some(id));
+    wait_until(&mut h, "the icons", |app| {
+        app.ide.icon_images().stats().images > 0
+    });
+    frames(&mut h, 4);
+    assert_eq!(pages(&h), 1);
+    assert_eq!(h.state().ide.icon_images().problems(), Vec::<String>::new());
+
+    choose(&mut h, "sorite.icons/files");
+    frames(&mut h, 3);
+    assert_eq!(pages(&h), 0);
+    assert_eq!(h.state().ide.icon_images().stats().image_bytes, 0);
+}
+
 /// The Profiles page (P4-035): the line over the list leads to it, a
 /// suggestion is turned on only by ticking it and pressing the button, and
 /// one that is put away can be brought back.
@@ -5692,6 +5748,9 @@ fn agent_sessions_are_chartered_shown_and_controlled_natively() {
         .conversation_new_run("Find the bug", false, true)
         .unwrap();
     wait_until(&mut h, "the run", |app| app.agents.rows.len() == 1);
+    // The plan's row is above the request's button: a plan that arrives
+    // between the pointer's move and its press moves the button away.
+    kit::wait_for_label(&mut h, "Review Plan…");
     // Nothing is shown before a session exists.
     assert!(h.query_by_label("Agent session").is_none());
 

@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::HighlightClass;
-use ide_core::languages::lsp::ServerConfig;
+use ide_core::languages::lsp::{ServerConfig, ServiceState};
 use ide_core::text::{EditCommand, Selection};
-use ide_core::{Ide, IdeOptions};
+use ide_core::{Ide, IdeOptions, SemanticStatus};
 use ide_workbench::model::semantics::{
     ASK_AFTER, Frame, HINTS_AFTER, OCCURRENCES_AFTER, Semantic, Wants, symbols_at,
 };
@@ -90,11 +90,24 @@ fn settle(
     sem: &mut Semantic,
     frame: &Frame,
     what: &str,
+    done: impl FnMut(&Semantic, &Ide) -> bool,
+) {
+    let clock = || Instant::now() + Duration::from_secs(60);
+    settle_by(rig, sem, frame, what, clock, done);
+}
+
+/// As [`settle`], with the model's own clock.
+fn settle_by(
+    rig: &mut Rig,
+    sem: &mut Semantic,
+    frame: &Frame,
+    what: &str,
+    clock: impl Fn() -> Instant,
     mut done: impl FnMut(&Semantic, &Ide) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let now = Instant::now() + Duration::from_secs(60);
+        let now = clock();
         rig.ide.poll(Instant::now());
         rig.ide.wait_for_background(Duration::from_millis(5));
         for inv in rig.ide.take_invalidations() {
@@ -307,36 +320,66 @@ fn a_slow_server_never_holds_the_editor_and_old_results_stay_marked() {
 fn results_asked_while_the_server_indexed_are_asked_again_when_it_refreshes() {
     // The server answers colours, hints and lenses with nothing until it
     // has seen each request, then asks the client to refresh (NF-R14).
-    let mut rig = rig_with(&["--indexing"]);
+    // Each refresh comes while what the earlier ones made the model ask
+    // again is still unanswered.
+    let mut rig = rig_with(&["--indexing", "--refresh-gap", "150"]);
     let id = rig.id;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !matches!(
+        rig.ide.language_status(id).semantic,
+        SemanticStatus::Service {
+            state: ServiceState::Running,
+            ..
+        }
+    ) {
+        assert!(Instant::now() < deadline, "the server never ran");
+        rig.ide.poll(Instant::now());
+        rig.ide.wait_for_background(Duration::from_millis(5));
+    }
     let mut sem = Semantic::default();
     let frame = Frame {
         visible: 0..8,
         caret: None,
     };
-    settle(
+    // The model's clock passes its pauses once and then stands still:
+    // every request counted below is one a refresh caused, never the
+    // model's own second try at an answer a slow machine delayed.
+    let start = Instant::now();
+    sem.update(&mut rig.ide, id, start, Wants::ALL, &frame);
+    let paused = start + ASK_AFTER.max(HINTS_AFTER);
+    settle_by(
         &mut rig,
         &mut sem,
         &frame,
         "results after the refresh",
+        || paused,
         |sem, ide| {
-            ide.semantic_refreshes(id) > 0
+            let seen = ide.semantic_refreshes(id);
+            seen.hints + seen.lenses + seen.tokens == 3
                 && !line(sem, ide, id, 0).tokens.is_empty()
                 && !line(sem, ide, id, 4).hints.is_empty()
                 && !line(sem, ide, id, 0).lenses.is_empty()
         },
     );
-    // Asked again once per kind, not once per counter step (the counter
-    // moves three times for the round), and nothing more afterwards.
+    // Asked once at first and once more for the refresh of its own kind;
+    // the outline has no refresh.
     let sent = sem.sent();
-    assert!(
-        sent.tokens <= 3 && sent.lenses <= 3 && sent.hints <= 2,
+    assert_eq!(
+        (sent.tokens, sent.hints, sent.lenses, sent.outline),
+        (2, 2, 2, 1),
         "{sent:?}"
     );
     let mut rounds = 0;
-    settle(&mut rig, &mut sem, &frame, "quiet", |_, _| {
-        rounds += 1;
-        rounds > 30
-    });
+    settle_by(
+        &mut rig,
+        &mut sem,
+        &frame,
+        "quiet",
+        || paused,
+        |_, _| {
+            rounds += 1;
+            rounds > 30
+        },
+    );
     assert_eq!(sem.sent(), sent, "nothing more is asked");
 }

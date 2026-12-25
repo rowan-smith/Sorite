@@ -18,6 +18,7 @@ mod icons;
 mod labels;
 mod macos_menu;
 mod minimap;
+mod pack_icons;
 mod panel_hosts;
 mod present;
 mod preview_host;

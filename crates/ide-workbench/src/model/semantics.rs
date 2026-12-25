@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
 use ide_core::languages::HighlightClass;
+use ide_core::semantics::SemanticRefreshes;
 use ide_core::text::Document;
 
 use crate::doc::{map_offsets, utf16_to_char};
@@ -276,9 +277,9 @@ pub struct Semantic {
     rev: u64,
     /// When the text last changed (the typing pause starts there).
     changed_at: Option<Instant>,
-    /// The core's count of the server's refresh requests for this
+    /// The core's counts of the server's refresh requests for this
     /// document when last seen (NF-R14).
-    refreshes: u64,
+    refreshes: SemanticRefreshes,
     /// The core changed its answers: take them on the next update.
     stale: bool,
     asked: Asked,
@@ -365,19 +366,21 @@ impl Semantic {
         // The server asked for its colours, hints or lenses again (it
         // answered early, while indexing): the core dropped them, so what
         // was asked for this revision is asked again, once. What is drawn
-        // stays, as carried results, until the new answers come.
+        // stays, as carried results, until the new answers come. Each kind
+        // is counted apart: a refresh of the colours does not ask again
+        // for hints whose answer is on its way.
         let refreshes = ide.semantic_refreshes(id);
         if refreshes != self.refreshes {
-            self.refreshes = refreshes;
-            if ide.semantic_tokens(id).is_none() {
+            let seen = std::mem::replace(&mut self.refreshes, refreshes);
+            if refreshes.tokens != seen.tokens && ide.semantic_tokens(id).is_none() {
                 self.asked.tokens = Ask::default();
                 self.tokens_from = None;
             }
-            if ide.code_lenses(id).is_none() {
+            if refreshes.lenses != seen.lenses && ide.code_lenses(id).is_none() {
                 self.asked.lenses = Ask::default();
                 self.lenses_from = None;
             }
-            if ide.inlay_hints(id).is_none() {
+            if refreshes.hints != seen.hints && ide.inlay_hints(id).is_none() {
                 self.asked.hints = None;
                 self.hints_from = None;
             }

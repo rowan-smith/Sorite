@@ -134,7 +134,8 @@ pub(crate) enum PackageJob {
 
 #[derive(Debug)]
 pub(crate) enum PackageOutcome {
-    Checked(Box<Result<Package, String>>),
+    /// The package, and what is wrong with its icon packs.
+    Checked(Box<Result<(Package, Vec<String>), String>>),
     Installed(Box<Result<package::Installed, String>>),
     Removed(Result<Kept, String>),
 }
@@ -143,7 +144,13 @@ impl PackageJob {
     pub(crate) fn run(self) -> PackageOutcome {
         match self {
             Self::Check(path) => {
-                PackageOutcome::Checked(Box::new(package::read(&path).map_err(|e| e.to_string())))
+                let checked = package::load(&path)
+                    .map(|(package, files)| {
+                        let problems = crate::icon_packs::check(&package.manifest, &files);
+                        (package, problems)
+                    })
+                    .map_err(|e| e.to_string());
+                PackageOutcome::Checked(Box::new(checked))
             }
             Self::Install {
                 path,
@@ -188,13 +195,17 @@ pub fn check_report(path: &Path) -> (String, bool) {
                 ));
             }
         }
-        package::read_folder(path)
+        package::load_folder(path)
     } else {
-        package::read(path)
+        package::load(path)
     };
     match checked {
-        Ok(package) => {
+        Ok((package, files)) => {
             out.push_str(&describe(&package));
+            for problem in crate::icon_packs::check(&package.manifest, &files) {
+                out.push_str(&format!("error: {problem}\n"));
+                failed = true;
+            }
             if let Err(reason) = usable(&package) {
                 out.push_str(&format!("error: {reason}\n"));
                 failed = true;
@@ -615,7 +626,12 @@ impl Ide {
                     return;
                 };
                 let state = match *result {
-                    Ok(package) => PackageState::Review(self.review_of(path, &package)),
+                    Ok((package, problems)) => {
+                        let mut review = self.review_of(path, &package);
+                        // It can be installed; the pack will not be used.
+                        review.notes.extend(problems);
+                        PackageState::Review(review)
+                    }
                     Err(err) => PackageState::Failed(format!(
                         "{} cannot be installed: {err}",
                         file_name(&path)
@@ -690,6 +706,7 @@ impl Ide {
             );
         }
         self.save_extension_identity();
+        self.appearance.forget_packs(&package.manifest.id);
         self.extensions_changed();
         let done = format!(
             "{} {} was installed.{}",

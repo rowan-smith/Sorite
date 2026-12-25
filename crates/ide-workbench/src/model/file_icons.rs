@@ -13,7 +13,7 @@ use std::path::Path;
 use ide_core::Ide;
 use ide_core::appearance::{Facts, Item};
 use ide_core::contracts::IconTone;
-use ide_core::contracts::appearance::{AssetRef, Glyph, IconRef, ItemKind, Tint};
+use ide_core::contracts::appearance::{AssetRef, Glyph, IconRef, ItemKind, PackAsset, Tint};
 use ide_core::languages::provider::TargetKind;
 
 use super::explorer::Kind;
@@ -30,6 +30,38 @@ pub struct FileIcon {
     pub tone: Option<IconTone>,
     /// A small mark over the base (generated, excluded, a symlink).
     pub overlay: Option<Icon>,
+    /// A contributed pack's icon, drawn instead of the glyph or badge once
+    /// it is ready.
+    pub image: Option<PackImage>,
+    /// The same for the mark. Nothing stands in for it.
+    pub overlay_image: Option<PackImage>,
+}
+
+/// An icon of a contributed pack, and how it is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackImage {
+    pub asset: PackAsset,
+    /// The asset's own colours, else only its shape is used.
+    pub original: bool,
+    /// The role its shape is drawn in; `None` for the secondary text.
+    pub tone: Option<IconTone>,
+}
+
+impl PackImage {
+    pub fn new(asset: PackAsset, tint: Tint) -> Self {
+        Self {
+            asset,
+            original: tint == Tint::Original,
+            tone: tone(tint),
+        }
+    }
+}
+
+fn tone(tint: Tint) -> Option<IconTone> {
+    match tint {
+        Tint::Tone(tone) => Some(tone),
+        _ => None,
+    }
 }
 
 impl FileIcon {
@@ -49,22 +81,30 @@ impl FileIcon {
             badge: None,
             tone: None,
             overlay: None,
+            image: None,
+            overlay_image: None,
         }
     }
 
     /// What the resolver answered, in the window's terms.
     pub fn from_ref(icon: &IconRef) -> Self {
-        let (glyph, badge) = asset(&icon.base);
+        // What stands in for a pack's icon until it is drawn.
+        let (base, tint) = icon.placeholder.unwrap_or((icon.base, icon.tint));
+        let (glyph, badge) = asset(&base);
+        let image = |asset: &AssetRef, tint: Tint| match asset {
+            AssetRef::Pack(asset) => Some(PackImage::new(*asset, tint)),
+            _ => None,
+        };
         Self {
             glyph,
             badge,
-            tone: match icon.tint {
-                Tint::Tone(tone) => Some(tone),
-                Tint::Text | Tint::Original => None,
-                #[allow(unreachable_patterns, reason = "the tint enum may grow")]
-                _ => None,
-            },
-            overlay: icon.overlay.as_ref().map(|o| asset(o).0),
+            tone: tone(tint),
+            overlay: icon
+                .overlay
+                .filter(|o| matches!(o, AssetRef::Builtin { .. }))
+                .map(|o| asset(&o).0),
+            image: image(&icon.base, icon.tint),
+            overlay_image: icon.overlay.and_then(|o| image(&o, Tint::Original)),
         }
     }
 }
@@ -74,10 +114,21 @@ fn asset(asset: &AssetRef) -> (Icon, Option<String>) {
         AssetRef::Builtin { glyph, badge } => {
             (of_glyph(*glyph), badge.map(|b| b.as_str().to_owned()))
         }
-        // Third-party pack assets arrive with manifest format 5 (P4-035).
-        #[allow(unreachable_patterns, reason = "the asset enum is non-exhaustive")]
         _ => (Icon::File, None),
     }
+}
+
+/// The workbench icons the person's packs or overrides changed: what to
+/// draw for each. Empty with the built-in pack.
+pub fn workbench_icons(ide: &Ide) -> Vec<(Icon, FileIcon)> {
+    Glyph::ALL
+        .iter()
+        .filter_map(|glyph| {
+            let icon = ide.appearance().workbench(None, *glyph);
+            (icon.base != AssetRef::glyph(*glyph))
+                .then(|| (of_glyph(*glyph), FileIcon::from_ref(&icon)))
+        })
+        .collect()
 }
 
 /// The window's icon of a resolver glyph. The two sets carry the same
