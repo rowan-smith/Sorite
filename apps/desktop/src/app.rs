@@ -342,6 +342,8 @@ pub struct SoriteApp {
     pub(crate) frameworks: ide_workbench::model::frameworks::FrameworksView,
     /// The Architecture window and diagram (P4-031).
     pub(crate) architecture: architecture_ui::ArchitectureUi,
+    /// The Services window (DS-002).
+    pub(crate) services: services_ui::ServicesUi,
     /// History at the point of use (P4-032).
     pub(crate) history_context: history_context_ui::HistoryContextUi,
     /// The input of the last generated file shown, read once per file.
@@ -537,6 +539,7 @@ impl SoriteApp {
             hierarchy: Default::default(),
             frameworks: Default::default(),
             architecture: Default::default(),
+            services: Default::default(),
             history_context: Default::default(),
             generator_input: None,
             toasts: Vec::new(),
@@ -2102,6 +2105,10 @@ impl SoriteApp {
             self.profiler.stale();
         }
         self.follow_profiler();
+        if fx.kinds.contains("services") || fx.kinds.contains("presentation") {
+            self.services.view.stale();
+        }
+        self.follow_services();
         if fx.kinds.contains("httpClient") {
             self.http.stale();
         }
@@ -5032,6 +5039,8 @@ mod change_impact_ui;
 mod history_context_ui;
 #[path = "refactoring_ui.rs"]
 mod refactoring_ui;
+#[path = "services_ui.rs"]
+mod services_ui;
 
 #[path = "vcs_ui.rs"]
 mod vcs_ui;

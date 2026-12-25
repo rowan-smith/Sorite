@@ -2837,6 +2837,49 @@ fn frameworks(theme: &str) {
     shoot(&mut h, "guides/frameworks/run-configuration", theme);
 }
 
+/// The Services window over the test service: the workers with one chosen,
+/// its details beside the tree; then the question before one is removed.
+/// (No product declares a service yet.)
+fn services(theme: &str) {
+    use ide_core::contracts::{ServiceClass, ServiceConnectionId};
+    use ide_core::services::synthetic::KIND;
+    use ide_workbench::model::services::{Pick, SERVICES_VIEW};
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let ide = &mut h.state_mut().ide;
+    let _control = ide.register_synthetic_service();
+    let id: ServiceConnectionId = ide
+        .add_service_connection(KIND, "local", "Build farm", Default::default())
+        .unwrap();
+    ide.service_allow_for_test(id, ServiceClass::Operate);
+    ide.service_allow_for_test(id, ServiceClass::Destroy);
+    h.state_mut().shell.change_layout(|l| l.panel_height = 420);
+    h.state_mut().show_view(SERVICES_VIEW);
+    let row = |app: &SoriteApp, label: &str| {
+        app.services
+            .view
+            .built()
+            .iter()
+            .position(|r| r.label == label)
+    };
+    wait_until(&mut h, "the groups", |app| row(app, "Workers").is_some());
+    let key = h.state().services.view.built()[row(h.state(), "Workers").unwrap()]
+        .key
+        .clone();
+    h.state_mut().services.view.toggle(&key);
+    wait_until(&mut h, "the workers", |app| row(app, "mailer").is_some());
+    let at = row(h.state(), "mailer").unwrap();
+    h.state_mut().services.view.pick(at, Pick::Only);
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/services", theme);
+    h.state_mut().services.view.pick(at + 1, Pick::Range);
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "remove");
+    settle(&mut h);
+    shoot(&mut h, "architecture/services/confirm", theme);
+}
+
 const FASTAPI_MAIN: &str = r#""""Orders of the shop."""
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -3442,6 +3485,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
+    ("architecture/services/services", services, BOTH),
     ("guides/ai/agent-definition", ai_management, BOTH),
     ("guides/ai/agent-freshness", ai_agent_freshness, BOTH),
     ("guides/ai/external-agent", ai_external_agent, BOTH),

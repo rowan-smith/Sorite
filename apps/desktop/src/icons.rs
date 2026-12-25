@@ -240,6 +240,7 @@ pub fn of_view(view: &ide_workbench::model::views::ViewDef) -> Icon {
         "queries" => Icon::Filter,
         "architecture" => Icon::Outline,
         "refactoring" => Icon::Code,
+        "services" => Icon::Box,
         _ => Icon::Layers,
     }
 }

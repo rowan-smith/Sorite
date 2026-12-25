@@ -1,6 +1,6 @@
 # 0067: Services contribution contracts
 
-- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11).
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11). Built so far: DS-002 (resources, actions, filters, details and the window, 2026-12-25); streams and metrics follow in DS-003.
 - Date: 2026-12-11
 - Builds on [0051](./0051-contribution-registries.md) (registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0054](./0054-subsystem-ownership.md) (subsystems), [0055](./0055-extension-platform.md) (extension platform) and [0057](./0057-execution-targets-and-remote-boundaries.md) (execution targets); specification: [Services and service connections](../architecture/platform/services.md); plan: [Docker services extension](../roadmap/docker-services.md)
 

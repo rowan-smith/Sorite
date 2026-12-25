@@ -415,6 +415,10 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if id == super::queries::QUERIES_VIEW {
         return ide.query_report().is_some();
     }
+    // Contextual: offered while an extension declares a service (DS-002).
+    if id == super::services::SERVICES_VIEW {
+        return ide.services_offered();
+    }
     // Contextual: offered while a refactoring is previewed (P4-013).
     if id == REFACTORING_VIEW {
         return ide.refactoring().is_some();

@@ -4448,6 +4448,9 @@ mod profiler;
 #[path = "http_tests.rs"]
 mod http;
 
+#[path = "services_tests.rs"]
+mod services;
+
 #[path = "change_requests_tests.rs"]
 mod change_requests;
 
@@ -4497,6 +4500,7 @@ fn views_reach_files_only_through_the_core() {
         "dependencies_tests.rs",
         "profiler_tests.rs",
         "http_tests.rs",
+        "services_tests.rs",
         "change_requests_tests.rs",
         "ai_management_tests.rs",
         "history_context_tests.rs",

@@ -299,6 +299,14 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("recent_projects", &["recent_projects.rs"]),
     ("resource_monitor", &["resource_monitor.rs"]),
     ("run_configs", &["run_configs.rs"]),
+    (
+        "services",
+        &[
+            "services/mod.rs",
+            "services/synthetic.rs",
+            "services/workers.rs",
+        ],
+    ),
     ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
     (

@@ -224,6 +224,8 @@ pub(crate) enum Operation {
     Package(u64),
     /// A profile being taken or read (Phase 3 031).
     Profile(crate::profiling::ProfileId),
+    /// An operation on a service (DS-002).
+    Service(u64),
 }
 
 #[derive(Debug)]
@@ -567,6 +569,7 @@ impl Ide {
             }
             Operation::Package(run) => self.cancel_package_operation(run),
             Operation::Profile(profile) => self.cancel_profile(profile)?,
+            Operation::Service(operation) => self.service_cancel_operation(operation),
         }
         Ok(())
     }
@@ -627,6 +630,7 @@ impl Ide {
                 Operation::Artifact(artifact) => self.sync_artifact_notification(id, artifact),
                 Operation::Package(run) => self.sync_package_notification(id, run),
                 Operation::Profile(profile) => self.sync_profile_notification(id, profile),
+                Operation::Service(operation) => self.sync_service_notification(id, operation),
             }
         }
     }
@@ -677,6 +681,37 @@ impl Ide {
                 self.finish_notification(id, NotificationLevel::Info, "Cancelled")
             }
         }
+    }
+
+    fn sync_service_notification(&mut self, id: NotificationId, operation: u64) {
+        use crate::services::OperationState;
+        let Some(view) = self.service_operation(operation) else {
+            self.finish_notification(id, NotificationLevel::Info, "No longer tracked");
+            return;
+        };
+        if view.state.is_live() {
+            let text = match (&view.state, view.progress.text.is_empty()) {
+                (OperationState::Running, false) => view.progress.text.clone(),
+                (state, _) => state.text(),
+            };
+            let text = format!("{}: {text}", view.targets.join(", "));
+            let fraction = view.progress.fraction;
+            if self.notification(id).is_some_and(|n| {
+                n.text != shown(&text, MAX_TEXT_BYTES)
+                    || n.progress.as_ref().and_then(|p| p.fraction) != fraction
+            }) {
+                self.notification_progress(id, fraction, Some(&text));
+            }
+            return;
+        }
+        let level = match &view.state {
+            OperationState::Completed(_) => NotificationLevel::Success,
+            OperationState::Failed(_) => NotificationLevel::Error,
+            OperationState::Uncertain(_) => NotificationLevel::Warning,
+            _ => NotificationLevel::Info,
+        };
+        let text = format!("{}: {}", view.targets.join(", "), view.state.text());
+        self.finish_notification(id, level, &text);
     }
 
     fn sync_install_notification(&mut self, id: NotificationId, job: u64) {

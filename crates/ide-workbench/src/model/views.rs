@@ -187,6 +187,7 @@ pub const VIEWS: &[ViewDef] = &[
     view("output", "Output", Dock::Bottom, false),
     view("profiler", "Profiler", Dock::Bottom, false),
     view("refactoring", "Refactoring Preview", Dock::Bottom, false),
+    view("services", "Services", Dock::Bottom, false),
 ];
 
 /// Views of the native window itself, which the core's presentation
@@ -661,7 +662,8 @@ mod tests {
                 "locations",
                 "output",
                 "profiler",
-                "refactoring"
+                "refactoring",
+                "services"
             ]
         );
     }
@@ -731,7 +733,7 @@ mod tests {
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &all))[4..],
-            ["output", "locations", "profiler", "refactoring"]
+            ["output", "locations", "profiler", "refactoring", "services"]
         );
         assert_eq!(views_in(&l, Dock::Left, &all)[0].id, "search");
         let before = l.clone();

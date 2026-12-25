@@ -75,3 +75,67 @@ Commands: `sorite --perf-startup src/main.rs` and `sorite --perf-idle-memory 10 
 ### Limits
 
 The gap table comes from reading the code and its tests, not from running a Docker workflow. The baseline is from a virtual machine and says nothing about Windows or macOS.
+
+## DS-002: resources, actions, details and the window {#ds-002}
+
+Done on 2026-12-25 on Linux. The shapes and behaviour are in [Services and service connections](../architecture/platform/services.md#as-built); this section has the evidence.
+
+![The Services window in the light theme: a connection named Build farm with four workers, one chosen, and its details beside the tree.](/img/docs/architecture/services/services-light.png)
+
+### What changed
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | `wire/service.rs` (shapes, bounds, cleaning), `services.rs` (the provider trait), `Invalidation::Services` (1.23) |
+| `crates/ide-core` | `services/` (subsystem, workers, a test service), `tests/services.rs`; notifications, disabling and waking of extensions know service operations |
+| `crates/ide-extensions` | `[[contributes.services]]` in manifest format 6 |
+| `crates/ide-workbench` | `model/services.rs`: rows, selection, filter, questions, text-only Markdown |
+| `apps/desktop` | `services_ui.rs`, five tests with a scene in each theme. The shared grid now lines its cells up with the headings |
+
+### Decisions
+
+- **`[[contributes.services]]` is delivered here**, not in DS-007, because P4-035 came first.
+- **Only reading is possible.** A connection may inspect; Operate, Destroy and Execute are refused until DS-004 brings grants. Tests lift this with a hook that product builds do not have.
+- **Connections live in memory** until DS-004 stores them, and nothing in the window adds one yet.
+- **Threads start on demand**, at most 32, and end after 10 s without work.
+- **AI is not offered any of it.** No tool, context source or command was added.
+
+### Requirements
+
+| Id | State | Evidence |
+|---|---|---|
+| R2 | Part | Kinds are manifest data; a declared service without code says so (`an_empty_window_says_which_services_cannot_be_reached`). The Docker package is DS-007 |
+| R3 | Part | Tree, status, badges, toolbar, menu, filter, selection and details (`services_tests.rs`). Streams and metrics are DS-003 |
+| R10 | Part | Confirmation in Sorite's words with Cancel focused; a stale question does nothing; sensitive values masked in the core; replies bounded and cleaned |
+| R11 | Part | A page for each opened group, reads only while shown, every bound tested |
+| R4, R5 | Open | DS-004 and later |
+
+No product name appears in the contracts, core, workbench or desktop sources: `no_shared_layer_names_a_product` checks it.
+
+### Measurements {#ds-002-measurements}
+
+Optimised build, headless window (kittest) on the Linux VM with 4 cores. A group of 100,000 resources was opened and read to the limit of 20,000 for one connection. Advisory; no gate.
+
+| Measurement | Result |
+|---|---|
+| Reading 20,000 resources in 40 pages | 0.28 s |
+| Frame, nothing changing (495 frames) | median 0.59 ms, 95% within 0.80 ms, longest 4.8 ms |
+| Frame, 1,000 resources changing a second (488 frames) | median 0.60 ms, 95% within 14.9 ms, longest 29.5 ms |
+
+Changes are taken in four times a second. Such a frame builds all 20,000 rows again, and at this rate the change set overflows, so the open group is read again as well. That can miss one 60 Hz frame, in a case far beyond an ordinary service. Which of the two parts costs more was not measured. DS-021 repeats this with real services. Command: `cargo test --release -p sorite-desktop --features dev-agent-bridge --bin sorite -- frame_time --ignored --nocapture`.
+
+### Sorite used for this work
+
+Session 11 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on a copy of the unfinished change. CLI figures: 11 calls, 1 refused (a file that was not opened first), 174.6 s waiting, of which 172.7 s for rust-analyzer to load beside an optimised build. Later answers took 0.04 to 0.5 s.
+
+The question was which new functions and fields the window did not use yet. References showed that `service_kinds` had only a test as its caller, so the window never said why a declared service could not be reached. That led to reading the other declared data, and to actions placed beside a row, which nothing drew. Both are fixed and tested. A text search would have found the same; no gain is claimed.
+
+### Checks
+
+Linux: 797 core tests in the library and 61 test files, the contracts, extensions, workbench, schemas, AI and editor view crates, desktop 308 with the bridge and 304 without, CI's own commands, Clippy for Linux and Windows, docs build. The whole core suite was left to the extended run.
+
+### Limits
+
+- No real service has used the contract.
+- Windows and macOS: compiled by Clippy for Windows here; tests run in CI.
+- Not verified: a real screen reader, and hardware rendering (ADR 0098).

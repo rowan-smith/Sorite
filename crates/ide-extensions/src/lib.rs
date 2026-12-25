@@ -35,6 +35,7 @@ pub mod permissions;
 pub mod profiles;
 pub mod project_data;
 pub mod query;
+pub mod services;
 pub mod settings;
 mod status;
 pub mod surfaces;

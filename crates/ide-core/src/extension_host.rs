@@ -31,7 +31,7 @@ pub const MAX_PROJECT_KINDS: usize = 64;
 pub struct ActivationFacts {
     /// Project kinds (language ids) the last discovery reported.
     pub project_kinds: BTreeSet<String>,
-    /// Service kinds Services reported: empty until DS-002 lands.
+    /// Full ids of the service kinds that answered in this session.
     pub service_kinds: BTreeSet<String>,
     /// Extensions that declare an event for one of those kinds.
     pub declared: Vec<ActivationFact>,
@@ -43,6 +43,14 @@ pub struct ActivationFact {
     pub event: String,
     pub extension: String,
     pub status: ide_extensions::Status,
+}
+
+/// What a service kind's first answer fires: its full id, then its name.
+fn service_events(kind: &str) -> impl Iterator<Item = ActivationEvent> + use<> {
+    let name = kind.split_once('/').map(|(_, n)| n.to_owned());
+    std::iter::once(kind.to_owned())
+        .chain(name)
+        .map(ActivationEvent::ServiceKind)
 }
 
 impl Ide {
@@ -109,6 +117,8 @@ impl Ide {
         // Version control providers of extensions that are off go, and
         // those of enabled ones come back (EM-009).
         self.vcs_bind_providers();
+        // So do the services they declare (DS-002).
+        self.services_follow_extensions();
         // Model provider kinds follow their extensions, and the AI switch
         // follows Sorite AI (EM-011).
         self.ai_bind_model_providers();
@@ -243,11 +253,32 @@ impl Ide {
     /// Disabled extensions are never woken. Bounded: one pass over the
     /// records per kind, at most [`MAX_PROJECT_KINDS`] kinds.
     pub(crate) fn extensions_projects_found(&mut self, kinds: &BTreeSet<String>) {
+        self.extensions_wake(
+            kinds
+                .iter()
+                .take(MAX_PROJECT_KINDS)
+                .map(|k| ActivationEvent::Project(k.clone())),
+            "project discovery",
+        );
+    }
+
+    /// Services of these kinds answered for the first time: wake the
+    /// extensions that declare `onServiceKind` for one, by its full id or
+    /// its name (DS-002).
+    pub(crate) fn extensions_services_found(&mut self, kinds: &[String]) {
+        let events: Vec<ActivationEvent> = kinds
+            .iter()
+            .take(MAX_PROJECT_KINDS)
+            .flat_map(|k| service_events(k))
+            .collect();
+        self.extensions_wake(events, "a service");
+    }
+
+    fn extensions_wake(&mut self, events: impl IntoIterator<Item = ActivationEvent>, on: &str) {
         let started = Instant::now();
         let before = self.behaviour_snapshot();
         let mut woke = Vec::new();
-        for kind in kinds.iter().take(MAX_PROJECT_KINDS) {
-            let event = ActivationEvent::Project(kind.clone());
+        for event in events {
             let (now, refused) = self
                 .extensions
                 .activate_caused(&event, None, &BTreeSet::new());
@@ -260,7 +291,7 @@ impl Ide {
             woke.extend(now);
         }
         if !woke.is_empty() {
-            log::info!("activated {} on project discovery", woke.join(", "));
+            log::info!("activated {} on {on}", woke.join(", "));
             self.extensions_woke(&before, started);
         }
     }
@@ -280,9 +311,13 @@ impl Ide {
                     .take(MAX_PROJECT_KINDS),
             );
         }
+        let service_kinds = self.services_reported().clone();
         let mut declared = Vec::new();
-        for kind in &project_kinds {
-            let event = ActivationEvent::Project(kind.clone());
+        let events = project_kinds
+            .iter()
+            .map(|k| ActivationEvent::Project(k.clone()))
+            .chain(service_kinds.iter().flat_map(|k| service_events(k)));
+        for event in events {
             for record in self.extensions.records() {
                 if record
                     .manifest
@@ -299,7 +334,7 @@ impl Ide {
         }
         ActivationFacts {
             project_kinds,
-            service_kinds: BTreeSet::new(),
+            service_kinds,
             declared,
         }
     }

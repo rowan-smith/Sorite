@@ -15,6 +15,7 @@ mod invalidation;
 mod proposal;
 mod query_facts;
 mod resource;
+mod service;
 mod version;
 
 pub use access::{
@@ -58,5 +59,14 @@ pub use query_facts::{
 };
 pub use resource::{
     AppFileKind, DocumentId, ExecutionTarget, LooseFileId, Place, RelPath, ResourceId, RootId,
+};
+pub use service::{
+    ActionPlacement, Cell, ChildrenPage, ChildrenRequest, Detail, DetailField, DetailSection,
+    MAX_ACTION_NODES, MAX_CHANGED_NODES, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS, MAX_DETAIL_SECTIONS,
+    MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_NODE_ID, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR,
+    MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, NodeId, OperationEnd, ResourceNode, SERVICES_CONTRACT,
+    SERVICES_VERSION, ServiceAction, ServiceChange, ServiceClass, ServiceConnectionId,
+    ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter, ServiceKindDescriptor,
+    ServiceResourceKind, Status, Tone, bound_nodes, service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

@@ -177,3 +177,6 @@ guidance
 # Not a subsystem: one bounded read of the folders' `.mcp.json` files, made
 # on request and dropped with the page (P4-035A).
 mcp_inspection
+# A Subsystem (DS-002, ADR 0067): service connections, what was read of
+# their resources, and the operations on them.
+service_connections

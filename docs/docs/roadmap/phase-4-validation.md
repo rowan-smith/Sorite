@@ -3702,7 +3702,7 @@ In session 10 rust-analyzer was ready only at the third wait, about four minutes
 
 **Checks.** Linux: 689 core tests in the 54 affected test files and the library; desktop 303 with the bridge and 299 without; the small crates; CI's own commands; Clippy for Linux and Windows; docs build. The whole core suite was not repeated here; the extended run does that on all three systems.
 
-**Extended run** 51764998651 on `48fa6332`: Rust on Linux failed in one test, `ide_gains_no_field_outside_the_allow_list`: the two new fields of the session were not in the reviewed list. A mistake of the package, not of the product or the machine. The agent had left the test out of the affected ones it ran before pushing. Both fields are now listed with their reason. The other jobs were still running when this was written; their results are added below.
+**Extended run** 51764998651 on `48fa6332`: Rust on Linux failed in one test, `ide_gains_no_field_outside_the_allow_list`: the two new fields of the session were not in the reviewed list. A mistake of the package, not of the product or the machine. The agent had left the test out of the affected ones it ran before pushing. Both fields are now listed with their reason. Windows and macOS failed in the same test and no other. The Rust jobs stop at the first failing test file, so the core test files after it did not run on the three systems. All other jobs that ran passed, including every real-toolchain slice and the preview hosts. Three macOS jobs were cancelled without a runner and are **not verified** on this commit: the WebView candidate, the WebView dev build for Apple silicon and the native dev build for Intel.
 
 ### Limits and choices for the owner {#p4-035a-limits}
 

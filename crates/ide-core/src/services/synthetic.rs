@@ -1,0 +1,481 @@
+//! A service that exists only in memory, for tests, screenshots and
+//! measurements: groups of items, one of them as large as wanted, with
+//! statuses that change, actions, and every way to misbehave a test needs.
+//! Compiled with the `testing` feature only.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+use ide_contracts::services::{
+    ChangeSink, ConnectionContext, ConnectionInfo, OperationSink, ServiceProvider,
+};
+use ide_contracts::{
+    ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
+    DetailField, DetailSection, NodeId, OperationEnd, QualifiedId, ResourceNode, ServiceAction,
+    ServiceChange, ServiceClass, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
+    ServiceKindDescriptor, ServiceResourceKind, Status, Tone,
+};
+
+/// The kind the synthetic service is registered under.
+pub const KIND: &str = "sorite.example/farm";
+/// Items under the `jobs` group unless a test wants more.
+pub const JOBS: u64 = 60;
+
+/// How the service behaves, changed by tests while it runs.
+#[derive(Debug, Default)]
+pub struct Control {
+    /// Items in the `jobs` group (0 means [`JOBS`]).
+    pub jobs: AtomicU64,
+    /// Items that were removed.
+    pub removed: Mutex<BTreeSet<String>>,
+    /// Items that are stopped.
+    pub stopped: Mutex<BTreeSet<String>>,
+    /// Refuse to connect.
+    pub unreachable: AtomicBool,
+    /// Fail every read of children.
+    pub broken: AtomicBool,
+    /// Do not follow changes.
+    pub unwatched: AtomicBool,
+    /// Panic instead of answering the next detail.
+    pub panics: AtomicBool,
+    /// Do not look at cancellation while held.
+    pub deaf: AtomicBool,
+    /// How the next operation ends, when not as asked.
+    pub outcome: Mutex<Option<Result<OperationEnd, ContractError>>>,
+    /// Reads and operations wait while held.
+    held: Mutex<bool>,
+    released: Condvar,
+    changes: Mutex<BTreeMap<u64, ChangeSink>>,
+    pub children_calls: AtomicU64,
+    pub nodes_calls: AtomicU64,
+    pub detail_calls: AtomicU64,
+    pub invocations: Mutex<Vec<(String, Vec<String>)>>,
+    pub most_at_once: AtomicU64,
+    now: AtomicU64,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Control {
+    /// Make every call wait until [`Self::release`].
+    pub fn hold(&self) {
+        *lock(&self.held) = true;
+    }
+
+    pub fn release(&self) {
+        *lock(&self.held) = false;
+        self.released.notify_all();
+    }
+
+    /// Say that something changed, to every watch.
+    pub fn report(&self, change: &ServiceChange) {
+        for sink in lock(&self.changes).values() {
+            sink.report(change.clone());
+        }
+    }
+
+    pub fn watches(&self) -> usize {
+        lock(&self.changes).len()
+    }
+
+    /// Stop or start an item and say so.
+    pub fn set_stopped(&self, id: &str, stopped: bool) {
+        if stopped {
+            lock(&self.stopped).insert(id.to_owned());
+        } else {
+            lock(&self.stopped).remove(id);
+        }
+        self.report(&ServiceChange::Nodes {
+            ids: vec![NodeId::parse(id).expect("an id of this service")],
+        });
+    }
+
+    fn wait(&self, cx: &CallContext) -> Result<(), ContractError> {
+        let mut held = lock(&self.held);
+        while *held {
+            if cx.cancel().is_cancelled() && !self.deaf.load(Ordering::SeqCst) {
+                return Err(ContractError::Cancelled);
+            }
+            held = self
+                .released
+                .wait_timeout(held, Duration::from_millis(5))
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        Ok(())
+    }
+}
+
+/// Counts a call while it runs.
+struct Counted<'a>(&'a Control);
+
+impl<'a> Counted<'a> {
+    fn new(c: &'a Control) -> Self {
+        let now = c.now.fetch_add(1, Ordering::SeqCst) + 1;
+        c.most_at_once.fetch_max(now, Ordering::SeqCst);
+        Self(c)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.now.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug)]
+pub struct Synthetic(pub Arc<Control>);
+
+fn id(text: &str) -> NodeId {
+    NodeId::parse(text).expect("ids of this service are valid")
+}
+
+const GROUPS: [(&str, &str, u64); 3] = [
+    ("workers", "Workers", 4),
+    ("stores", "Stores", 3),
+    ("jobs", "Jobs", JOBS),
+];
+const NAMES: [&str; 4] = ["mailer", "indexer", "thumbnails", "billing-export"];
+
+impl Synthetic {
+    fn count(&self, group: &str) -> u64 {
+        match self.0.jobs.load(Ordering::SeqCst) {
+            n if n > 0 && group == "jobs" => n,
+            _ => GROUPS
+                .iter()
+                .find(|(g, ..)| *g == group)
+                .map_or(0, |(.., n)| *n),
+        }
+    }
+
+    fn node(&self, text: &str) -> Option<ResourceNode> {
+        let plain = |kind: &str, label: String| ResourceNode {
+            id: id(text),
+            kind: kind.into(),
+            label,
+            description: None,
+            status: None,
+            cells: Vec::new(),
+            has_children: false,
+        };
+        if let Some((_, label, _)) = GROUPS.iter().find(|(g, ..)| *g == text) {
+            return Some(ResourceNode {
+                cells: vec![Cell::Number(self.count(text) as f64)],
+                has_children: true,
+                ..plain("group", (*label).into())
+            });
+        }
+        let (group, n) = text.split_once('/')?;
+        let n: u64 = n.parse().ok().filter(|n| *n < self.count(group))?;
+        if lock(&self.0.removed).contains(text) {
+            return None;
+        }
+        let stopped = lock(&self.0.stopped).contains(text);
+        let status = |label: &str, tone| {
+            Some(Status {
+                label: label.into(),
+                tone,
+            })
+        };
+        Some(match group {
+            "workers" => ResourceNode {
+                description: Some(format!("queue-{}", n + 1)),
+                status: if stopped {
+                    status("Stopped", Tone::Neutral)
+                } else if n == 3 {
+                    status("Restarting", Tone::Warning)
+                } else {
+                    status("Running", Tone::Success)
+                },
+                cells: vec![Cell::Badge(format!("{} jobs", (n + 1) * 7))],
+                ..plain("worker", NAMES[n as usize].into())
+            },
+            "stores" => ResourceNode {
+                description: Some(format!("{} MB", (n + 2) * 128)),
+                ..plain("store", format!("store-{}", n + 1))
+            },
+            _ => ResourceNode {
+                status: if stopped {
+                    status("Cancelled", Tone::Neutral)
+                } else {
+                    match n % 5 {
+                        0 => status("Failed", Tone::Error),
+                        1 => status("Running", Tone::Busy),
+                        _ => status("Done", Tone::Success),
+                    }
+                },
+                ..plain("job", format!("job {n:05}"))
+            },
+        })
+    }
+}
+
+impl ServiceProvider for Synthetic {
+    fn test_connection(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+    ) -> Result<ConnectionInfo, ContractError> {
+        self.0.wait(cx)?;
+        if self.0.unreachable.load(Ordering::SeqCst) {
+            return Err(ContractError::Unavailable {
+                reason: "nothing answers at this address".into(),
+            });
+        }
+        Ok(ConnectionInfo {
+            summary: "Example farm 4.2".into(),
+        })
+    }
+
+    fn children(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        request: &ChildrenRequest,
+    ) -> Result<ChildrenPage, ContractError> {
+        self.0.children_calls.fetch_add(1, Ordering::SeqCst);
+        let _counted = Counted::new(&self.0);
+        self.0.wait(cx)?;
+        if self.0.broken.load(Ordering::SeqCst) {
+            return Err(ContractError::Failed {
+                reason: "the service answered with an error".into(),
+            });
+        }
+        let Some(parent) = &request.parent else {
+            return Ok(ChildrenPage {
+                nodes: GROUPS.iter().filter_map(|(g, ..)| self.node(g)).collect(),
+                next: None,
+                total: Some(3),
+            });
+        };
+        let text = request.filter.text.to_lowercase();
+        let status = request.filter.facets.get("status");
+        let keep = |n: &ResourceNode| {
+            (text.is_empty() || n.label.to_lowercase().contains(&text))
+                && status.is_none_or(|s| {
+                    n.status
+                        .as_ref()
+                        .is_some_and(|x| x.label.eq_ignore_ascii_case(s))
+                })
+        };
+        let from: u64 = match &request.page {
+            Some(p) => p
+                .parse()
+                .map_err(|_| ContractError::invalid("page", "not from this service"))?,
+            None => 0,
+        };
+        let count = self.count(parent.as_str());
+        let mut nodes = Vec::new();
+        let mut at = from;
+        while at < count && nodes.len() < 500 {
+            nodes.extend(self.node(&format!("{parent}/{at}")).filter(|n| keep(n)));
+            at += 1;
+        }
+        Ok(ChildrenPage {
+            nodes,
+            next: (at < count).then(|| at.to_string()),
+            total: request.filter.is_empty().then_some(count),
+        })
+    }
+
+    fn nodes(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        ids: &[NodeId],
+    ) -> Result<Vec<ResourceNode>, ContractError> {
+        self.0.nodes_calls.fetch_add(1, Ordering::SeqCst);
+        let _counted = Counted::new(&self.0);
+        self.0.wait(cx)?;
+        Ok(ids.iter().filter_map(|i| self.node(i.as_str())).collect())
+    }
+
+    fn detail(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        node: &NodeId,
+    ) -> Result<Detail, ContractError> {
+        self.0.detail_calls.fetch_add(1, Ordering::SeqCst);
+        let _counted = Counted::new(&self.0);
+        self.0.wait(cx)?;
+        assert!(
+            !self.0.panics.swap(false, Ordering::SeqCst),
+            "asked to panic by a test"
+        );
+        let n = self.node(node.as_str()).ok_or(ContractError::Stale)?;
+        let field = |key: &str, value: &str, sensitive| DetailField {
+            key: key.into(),
+            value: value.into(),
+            sensitive,
+        };
+        Ok(Detail {
+            title: n.label.clone(),
+            sections: vec![
+                DetailSection::Fields {
+                    title: "Overview".into(),
+                    rows: vec![
+                        field("Name", &n.label, false),
+                        field(
+                            "Status",
+                            n.status.as_ref().map_or("None", |s| &s.label),
+                            false,
+                        ),
+                        field("Started", "2026-12-25 08:30", false),
+                        field("Access key", "example-only-key", true),
+                    ],
+                },
+                DetailSection::Table {
+                    title: "Queues".into(),
+                    columns: vec!["Queue".into(), "Waiting".into(), "Done".into()],
+                    rows: (1..=3)
+                        .map(|i| {
+                            vec![
+                                Cell::Text(format!("queue-{i}")),
+                                Cell::Number(f64::from(i * 4)),
+                                Cell::Number(f64::from(i * 120)),
+                            ]
+                        })
+                        .collect(),
+                },
+                DetailSection::Markdown {
+                    title: "Notes".into(),
+                    text: "Sends **outgoing mail** in batches.\n\n- Retries three times\n- Keeps \
+                           failed jobs for `7 days`\n"
+                        .into(),
+                },
+                DetailSection::Text {
+                    title: "Definition".into(),
+                    text: "worker: mailer\nreplicas: 2\nqueues:\n  - queue-1\n".into(),
+                },
+            ],
+            truncated: false,
+        })
+    }
+
+    fn invoke(
+        &self,
+        cx: &CallContext,
+        _: &ConnectionContext,
+        action: &str,
+        nodes: &[NodeId],
+        progress: &OperationSink,
+    ) -> Result<OperationEnd, ContractError> {
+        let _counted = Counted::new(&self.0);
+        let names: Vec<String> = nodes.iter().map(|n| n.as_str().to_owned()).collect();
+        lock(&self.0.invocations).push((action.to_owned(), names.clone()));
+        progress.progress(Some(0.5), "Half way");
+        if self.0.wait(cx).is_err() {
+            return Ok(OperationEnd::CancelRequested);
+        }
+        if let Some(outcome) = lock(&self.0.outcome).take() {
+            return outcome;
+        }
+        for name in &names {
+            match action {
+                "stop" => self.0.set_stopped(name, true),
+                "start" => self.0.set_stopped(name, false),
+                "remove" => {
+                    lock(&self.0.removed).insert(name.clone());
+                }
+                _ => {}
+            }
+        }
+        Ok(OperationEnd::Completed {
+            message: String::new(),
+        })
+    }
+
+    fn watch(
+        &self,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        changes: &ChangeSink,
+    ) -> Result<(), ContractError> {
+        if self.0.unwatched.load(Ordering::SeqCst) {
+            return Err(ContractError::Unsupported);
+        }
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        lock(&self.0.changes).insert(to.connection.0, changes.clone());
+        cx.cancel().on_cancel(move || drop(done));
+        let _ = ended.recv();
+        lock(&self.0.changes).remove(&to.connection.0);
+        Ok(())
+    }
+}
+
+/// What the synthetic service declares, as a manifest would.
+pub fn descriptor() -> ServiceKindDescriptor {
+    let kind = |id: &str, title: &str, icon: &str| ServiceResourceKind {
+        id: id.into(),
+        title: title.into(),
+        icon: Some(icon.into()),
+    };
+    let action = |id: &str, title: &str, icon: &str, class, max_nodes| ServiceAction {
+        id: id.into(),
+        title: title.into(),
+        icon: Some(icon.into()),
+        kinds: vec!["worker".into(), "job".into()],
+        classes: vec![class],
+        placement: vec![ActionPlacement::Toolbar, ActionPlacement::ContextMenu],
+        confirm: None,
+        max_nodes,
+    };
+    ServiceKindDescriptor {
+        id: QualifiedId::parse(KIND).expect("valid"),
+        title: "Example farm".into(),
+        icon: None,
+        connection_kinds: vec![ServiceConnectionKind {
+            id: "local".into(),
+            title: "This computer".into(),
+        }],
+        resource_kinds: vec![
+            kind("group", "Group", "folder"),
+            kind("worker", "Worker", "gear"),
+            kind("store", "Store", "list"),
+            kind("job", "Job", "play"),
+        ],
+        actions: vec![
+            action("start", "Start", "play", ServiceClass::Operate, 20),
+            ServiceAction {
+                placement: vec![
+                    ActionPlacement::Toolbar,
+                    ActionPlacement::ContextMenu,
+                    ActionPlacement::Inline,
+                ],
+                ..action("stop", "Stop", "stop", ServiceClass::Operate, 20)
+            },
+            ServiceAction {
+                confirm: Some("Its history goes too. This cannot be undone.".into()),
+                ..action("remove", "Remove", "close", ServiceClass::Destroy, 5)
+            },
+        ],
+        facets: vec![ServiceFacet {
+            id: "status".into(),
+            title: "Status".into(),
+            values: ["running", "done", "failed"]
+                .into_iter()
+                .map(|v| ServiceFacetValue {
+                    id: v.into(),
+                    title: format!("{}{}", v[..1].to_uppercase(), &v[1..]),
+                })
+                .collect(),
+        }],
+        filters_text: true,
+    }
+}
+
+impl crate::Ide {
+    /// Register the synthetic service and return what controls it.
+    pub fn register_synthetic_service(&mut self) -> Arc<Control> {
+        let control = Arc::new(Control::default());
+        self.register_service_provider(KIND, Arc::new(Synthetic(Arc::clone(&control))));
+        self.register_service_kind(descriptor())
+            .expect("the descriptor is valid");
+        control
+    }
+}

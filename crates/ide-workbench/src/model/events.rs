@@ -64,6 +64,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Profiling => &["profiler"],
         Invalidation::HttpClient => &["http"],
         Invalidation::Documentation => &["documentation"],
+        Invalidation::Services { .. } => &["services"],
         Invalidation::Notifications => &["notifications"],
         Invalidation::Extensions | Invalidation::ExtensionSettings { .. } => &["extensions"],
         Invalidation::Output { .. }
@@ -271,6 +272,10 @@ mod tests {
             Invalidation::Profiling,
             Invalidation::HttpClient,
             Invalidation::Documentation,
+            Invalidation::Services {
+                connection: ide_core::contracts::ServiceConnectionId(1),
+                nodes: Vec::new(),
+            },
             Invalidation::Notifications,
             Invalidation::Extensions,
             Invalidation::Output {

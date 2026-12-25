@@ -165,6 +165,8 @@ pub mod project_model;
 pub mod project_templates;
 #[path = "recent_projects.rs"]
 pub mod recent_projects;
+#[path = "services/mod.rs"]
+pub mod services;
 #[path = "workspace_session.rs"]
 pub mod workspace_session;
 
@@ -703,6 +705,8 @@ pub struct Ide {
     pub(crate) documentation: documentation::DocumentationState,
     /// Hosted Git services: GitHub and GitLab over Git (037).
     pub(crate) hosting: hosting::HostingState,
+    /// Service connections, their resources and operations (DS-002).
+    pub(crate) service_connections: services::ServicesState,
     pub(crate) recent: recent_projects::RecentProjectsState,
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     /// The workspace's persistent index store (P4-003).
@@ -997,6 +1001,7 @@ impl Ide {
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
             hosting: hosting::HostingState::new(),
+            service_connections: services::ServicesState::default(),
             analysis: analysis::AnalysisState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),
@@ -1116,6 +1121,7 @@ impl Ide {
         ide.ai_bind_model_providers();
         ide.ai_follow_enablement();
         ide.ai_workbench_sync();
+        ide.services_follow_extensions();
         ide.scan_interrupted_changes();
         ide
     }
@@ -3350,6 +3356,7 @@ impl Ide {
         self.analysis_leases_tick(now);
         self.credentials_tick();
         self.hosting_tick();
+        self.services_tick();
         self.resources_tick();
         self.decorations_tick();
         self.tests_tick(now);
@@ -4296,6 +4303,7 @@ impl Ide {
             self.recovery_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
+            self.service_connections.next_deadline(),
             self.run_sessions_deadline(),
             self.ai
                 .as_ref()
@@ -5591,6 +5599,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) http: &'a mut http_client::HttpClientState,
     pub(crate) documentation: &'a mut documentation::DocumentationState,
     pub(crate) hosting: &'a mut hosting::HostingState,
+    pub(crate) service_connections: &'a mut services::ServicesState,
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
     pub(crate) index_stores: &'a mut crate::index_store::IndexStores,
@@ -5641,6 +5650,7 @@ impl Ide {
             http: &mut self.http,
             documentation: &mut self.documentation,
             hosting: &mut self.hosting,
+            service_connections: &mut self.service_connections,
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
             index_stores: &mut self.index_stores,
@@ -5682,6 +5692,7 @@ impl Ide {
             http,
             documentation,
             hosting,
+            service_connections,
             recent,
             scaffolds,
             index_stores,
@@ -5692,7 +5703,7 @@ impl Ide {
             project_model,
             workspace_session,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 27] = [
+        let all: [&mut dyn Subsystem; 28] = [
             tasks,
             terminals,
             vcs,
@@ -5713,6 +5724,7 @@ impl Ide {
             http,
             documentation,
             hosting,
+            service_connections,
             recent,
             scaffolds,
             index_stores,

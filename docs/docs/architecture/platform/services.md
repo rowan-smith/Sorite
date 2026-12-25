@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Accepted direction, not implemented.** The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Shapes below are sketches; DS-002 to DS-005 fix the names. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)). Streams and metrics (DS-003), stored connections, grants and the execution interface (DS-004), and provider terminals (DS-005) are still sketches. No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -57,60 +57,79 @@ flowchart TD
 
 ## Contract `sorite.services.resources` 1.0
 
-Data shapes live in `ide-contracts` (wire module); the provider trait is a runtime type in the same crate, so a provider crate depends on contract crates only (ADR 0069). Sketch, names to be fixed by DS-002:
+Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
+
+### As built {#as-built}
 
 ```rust
-pub struct NodeId(String);            // opaque, at most 256 bytes, stable for the resource's life
-pub struct ResourceKindId(String);    // declared by the provider
+pub struct NodeId(..);                 // opaque, 1 to 256 bytes, stable for the resource's life
 
 pub struct ResourceNode {
     pub id: NodeId,
-    pub kind: ResourceKindId,
+    pub kind: String,                  // a declared resource kind; it decides the icon
     pub label: String,
     pub description: Option<String>,
-    pub icon: Option<String>,          // a name from the icon registry (ADR 0065), never a path
     pub status: Option<Status>,
-    pub cells: Vec<Cell>,              // existing Cell type, at most MAX_CELLS
+    pub cells: Vec<Cell>,              // at most 8
     pub has_children: bool,            // children are fetched lazily
 }
 
 /// A semantic tone, never a colour: themes colour it.
-pub struct Status { pub label: String, pub tone: Tone }  // Tone: Neutral | Active | Success | Warning | Error | Busy
+pub struct Status { pub label: String, pub tone: Tone }  // Neutral | Active | Success | Warning | Error | Busy
 
-pub struct ChildrenRequest { pub parent: Option<NodeId>, pub filter: Filter, pub page: Option<String> }
-pub struct Filter { pub text: Option<String>, pub facets: Vec<(String, String)> } // facets are declared by the kind
-pub struct ChildrenPage { pub nodes: Vec<ResourceNode>, pub next: Option<String>, pub total: Option<u32> }
+pub struct ServiceFilter { pub text: String, pub facets: BTreeMap<String, String> }
+pub struct ChildrenRequest { pub parent: Option<NodeId>, pub filter: ServiceFilter, pub page: Option<String> }
+pub struct ChildrenPage { pub nodes: Vec<ResourceNode>, pub next: Option<String>, pub total: Option<u64> }
 
 pub enum ServiceClass { Inspect, Operate, Destroy, Execute }
 
-pub struct Detail { pub title: String, pub sections: Vec<DetailSection> }
 pub enum DetailSection {
-    Fields { title: String, rows: Vec<Field> },           // Field { key, value, sensitive: bool }
+    Fields { title: String, rows: Vec<DetailField> },     // DetailField { key, value, sensitive }
     Table  { title: String, columns: Vec<String>, rows: Vec<Vec<Cell>> },
     Text   { title: String, text: String },
-    Markdown { title: String, text: String },             // rendered as text-safe Markdown, no HTML
+    Markdown { title: String, text: String },             // text only: no HTML, links or images
 }
 
-pub enum ServiceChange {                                  // from a provider's watch
-    Nodes { ids: Vec<NodeId> },                           // at most 256, else Subtree or All
-    Subtree { root: NodeId },
-    All,
-}
+pub enum ServiceChange { Nodes { ids }, Subtree { root }, All }
+pub enum OperationEnd { Completed { message }, CancelledLocally, CancelRequested, Uncertain { reason } }
 
-/// Implemented by a service provider. Every method is asynchronous through
-/// the core's job model: it is called on a worker, takes a CallContext with
-/// a deadline and cancellation, and never blocks the owner thread.
+/// Every method is called on a worker, with a deadline and cancellation.
 pub trait ServiceProvider: Send + Sync {
-    fn describe(&self) -> ServiceKindDescriptor;          // also expressible as manifest data
     fn test_connection(&self, cx: &CallContext, c: &ConnectionContext) -> Result<ConnectionInfo, ContractError>;
     fn children(&self, cx: &CallContext, c: &ConnectionContext, r: &ChildrenRequest) -> Result<ChildrenPage, ContractError>;
+    fn nodes(&self, cx: &CallContext, c: &ConnectionContext, ids: &[NodeId]) -> Result<Vec<ResourceNode>, ContractError>;
     fn detail(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId) -> Result<Detail, ContractError>;
-    fn invoke(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId], args: &Value) -> Result<OperationHandle, ContractError>;
-    fn watch(&self, cx: &CallContext, c: &ConnectionContext, sink: ChangeSink) -> Result<WatchHandle, ContractError>;
-    fn open_stream(&self, cx: &CallContext, c: &ConnectionContext, node: &NodeId, stream: &str, sink: LineSink) -> Result<StreamHandle, ContractError>;
-    fn sample(&self, cx: &CallContext, c: &ConnectionContext, nodes: &[NodeId], sink: SampleSink) -> Result<StreamHandle, ContractError>;
+    fn invoke(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId], progress: &OperationSink) -> Result<OperationEnd, ContractError>;
+    fn watch(&self, cx: &CallContext, c: &ConnectionContext, changes: &ChangeSink) -> Result<(), ContractError>;
 }
 ```
+
+What differs from the first sketch, and why:
+
+- **No `describe()`.** The kinds, actions and filters come from the manifest, `[[contributes.services]]`, so they are known before any code runs. See [the manifest reference](../extensions.md#services).
+- **`nodes()` is new.** A change names a few resources; the core reads those and not their whole group.
+- **`invoke` and `watch` block** on their worker and end with the call. A handle would have been a second way to cancel.
+- **An action may name several classes**, because the owner's amendment of 2026-12-11 classifies by effect.
+- **Streams and metrics** join the contract as version 1.1 (DS-003).
+
+### The tool window {#window}
+
+![The Services window with a test service named Build farm: four workers with their status, one selected, and its details beside the tree with a hidden access key and a table of queues.](/img/docs/architecture/services/services-dark.png)
+
+The window is offered while an extension declares a service. The pictures show the test service; no product has one yet.
+
+| Part | Behaviour |
+|---|---|
+| Tree | Reads a group when it is opened, 500 at a time. **Read More** asks for the next page. Statuses are words with a coloured dot |
+| Selection | Click, **Ctrl** or **Command** click, **Shift** click; arrows, **Home**, **End**, **Enter** and **Space** on the keyboard |
+| Actions | Buttons above the tree, beside the chosen row and in the context menu show what applies to everything selected. One that is not allowed is greyed out and says why |
+| Filter | The service filters when it can. Otherwise Sorite filters what was already read, and says so |
+| Details | Of the one selected resource. A sensitive value stays hidden until the person asks to see it, and is hidden again when another resource is chosen |
+| Hidden window | Reads nothing. A question that was open is taken back |
+
+Before something is removed or run, Sorite asks. The title, the list of what is affected and the consequence are Sorite's own words; the provider's sentence is quoted under its name. **Cancel** has the focus. If anything the person was told about changed before they agreed, nothing is done.
+
+![Sorite asks before removing two workers. It lists both, says they are removed for good, quotes the service, and Cancel has the focus.](/img/docs/architecture/services/confirm-dark.png)
 
 `ConnectionContext` is built by the core: the connection id, its execution target, the non-secret configuration, the granted classes and a way to obtain a named secret **for this call only**. The provider never stores it.
 
@@ -179,7 +198,9 @@ An operation whose result is unknown (the process was killed, the connection dro
 - **Streams** reuse the output channel store (PF-011): each stream is a channel `services/<connection>/<stream>` with the existing bounds (2,000 lines, 512 KiB), pulled by sequence number. A stream is opened by a shown view or an explicit follow action, and closed when its last viewer goes away (logs may keep a bounded tail). When the reader falls behind, the provider's sink applies backpressure: lines are dropped oldest-first and the gap is marked, never buffered without bound.
 - **Metrics** are rings of at most 120 samples per series and at most 32 series per connection. Sampling runs only while a metrics view is shown, and stops within one interval of it being hidden.
 
-### Bounds (proposed)
+### Bounds
+
+The rows for streams and series are for DS-003; the others are in force.
 
 | What | Bound | Overflow |
 |---|---|---|

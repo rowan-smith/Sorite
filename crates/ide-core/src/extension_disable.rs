@@ -48,6 +48,8 @@ pub enum OperationKind {
     Vcs,
     /// A request to a model provider it binds (P4-035).
     AiRequest,
+    /// An operation on a service it declares (DS-002).
+    Service,
 }
 
 impl OperationKind {
@@ -58,6 +60,7 @@ impl OperationKind {
             Self::Refactoring => "refactoring preview",
             Self::Vcs => "version control operation",
             Self::AiRequest => "AI request",
+            Self::Service => "service operation",
         }
     }
 }
@@ -371,6 +374,16 @@ impl Ide {
                     extension: extension.to_owned(),
                 }),
         );
+        out.extend(
+            self.services_owned_operations(extension)
+                .into_iter()
+                .map(|(id, title)| OwnedOperation {
+                    kind: OperationKind::Service,
+                    id,
+                    title,
+                    extension: extension.to_owned(),
+                }),
+        );
         if let Some(service) = self.ai.as_deref().and_then(|ai| ai.service()) {
             for kind in self.ai_kinds_of(extension) {
                 out.extend(
@@ -416,6 +429,20 @@ impl Ide {
             parts.push(format!(
                 "{vcs} version control operation{}",
                 if vcs == 1 { "" } else { "s" }
+            ));
+        }
+        let services = self.services_owned_operations(extension).len();
+        if services > 0 {
+            parts.push(format!(
+                "{services} service operation{}",
+                if services == 1 { "" } else { "s" }
+            ));
+        }
+        let reads = self.services_owned_reads(extension);
+        if reads > 0 {
+            parts.push(format!(
+                "{reads} service read{}",
+                if reads == 1 { "" } else { "s" }
             ));
         }
         if runs > 0 {

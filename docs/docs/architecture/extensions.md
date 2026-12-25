@@ -164,7 +164,7 @@ value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = tru
 
 | Field | Rules |
 |---|---|
-| `activation` | `onStartup` (declarative only), `onLanguage:<id>`, `onCommand:<own command>`, `onView:<qualified view id>`, `onWorkspaceContains:<relative path>` (up to 4 segments; `*` only in the last, matched against one folder's names). `onProject:<kind>` (project discovery reported a project of that language id), `onServiceKind:<id>` (parsed; fired once the Services subsystem lands in DS-002). Each contributed language and command is also an implicit event. Without `onStartup` nothing activates at start-up |
+| `activation` | `onStartup` (declarative only), `onLanguage:<id>`, `onCommand:<own command>`, `onView:<qualified view id>`, `onWorkspaceContains:<relative path>` (up to 4 segments; `*` only in the last, matched against one folder's names). `onProject:<kind>` (project discovery reported a project of that language id), `onServiceKind:<id>` (a connection to that service answered; the service by its full id or by the part after the `/`). Each contributed language and command is also an implicit event. Without `onStartup` nothing activates at start-up |
 | `permissions` | Names from the [permissions table](./platform/extension-platform.md#permissions): `workspace.read`, `process.launch:<tool>`, `network:<host>`, … Each needs a reason of 1 to 200 bytes. `ui.customView` is reserved |
 | `requires` | Up to 16; a plain id, or `{ id, version }` with a semver range |
 | Language `icon` | `badge`: 1 to 3 visible characters (no spaces, control or invisible characters), such as `RS`, `C#`, `M↓`. `tone`: `green`, `blue`, `yellow`, `orange`, `purple`, `red`, `teal` or `muted`, a role the theme colours, never a colour. Read as `LanguageDefinition::icon` (`ide.languages().detect(path).icon`); without one, frontends draw a generic icon. Supporting formats (JSON, YAML, TOML, Markdown, Git files) have built-in icons |
@@ -298,6 +298,19 @@ Consent and supervision are not a sandbox. An approved program runs with your fu
 | Not available | Markdown and forms as content, notifications, and menus of the source control, test or debug views |
 
 `menu_group` puts a command under a named submenu in context menus. Two extensions with the same group name share it.
+
+### Services {#services}
+
+`[[contributes.services]]` (format 6, at most 8 for each extension) declares a service for the [Services tool window](./platform/services.md). Data only: `ide_extensions::services` checks it, and the code that answers is compiled into Sorite and bound by the service's full id (ADR 0069). A service without such code is shown as unavailable; declaring one reaches nothing.
+
+| Key | Meaning |
+|---|---|
+| `id`, `title`, `icon` | The full id is `<extension>/<id>`. Icons are names from Sorite's own set |
+| `connection_kinds` | At least one: how a service is reached (`id`, `title`) |
+| `resource_kinds` | What there is (`id`, `title`, `icon`) |
+| `actions` | `id`, `title`, `icon`, the `kinds` it applies to, its `classes` (`inspect`, `operate`, `destroy`, `execute`), its `placement` (`toolbar`, `context_menu`, `inline`), an optional `confirm` sentence, and `max_nodes`. `destroy` and `execute` are always asked about |
+| `facets` | Choices that narrow the tree (`id`, `title`, `values`) |
+| `filters_text` | The service filters by text itself |
 
 ### Schemas and run templates {#project-data}
 

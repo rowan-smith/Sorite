@@ -29,7 +29,6 @@
 
 ## Order
 
-- 002 — Services contracts: lazy resource trees, actions, filters and details (`002-services-view-contracts.md`)
 - 003 — Services streams and metric series (`003-streams-metrics.md`)
 - 004 — Service connections and service permission classes (`004-connections-permissions.md`)
 - 005 — Provider terminals and provider run-configuration types (`005-execution-hooks.md`)

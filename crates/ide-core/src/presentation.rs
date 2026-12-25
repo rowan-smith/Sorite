@@ -1064,19 +1064,8 @@ fn builtin_entries() -> Vec<Presentation> {
 
 // ---- declarative view data ----------------------------------------------------------
 
-/// One typed cell. Every string is plain text.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
-pub enum Cell {
-    Text(String),
-    Number(f64),
-    Badge(String),
-    Icon(String),
-    /// A workspace-relative path, shown as text.
-    Path(String),
-    /// Milliseconds since the Unix epoch.
-    Timestamp(i64),
-}
+/// One typed cell (shared with Services, ADR 0067).
+pub use ide_contracts::Cell;
 
 /// A registered command with arguments, run when the person picks it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

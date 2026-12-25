@@ -1,0 +1,2256 @@
+//! Services (ADR 0067): resources outside the workspace, shown as trees
+//! that are read as they are opened.
+//!
+//! A service *kind* is data: its resource kinds, actions and facets come
+//! from an extension's manifest (`[[contributes.services]]`). A *provider*
+//! is code compiled into Sorite that answers for one kind. This subsystem
+//! owns everything between them and the window: connections, the cache of
+//! what was read, the watch that says what changed, and the record of
+//! every operation. It knows no service by name.
+//!
+//! The owner thread only does bookkeeping. Calls run on their own threads
+//! with a deadline and a cancellation token, and every reply is bounded
+//! and cleaned before it is stored. Nothing is read, connected or watched
+//! while no Services view is shown: [`IDLE_GRACE`] after the last one is
+//! hidden, watches stop and what was read is dropped.
+//!
+//! Until connections have grants of their own (ADR 0068, DS-004), a
+//! connection may only be read; actions that change anything are refused.
+
+#[cfg(any(test, feature = "testing"))]
+pub mod synthetic;
+mod workers;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use ide_contracts::services::{
+    ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress, OperationSink,
+    ServiceProvider,
+};
+use ide_contracts::{
+    CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline, Detail,
+    DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ResourceNode,
+    ServiceClass, ServiceConnectionId, ServiceFilter, ServiceKindDescriptor, bound_nodes,
+    service_line,
+};
+
+use crate::Ide;
+use crate::invalidations::Invalidation;
+use crate::subsystem::{Cx, Subsystem};
+use workers::Workers;
+
+/// Resources kept of one connection.
+pub const MAX_CACHED_NODES: usize = 20_000;
+/// Resources kept over every connection.
+pub const MAX_CACHED_NODES_ALL: usize = 100_000;
+/// Calls of one connection running at once.
+pub const MAX_CALLS: usize = 8;
+/// Of those, operations, so that long ones never stop the tree.
+pub const MAX_OPERATION_CALLS: usize = 4;
+/// Calls running at once over every connection.
+pub const MAX_CALLS_ALL: usize = workers::MAX_WORKERS;
+/// Calls waiting for a place; more are refused.
+pub const MAX_PENDING_CALLS: usize = 128;
+/// Connections in use at once.
+pub const MAX_CONNECTED: usize = 8;
+/// Connections known.
+pub const MAX_CONNECTIONS: usize = 64;
+/// Operations remembered per connection, the oldest finished ones dropped.
+pub const MAX_OPERATIONS: usize = 100;
+/// Details kept per connection.
+pub const MAX_DETAILS: usize = 8;
+/// How long a read may take.
+pub const READ_TIME: Duration = Duration::from_secs(30);
+/// Changes are taken from a watch at most this often.
+pub const CHANGE_INTERVAL: Duration = Duration::from_millis(250);
+/// After the last view is hidden, connections stay this long.
+pub const IDLE_GRACE: Duration = Duration::from_secs(30);
+/// The surface that wakes extensions when the Services window is shown.
+pub const SERVICES_SURFACE: &str = "sorite.services/services";
+/// The Services tool window.
+pub const SERVICES_VIEW: &str = "services";
+
+/// Where a connection stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ConnectionState {
+    /// Not in use: nothing shows it.
+    #[default]
+    Idle,
+    Connecting,
+    /// What answered, for people.
+    Connected(String),
+    Unavailable(String),
+}
+
+/// A service kind this build knows.
+#[derive(Debug, Clone)]
+pub struct ServiceKindView {
+    pub descriptor: Arc<ServiceKindDescriptor>,
+    /// Why nothing can use it, when so.
+    pub off: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectionView {
+    pub id: ServiceConnectionId,
+    pub name: String,
+    pub kind: Arc<ServiceKindDescriptor>,
+    pub state: ConnectionState,
+    pub filter: ServiceFilter,
+    /// Grows when everything read from the service was given up.
+    pub epoch: u64,
+    /// Why changes are not followed, when they are not.
+    pub unwatched: Option<String>,
+}
+
+/// The resources under one node, as far as they have been read.
+#[derive(Debug, Clone, Default)]
+pub struct ChildList {
+    pub nodes: Vec<ResourceNode>,
+    pub total: Option<u64>,
+    pub more: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// Something was cut to fit the limits.
+    pub truncated: bool,
+    /// The connection keeps as many resources as it may: narrow the tree.
+    pub full: bool,
+}
+
+struct List {
+    view: ChildList,
+    next: Option<String>,
+    ticket: Option<u64>,
+    /// Read at least once.
+    read: bool,
+    stale: bool,
+    shown: Instant,
+}
+
+/// One resource's details.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DetailView {
+    Loading,
+    /// Sensitive values are replaced by [`MASK`] unless asked for.
+    Ready(Arc<Detail>),
+    Failed(String),
+}
+
+/// What a hidden value shows.
+pub const MASK: &str = "••••••••";
+
+struct DetailEntry {
+    node: NodeId,
+    raw: Option<Detail>,
+    view: DetailView,
+    revealed: BTreeSet<(usize, usize)>,
+    ticket: Option<u64>,
+    stale: bool,
+}
+
+/// How an operation stands. The words differ on purpose: stopping Sorite's
+/// part, asking the service to stop and undoing something are three
+/// things, and the last is never promised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationState {
+    Waiting,
+    Running,
+    /// Asked to stop; not ended yet.
+    Cancelling,
+    Completed(String),
+    Failed(String),
+    CancelledLocally,
+    CancelRequested,
+    Uncertain(String),
+}
+
+impl OperationState {
+    pub fn is_live(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Running | Self::Cancelling)
+    }
+
+    /// For people.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Waiting => "Waiting".into(),
+            Self::Running => "Running".into(),
+            Self::Cancelling => "Stopping".into(),
+            Self::Completed(m) if m.is_empty() => "Done".into(),
+            Self::Completed(m) => m.clone(),
+            Self::Failed(reason) => format!("Failed: {reason}"),
+            Self::CancelledLocally => {
+                "Stopped here; the service was not asked and may carry on".into()
+            }
+            Self::CancelRequested => "The service was asked to stop".into(),
+            Self::Uncertain(reason) => format!("Outcome unknown: {reason}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationView {
+    pub id: u64,
+    pub connection: ServiceConnectionId,
+    /// The action's title.
+    pub title: String,
+    /// What it acts on, by name.
+    pub targets: Vec<String>,
+    pub state: OperationState,
+    pub progress: OperationProgress,
+    /// The resources were read again after it ended.
+    pub reconciled: bool,
+}
+
+struct Operation {
+    view: OperationView,
+    nodes: Vec<NodeId>,
+    ticket: u64,
+    sink: OperationSink,
+}
+
+/// What an action would do, for the confirmation Sorite itself draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceConfirmation {
+    pub id: u64,
+    pub connection: ServiceConnectionId,
+    pub connection_name: String,
+    pub service: String,
+    pub action: String,
+    pub title: String,
+    /// The provider's own sentence, as text.
+    pub text: Option<String>,
+    pub classes: Vec<ServiceClass>,
+    /// Names, with ids where they differ.
+    pub targets: Vec<String>,
+}
+
+struct PendingConfirmation {
+    view: ServiceConfirmation,
+    epoch: u64,
+    nodes: Vec<(NodeId, String, String)>,
+}
+
+/// What asking for an action led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Invoked {
+    /// Nothing happened yet: show this and call
+    /// [`Ide::service_confirm`].
+    Confirm(Box<ServiceConfirmation>),
+    Started(u64),
+}
+
+/// A watch that is running, or was told to stop and has not returned.
+struct Watch {
+    connection: ServiceConnectionId,
+    cancel: CancelToken,
+}
+
+struct Connection {
+    name: String,
+    kind: String,
+    connection_kind: String,
+    settings: Arc<BTreeMap<String, String>>,
+    /// What the person allowed (DS-004). Reading only, until then.
+    classes: BTreeSet<ServiceClass>,
+    state: ConnectionState,
+    epoch: u64,
+    filter: ServiceFilter,
+    lists: HashMap<Option<NodeId>, List>,
+    details: VecDeque<DetailEntry>,
+    operations: VecDeque<Operation>,
+    /// The watch's ticket and where it reports.
+    watch: Option<(u64, ChangeSink)>,
+    unwatched: Option<String>,
+    next_changes: Option<Instant>,
+    /// A read of changed resources is on its way.
+    reading_changes: bool,
+}
+
+impl Connection {
+    fn cached(&self) -> usize {
+        self.lists.values().map(|l| l.view.nodes.len()).sum()
+    }
+
+    fn node(&self, id: &NodeId) -> Option<&ResourceNode> {
+        self.lists
+            .values()
+            .find_map(|l| l.view.nodes.iter().find(|n| n.id == *id))
+    }
+
+    /// Drop the lists below these nodes, which are gone.
+    fn drop_below(&mut self, gone: Vec<NodeId>) {
+        let mut gone = gone;
+        while let Some(id) = gone.pop() {
+            if let Some(list) = self.lists.remove(&Some(id)) {
+                gone.extend(list.view.nodes.into_iter().map(|n| n.id));
+            }
+        }
+    }
+
+    /// The list under `root` and every one below it is out of date.
+    fn stale_below(&mut self, root: Option<NodeId>) {
+        let mut roots = vec![root];
+        while let Some(root) = roots.pop() {
+            if let Some(list) = self.lists.get_mut(&root) {
+                list.stale = true;
+                roots.extend(
+                    list.view
+                        .nodes
+                        .iter()
+                        .filter(|n| n.has_children)
+                        .map(|n| Some(n.id.clone())),
+                );
+            }
+        }
+    }
+
+    fn all_stale(&mut self) {
+        for list in self.lists.values_mut() {
+            list.stale = true;
+        }
+        for detail in &mut self.details {
+            detail.stale = true;
+        }
+    }
+}
+
+struct Kind {
+    descriptor: Arc<ServiceKindDescriptor>,
+    /// Declared by an extension's manifest, not by this build.
+    declared: bool,
+    off: Option<String>,
+}
+
+enum Call {
+    Connect,
+    Children {
+        parent: Option<NodeId>,
+        filter: ServiceFilter,
+        /// Read on from here; from the start when `None`.
+        from: Option<String>,
+        /// Read pages until there are this many.
+        want: usize,
+    },
+    Nodes {
+        ids: Vec<NodeId>,
+        operation: Option<u64>,
+    },
+    Detail {
+        node: NodeId,
+    },
+    Invoke {
+        operation: u64,
+        action: String,
+        nodes: Vec<NodeId>,
+        sink: OperationSink,
+    },
+}
+
+struct PendingCall {
+    ticket: u64,
+    connection: ServiceConnectionId,
+    epoch: u64,
+    call: Call,
+}
+
+struct Read {
+    nodes: Vec<ResourceNode>,
+    next: Option<String>,
+    total: Option<u64>,
+    truncated: bool,
+}
+
+enum Reply {
+    Connect(Result<ConnectionInfo, ContractError>),
+    Children(Option<NodeId>, bool, Result<Read, ContractError>),
+    Nodes(
+        Vec<NodeId>,
+        Option<u64>,
+        Result<Vec<ResourceNode>, ContractError>,
+    ),
+    Detail(NodeId, Result<Detail, ContractError>),
+    Invoke(u64, Result<OperationEnd, ContractError>),
+    WatchEnded(Result<(), ContractError>),
+}
+
+struct Answer {
+    ticket: u64,
+    connection: ServiceConnectionId,
+    epoch: u64,
+    reply: Reply,
+}
+
+struct Running {
+    connection: ServiceConnectionId,
+    cancel: CancelToken,
+    operation: bool,
+    /// When a read is given up; its thread is still counted until it
+    /// returns.
+    deadline: Option<Instant>,
+    /// What to say was given up.
+    what: Option<Reply>,
+}
+
+/// The Services subsystem.
+pub(crate) struct ServicesState {
+    kinds: BTreeMap<String, Kind>,
+    providers: BTreeMap<String, Arc<dyn ServiceProvider>>,
+    connections: BTreeMap<ServiceConnectionId, Connection>,
+    pending: VecDeque<PendingCall>,
+    running: HashMap<u64, Running>,
+    watches: HashMap<u64, Watch>,
+    workers: Workers,
+    answers: (Sender<Answer>, Receiver<Answer>),
+    confirmation: Option<PendingConfirmation>,
+    next: u64,
+    shown: bool,
+    /// When the grace after the last view was hidden ends.
+    idle_at: Option<Instant>,
+    /// Kinds that answered, and those not told to extensions yet.
+    reported: BTreeSet<String>,
+    newly_reported: Vec<String>,
+    /// Operations that started, for their notification.
+    started: Vec<u64>,
+    calls: u64,
+}
+
+impl Default for ServicesState {
+    fn default() -> Self {
+        Self {
+            kinds: BTreeMap::new(),
+            providers: BTreeMap::new(),
+            connections: BTreeMap::new(),
+            pending: VecDeque::new(),
+            running: HashMap::new(),
+            watches: HashMap::new(),
+            workers: Workers::default(),
+            answers: channel(),
+            confirmation: None,
+            next: 1,
+            shown: false,
+            idle_at: None,
+            reported: BTreeSet::new(),
+            newly_reported: Vec::new(),
+            started: Vec::new(),
+            calls: 0,
+        }
+    }
+}
+
+fn given_up(what: &Call) -> Reply {
+    let late = ContractError::TimedOut;
+    match what {
+        Call::Connect => Reply::Connect(Err(late)),
+        Call::Children { parent, from, .. } => {
+            Reply::Children(parent.clone(), from.is_some(), Err(late))
+        }
+        Call::Nodes { ids, operation } => Reply::Nodes(ids.clone(), *operation, Err(late)),
+        Call::Detail { node } => Reply::Detail(node.clone(), Err(late)),
+        Call::Invoke { operation, .. } => Reply::Invoke(*operation, Err(late)),
+    }
+}
+
+/// Carry out a call on a worker. The reply is bounded here, off the owner
+/// thread.
+fn carry_out(
+    provider: &dyn ServiceProvider,
+    kind: &ServiceKindDescriptor,
+    cx: &CallContext,
+    to: &ConnectionContext,
+    call: Call,
+) -> Reply {
+    match call {
+        Call::Connect => Reply::Connect(provider.test_connection(cx, to)),
+        Call::Children {
+            parent,
+            filter,
+            from,
+            want,
+        } => {
+            let appending = from.is_some();
+            let mut read = Read {
+                nodes: Vec::new(),
+                next: None,
+                total: None,
+                truncated: false,
+            };
+            let mut page = from;
+            let mut seen = HashSet::new();
+            let result = loop {
+                let request = ChildrenRequest {
+                    parent: parent.clone(),
+                    filter: filter.clone(),
+                    page: page.take(),
+                };
+                match provider.children(cx, to, &request) {
+                    Err(err) => break Err(err),
+                    Ok(mut answer) => {
+                        read.truncated |= answer.bound(kind);
+                        read.total = answer.total;
+                        read.next = answer.next;
+                        let empty = answer.nodes.is_empty();
+                        read.nodes.extend(
+                            answer
+                                .nodes
+                                .into_iter()
+                                .filter(|n| seen.insert(n.id.clone())),
+                        );
+                        if read.nodes.len() >= want || read.next.is_none() || empty {
+                            break Ok(read);
+                        }
+                        if cx.cancel().is_cancelled() {
+                            break Err(ContractError::Cancelled);
+                        }
+                        page.clone_from(&read.next);
+                    }
+                }
+            };
+            Reply::Children(parent, appending, result)
+        }
+        Call::Nodes { ids, operation } => {
+            let mut result = provider.nodes(cx, to, &ids);
+            if let Ok(nodes) = &mut result {
+                bound_nodes(nodes, kind);
+            }
+            Reply::Nodes(ids, operation, result)
+        }
+        Call::Detail { node } => {
+            let mut result = provider.detail(cx, to, &node);
+            if let Ok(detail) = &mut result {
+                detail.bound();
+            }
+            Reply::Detail(node, result)
+        }
+        Call::Invoke {
+            operation,
+            action,
+            nodes,
+            sink,
+        } => Reply::Invoke(operation, provider.invoke(cx, to, &action, &nodes, &sink)),
+    }
+}
+
+fn stopped() -> ContractError {
+    ContractError::Failed {
+        reason: "the provider stopped unexpectedly".into(),
+    }
+}
+
+impl ServicesState {
+    fn id(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    fn descriptor(&self, kind: &str) -> Option<&Arc<ServiceKindDescriptor>> {
+        self.kinds.get(kind).map(|k| &k.descriptor)
+    }
+
+    /// Whether calls to the connection can be made: its kind is on and has
+    /// a provider.
+    fn usable(&self, kind: &str) -> Result<(), String> {
+        let Some(k) = self.kinds.get(kind) else {
+            return Err("its extension is not installed".into());
+        };
+        if let Some(why) = &k.off {
+            return Err(why.clone());
+        }
+        if !self.providers.contains_key(kind) {
+            return Err("this build of Sorite has no provider for it".into());
+        }
+        Ok(())
+    }
+
+    fn changed(cx: &mut Cx<'_>, connection: ServiceConnectionId, nodes: Vec<NodeId>) {
+        cx.mark(Invalidation::Services { connection, nodes });
+    }
+
+    // ---- calls ------------------------------------------------------------
+
+    fn call(
+        &mut self,
+        cx: &mut Cx<'_>,
+        connection: ServiceConnectionId,
+        call: Call,
+    ) -> Result<u64, ContractError> {
+        if self.pending.len() >= MAX_PENDING_CALLS {
+            return Err(ContractError::limit("service calls waiting"));
+        }
+        let epoch = self
+            .connections
+            .get(&connection)
+            .map(|c| c.epoch)
+            .ok_or(ContractError::Stale)?;
+        let ticket = self.id();
+        self.pending.push_back(PendingCall {
+            ticket,
+            connection,
+            epoch,
+            call,
+        });
+        self.dispatch(cx);
+        Ok(ticket)
+    }
+
+    /// Start waiting calls that have a place, oldest first; one connection
+    /// at its limit does not hold up the others.
+    fn dispatch(&mut self, cx: &mut Cx<'_>) {
+        let mut at = 0;
+        while self.running.len() < MAX_CALLS_ALL && at < self.pending.len() {
+            let p = &self.pending[at];
+            let operation = matches!(p.call, Call::Invoke { .. });
+            let (mut calls, mut operations) = (0, 0);
+            for r in self.running.values() {
+                if r.connection == p.connection {
+                    calls += 1;
+                    operations += usize::from(r.operation);
+                }
+            }
+            if calls >= MAX_CALLS || (operation && operations >= MAX_OPERATION_CALLS) {
+                at += 1;
+                continue;
+            }
+            let p = self.pending.remove(at).expect("in range");
+            self.start(cx, p);
+        }
+    }
+
+    fn start(&mut self, cx: &mut Cx<'_>, p: PendingCall) {
+        let Some(connection) = self.connections.get_mut(&p.connection) else {
+            return;
+        };
+        let (Some(kind), Some(provider)) = (
+            self.kinds.get(&connection.kind),
+            self.providers.get(&connection.kind),
+        ) else {
+            return;
+        };
+        let cancel = CancelToken::new();
+        let operation = match &p.call {
+            Call::Invoke { operation, .. } => Some(*operation),
+            _ => None,
+        };
+        // An operation has no deadline: only the person, or the service,
+        // ends it.
+        let deadline = operation.is_none().then(|| cx.now + READ_TIME);
+        let context = CallContext::new(
+            Caller::User,
+            cancel.clone(),
+            deadline.map_or(Deadline::NONE, Deadline::at),
+        );
+        let to = ConnectionContext {
+            connection: p.connection,
+            connection_kind: connection.connection_kind.clone(),
+            settings: Arc::clone(&connection.settings),
+        };
+        if let Some(op) = operation
+            && let Some(op) = connection.operations.iter_mut().find(|o| o.view.id == op)
+        {
+            op.view.state = OperationState::Running;
+        }
+        let provider = Arc::clone(provider);
+        let kind = Arc::clone(&kind.descriptor);
+        let (answers, waker) = (self.answers.0.clone(), Arc::clone(cx.waker));
+        let what = given_up(&p.call);
+        let on_panic = given_up(&p.call);
+        let (ticket, id, epoch) = (p.ticket, p.connection, p.epoch);
+        let call = p.call;
+        let job = Box::new(move || {
+            let reply = catch_unwind(AssertUnwindSafe(|| {
+                carry_out(&*provider, &kind, &context, &to, call)
+            }))
+            .unwrap_or_else(|_| with_error(on_panic, stopped()));
+            let _ = answers.send(Answer {
+                ticket,
+                connection: id,
+                epoch,
+                reply,
+            });
+            waker();
+        });
+        self.calls += 1;
+        self.running.insert(
+            ticket,
+            Running {
+                connection: id,
+                cancel,
+                operation: operation.is_some(),
+                deadline,
+                what: Some(what),
+            },
+        );
+        if let Err(err) = self.workers.run(job) {
+            let failed = ContractError::Failed {
+                reason: format!("could not start a thread: {err}"),
+            };
+            if let Some(what) = self.running.remove(&ticket).and_then(|r| r.what) {
+                self.take(cx, id, epoch, ticket, with_error(what, failed));
+            }
+        }
+    }
+
+    /// Cancel the reads of a connection, and its operations when asked.
+    fn cancel_calls(&mut self, connection: ServiceConnectionId, operations: bool) {
+        self.pending.retain(|p| {
+            p.connection != connection || (!operations && matches!(p.call, Call::Invoke { .. }))
+        });
+        for r in self.running.values_mut() {
+            if r.connection == connection && (operations || !r.operation) {
+                if !r.operation {
+                    r.what = None;
+                }
+                r.cancel.cancel();
+            }
+        }
+    }
+
+    // ---- connections ------------------------------------------------------
+
+    /// Everything read from a connection is given up; its operations stay.
+    fn let_go(&mut self, id: ServiceConnectionId, state: ConnectionState) {
+        self.cancel_calls(id, false);
+        if let Some(c) = self.connections.get_mut(&id) {
+            c.state = state;
+            c.epoch += 1;
+            c.lists.clear();
+            c.details.clear();
+            c.unwatched = None;
+            c.next_changes = None;
+            c.reading_changes = false;
+            if let Some((ticket, _)) = c.watch.take()
+                && let Some(watch) = self.watches.get(&ticket)
+            {
+                watch.cancel.cancel();
+            }
+        }
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|p| p.view.connection == id)
+        {
+            self.confirmation = None;
+        }
+    }
+
+    fn connected(&self) -> usize {
+        self.connections
+            .values()
+            .filter(|c| {
+                matches!(
+                    c.state,
+                    ConnectionState::Connecting | ConnectionState::Connected(_)
+                )
+            })
+            .count()
+    }
+
+    fn connect(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+        let Some(kind) = self.connections.get(&id).map(|c| c.kind.clone()) else {
+            return;
+        };
+        let state = if let Err(why) = self.usable(&kind) {
+            ConnectionState::Unavailable(why)
+        } else if self.connected() >= MAX_CONNECTED {
+            ConnectionState::Unavailable(format!(
+                "{MAX_CONNECTED} services are in use already; close one first"
+            ))
+        } else {
+            ConnectionState::Connecting
+        };
+        self.let_go(id, state.clone());
+        if state == ConnectionState::Connecting
+            && let Err(err) = self.call(cx, id, Call::Connect)
+        {
+            self.let_go(id, ConnectionState::Unavailable(err.to_string()));
+        }
+        Self::changed(cx, id, Vec::new());
+    }
+
+    /// Connect what is shown and not connected.
+    fn connect_shown(&mut self, cx: &mut Cx<'_>) {
+        let idle: Vec<_> = self
+            .connections
+            .iter()
+            .filter(|(_, c)| c.state == ConnectionState::Idle)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in idle {
+            self.connect(cx, id);
+        }
+    }
+
+    fn start_watch(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+        let ticket = self.id();
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let Some(provider) = self.providers.get(&c.kind).map(Arc::clone) else {
+            return;
+        };
+        let cancel = CancelToken::new();
+        let sink = ChangeSink::new(Arc::clone(cx.waker));
+        let context = CallContext::new(Caller::User, cancel.clone(), Deadline::NONE);
+        let to = ConnectionContext {
+            connection: id,
+            connection_kind: c.connection_kind.clone(),
+            settings: Arc::clone(&c.settings),
+        };
+        let (answers, waker, epoch) = (self.answers.0.clone(), Arc::clone(cx.waker), c.epoch);
+        let reports = sink.clone();
+        let started = std::thread::Builder::new()
+            .name("services-watch".into())
+            .spawn(move || {
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| provider.watch(&context, &to, &reports)))
+                        .unwrap_or_else(|_| Err(stopped()));
+                let _ = answers.send(Answer {
+                    ticket,
+                    connection: id,
+                    epoch,
+                    reply: Reply::WatchEnded(result),
+                });
+                waker();
+            });
+        match started {
+            Ok(_) => {
+                c.watch = Some((ticket, sink));
+                self.watches.insert(
+                    ticket,
+                    Watch {
+                        connection: id,
+                        cancel,
+                    },
+                );
+            }
+            Err(err) => c.unwatched = Some(format!("could not start a thread: {err}")),
+        }
+    }
+
+    // ---- replies ----------------------------------------------------------
+
+    fn take(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        epoch: u64,
+        ticket: u64,
+        reply: Reply,
+    ) {
+        // An operation's end is recorded whatever happened to the
+        // connection meanwhile.
+        if let Reply::Invoke(operation, result) = reply {
+            self.operation_ended(cx, id, operation, result);
+            return;
+        }
+        if let Reply::Nodes(_, Some(operation), result) = &reply
+            && let Some(c) = self.connections.get_mut(&id)
+            && let Some(op) = c.operations.iter_mut().find(|o| o.view.id == *operation)
+        {
+            op.view.reconciled = result.is_ok();
+        }
+        let Some(c) = self.connections.get_mut(&id).filter(|c| c.epoch == epoch) else {
+            return;
+        };
+        match reply {
+            Reply::Invoke(..) => {}
+            Reply::Connect(Ok(info)) => {
+                c.state = ConnectionState::Connected(service_line(&info.summary));
+                let kind = c.kind.clone();
+                if self.reported.insert(kind.clone()) {
+                    self.newly_reported.push(kind);
+                }
+                self.start_watch(cx, id);
+                Self::changed(cx, id, Vec::new());
+            }
+            Reply::Connect(Err(err)) => {
+                self.let_go(
+                    id,
+                    ConnectionState::Unavailable(service_line(&err.to_string())),
+                );
+                Self::changed(cx, id, Vec::new());
+            }
+            Reply::Children(parent, appending, result) => {
+                self.take_children(cx, id, ticket, parent, appending, result);
+            }
+            Reply::Nodes(ids, operation, result) => {
+                if operation.is_none() {
+                    c.reading_changes = false;
+                }
+                match result {
+                    Ok(nodes) => {
+                        let mut fresh: HashMap<NodeId, ResourceNode> =
+                            nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+                        fresh.retain(|id, _| ids.contains(id));
+                        let gone: HashSet<&NodeId> =
+                            ids.iter().filter(|i| !fresh.contains_key(*i)).collect();
+                        for list in c.lists.values_mut() {
+                            let before = list.view.nodes.len();
+                            list.view.nodes.retain_mut(|n| {
+                                if let Some(new) = fresh.get(&n.id) {
+                                    n.clone_from(new);
+                                }
+                                !gone.contains(&n.id)
+                            });
+                            let removed = (before - list.view.nodes.len()) as u64;
+                            list.view.total = list.view.total.map(|t| t.saturating_sub(removed));
+                        }
+                        c.drop_below(gone.into_iter().cloned().collect());
+                        for d in &mut c.details {
+                            d.stale |= ids.contains(&d.node);
+                        }
+                        Self::changed(cx, id, ids);
+                    }
+                    Err(_) => {
+                        // What changed is not known: read again what is
+                        // shown.
+                        c.all_stale();
+                        Self::changed(cx, id, Vec::new());
+                    }
+                }
+            }
+            Reply::Detail(node, result) => {
+                if let Some(d) = c
+                    .details
+                    .iter_mut()
+                    .find(|d| d.node == node && d.ticket == Some(ticket))
+                {
+                    d.ticket = None;
+                    match result {
+                        Ok(detail) => {
+                            // A value shown before may be another one now.
+                            if d.raw.as_ref() != Some(&detail) {
+                                d.revealed.clear();
+                            }
+                            d.view = DetailView::Ready(Arc::new(masked(&detail, &d.revealed)));
+                            d.raw = Some(detail);
+                        }
+                        Err(err) => {
+                            d.raw = None;
+                            d.view = DetailView::Failed(service_line(&err.to_string()));
+                        }
+                    }
+                    Self::changed(cx, id, vec![node]);
+                }
+            }
+            Reply::WatchEnded(result) => {
+                if c.watch.as_ref().is_some_and(|(t, _)| *t == ticket) {
+                    c.watch = None;
+                    c.unwatched = Some(match result {
+                        Err(ContractError::Unsupported) => {
+                            "This service does not say what changes. Refresh to read it again."
+                                .into()
+                        }
+                        Ok(()) => {
+                            "The service stopped saying what changes. Refresh to read it again."
+                                .into()
+                        }
+                        Err(err) => format!(
+                            "Changes are no longer followed: {}. Refresh to read it again.",
+                            service_line(&err.to_string())
+                        ),
+                    });
+                    Self::changed(cx, id, Vec::new());
+                }
+            }
+        }
+    }
+
+    fn take_children(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        ticket: u64,
+        parent: Option<NodeId>,
+        appending: bool,
+        result: Result<Read, ContractError>,
+    ) {
+        let others: usize = self
+            .connections
+            .iter()
+            .filter(|(c, _)| **c != id)
+            .map(|(_, c)| c.cached())
+            .sum();
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if c.lists
+            .get(&parent)
+            .is_none_or(|l| l.ticket != Some(ticket))
+        {
+            return; // A newer read replaced it, or the list is gone.
+        }
+        let read = match result {
+            Ok(read) => read,
+            Err(err) => {
+                let list = c.lists.get_mut(&parent).expect("checked above");
+                list.ticket = None;
+                list.view.loading = false;
+                list.view.error = Some(service_line(&err.to_string()));
+                Self::changed(cx, id, parent.into_iter().collect());
+                return;
+            }
+        };
+        // Make room: what has not been shown for the longest time goes
+        // first, and what still does not fit is not kept.
+        let kept = if appending {
+            c.lists[&parent].view.nodes.len()
+        } else {
+            0
+        };
+        let need = kept + read.nodes.len();
+        let limit = MAX_CACHED_NODES.min(MAX_CACHED_NODES_ALL.saturating_sub(others));
+        let mut rest = c.cached() - c.lists[&parent].view.nodes.len();
+        while rest + need > limit {
+            // Shown lists say so on every frame that draws them.
+            let Some(oldest) = c
+                .lists
+                .iter()
+                .filter(|(k, l)| **k != parent && !l.view.nodes.is_empty())
+                .filter(|(_, l)| cx.now.duration_since(l.shown) > CHANGE_INTERVAL * 8)
+                .min_by_key(|(_, l)| l.shown)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(list) = c.lists.remove(&oldest) {
+                c.drop_below(list.view.nodes.into_iter().map(|n| n.id).collect());
+            }
+            rest = c.cached() - c.lists.get(&parent).map_or(0, |l| l.view.nodes.len());
+        }
+        // The list itself may have been below what was dropped.
+        let Some(list) = c.lists.get_mut(&parent) else {
+            return;
+        };
+        let room = limit.saturating_sub(rest);
+        let mut gone = Vec::new();
+        if appending {
+            let known: HashSet<NodeId> = list.view.nodes.iter().map(|n| n.id.clone()).collect();
+            list.view
+                .nodes
+                .extend(read.nodes.into_iter().filter(|n| !known.contains(&n.id)));
+        } else {
+            let now: HashSet<&NodeId> = read.nodes.iter().map(|n| &n.id).collect();
+            gone = list
+                .view
+                .nodes
+                .iter()
+                .filter(|n| !now.contains(&n.id))
+                .map(|n| n.id.clone())
+                .collect();
+            list.view.nodes = read.nodes;
+        }
+        let full = list.view.nodes.len() > room;
+        list.view.nodes.truncate(room);
+        list.next = read.next.filter(|_| !full);
+        list.ticket = None;
+        list.read = true;
+        list.view.loading = false;
+        list.view.error = None;
+        list.view.more = list.next.is_some();
+        list.view.total = read.total;
+        list.view.truncated = read.truncated || (appending && list.view.truncated);
+        list.view.full = full;
+        c.drop_below(gone);
+        Self::changed(cx, id, parent.into_iter().collect());
+    }
+
+    // ---- reading ----------------------------------------------------------
+
+    /// The list under `parent` is on screen: read it if it has not been,
+    /// or again if it is out of date.
+    fn expand(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId, parent: Option<&NodeId>) {
+        let now = cx.now;
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if !matches!(c.state, ConnectionState::Connected(_)) {
+            return;
+        }
+        let key = parent.cloned();
+        // A list that is there needs no look for its parent: this runs for
+        // every open row while the window is drawn.
+        if !c.lists.contains_key(&key) && key.as_ref().is_some_and(|p| c.node(p).is_none()) {
+            return;
+        }
+        let list = c.lists.entry(key.clone()).or_insert_with(|| List {
+            view: ChildList::default(),
+            next: None,
+            ticket: None,
+            read: false,
+            stale: true,
+            shown: now,
+        });
+        list.shown = now;
+        if !list.stale || list.ticket.is_some() {
+            return;
+        }
+        let want = list.view.nodes.len().max(1);
+        let filter = self.pushed_filter(id);
+        let ticket = self.call(
+            cx,
+            id,
+            Call::Children {
+                parent: key.clone(),
+                filter,
+                from: None,
+                want,
+            },
+        );
+        self.asked(id, &key, ticket);
+        Self::changed(cx, id, key.into_iter().collect());
+    }
+
+    fn asked(
+        &mut self,
+        id: ServiceConnectionId,
+        parent: &Option<NodeId>,
+        ticket: Result<u64, ContractError>,
+    ) {
+        if let Some(list) = self
+            .connections
+            .get_mut(&id)
+            .and_then(|c| c.lists.get_mut(parent))
+        {
+            list.stale = false;
+            match ticket {
+                Ok(t) => {
+                    list.ticket = Some(t);
+                    list.view.loading = true;
+                    list.view.error = None;
+                }
+                Err(err) => list.view.error = Some(err.to_string()),
+            }
+        }
+    }
+
+    /// The filter as far as the provider applies it; the rest is applied
+    /// to what was read.
+    fn pushed_filter(&self, id: ServiceConnectionId) -> ServiceFilter {
+        let Some(c) = self.connections.get(&id) else {
+            return ServiceFilter::default();
+        };
+        let mut filter = c.filter.clone();
+        if !self.descriptor(&c.kind).is_some_and(|d| d.filters_text) {
+            filter.text.clear();
+        }
+        filter
+    }
+
+    fn more(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId, parent: Option<&NodeId>) {
+        let key = parent.cloned();
+        let Some(next) = self
+            .connections
+            .get(&id)
+            .and_then(|c| c.lists.get(&key))
+            .filter(|l| l.ticket.is_none())
+            .and_then(|l| l.next.clone())
+        else {
+            return;
+        };
+        let filter = self.pushed_filter(id);
+        let ticket = self.call(
+            cx,
+            id,
+            Call::Children {
+                parent: key.clone(),
+                filter,
+                from: Some(next),
+                want: 1,
+            },
+        );
+        self.asked(id, &key, ticket);
+        Self::changed(cx, id, key.into_iter().collect());
+    }
+
+    fn set_filter(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId, filter: ServiceFilter) {
+        let before = self.pushed_filter(id);
+        let Some(kind) = self
+            .connections
+            .get(&id)
+            .and_then(|c| self.descriptor(&c.kind))
+            .cloned()
+        else {
+            return;
+        };
+        let filter = kind.clean_filter(filter);
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if c.filter == filter {
+            return;
+        }
+        c.filter = filter;
+        if self.pushed_filter(id) != before {
+            // What was read answers another question. Reads on their way
+            // are given up and the shown lists ask again.
+            let c = self.connections.get_mut(&id).expect("found above");
+            let mut old = Vec::new();
+            for list in c.lists.values_mut() {
+                old.extend(list.ticket.take());
+                list.view.loading = false;
+                list.stale = true;
+                list.view.nodes.truncate(MAX_SERVICE_PAGE);
+            }
+            self.pending.retain(|p| !old.contains(&p.ticket));
+            for ticket in old {
+                if let Some(r) = self.running.get_mut(&ticket) {
+                    r.what = None;
+                    r.cancel.cancel();
+                }
+            }
+        }
+        Self::changed(cx, id, Vec::new());
+    }
+
+    fn refresh(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if !matches!(c.state, ConnectionState::Connected(_)) {
+            if c.state != ConnectionState::Connecting {
+                self.connect(cx, id);
+            }
+            return;
+        }
+        c.all_stale();
+        let unwatched = c.watch.is_none();
+        if unwatched {
+            c.unwatched = None;
+            self.start_watch(cx, id);
+        }
+        Self::changed(cx, id, Vec::new());
+    }
+
+    /// Take what a watch reported, at most once per [`CHANGE_INTERVAL`]
+    /// and while no earlier batch is being read; what comes meanwhile is
+    /// merged in the sink.
+    fn take_changes(&mut self, cx: &mut Cx<'_>) {
+        let ids: Vec<ServiceConnectionId> = self
+            .connections
+            .iter()
+            .filter(|(_, c)| c.watch.as_ref().is_some_and(|(_, s)| s.has_changes()))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            let c = self.connections.get_mut(&id).expect("listed above");
+            let due = *c.next_changes.get_or_insert(cx.now);
+            if c.reading_changes || cx.now < due {
+                continue;
+            }
+            c.next_changes = Some(cx.now + CHANGE_INTERVAL);
+            let Some(changes) = c.watch.as_ref().map(|(_, s)| s.take()) else {
+                continue;
+            };
+            if changes.all {
+                c.all_stale();
+                Self::changed(cx, id, Vec::new());
+                continue;
+            }
+            let mut told: BTreeSet<NodeId> = BTreeSet::new();
+            let mut whole = false;
+            for root in changes.subtrees {
+                match &root {
+                    Some(r) => {
+                        told.insert(r.clone());
+                    }
+                    None => whole = true,
+                }
+                c.stale_below(root);
+            }
+            // Only resources that were read, or whose details are open,
+            // are read again.
+            let known: Vec<NodeId> = c
+                .lists
+                .values()
+                .flat_map(|l| l.view.nodes.iter().map(|n| &n.id))
+                .chain(c.details.iter().map(|d| &d.node))
+                .filter(|n| changes.nodes.contains(n) || told.contains(n))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .take(MAX_CHANGED_NODES)
+                .cloned()
+                .collect();
+            if !known.is_empty() {
+                c.reading_changes = true;
+                if self
+                    .call(
+                        cx,
+                        id,
+                        Call::Nodes {
+                            ids: known,
+                            operation: None,
+                        },
+                    )
+                    .is_err()
+                    && let Some(c) = self.connections.get_mut(&id)
+                {
+                    c.reading_changes = false;
+                    c.all_stale();
+                    whole = true;
+                }
+            }
+            if whole {
+                Self::changed(cx, id, Vec::new());
+            } else if !told.is_empty() {
+                Self::changed(cx, id, told.into_iter().take(MAX_CHANGED_NODES).collect());
+            }
+        }
+    }
+
+    // ---- details ----------------------------------------------------------
+
+    fn open_detail(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId, node: &NodeId) {
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if !matches!(c.state, ConnectionState::Connected(_)) {
+            return;
+        }
+        let at = c.details.iter().position(|d| d.node == *node);
+        match at {
+            Some(at) if !c.details[at].stale || c.details[at].ticket.is_some() => return,
+            Some(at) => {
+                // Moved to the back: the front is dropped first.
+                let entry = c.details.remove(at).expect("found above");
+                c.details.push_back(entry);
+            }
+            None => {
+                if c.details.len() >= MAX_DETAILS {
+                    c.details.pop_front();
+                }
+                c.details.push_back(DetailEntry {
+                    node: node.clone(),
+                    raw: None,
+                    view: DetailView::Loading,
+                    revealed: BTreeSet::new(),
+                    ticket: None,
+                    stale: false,
+                });
+            }
+        }
+        let ticket = self.call(cx, id, Call::Detail { node: node.clone() });
+        if let Some(d) = self
+            .connections
+            .get_mut(&id)
+            .and_then(|c| c.details.iter_mut().find(|d| d.node == *node))
+        {
+            d.stale = false;
+            match ticket {
+                Ok(t) => d.ticket = Some(t),
+                Err(err) => d.view = DetailView::Failed(err.to_string()),
+            }
+        }
+        Self::changed(cx, id, vec![node.clone()]);
+    }
+
+    fn reveal(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        node: &NodeId,
+        field: (usize, usize),
+        show: bool,
+    ) {
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        if !c.classes.contains(&ServiceClass::Inspect) {
+            return;
+        }
+        if let Some(d) = c.details.iter_mut().find(|d| d.node == *node)
+            && let Some(raw) = &d.raw
+        {
+            if show {
+                d.revealed.insert(field);
+            } else {
+                d.revealed.remove(&field);
+            }
+            d.view = DetailView::Ready(Arc::new(masked(raw, &d.revealed)));
+            Self::changed(cx, id, vec![node.clone()]);
+        }
+    }
+
+    // ---- operations -------------------------------------------------------
+
+    /// Check an action against what its kind declares, the connection's
+    /// permissions and the resources as they are known now.
+    fn check(
+        &self,
+        id: ServiceConnectionId,
+        action: &str,
+        nodes: &[NodeId],
+    ) -> Result<PendingConfirmation, ContractError> {
+        let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
+        self.usable(&c.kind)
+            .map_err(|reason| ContractError::Unavailable { reason })?;
+        if !matches!(c.state, ConnectionState::Connected(_)) {
+            return Err(ContractError::Unavailable {
+                reason: format!("{} is not connected", c.name),
+            });
+        }
+        let kind = self.descriptor(&c.kind).ok_or(ContractError::Unsupported)?;
+        let action = kind.action(action).ok_or(ContractError::Unsupported)?;
+        let unique: BTreeSet<&NodeId> = nodes.iter().collect();
+        if unique.is_empty() || unique.len() > action.max_nodes as usize {
+            return Err(ContractError::Limit {
+                what: format!("{} takes 1 to {} at once", action.title, action.max_nodes),
+            });
+        }
+        let mut known = Vec::new();
+        for node in unique {
+            let n = c.node(node).ok_or(ContractError::Stale)?;
+            if !action.kinds.contains(&n.kind) {
+                return Err(ContractError::Unsupported);
+            }
+            known.push((n.id.clone(), n.kind.clone(), n.label.clone()));
+        }
+        if let Some(missing) = action.classes.iter().find(|k| !c.classes.contains(k)) {
+            return Err(ContractError::Denied {
+                reason: format!("{} may not be used to {}", c.name, missing.label()),
+                needs: Some(format!("the permission to {}", missing.label())),
+            });
+        }
+        Ok(PendingConfirmation {
+            view: ServiceConfirmation {
+                id: 0,
+                connection: id,
+                connection_name: c.name.clone(),
+                service: kind.title.clone(),
+                action: action.id.clone(),
+                title: action.title.clone(),
+                text: action.confirm.clone(),
+                classes: action.classes.clone(),
+                targets: known
+                    .iter()
+                    .map(|(id, _, label)| {
+                        if label == id.as_str() {
+                            label.clone()
+                        } else {
+                            format!("{label} ({id})")
+                        }
+                    })
+                    .collect(),
+            },
+            epoch: c.epoch,
+            nodes: known,
+        })
+    }
+
+    fn invoke(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        action: &str,
+        nodes: &[NodeId],
+    ) -> Result<Invoked, ContractError> {
+        let mut plan = self.check(id, action, nodes)?;
+        let asks = self
+            .connections
+            .get(&id)
+            .and_then(|c| self.descriptor(&c.kind))
+            .and_then(|k| k.action(action))
+            .is_some_and(ide_contracts::ServiceAction::needs_confirmation);
+        if asks {
+            plan.view.id = self.id();
+            let view = plan.view.clone();
+            // One question at a time: a newer one replaces it.
+            self.confirmation = Some(plan);
+            return Ok(Invoked::Confirm(Box::new(view)));
+        }
+        self.begin(cx, plan).map(Invoked::Started)
+    }
+
+    /// The person said yes to exactly what [`Self::invoke`] described.
+    fn confirm(&mut self, cx: &mut Cx<'_>, confirmation: u64) -> Result<u64, ContractError> {
+        let Some(asked) = self.confirmation.take_if(|p| p.view.id == confirmation) else {
+            return Err(ContractError::Stale);
+        };
+        let ids: Vec<NodeId> = asked.nodes.iter().map(|(id, ..)| id.clone()).collect();
+        let now = self.check(asked.view.connection, &asked.view.action, &ids)?;
+        if now.epoch != asked.epoch
+            || now.nodes != asked.nodes
+            || now.view.classes != asked.view.classes
+            || now.view.text != asked.view.text
+        {
+            return Err(ContractError::Stale);
+        }
+        self.begin(cx, now)
+    }
+
+    fn begin(&mut self, cx: &mut Cx<'_>, plan: PendingConfirmation) -> Result<u64, ContractError> {
+        let id = plan.view.connection;
+        let operation = self.id();
+        let nodes: Vec<NodeId> = plan.nodes.iter().map(|(n, ..)| n.clone()).collect();
+        let sink = OperationSink::new(Arc::clone(cx.waker));
+        let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
+        if c.operations.len() >= MAX_OPERATIONS {
+            let Some(oldest) = c.operations.iter().position(|o| !o.view.state.is_live()) else {
+                return Err(ContractError::limit("operations of this service"));
+            };
+            c.operations.remove(oldest);
+        }
+        c.operations.push_back(Operation {
+            view: OperationView {
+                id: operation,
+                connection: id,
+                title: plan.view.title,
+                targets: plan.nodes.into_iter().map(|(_, _, label)| label).collect(),
+                state: OperationState::Waiting,
+                progress: OperationProgress::default(),
+                reconciled: false,
+            },
+            nodes: nodes.clone(),
+            ticket: 0,
+            sink: sink.clone(),
+        });
+        let ticket = self.call(
+            cx,
+            id,
+            Call::Invoke {
+                operation,
+                action: plan.view.action,
+                nodes,
+                sink,
+            },
+        );
+        let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
+        match ticket {
+            Ok(t) => {
+                if let Some(op) = c.operations.iter_mut().find(|o| o.view.id == operation) {
+                    op.ticket = t;
+                }
+                self.started.push(operation);
+                Self::changed(cx, id, Vec::new());
+                Ok(operation)
+            }
+            Err(err) => {
+                c.operations.retain(|o| o.view.id != operation);
+                Err(err)
+            }
+        }
+    }
+
+    fn operation(&self, operation: u64) -> Option<&Operation> {
+        self.connections
+            .values()
+            .find_map(|c| c.operations.iter().find(|o| o.view.id == operation))
+    }
+
+    /// Ask an operation to stop. What that achieved is what it reports.
+    fn cancel_operation(&mut self, cx: &mut Cx<'_>, operation: u64) {
+        let Some((id, ticket)) = self
+            .operation(operation)
+            .filter(|o| o.view.state.is_live())
+            .map(|o| (o.view.connection, o.ticket))
+        else {
+            return;
+        };
+        let state = if let Some(r) = self.running.get(&ticket) {
+            r.cancel.cancel();
+            OperationState::Cancelling
+        } else {
+            // It never started.
+            self.pending.retain(|p| p.ticket != ticket);
+            OperationState::CancelledLocally
+        };
+        if let Some(op) = self
+            .connections
+            .get_mut(&id)
+            .and_then(|c| c.operations.iter_mut().find(|o| o.view.id == operation))
+        {
+            // Nothing was done, so there is nothing to read again.
+            op.view.reconciled = !state.is_live();
+            op.view.state = state;
+        }
+        Self::changed(cx, id, Vec::new());
+    }
+
+    fn operation_ended(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        operation: u64,
+        result: Result<OperationEnd, ContractError>,
+    ) {
+        let state = match result {
+            Ok(OperationEnd::Completed { message }) => {
+                OperationState::Completed(service_line(&message))
+            }
+            Ok(OperationEnd::CancelledLocally) | Err(ContractError::Cancelled) => {
+                OperationState::CancelledLocally
+            }
+            Ok(OperationEnd::CancelRequested) => OperationState::CancelRequested,
+            Ok(OperationEnd::Uncertain { reason }) => {
+                OperationState::Uncertain(service_line(&reason))
+            }
+            // The answer was lost, not the work.
+            Err(
+                err @ (ContractError::Interrupted
+                | ContractError::Disconnected
+                | ContractError::TimedOut),
+            ) => OperationState::Uncertain(service_line(&err.to_string())),
+            Err(err) if err == stopped() => {
+                OperationState::Uncertain(service_line(&err.to_string()))
+            }
+            Err(err) => OperationState::Failed(service_line(&err.to_string())),
+        };
+        let Some(c) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let Some(op) = c.operations.iter_mut().find(|o| o.view.id == operation) else {
+            return;
+        };
+        op.view.state = state;
+        let mut nodes = op.nodes.clone();
+        nodes.truncate(MAX_CHANGED_NODES);
+        // Whatever it says, look at what is there now.
+        let connected = matches!(c.state, ConnectionState::Connected(_));
+        if c.watch.is_none() {
+            c.all_stale();
+        }
+        if connected {
+            let _ = self.call(
+                cx,
+                id,
+                Call::Nodes {
+                    ids: nodes,
+                    operation: Some(operation),
+                },
+            );
+        }
+        Self::changed(cx, id, Vec::new());
+    }
+
+    /// When [`Subsystem::poll`] has something to do by itself.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        let reads = self
+            .running
+            .values()
+            .filter(|r| r.what.is_some())
+            .filter_map(|r| r.deadline);
+        let changes = self.connections.values().filter_map(|c| {
+            (!c.reading_changes && c.watch.as_ref().is_some_and(|(_, s)| s.has_changes()))
+                .then_some(c.next_changes)
+                .flatten()
+        });
+        reads.chain(changes).chain(self.idle_at).min()
+    }
+}
+
+/// The same reply, failed with `err`.
+fn with_error(reply: Reply, err: ContractError) -> Reply {
+    match reply {
+        Reply::Connect(_) => Reply::Connect(Err(err)),
+        Reply::Children(p, a, _) => Reply::Children(p, a, Err(err)),
+        Reply::Nodes(ids, op, _) => Reply::Nodes(ids, op, Err(err)),
+        Reply::Detail(n, _) => Reply::Detail(n, Err(err)),
+        Reply::Invoke(op, _) => Reply::Invoke(op, Err(err)),
+        Reply::WatchEnded(_) => Reply::WatchEnded(Err(err)),
+    }
+}
+
+/// `detail` with the sensitive values nobody asked to see replaced.
+fn masked(detail: &Detail, revealed: &BTreeSet<(usize, usize)>) -> Detail {
+    let mut out = detail.clone();
+    for (s, section) in out.sections.iter_mut().enumerate() {
+        if let DetailSection::Fields { rows, .. } = section {
+            for (r, row) in rows.iter_mut().enumerate() {
+                if row.sensitive && !revealed.contains(&(s, r)) {
+                    row.value = MASK.into();
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Subsystem for ServicesState {
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        while let Ok(answer) = self.answers.1.try_recv() {
+            if let Reply::WatchEnded(_) = &answer.reply {
+                self.watches.remove(&answer.ticket);
+            } else if self
+                .running
+                .remove(&answer.ticket)
+                .is_none_or(|r| r.what.is_none())
+            {
+                // Cancelled or given up: the place is free, the answer is
+                // dropped.
+                continue;
+            }
+            self.take(
+                cx,
+                answer.connection,
+                answer.epoch,
+                answer.ticket,
+                answer.reply,
+            );
+        }
+        // Reads past their deadline are given up now, whether or not the
+        // provider returns.
+        let late: Vec<u64> = self
+            .running
+            .iter()
+            .filter(|(_, r)| r.what.is_some() && r.deadline.is_some_and(|d| cx.now >= d))
+            .map(|(t, _)| *t)
+            .collect();
+        for ticket in late {
+            let r = self.running.get_mut(&ticket).expect("listed above");
+            r.cancel.cancel();
+            let (id, what) = (r.connection, r.what.take());
+            let epoch = self.connections.get(&id).map(|c| c.epoch);
+            if let (Some(what), Some(epoch)) = (what, epoch) {
+                self.take(cx, id, epoch, ticket, what);
+            }
+        }
+        for c in self.connections.values_mut() {
+            for op in c.operations.iter_mut().filter(|o| o.view.state.is_live()) {
+                if let Some(progress) = op.sink.take() {
+                    op.view.progress = progress;
+                    cx.mark(Invalidation::Services {
+                        connection: op.view.connection,
+                        nodes: op.nodes.iter().take(MAX_CHANGED_NODES).cloned().collect(),
+                    });
+                }
+            }
+        }
+        self.take_changes(cx);
+        self.dispatch(cx);
+        if self.idle_at.is_some_and(|at| cx.now >= at) {
+            self.idle_at = None;
+            let ids: Vec<_> = self
+                .connections
+                .iter()
+                .filter(|(_, c)| c.state != ConnectionState::Idle)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                self.let_go(id, ConnectionState::Idle);
+                Self::changed(cx, id, Vec::new());
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.pending.clear();
+        for r in self.running.values() {
+            r.cancel.cancel();
+        }
+        for w in self.watches.values() {
+            w.cancel.cancel();
+        }
+    }
+}
+
+impl std::fmt::Debug for ServicesState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServicesState")
+            .field("kinds", &self.kinds.len())
+            .field("connections", &self.connections.len())
+            .field("running", &self.running.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Calls and what is kept, for the measurements and tests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceCounts {
+    /// Calls made since the session started.
+    pub calls: u64,
+    pub running: usize,
+    pub waiting: usize,
+    pub watches: usize,
+    pub cached_nodes: usize,
+}
+
+impl Ide {
+    pub(crate) fn with_services<R>(
+        &mut self,
+        step: impl FnOnce(&mut ServicesState, &mut Cx<'_>) -> R,
+    ) -> R {
+        let crate::session::Parts {
+            mut cx,
+            service_connections,
+            ..
+        } = self.parts(Instant::now());
+        step(service_connections, &mut cx)
+    }
+
+    /// The service kinds extensions declare.
+    pub fn service_kinds(&self) -> Vec<ServiceKindView> {
+        let state = &self.service_connections;
+        state
+            .kinds
+            .iter()
+            .map(|(id, k)| ServiceKindView {
+                descriptor: Arc::clone(&k.descriptor),
+                off: state.usable(id).err(),
+            })
+            .collect()
+    }
+
+    /// Whether there is anything for the Services window to show.
+    pub fn services_offered(&self) -> bool {
+        self.service_connections
+            .kinds
+            .values()
+            .any(|k| k.off.is_none())
+            || !self.service_connections.connections.is_empty()
+    }
+
+    /// Give this build's code for the service kind `id`
+    /// (`publisher.extension/name`). It is used while an enabled extension
+    /// declares the kind.
+    pub fn register_service_provider(&mut self, id: &str, provider: Arc<dyn ServiceProvider>) {
+        self.service_connections
+            .providers
+            .insert(id.to_owned(), provider);
+    }
+
+    /// Declare a service kind that no manifest declares (tests, and
+    /// first-party services that are not extensions).
+    pub fn register_service_kind(
+        &mut self,
+        descriptor: ServiceKindDescriptor,
+    ) -> Result<(), String> {
+        if let Some((path, why)) = descriptor.problem() {
+            return Err(format!("{path}: {why}"));
+        }
+        self.service_connections.kinds.insert(
+            descriptor.id.as_str().to_owned(),
+            Kind {
+                descriptor: Arc::new(descriptor),
+                declared: false,
+                off: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Follow the extensions: kinds of enabled ones are there, and those
+    /// of others go with everything they were doing (ADR 0072). From
+    /// [`Ide::extensions_changed`] and at start-up.
+    pub(crate) fn services_follow_extensions(&mut self) {
+        let mut declared: BTreeMap<String, Arc<ServiceKindDescriptor>> = BTreeMap::new();
+        for record in self.extensions.records() {
+            if let Some(m) = record.manifest.as_ref().filter(|_| record.is_enabled()) {
+                for s in &m.contributes.services {
+                    if let Some(d) = s.descriptor(&record.id) {
+                        declared.insert(d.id.as_str().to_owned(), Arc::new(d));
+                    }
+                }
+            }
+        }
+        let same = declared.iter().all(|(id, d)| {
+            self.service_connections
+                .kinds
+                .get(id)
+                .is_some_and(|k| k.off.is_none() && k.descriptor == *d)
+        }) && self
+            .service_connections
+            .kinds
+            .iter()
+            .all(|(id, k)| !k.declared || k.off.is_some() || declared.contains_key(id));
+        if same {
+            return;
+        }
+        self.with_services(|state, cx| {
+            let mut changed: BTreeSet<String> = BTreeSet::new();
+            for (id, kind) in &mut state.kinds {
+                if kind.declared && kind.off.is_none() && !declared.contains_key(id) {
+                    kind.off = Some("its extension is off".into());
+                    changed.insert(id.clone());
+                }
+            }
+            for (id, descriptor) in declared {
+                let kind = state.kinds.get(&id);
+                if kind.is_none_or(|k| k.off.is_some() || k.descriptor != descriptor) {
+                    changed.insert(id.clone());
+                    state.kinds.insert(
+                        id,
+                        Kind {
+                            descriptor,
+                            declared: true,
+                            off: None,
+                        },
+                    );
+                }
+            }
+            let ids: Vec<_> = state
+                .connections
+                .iter()
+                .filter(|(_, c)| changed.contains(&c.kind))
+                .map(|(id, c)| (*id, c.kind.clone()))
+                .collect();
+            for (id, kind) in ids {
+                let off = state.usable(&kind).err();
+                if off.is_some() {
+                    let live: Vec<u64> = state.connections[&id]
+                        .operations
+                        .iter()
+                        .filter(|o| o.view.state.is_live())
+                        .map(|o| o.view.id)
+                        .collect();
+                    for op in live {
+                        state.cancel_operation(cx, op);
+                    }
+                }
+                state.let_go(
+                    id,
+                    off.map_or(ConnectionState::Idle, ConnectionState::Unavailable),
+                );
+                ServicesState::changed(cx, id, Vec::new());
+            }
+            if state.shown {
+                state.connect_shown(cx);
+            }
+            cx.mark(Invalidation::Presentation);
+        });
+    }
+
+    /// Tell extensions about service kinds that answered for the first
+    /// time (`onServiceKind`), and people about operations. Once per turn.
+    pub(crate) fn services_tick(&mut self) {
+        let reported = std::mem::take(&mut self.service_connections.newly_reported);
+        if !reported.is_empty() {
+            self.extensions_services_found(&reported);
+        }
+        for operation in std::mem::take(&mut self.service_connections.started) {
+            let Some(view) = self.service_operation(operation) else {
+                continue;
+            };
+            let mut spec = crate::notifications::NotificationSpec::new(
+                crate::notifications::NotificationLevel::Info,
+                crate::notifications::NotificationSource::Subsystem("services"),
+                view.title,
+                view.targets.join(", "),
+            );
+            spec.key = Some(format!("service-operation-{operation}"));
+            spec.awaited = true;
+            spec.target = Some(crate::notifications::NotificationTarget::View(
+                SERVICES_VIEW.into(),
+            ));
+            spec.progress = Some(crate::notifications::NotificationProgress {
+                fraction: None,
+                cancellable: true,
+                steps: Vec::new(),
+            });
+            self.notify_operation(
+                spec,
+                Some(crate::notifications::Operation::Service(operation)),
+            );
+        }
+    }
+
+    /// The kinds that answered in this session.
+    pub(crate) fn services_reported(&self) -> &BTreeSet<String> {
+        &self.service_connections.reported
+    }
+
+    /// Configure a connection. It may only be read (ADR 0068, DS-004).
+    pub fn add_service_connection(
+        &mut self,
+        kind: &str,
+        connection_kind: &str,
+        name: &str,
+        settings: BTreeMap<String, String>,
+    ) -> Result<ServiceConnectionId, String> {
+        let state = &mut self.service_connections;
+        let descriptor = state
+            .descriptor(kind)
+            .ok_or_else(|| format!("`{kind}` is not a service kind"))?;
+        if !descriptor
+            .connection_kinds
+            .iter()
+            .any(|k| k.id == connection_kind)
+        {
+            return Err(format!("{} has no `{connection_kind}`", descriptor.title));
+        }
+        if state.connections.len() >= MAX_CONNECTIONS {
+            return Err(format!("at most {MAX_CONNECTIONS} services"));
+        }
+        let name = service_line(name);
+        if name.trim().is_empty() {
+            return Err("a service needs a name".into());
+        }
+        let id = ServiceConnectionId(state.id());
+        state.connections.insert(
+            id,
+            Connection {
+                name,
+                kind: kind.to_owned(),
+                connection_kind: connection_kind.to_owned(),
+                settings: Arc::new(settings),
+                classes: BTreeSet::from([ServiceClass::Inspect]),
+                state: ConnectionState::Idle,
+                epoch: 0,
+                filter: ServiceFilter::default(),
+                lists: HashMap::new(),
+                details: VecDeque::new(),
+                operations: VecDeque::new(),
+                watch: None,
+                unwatched: None,
+                next_changes: None,
+                reading_changes: false,
+            },
+        );
+        self.with_services(|state, cx| {
+            if state.shown {
+                state.connect_shown(cx);
+            }
+            ServicesState::changed(cx, id, Vec::new());
+            cx.mark(Invalidation::Presentation);
+        });
+        Ok(id)
+    }
+
+    /// Forget a connection. Its work is cancelled; nothing in the service
+    /// is touched.
+    pub fn remove_service_connection(&mut self, id: ServiceConnectionId) {
+        self.with_services(|state, cx| {
+            state.let_go(id, ConnectionState::Idle);
+            state.cancel_calls(id, true);
+            if state.connections.remove(&id).is_some() {
+                ServicesState::changed(cx, id, Vec::new());
+                cx.mark(Invalidation::Presentation);
+            }
+        });
+    }
+
+    pub fn service_connections(&self) -> Vec<ConnectionView> {
+        let state = &self.service_connections;
+        state
+            .connections
+            .iter()
+            .filter_map(|(id, c)| {
+                Some(ConnectionView {
+                    id: *id,
+                    name: c.name.clone(),
+                    kind: Arc::clone(state.descriptor(&c.kind)?),
+                    state: c.state.clone(),
+                    filter: c.filter.clone(),
+                    epoch: c.epoch,
+                    unwatched: c.unwatched.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// A Services view is on screen, or none is. Showing one connects;
+    /// [`IDLE_GRACE`] after hiding the last, everything is let go. Running
+    /// operations go on.
+    pub fn services_shown(&mut self, shown: bool) {
+        if self.service_connections.shown == shown {
+            return;
+        }
+        if shown {
+            self.activate_extensions(
+                &ide_extensions::ActivationEvent::View(SERVICES_SURFACE.to_owned()),
+                None,
+            );
+        }
+        self.with_services(|state, cx| {
+            state.shown = shown;
+            state.idle_at = (!shown).then(|| cx.now + IDLE_GRACE);
+            if shown {
+                state.connect_shown(cx);
+            }
+        });
+    }
+
+    /// The list under `parent` is drawn. Call it for every open node when
+    /// drawing; it reads only what is missing or out of date.
+    pub fn service_expand(&mut self, id: ServiceConnectionId, parent: Option<&NodeId>) {
+        self.with_services(|state, cx| state.expand(cx, id, parent));
+    }
+
+    /// Read the next page under `parent`.
+    pub fn service_more(&mut self, id: ServiceConnectionId, parent: Option<&NodeId>) {
+        self.with_services(|state, cx| state.more(cx, id, parent));
+    }
+
+    pub fn service_children(
+        &self,
+        id: ServiceConnectionId,
+        parent: Option<&NodeId>,
+    ) -> Option<&ChildList> {
+        self.service_connections
+            .connections
+            .get(&id)?
+            .lists
+            .get(&parent.cloned())
+            .filter(|l| l.read || l.view.loading || l.view.error.is_some())
+            .map(|l| &l.view)
+    }
+
+    /// Narrow a connection's tree. What the kind does not declare is
+    /// left out.
+    pub fn service_filter(&mut self, id: ServiceConnectionId, filter: ServiceFilter) {
+        self.with_services(|state, cx| state.set_filter(cx, id, filter));
+    }
+
+    /// Read again what is shown, or try to connect again.
+    pub fn service_refresh(&mut self, id: ServiceConnectionId) {
+        self.with_services(|state, cx| state.refresh(cx, id));
+    }
+
+    /// The details of `node` are drawn: read them if they are missing or
+    /// out of date.
+    pub fn service_open_detail(&mut self, id: ServiceConnectionId, node: &NodeId) {
+        self.with_services(|state, cx| state.open_detail(cx, id, node));
+    }
+
+    pub fn service_detail(&self, id: ServiceConnectionId, node: &NodeId) -> Option<&DetailView> {
+        self.service_connections
+            .connections
+            .get(&id)?
+            .details
+            .iter()
+            .find(|d| d.node == *node)
+            .map(|d| &d.view)
+    }
+
+    /// Show or hide a sensitive value: field `row` of section `section`.
+    pub fn service_reveal(
+        &mut self,
+        id: ServiceConnectionId,
+        node: &NodeId,
+        section: usize,
+        row: usize,
+        show: bool,
+    ) {
+        self.with_services(|state, cx| state.reveal(cx, id, node, (section, row), show));
+    }
+
+    /// Whether the action could be asked for now, and if not, why.
+    pub fn service_action_check(
+        &self,
+        id: ServiceConnectionId,
+        action: &str,
+        nodes: &[NodeId],
+    ) -> Result<(), ContractError> {
+        self.service_connections.check(id, action, nodes).map(drop)
+    }
+
+    /// Ask for a declared action on resources that were read.
+    pub fn service_invoke(
+        &mut self,
+        id: ServiceConnectionId,
+        action: &str,
+        nodes: &[NodeId],
+    ) -> Result<Invoked, ContractError> {
+        self.with_services(|state, cx| state.invoke(cx, id, action, nodes))
+    }
+
+    /// The question waiting for the person.
+    pub fn service_confirmation(&self) -> Option<&ServiceConfirmation> {
+        self.service_connections
+            .confirmation
+            .as_ref()
+            .map(|p| &p.view)
+    }
+
+    /// The person agreed. `Stale` when anything they were told is no
+    /// longer so: ask again.
+    pub fn service_confirm(&mut self, confirmation: u64) -> Result<u64, ContractError> {
+        self.with_services(|state, cx| state.confirm(cx, confirmation))
+    }
+
+    /// The person said no.
+    pub fn service_decline(&mut self) {
+        self.service_connections.confirmation = None;
+    }
+
+    pub fn service_operations(&self, id: ServiceConnectionId) -> Vec<OperationView> {
+        self.service_connections
+            .connections
+            .get(&id)
+            .map(|c| c.operations.iter().map(|o| o.view.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn service_operation(&self, operation: u64) -> Option<OperationView> {
+        self.service_connections
+            .operation(operation)
+            .map(|o| o.view.clone())
+    }
+
+    pub fn service_cancel_operation(&mut self, operation: u64) {
+        self.with_services(|state, cx| state.cancel_operation(cx, operation));
+    }
+
+    pub fn service_counts(&self) -> ServiceCounts {
+        let s = &self.service_connections;
+        ServiceCounts {
+            calls: s.calls,
+            running: s.running.len(),
+            waiting: s.pending.len(),
+            watches: s.watches.len(),
+            cached_nodes: s.connections.values().map(Connection::cached).sum(),
+        }
+    }
+
+    /// Operations and calls that belong to `extension` and have not ended.
+    pub(crate) fn services_owned_operations(&self, extension: &str) -> Vec<(u64, String)> {
+        self.service_connections
+            .connections
+            .values()
+            .filter(|c| c.kind.split_once('/').is_some_and(|(e, _)| e == extension))
+            .flat_map(|c| &c.operations)
+            .filter(|o| o.view.state.is_live())
+            .map(|o| (o.view.id, o.view.title.clone()))
+            .collect()
+    }
+
+    /// Reads and watches of `extension` that were told to stop and have
+    /// not returned, beside [`Self::services_owned_operations`].
+    pub(crate) fn services_owned_reads(&self, extension: &str) -> usize {
+        let s = &self.service_connections;
+        let owned = |id: &ServiceConnectionId| {
+            s.connections
+                .get(id)
+                .is_some_and(|c| c.kind.split_once('/').is_some_and(|(e, _)| e == extension))
+        };
+        s.running
+            .values()
+            .filter(|r| !r.operation && owned(&r.connection))
+            .count()
+            + s.watches.values().filter(|w| owned(&w.connection)).count()
+    }
+
+    /// Allow a class on a connection, as the person's grant will (DS-004).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn service_allow_for_test(&mut self, id: ServiceConnectionId, class: ServiceClass) {
+        if let Some(c) = self.service_connections.connections.get_mut(&id) {
+            c.classes.insert(class);
+        }
+    }
+
+    /// End the grace after hiding now.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn services_idle_now_for_test(&mut self) {
+        if let Some(at) = &mut self.service_connections.idle_at {
+            *at = Instant::now();
+        }
+    }
+
+    /// Give up every read now, as if its deadline had passed.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn services_deadline_now_for_test(&mut self) {
+        for r in self.service_connections.running.values_mut() {
+            if let Some(d) = &mut r.deadline {
+                *d = Instant::now();
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn service_threads_for_test(&self) -> usize {
+        self.service_connections.workers.threads()
+    }
+}

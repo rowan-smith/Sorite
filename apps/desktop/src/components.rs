@@ -1224,6 +1224,8 @@ pub fn grid(
     }
     // Header.
     ui.horizontal(|ui| {
+        // The cells below have no gaps between them either.
+        ui.spacing_mut().item_spacing.x = 0.0;
         for (title, w) in columns {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(*w, row_h), Sense::hover());
             ui.painter().text(
@@ -1260,11 +1262,15 @@ pub fn grid(
                         ui.painter().rect_filled(rect, 0.0, c.selection);
                     }
                     let text = cell(r, col);
-                    let label = ui.put(
-                        rect.shrink2(egui::vec2(t.spacing.s, 0.0)),
-                        egui::Label::new(egui::RichText::new(text).color(c.text)).truncate(),
-                    );
-                    let _ = label;
+                    // On the left, under its heading.
+                    let inner = egui::UiBuilder::new()
+                        .max_rect(rect.shrink2(egui::vec2(t.spacing.s, 0.0)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center));
+                    ui.scope_builder(inner, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(text).color(c.text)).truncate(),
+                        );
+                    });
                     x += widths[col];
                 }
             }

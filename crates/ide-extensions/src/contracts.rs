@@ -198,6 +198,14 @@ pub const CONTRACTS: &[ContractSpec] = &[
         status: ContractStatus::Implemented,
     },
     ContractSpec {
+        id: ide_contracts::SERVICES_CONTRACT,
+        version: ide_contracts::SERVICES_VERSION.major as u32,
+        title: "Services: resources outside the workspace (declared in `contributes.services`)",
+        owner: "ide-contracts ServiceProvider, held by ide-core services",
+        consumers: &["Services window", "notifications"],
+        status: ContractStatus::Implemented,
+    },
+    ContractSpec {
         id: "sorite.ai.tools",
         version: 1,
         title: "Typed AI agent tools",

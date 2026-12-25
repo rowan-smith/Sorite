@@ -339,6 +339,9 @@ pub struct Contributes {
     /// Run configurations to start from (format 6).
     #[serde(default)]
     pub run_templates: Vec<crate::project_data::RunTemplateContribution>,
+    /// Services shown in the Services window (format 6, DS-002).
+    #[serde(default)]
+    pub services: Vec<crate::services::ServiceContribution>,
 }
 
 /// An icon pack (format 6; ADR 0065): data only. The mapping file and its
@@ -1442,7 +1445,7 @@ impl RawManifest {
         }
         if format < 6 {
             let c = &self.contributes;
-            let gates: [(&'static str, bool); 9] = [
+            let gates: [(&'static str, bool); 10] = [
                 ("contributes.icon_packs", !c.icon_packs.is_empty()),
                 ("contributes.color_themes", !c.color_themes.is_empty()),
                 ("contributes.typography", !c.typography.is_empty()),
@@ -1455,6 +1458,7 @@ impl RawManifest {
                 ("contributes.status_items", !c.status_items.is_empty()),
                 ("contributes.schemas", !c.schemas.is_empty()),
                 ("contributes.run_templates", !c.run_templates.is_empty()),
+                ("contributes.services", !c.services.is_empty()),
             ];
             for (field, used) in gates {
                 if used {
@@ -1837,6 +1841,15 @@ impl Manifest {
             "run_templates",
             c.run_templates.iter().map(|t| t.id.as_str()),
         );
+        check_ids(
+            p,
+            "service",
+            "services",
+            c.services.iter().map(|s| s.id.as_str()),
+        );
+        for (path, id, message) in crate::services::problems(self) {
+            p.error(path, invalid("service", &id, message));
+        }
         for (path, kind, id, message) in crate::surfaces::problems(self)
             .into_iter()
             .chain(crate::project_data::problems(self))

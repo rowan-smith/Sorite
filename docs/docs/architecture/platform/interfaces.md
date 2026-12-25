@@ -247,6 +247,8 @@ pub enum Invalidation {
     Resync { target: ExecutionTarget },
     /// Connection state of a target changed (connected, disconnected).
     Target { target: ExecutionTarget },
+    /// Resources of a service connection changed: at most 256 ids, or none for all of it (1.23, DS-002).
+    Services { connection: ServiceConnectionId, nodes: Vec<NodeId> },
 }
 
 pub enum RegistryKind { Commands, Providers, Capabilities, Presentation }
@@ -417,6 +419,10 @@ pub enum ViewData { Pending, Ready(TreePage), Failed(String) }
 ```
 
 A shown view calls `Ide::request_view_data(view, page)` (the query runs as the person) and reads `Ide::view_data(view, ticket)`. The core bounds every page before a frontend sees it, with public limits so every renderer marks truncation at the same thresholds: `MAX_DATA_BYTES` 256 KiB, `MAX_ROWS` 500, `MAX_DEPTH` 8, `MAX_CELLS` 8, `MAX_ACTIONS` 4, `MAX_TEXT` 256 characters. Control characters are removed, unknown icons become `unknown`, actions naming unregistered commands are dropped, and `truncated` says something was cut. Data is never pushed as markup; frontends render it as text with the attribution beside it.
+
+### Services {#services}
+
+`sorite.services.resources` 1.0 is in `ide_contracts::wire::service` and `ide_contracts::services`: resources read a group at a time, statuses, actions with classes, details and changes. [Services and service connections](./services.md#as-built) has the shapes and bounds. A frontend uses `Ide::service_connections`, `service_children`, `service_detail`, `service_invoke` and `service_confirm`, and tells the core with `services_shown` whether anyone is looking.
 
 ## Subsystems (in `ide-core`)
 

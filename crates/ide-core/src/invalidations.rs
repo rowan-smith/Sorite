@@ -9,6 +9,8 @@
 //! - identical values merge;
 //! - `Document` keeps the latest revision of that document;
 //! - `VcsDiff` merges its document lists;
+//! - `Services` merges the resources of one connection, or names none when
+//!   there are too many (anything of the connection);
 //! - everything else is identity-keyed and merges when equal.
 //!
 //! The set is bounded ([`CAPACITY`] distinct values). Overflow never drops
@@ -43,6 +45,10 @@ fn key(value: &Invalidation) -> Invalidation {
         },
         Invalidation::VcsDiff { .. } => Invalidation::VcsDiff {
             documents: Vec::new(),
+        },
+        Invalidation::Services { connection, .. } => Invalidation::Services {
+            connection: *connection,
+            nodes: Vec::new(),
         },
         other => other.clone(),
     }
@@ -103,6 +109,20 @@ impl Invalidations {
                                 slot.insert(at);
                             }
                         }
+                    }
+                }
+                (
+                    Invalidation::Services { nodes, .. },
+                    Invalidation::Services { nodes: more, .. },
+                ) => {
+                    if nodes.is_empty() || more.is_empty() {
+                        nodes.clear();
+                        return;
+                    }
+                    let known: std::collections::HashSet<_> = nodes.iter().cloned().collect();
+                    nodes.extend(more.into_iter().filter(|n| !known.contains(n)));
+                    if nodes.len() > ide_contracts::MAX_CHANGED_NODES {
+                        nodes.clear();
                     }
                 }
                 _ => {}
@@ -244,6 +264,28 @@ mod tests {
                 documents: vec![Doc(1), Doc(2)]
             }]
         );
+    }
+
+    #[test]
+    fn service_changes_merge_and_too_many_mean_the_whole_connection() {
+        use ide_contracts::{NodeId, ServiceConnectionId};
+        let id = |n: usize| NodeId::parse(&n.to_string()).unwrap();
+        let of = |nodes: Vec<NodeId>| Invalidation::Services {
+            connection: ServiceConnectionId(1),
+            nodes,
+        };
+        let mut set = Invalidations::default();
+        set.mark(of(vec![id(1)]));
+        set.mark(of(vec![id(2), id(1)]));
+        assert_eq!(set.take(), vec![of(vec![id(1), id(2)])]);
+        set.mark(of(vec![id(1)]));
+        set.mark(of(Vec::new()));
+        set.mark(of(vec![id(3)]));
+        assert_eq!(set.take(), vec![of(Vec::new())]);
+        for n in 0..300 {
+            set.mark(of(vec![id(n)]));
+        }
+        assert_eq!(set.take(), vec![of(Vec::new())]);
     }
 
     #[test]

@@ -63,6 +63,7 @@ pub mod appearance;
 pub mod colour_roles;
 pub mod decorations;
 pub mod runtime;
+pub mod services;
 pub mod wire;
 
 pub use runtime::{AgentBinding, CallContext, Caller, CancelToken, Deadline, InstallId};
