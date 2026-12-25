@@ -20,7 +20,7 @@ use ide_toolchains::discover::ecosystems_for;
 use ide_toolchains::requirements::{
     Comparator, Constraint, Op, Requirement, RequirementSource, Role, resolve,
 };
-use ide_toolchains::{Host, Options, Override, Snapshot};
+use ide_toolchains::{Host, Options, Origin, Override, OverrideScope, Snapshot};
 
 use super::Ide;
 
@@ -95,13 +95,15 @@ impl Ide {
         {
             return (snapshot, false);
         }
-        (Arc::new(self.quick_discovery(ecosystems)), true)
+        (Arc::new(self.quick_discovery(ecosystems, &[])), true)
     }
 
     /// Discovery of `ecosystems` that only lists folders and reads files:
     /// no version command, no login shell, no registry. Bounded like any
-    /// discovery; used while the full snapshot is not ready.
-    fn quick_discovery(&self, ecosystems: &[String]) -> Snapshot {
+    /// discovery; used while the full snapshot is not ready. Folders of
+    /// the launch path inside one of `without` are not searched, and no
+    /// folder's override file is read.
+    fn quick_discovery(&self, ecosystems: &[String], without: &[PathBuf]) -> Snapshot {
         let probes: Vec<&ide_toolchains::Probes> = super::tool_discovery::all_probes()
             .iter()
             .filter(|p| ecosystems.iter().any(|e| e == p.ecosystem()))
@@ -110,6 +112,7 @@ impl Ide {
             return Snapshot::default();
         }
         let mut host = self.tools_host().unwrap_or_else(Host::current);
+        host.path.retain(|dir| !lies_in(dir, without));
         host.set_var(
             ide_toolchains::install::MANAGED_VAR,
             &self.managed_toolchains_root().to_string_lossy(),
@@ -318,15 +321,54 @@ impl Ide {
         constraint: Constraint,
         purpose: &str,
     ) -> Result<(ide_toolchains::Installation, Vec<(String, String)>), String> {
-        let ecosystems: Vec<String> = super::tool_discovery::all_probes()
-            .iter()
-            .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
-            .map(|p| p.ecosystem().to_owned())
-            .collect();
-        if ecosystems.is_empty() {
-            return Err(format!("no toolchain probe knows the tool `{tool}`"));
-        }
+        let ecosystems = ecosystems_of(tool)?;
         let (snapshot, _) = self.snapshot_for(&ecosystems);
+        self.choose_service_tool(tool, constraint, purpose, &snapshot)
+    }
+
+    /// Like [`Self::resolve_service_tool`], for a program that acts with a
+    /// permission no folder can give (a service connection, ADR 0068):
+    /// neither a program inside an open folder nor one that a folder's
+    /// override file names is used, trusted or not. The person's own
+    /// override still counts.
+    pub(crate) fn resolve_tool_outside_folders(
+        &self,
+        tool: &str,
+        purpose: &str,
+    ) -> Result<(ide_toolchains::Installation, Vec<(String, String)>), String> {
+        let ecosystems = ecosystems_of(tool)?;
+        let folders: Vec<PathBuf> = self.roots.iter().map(|r| r.root().to_path_buf()).collect();
+        let from_a_folder = |i: &ide_toolchains::Installation| {
+            matches!(
+                i.origin,
+                Origin::Override(OverrideScope::Project | OverrideScope::Workspace)
+            ) || lies_in(&i.executable, &folders)
+        };
+        let (mut snapshot, _) = self.snapshot_for(&ecosystems);
+        if snapshot.of(tool).iter().any(from_a_folder) {
+            // What such an entry hides (the same program under its own
+            // name, for example) is only found without it.
+            let mut own = self.quick_discovery(&ecosystems, &folders);
+            own.installations.retain(|i| !from_a_folder(i));
+            snapshot = Arc::new(own);
+        }
+        self.choose_service_tool(tool, Constraint::Any, purpose, &snapshot)
+    }
+
+    /// The program of [`Self::resolve_tool_outside_folders`].
+    #[cfg(any(test, feature = "testing"))]
+    pub fn tool_outside_folders_for_test(&self, tool: &str) -> Result<PathBuf, String> {
+        self.resolve_tool_outside_folders(tool, "a test")
+            .map(|(chosen, _)| chosen.executable)
+    }
+
+    fn choose_service_tool(
+        &self,
+        tool: &str,
+        constraint: Constraint,
+        purpose: &str,
+        snapshot: &Snapshot,
+    ) -> Result<(ide_toolchains::Installation, Vec<(String, String)>), String> {
         let requirement = Requirement {
             tool: tool.to_owned(),
             role: Role::Service,
@@ -334,7 +376,7 @@ impl Ide {
             source: RequirementSource::service(purpose),
             architecture: None,
         };
-        let resolution = resolve(&requirement, &snapshot, None);
+        let resolution = resolve(&requirement, snapshot, None);
         let chosen = resolution
             .chosen()
             .cloned()
@@ -359,6 +401,28 @@ impl Ide {
         out.dedup();
         out
     }
+}
+
+/// The ecosystems whose probes know `tool`.
+fn ecosystems_of(tool: &str) -> Result<Vec<String>, String> {
+    let ecosystems: Vec<String> = super::tool_discovery::all_probes()
+        .iter()
+        .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
+        .map(|p| p.ecosystem().to_owned())
+        .collect();
+    if ecosystems.is_empty() {
+        return Err(format!("no toolchain probe knows the tool `{tool}`"));
+    }
+    Ok(ecosystems)
+}
+
+/// Whether `path`, as named or with its links followed, is inside one of
+/// `folders`.
+fn lies_in(path: &Path, folders: &[PathBuf]) -> bool {
+    let real = crate::workspace::canonicalize(path).ok();
+    folders
+        .iter()
+        .any(|f| path.starts_with(f) || real.as_ref().is_some_and(|r| r.starts_with(f)))
 }
 
 #[cfg(test)]

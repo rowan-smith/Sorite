@@ -315,18 +315,14 @@ impl Ide {
             if tools.found.get(&kind).is_some_and(|(at, _)| *at == now) {
                 continue;
             }
-            let found = self
-                .resolve_service_tool(
-                    &tool,
-                    ide_toolchains::requirements::Constraint::Any,
-                    "a service",
-                )
-                .map(|(chosen, env)| {
-                    Arc::new(Tool {
-                        program: chosen.executable,
-                        env,
-                    })
-                });
+            let found =
+                self.resolve_tool_outside_folders(&tool, "a service")
+                    .map(|(chosen, env)| {
+                        Arc::new(Tool {
+                            program: chosen.executable,
+                            env,
+                        })
+                    });
             if let Err(why) = &found {
                 log::info!("no program for the service {kind}: {why}");
             }

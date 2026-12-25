@@ -171,7 +171,7 @@ flowchart LR
   C[Call cancelled or<br/>permission ended] --> X
 ```
 
-- **The program** is found by the [toolchain service](../toolchains.md), never in a workspace. It runs beside itself, so no folder of a project can influence it.
+- **The program** is found by the [toolchain service](../toolchains.md), but never through a workspace: a program inside an open folder is passed over, and so is one that a folder's `.sorite/toolchains.toml` names, even when the folder is trusted. The person's own override counts. The program runs beside itself, so no folder of a project can influence it.
 - **The address** the person allowed goes in front, as the declaration's `endpoint_args` say. Arguments that would name another one (`refuse`) are refused in every spelling: apart, with `=`, or attached to a short option.
 - **Effects.** Each command declares its classes. A call may only use a command whose classes it was made for: reading a list cannot run a command that changes something.
 - **The environment** is a clean one: only what programs need to start. Nothing Sorite was started with is passed on, so a variable cannot redirect the program.
@@ -399,6 +399,8 @@ Credentials use the shared credential store (Phase 3 036) and Docker's own crede
 ## Second consumer: databases
 
 Database tooling (P4-028, P4-029, still separately gated) builds on these foundations: database connections are Services connections, schemas and objects are resource trees, query output uses streams, and the same classes apply (Inspect reads, Operate changes data, Destroy drops or truncates, Execute runs arbitrary statements). Database semantics stay in the database provider.
+
+Two things are missing for it, and are added with their first consumer: an action takes **no input** of its own (a statement, a new name), and a stream carries **lines only**, not a table of results.
 
 ## Lifecycle and cost
 

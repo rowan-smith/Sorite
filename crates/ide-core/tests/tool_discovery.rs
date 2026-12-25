@@ -355,3 +355,41 @@ fn a_newly_activated_ecosystem_is_not_read_from_an_older_snapshot() {
         "found before the javascript run arrived"
     );
 }
+
+/// A service connection's program acts with a permission no folder can
+/// give, so a trusted folder cannot supply it either: not by a program on
+/// the launch path, not by its override file, and not by a link.
+#[test]
+fn a_folder_never_supplies_the_program_of_a_service() {
+    let m = Machine::new();
+    let elsewhere = m.dir.path().join("elsewhere/python3");
+    script(&elsewhere, "echo Python 9.9.9");
+    fs::create_dir_all(m.ws.join(".sorite")).unwrap();
+    fs::write(
+        m.ws.join(".sorite/toolchains.toml"),
+        format!(
+            "[[override]]\ntool = \"python\"\npath = \"{}\"\n",
+            elsewhere.display()
+        ),
+    )
+    .unwrap();
+    // The system's program, reached through the folder first on the path.
+    fs::remove_file(m.ws.join(".venv/bin/python3")).unwrap();
+    std::os::unix::fs::symlink(m.system.join("python3"), m.ws.join(".venv/bin/python3")).unwrap();
+    let mut ide = m.ide("", &[]);
+    ide.set_workspace_trust(true).unwrap();
+    ide.toolchains_activate_languages(&["python"]);
+    let snapshot = wait_for_snapshot(&mut ide, None);
+    assert_eq!(
+        snapshot.of("python")[0].origin,
+        Origin::Override(OverrideScope::Workspace),
+        "the folder's own work does follow its file"
+    );
+    let used = ide.tool_outside_folders_for_test("python").unwrap();
+    assert!(!used.starts_with(&m.ws), "{}", used.display());
+    assert!(
+        used.starts_with(&m.system) || used.starts_with(&m.home),
+        "{}",
+        used.display()
+    );
+}
