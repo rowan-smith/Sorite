@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ide_language_api::LanguageVersion;
 use ide_language_api::prelude::{Invocation, ProjectDescriptor, TargetKind};
 use ide_language_api::project_model::{
     EvaluatedModel, Evaluation, EvaluationOutput, EvaluationStep, FactOrigin, GroupKind,
@@ -47,6 +48,7 @@ pub(crate) const PROPERTIES: &[&str] = &[
     "DirectoryBuildTargetsPath",
     "DirectoryPackagesPropsPath",
     "NETCoreSdkVersion",
+    "LangVersion",
 ];
 /// Items every project evaluation asks for.
 pub(crate) const ITEMS: &[&str] = &["ProjectReference", "PackageReference", "PackageVersion"];
@@ -140,6 +142,9 @@ pub(crate) fn static_facts(
                 });
             }
         }
+        if let Some(v) = &project.lang_version {
+            facts.metadata.push((lang_key(&project.name), v.clone()));
+        }
         for u in &project.unresolved {
             facts.unresolved.push(format!("{}: {u}", project.name));
         }
@@ -155,6 +160,91 @@ pub(crate) fn static_facts(
         facts.origin = FactOrigin::Partial;
     }
     facts
+}
+
+/// The metadata key of a project's `LangVersion`.
+fn lang_key(project: &str) -> String {
+    format!("csharp.version.{project}")
+}
+
+/// The number of a C# version as MSBuild writes it (`12.0`, `7.3`, `13`);
+/// `None` for `preview`, `latest` and `default`, which depend on the SDK.
+fn csharp(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok()
+}
+
+/// The C# version a target framework gets by default, as the .NET SDK
+/// sets it.
+fn default_csharp(framework: &str) -> Option<u32> {
+    let f = framework.split('-').next()?.to_ascii_lowercase();
+    if let Some(v) = f.strip_prefix("netstandard") {
+        return Some(if v == "2.1" { 8 } else { 7 });
+    }
+    if let Some(v) = f.strip_prefix("netcoreapp") {
+        return Some(if v.starts_with('3') { 8 } else { 7 });
+    }
+    let v = f.strip_prefix("net")?;
+    match v.split_once('.') {
+        // .NET 5 came with C# 9, and each release since with the next. A
+        // framework of a later SDK than any known here is not guessed.
+        Some((major, _)) => match major.parse::<u32>().ok()? {
+            major @ 5..=11 => Some(major + 4),
+            _ => None,
+        },
+        // .NET Framework: `net48`.
+        None => Some(7),
+    }
+}
+
+/// The C# version `file` is compiled as: what MSBuild evaluated, else the
+/// project file's own, else its framework's default.
+pub(crate) fn language_version(
+    project: &ProjectDescriptor,
+    file: &Path,
+) -> Option<LanguageVersion> {
+    if file.extension()? != "cs" {
+        return None;
+    }
+    let facts = &project.model;
+    let name = facts.target_of(file)?;
+    if let Some(v) = facts.meta(&lang_key(name)) {
+        let evaluated = matches!(facts.origin, FactOrigin::Evaluated(_));
+        let number = csharp(v);
+        return Some(LanguageVersion {
+            number,
+            text: number.map_or_else(|| format!("C# {v}"), |n| format!("C# {n}")),
+            from: if evaluated {
+                "MSBuild".into()
+            } else {
+                "LangVersion in the project file".into()
+            },
+        });
+    }
+    let of = |what: &str| {
+        facts.unresolved.iter().any(|u| {
+            u.strip_prefix(name)
+                .is_some_and(|u| u.starts_with(": ") && u.contains(what))
+        })
+    };
+    if of("LangVersion depends") {
+        return None;
+    }
+    let (number, framework) = project
+        .targets
+        .iter()
+        .filter(|t| t.name == name)
+        .flat_map(|t| &t.frameworks)
+        .filter_map(|f| Some((default_csharp(f)?, f)))
+        .max_by_key(|(n, _)| *n)?;
+    Some(LanguageVersion {
+        number: Some(number),
+        text: format!("C# {number}"),
+        from: if of("Directory.Build.props can change") {
+            format!("the default of {framework}, which Directory.Build.props can change")
+        } else {
+            format!("the default of {framework}")
+        },
+    })
 }
 
 fn push_set(sets: &mut Vec<SourceSet>, kind: SourceSetKind, path: PathBuf, target: &str) {
@@ -523,11 +613,19 @@ pub(crate) fn read_evaluation(
             property(&json, "BaseOutputPath").unwrap_or("bin"),
         ));
         let mut variants = Vec::new();
+        // The newest of the frameworks': their code may share files.
+        let mut lang = property(&json, "LangVersion").map(str::to_owned);
         match multi_targets(&json) {
             Some(frameworks) => {
                 for f in frameworks {
                     match parsed(&framework_label(rel, &f)) {
-                        Ok(per) => variants.push(variant(&dir, &name, &f, &per)),
+                        Ok(per) => {
+                            variants.push(variant(&dir, &name, &f, &per));
+                            let of = property(&per, "LangVersion");
+                            if of.and_then(csharp) > lang.as_deref().and_then(csharp) {
+                                lang = of.map(str::to_owned);
+                            }
+                        }
                         Err(why) => facts
                             .unresolved
                             .push(format!("{} ({f}): {why}", rel.display())),
@@ -538,6 +636,9 @@ pub(crate) fn read_evaluation(
                 let f = property(&json, "TargetFramework").unwrap_or("default");
                 variants.push(variant(&dir, &name, f, &json));
             }
+        }
+        if let Some(v) = lang {
+            facts.metadata.push((lang_key(&name), v));
         }
         for v in variants {
             for r in &v.references {

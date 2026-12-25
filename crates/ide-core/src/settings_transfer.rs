@@ -20,7 +20,9 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use crate::Ide;
-use crate::settings_catalogue::{Editable, MAP_SETTINGS, ScopeKind, SettingScope, catalogue};
+use crate::settings_catalogue::{
+    Editable, MAP_SETTINGS, ScopeKind, SettingScope, catalogue, language_field,
+};
 
 /// Largest settings file imported.
 pub const MAX_IMPORT_BYTES: usize = 256 * 1024;
@@ -118,13 +120,14 @@ impl Ide {
             if !matches!(d.editable, Editable::Yes) || MAP_SETTINGS.contains(&d.key.as_str()) {
                 continue;
             }
-            if let Some(value) = lookup(&now, &d.key).filter(|v| !v.is_null())
+            if d.scopes.contains(&ScopeKind::Application)
+                && let Some(value) = lookup(&now, &d.key).filter(|v| !v.is_null())
                 && lookup(&defaults, &d.key) != Some(value)
             {
                 keep(d.key.clone(), value.clone(), d.secret, &mut out);
             }
             if d.scopes.contains(&ScopeKind::Language) {
-                let field = d.key.strip_prefix("editor.").unwrap_or(&d.key);
+                let field = language_field(&d.key);
                 for id in &languages {
                     let key = format!("language.{id}.{field}");
                     if let Some(value) = lookup(&now, &key).filter(|v| !v.is_null()) {
@@ -231,9 +234,12 @@ impl Ide {
                 continue;
             }
             known.push(d.key.clone());
-            let mut targets = vec![(d.key.clone(), SettingScope::Application)];
+            let mut targets = Vec::new();
+            if d.scopes.contains(&ScopeKind::Application) {
+                targets.push((d.key.clone(), SettingScope::Application));
+            }
             if d.scopes.contains(&ScopeKind::Language) {
-                let field = d.key.strip_prefix("editor.").unwrap_or(&d.key);
+                let field = language_field(&d.key);
                 if let Some(langs) = imported.get("language").and_then(Value::as_object) {
                     for id in langs.keys() {
                         let key = format!("language.{id}.{field}");

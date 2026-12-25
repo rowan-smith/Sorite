@@ -282,6 +282,16 @@ impl ProjectFacts {
         (self, notes)
     }
 
+    /// The target whose source set holds `file`, the innermost one.
+    pub fn target_of(&self, file: &Path) -> Option<&str> {
+        self.source_sets
+            .iter()
+            .filter(|s| file.starts_with(&s.path))
+            .max_by_key(|s| s.path.components().count())?
+            .target
+            .as_deref()
+    }
+
     /// The value of metadata `key`.
     pub fn meta(&self, key: &str) -> Option<&str> {
         self.metadata

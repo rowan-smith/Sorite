@@ -769,6 +769,32 @@ fn settings(theme: &str) {
     shoot(&mut h, "guides/settings/settings-dialog", theme);
 }
 
+/// Who answers the features of a language, beside a real rust-analyzer.
+fn language_features(theme: &str) {
+    use ide_core::feature_owners::LanguageFeature;
+    use ide_core::settings_catalogue::SettingScope;
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    let rust = SettingScope::Language("rust".into());
+    h.state_mut()
+        .ide
+        .set_setting(LanguageFeature::InlayHints.key(), &rust, "off".into())
+        .unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Languages));
+    let app = h.state_mut();
+    let Some(super::Dialog::Settings(s)) = &mut app.dialog else {
+        panic!("the settings dialog");
+    };
+    s.set_scope(&app.ide, rust);
+    settle(&mut h);
+    h.get_by_label_contains("Folding:").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/settings/language-features", theme);
+}
+
 /// The Extensions view: the bundled extensions.
 fn extensions(theme: &str) {
     let ws = example(theme, "rust");
@@ -3379,6 +3405,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/terminal/terminal", terminal, DARK),
     ("guides/settings/settings-dialog", settings, DARK),
+    ("guides/settings/language-features", language_features, BOTH),
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),
     ("guides/extensions/install-package", extension_install, DARK),

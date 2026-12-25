@@ -910,28 +910,31 @@ use ide_languages::lsp::semantic::{Fold, SemanticOp};
 use ide_languages::provider::ProviderRole;
 
 use super::Ide;
+use super::feature_owners::LanguageFeature;
 use crate::config::AnalysisPreference;
 use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, Severity};
 use crate::semantics::{Folds, Outline, OutlineEntry};
 
-/// What the analyser should serve for a document right now.
+/// What the analyser should serve for a document right now, by the
+/// preference for each feature.
 fn serving(
-    preference: AnalysisPreference,
+    preference: impl Fn(LanguageFeature) -> AnalysisPreference,
     server: bool,
     supports: impl Fn(SemanticOp) -> bool,
 ) -> Serving {
-    match preference {
-        AnalysisPreference::Server => Serving::default(),
-        AnalysisPreference::Analyser => Serving {
-            diagnostics: true,
-            outline: true,
-            folds: true,
-        },
-        AnalysisPreference::Auto | AnalysisPreference::Merge => Serving {
-            diagnostics: preference == AnalysisPreference::Merge || !server,
-            outline: !(server && supports(SemanticOp::DocumentSymbols)),
-            folds: !(server && supports(SemanticOp::FoldingRanges)),
-        },
+    let serves = |feature, op: Option<SemanticOp>| match preference(feature) {
+        AnalysisPreference::Server => false,
+        AnalysisPreference::Analyser => true,
+        AnalysisPreference::Merge if op.is_none() => true,
+        // Servers publish diagnostics unasked, so a server has them.
+        AnalysisPreference::Auto | AnalysisPreference::Merge => {
+            !(server && op.is_none_or(&supports))
+        }
+    };
+    Serving {
+        diagnostics: serves(LanguageFeature::Diagnostics, None),
+        outline: serves(LanguageFeature::Outline, Some(SemanticOp::DocumentSymbols)),
+        folds: serves(LanguageFeature::Folding, Some(SemanticOp::FoldingRanges)),
     }
 }
 
@@ -940,12 +943,17 @@ impl Ide {
     /// the user's preference lets it serve.
     fn analysis_binding(&self, id: DocumentId) -> Option<ProviderId> {
         let doc = self.documents.get(&id)?;
-        if self.analysis_preference(&doc.language) == AnalysisPreference::Server {
+        if !self.native_analysis_wanted(doc.language.as_str()) {
             return None;
         }
+        self.analysis_provider(&doc.language)
+    }
+
+    /// The in-process analyser of `language`, whatever the preference.
+    fn analysis_provider(&self, language: &LanguageId) -> Option<ProviderId> {
         let provider = self
             .languages
-            .get(&doc.language)?
+            .get(language)?
             .providers
             .get(ProviderRole::Analysis)?;
         self.providers
@@ -955,12 +963,45 @@ impl Ide {
         Some(provider.clone())
     }
 
-    fn analysis_preference(&self, language: &LanguageId) -> AnalysisPreference {
-        self.settings
-            .language
-            .get(language.as_str())
-            .and_then(|l| l.analysis)
-            .unwrap_or_default()
+    pub(crate) fn language_has_analyser(&self, language: &str) -> bool {
+        self.analysis_provider(&LanguageId::new(language)).is_some()
+    }
+
+    /// The name of Sorite's own provider of `feature` for `id`, if it has
+    /// one: the structured-file service or the language's analyser.
+    pub(crate) fn native_feature(
+        &self,
+        id: DocumentId,
+        feature: LanguageFeature,
+    ) -> Option<String> {
+        let doc = self.documents.get(&id)?;
+        let shared = matches!(
+            feature,
+            LanguageFeature::Diagnostics
+                | LanguageFeature::Completion
+                | LanguageFeature::Outline
+                | LanguageFeature::Folding
+                | LanguageFeature::Formatting
+        );
+        if !shared {
+            return None;
+        }
+        if self.serves_structure(id) {
+            return doc
+                .structured
+                .as_ref()
+                .map(|s| s.format.source().to_owned());
+        }
+        let info = self
+            .providers
+            .get(&self.analysis_provider(&doc.language)?)?;
+        let info = info.analyser()?.info();
+        let offered = match feature {
+            LanguageFeature::Completion => info.completion,
+            LanguageFeature::Formatting => info.formatting,
+            _ => true,
+        };
+        offered.then_some(info.source)
     }
 
     /// The analyser's own settings for a document: every setting its
@@ -1008,13 +1049,17 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Serving::default();
         };
-        let preference = self.analysis_preference(&doc.language);
+        let language = doc.language.as_str();
         let server = doc.service.clone();
-        serving(preference, server.is_some(), |op| {
-            server
-                .as_ref()
-                .is_some_and(|k| self.services.supports(k, op))
-        })
+        serving(
+            |f| self.feature_preference(language, f),
+            server.is_some(),
+            |op| {
+                server
+                    .as_ref()
+                    .is_some_and(|k| self.services.supports(k, op))
+            },
+        )
     }
 
     /// Once per owner turn: bind documents to analysers, post edited
@@ -1391,7 +1436,8 @@ impl Ide {
             return None;
         }
         let doc = self.documents.get(&id)?;
-        let served = match self.analysis_preference(&doc.language) {
+        let feature = LanguageFeature::of(op)?;
+        let served = match self.feature_preference(doc.language.as_str(), feature) {
             AnalysisPreference::Server => false,
             AnalysisPreference::Analyser => true,
             AnalysisPreference::Auto | AnalysisPreference::Merge => !doc
@@ -1803,14 +1849,14 @@ mod tests {
             folds: true,
         };
         // No server: the analyser serves everything, unless told not to.
-        assert_eq!(serving(AnalysisPreference::Auto, false, none), on);
+        assert_eq!(serving(|_| AnalysisPreference::Auto, false, none), on);
         assert_eq!(
-            serving(AnalysisPreference::Server, false, none),
+            serving(|_| AnalysisPreference::Server, false, none),
             Serving::default()
         );
         // A server takes diagnostics and what it offers.
         assert_eq!(
-            serving(AnalysisPreference::Auto, true, outline_only),
+            serving(|_| AnalysisPreference::Auto, true, outline_only),
             Serving {
                 diagnostics: false,
                 outline: false,
@@ -1819,7 +1865,7 @@ mod tests {
         );
         // Merge keeps the analyser's diagnostics beside the server's.
         assert_eq!(
-            serving(AnalysisPreference::Merge, true, all),
+            serving(|_| AnalysisPreference::Merge, true, all),
             Serving {
                 diagnostics: true,
                 outline: false,
@@ -1827,7 +1873,7 @@ mod tests {
             }
         );
         // The analyser preference wins over a server.
-        assert_eq!(serving(AnalysisPreference::Analyser, true, all), on);
+        assert_eq!(serving(|_| AnalysisPreference::Analyser, true, all), on);
     }
 
     #[test]

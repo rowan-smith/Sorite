@@ -26,7 +26,6 @@ use super::{
     Call, FormatFailure, FormatReport, FormatReportKind, Job, SkippedSpan, Stamp, settings_hash,
 };
 use crate::Ide;
-use crate::config::AnalysisPreference;
 use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, DocumentId, Severity};
 use ide_languages::analysis::{FormatOptions, FormatOutcome};
 use ide_languages::embedded::{
@@ -155,19 +154,10 @@ impl Ide {
     /// The analyser for regions of `language`, if one is bound and not
     /// turned off by the language's preference.
     fn region_analyser(&self, language: &LanguageId) -> Option<ProviderId> {
-        if self.analysis_preference(language) == AnalysisPreference::Server {
+        if !self.native_analysis_wanted(language.as_str()) {
             return None;
         }
-        let provider = self
-            .languages
-            .get(language)?
-            .providers
-            .get(ProviderRole::Analysis)?;
-        self.providers
-            .get(provider)
-            .filter(|p| p.roles().contains(&ProviderRole::Analysis))
-            .filter(|p| p.origin() == ide_contracts::Origin::BuiltIn)?;
-        Some(provider.clone())
+        self.analysis_provider(language)
     }
 
     /// The analyser's settings for a region: its language's, with the

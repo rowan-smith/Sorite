@@ -438,6 +438,26 @@ fn catalogue_field(
     }
 }
 
+/// Say what the choices of who answers a language feature mean.
+fn name_owners(value: &mut Value) {
+    let Value::Choice { options, .. } = value else {
+        return;
+    };
+    for (id, title) in options {
+        let words = match id.as_str() {
+            "auto" => "Automatic",
+            "external" => "Language server, else Sorite",
+            "native" => "Sorite only",
+            "off" => "Off",
+            "merge" => "Automatic, problems of both",
+            "server" => "Language server only",
+            "analyser" => "Sorite first",
+            _ => continue,
+        };
+        *title = words.into();
+    }
+}
+
 /// The pages drawn from a subsystem rather than from fields, with the
 /// words a search finds them by.
 pub fn section(category: Category) -> Option<(&'static str, &'static str)> {
@@ -1010,6 +1030,10 @@ impl Settings {
                 scoped: false,
             });
         }
+        let owners = match &self.scope {
+            SettingScope::Language(id) => ide.feature_states(id),
+            SettingScope::Application => Vec::new(),
+        };
         for d in catalogued(ide) {
             let key = d.key.as_str();
             let Some(v) = self.values.get(key) else {
@@ -1024,7 +1048,16 @@ impl Settings {
                 ),
                 None => (v.effective.clone(), origin_text(&v.origin), false),
             };
-            out.push(catalogue_field(d, &value, origin, changed));
+            let mut field = catalogue_field(d, &value, origin, changed);
+            if let Some(state) = owners.iter().find(|s| s.feature.key() == key) {
+                // The core's words for who answers now, which a choice not
+                // applied yet has not changed.
+                field.description = format!("{} {}", field.description, state.text());
+            }
+            if key.starts_with("language.") {
+                name_owners(&mut field.value);
+            }
+            out.push(field);
         }
         out
     }

@@ -59,6 +59,8 @@ pub struct Folding {
     syntax: Option<BTreeMap<usize, (usize, FoldKind)>>,
     syntax_rev: u64,
     syntax_asked: Option<u64>,
+    /// How often the person chose anew who answers, when last seen.
+    owners: u64,
     /// When the text last changed, and the revision last asked about.
     changed_at: Option<Instant>,
     asked: Option<u64>,
@@ -116,6 +118,16 @@ impl Folding {
             self.foldable.borrow_mut().clear();
             self.indents.borrow_mut().clear();
             self.changed_at = Some(now);
+        }
+        let owners = ide.semantic_refreshes(id).owners;
+        if owners != self.owners {
+            self.owners = owners;
+            self.server = None;
+            self.server_rev = u64::MAX;
+            self.asked = None;
+            self.ends.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
+            self.indents.borrow_mut().clear();
         }
         if let Some(folds) = ide.folds(id)
             && folds.revision.0 != self.server_rev

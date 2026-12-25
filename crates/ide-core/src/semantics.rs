@@ -590,6 +590,18 @@ impl DiagnosticStore {
         );
     }
 
+    /// What `server` last reported about `path`, with the text version.
+    pub(crate) fn stored(
+        &self,
+        server: &str,
+        path: &Path,
+    ) -> Option<(Option<i32>, Vec<lsp_types::Diagnostic>)> {
+        self.files
+            .get(path)
+            .filter(|f| f.server == server)
+            .map(|f| (f.version, f.diagnostics.clone()))
+    }
+
     fn clear_server(&mut self, server: &str) {
         self.files.retain(|_, f| f.server != server);
     }
@@ -602,6 +614,9 @@ pub struct SemanticRefreshes {
     pub tokens: u64,
     pub hints: u64,
     pub lenses: u64,
+    /// The person chose who answers the outline, folding and symbol
+    /// highlights anew; servers do not ask for these.
+    pub owners: u64,
 }
 
 #[derive(Debug, Default)]
@@ -826,6 +841,9 @@ impl Ide {
     ) -> Result<(ServiceKey, Uri), String> {
         let doc = self.documents.get(&id).ok_or("no document")?;
         let what = op.label();
+        if let Some(why) = self.server_not_asked(id, op) {
+            return Err(why);
+        }
         let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
             return Err(match self.language_status(id).semantic {
                 SemanticStatus::RestrictedWorkspace { server } => {
@@ -1015,6 +1033,42 @@ impl Ide {
             });
         }
         self.semantic.touched = true;
+    }
+
+    /// The person changed who answers (`[language.<id>.features]`): drop
+    /// what is held or in flight of every kind that can be chosen, for
+    /// every open document, and count a refresh for each.
+    pub(crate) fn semantic_owners_changed(&mut self) {
+        let ops: Vec<SemanticOp> = self
+            .semantic
+            .pending
+            .keys()
+            .copied()
+            .filter(|op| super::feature_owners::LanguageFeature::of(*op).is_some())
+            .collect();
+        for op in ops {
+            self.cancel_semantic(op);
+        }
+        let s = &mut self.semantic;
+        s.outline = None;
+        s.folds = None;
+        s.occurrences = None;
+        s.hints = None;
+        s.hints_asked = None;
+        s.lenses = None;
+        s.tokens = None;
+        s.touched = true;
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        for id in ids {
+            let counts = self.semantic.refreshes.entry(id).or_default();
+            counts.tokens += 1;
+            counts.hints += 1;
+            counts.lenses += 1;
+            counts.owners += 1;
+            self.mark(crate::invalidations::Invalidation::Semantics {
+                doc: crate::invalidations::document(id),
+            });
+        }
     }
 
     /// How many server refresh requests have dropped results held for
@@ -3644,6 +3698,9 @@ impl Ide {
                 .values()
                 .any(|d| &d.path == path && d.service.is_some())
             {
+                continue;
+            }
+            if self.server_diagnostics_hidden(self.languages.detect(path).id.as_str()) {
                 continue;
             }
             let inspections = self.inspections_for(path);

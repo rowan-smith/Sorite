@@ -318,6 +318,63 @@ fn search_everywhere_opens_a_setting() {
 
 /// Editor settings from the core's catalogue: a number waits for Apply,
 /// can be set for one language, and the core's refusal is shown.
+/// Who answers a language feature is chosen on the Languages page once a
+/// language is the scope, and the page says who answers now.
+#[test]
+fn who_answers_a_language_is_chosen_on_the_languages_page() {
+    let (mut h, _ws) = launch();
+    open(&mut h);
+    h.get_by_label("Languages and Frameworks").click();
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_label_contains("Choose a language in Scope")
+            .is_some()
+    );
+    assert!(h.query_by_label_contains("Outline:").is_none());
+    let sql = ide_core::settings_catalogue::SettingScope::Language("sql".into());
+    let key = ide_core::feature_owners::LanguageFeature::Outline.key();
+    {
+        let app = h.state_mut();
+        let Some(Dialog::Settings(s)) = &mut app.dialog else {
+            panic!("open");
+        };
+        s.set_scope(&app.ide, sql.clone());
+    }
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_role_and_label(Role::ComboBox, "Outline: Automatic")
+            .is_some()
+    );
+    // No file of the language is open: nothing is claimed.
+    assert!(
+        h.query_all_by_label_contains("Open a file of this language")
+            .next()
+            .is_some()
+    );
+    {
+        let app = h.state_mut();
+        let Some(Dialog::Settings(s)) = &mut app.dialog else {
+            panic!("open");
+        };
+        s.set(
+            &mut app.ide,
+            key,
+            ide_workbench::model::settings::Set::Choice("native".into()),
+        );
+    }
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_role_and_label(Role::ComboBox, "Outline: Sorite only")
+            .is_some()
+    );
+    h.get_by_label("Apply").click();
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().ide.setting(key, &sql).unwrap().effective,
+        "native"
+    );
+}
+
 #[test]
 fn catalogued_editor_settings_apply_per_language() {
     let (mut h, _ws) = launch();

@@ -327,6 +327,56 @@ const META: &[Meta] = &[
         C::Languages,
         Live,
     ),
+    meta(
+        "language.analysis",
+        "Who answers in general",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.diagnostics",
+        "Problems",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.completion",
+        "Completion",
+        C::Languages,
+        Live,
+    ),
+    meta("language.features.outline", "Outline", C::Languages, Live),
+    meta("language.features.folding", "Folding", C::Languages, Live),
+    meta(
+        "language.features.formatting",
+        "Formatting",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.inlay_hints",
+        "Inlay hints",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.semantic_colors",
+        "Colours by meaning",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.code_lenses",
+        "Code lenses",
+        C::Languages,
+        Live,
+    ),
+    meta(
+        "language.features.symbol_highlights",
+        "Symbol highlights",
+        C::Languages,
+        Live,
+    ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
     meta(
         "experiments.change_impact",
@@ -495,13 +545,14 @@ const LEFT_OUT: &[(&str, &str)] = &[
     ),
 ];
 
-/// The settings that a language can override (`[language.<id>]`): the
-/// schema's language properties, which share their names with `editor.*`.
-fn language_keys(schema: &Value) -> Vec<String> {
+/// The settings of `[language.<id>]`, as the schema lists them: those that
+/// share their name with an `editor.*` setting override it, and the others
+/// exist for languages only (`language.analysis`,
+/// `language.features.outline`).
+fn language_leaves(schema: &Value) -> Vec<(String, Value)> {
     schema
-        .pointer("/properties/language/additionalProperties/properties")
-        .and_then(Value::as_object)
-        .map(|p| p.keys().map(|k| format!("editor.{k}")).collect())
+        .pointer("/properties/language/additionalProperties")
+        .map(leaves)
         .unwrap_or_default()
 }
 
@@ -513,6 +564,22 @@ fn schema() -> &'static Value {
             .unwrap_or(Value::Null)
     })
 }
+
+/// Every setting of the schema: those of the application, then those only a
+/// language has.
+fn all_leaves(schema: &Value) -> Vec<(String, Value)> {
+    let mut out = leaves(schema);
+    let only: Vec<_> = language_leaves(schema)
+        .into_iter()
+        .filter(|(k, _)| !out.iter().any(|(o, _)| *o == format!("editor.{k}")))
+        .map(|(k, def)| (format!("{LANGUAGE_ONLY}{k}"), def))
+        .collect();
+    out.extend(only);
+    out
+}
+
+/// Starts the key of a setting that only a language has.
+const LANGUAGE_ONLY: &str = "language.";
 
 /// The schema's leaves that hold one value: dotted key and definition.
 fn leaves(schema: &Value) -> Vec<(String, Value)> {
@@ -606,14 +673,20 @@ pub fn catalogue() -> &'static [SettingDescriptor] {
 }
 
 fn build(schema: &Value) -> Vec<SettingDescriptor> {
-    let leaves = leaves(schema);
-    let language = language_keys(schema);
+    let leaves = all_leaves(schema);
+    let language: Vec<String> = language_leaves(schema)
+        .into_iter()
+        .map(|(k, _)| format!("editor.{k}"))
+        .collect();
     let mut out: Vec<SettingDescriptor> = META
         .iter()
         .filter_map(|m| {
             let (_, def) = leaves.iter().find(|(k, _)| k == m.key)?;
-            let mut scopes = vec![ScopeKind::Application];
-            if language.iter().any(|k| k == m.key) {
+            let mut scopes = Vec::new();
+            if !m.key.starts_with(LANGUAGE_ONLY) {
+                scopes.push(ScopeKind::Application);
+            }
+            if scopes.is_empty() || language.iter().any(|k| k == m.key) {
                 scopes.push(ScopeKind::Language);
             }
             Some(SettingDescriptor {
@@ -758,8 +831,19 @@ fn language_id(id: &str) -> Result<&str, SettingsError> {
 }
 
 /// The field of `[language.<id>]` a language-scoped key writes.
-fn language_field(key: &str) -> &str {
-    key.strip_prefix("editor.").unwrap_or(key)
+pub(crate) fn language_field(key: &str) -> &str {
+    key.strip_prefix("editor.")
+        .or_else(|| key.strip_prefix(LANGUAGE_ONLY))
+        .unwrap_or(key)
+}
+
+/// Whether a table holds a value anywhere.
+fn holds_value(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Object(o) => o.values().any(holds_value),
+        _ => true,
+    }
 }
 
 fn as_json(settings: &Settings) -> Value {
@@ -895,7 +979,15 @@ impl Ide {
         let d = descriptor(key).ok_or_else(|| SettingsError::Unknown(key.into()))?;
         let now = as_json(&self.settings);
         let defaults = as_json(&Settings::default());
-        let application = get(&now, key).cloned().unwrap_or(Value::Null);
+        if *scope == SettingScope::Application && !d.scopes.contains(&ScopeKind::Application) {
+            return Err(SettingsError::Scope { key: key.into() });
+        }
+        // What applies without a language's own value; for a setting only
+        // languages have, its default.
+        let application = get(&now, key)
+            .cloned()
+            .or_else(|| d.default.clone())
+            .unwrap_or(Value::Null);
         let language = match scope {
             SettingScope::Application => None,
             SettingScope::Language(id) => {
@@ -911,7 +1003,7 @@ impl Ide {
             (Some(v), SettingScope::Language(id)) => {
                 (v.clone(), SettingOrigin::Language(id.clone()))
             }
-            _ if get(&defaults, key) == Some(&application) => {
+            _ if get(&defaults, key).is_none_or(|v| *v == application) => {
                 (application.clone(), SettingOrigin::Default)
             }
             _ => (application.clone(), SettingOrigin::Application),
@@ -963,6 +1055,9 @@ impl Ide {
         let mut next = as_json(&self.settings);
         match scope {
             SettingScope::Application => {
+                if !d.scopes.contains(&ScopeKind::Application) {
+                    return Err(SettingsError::Scope { key: d.key.clone() });
+                }
                 let value = match value {
                     Some(v) => v,
                     // The type's own default, which the schema states
@@ -994,10 +1089,7 @@ impl Ide {
                 set(&mut next, &path, value.unwrap_or(Value::Null))?;
                 // An override with nothing left is removed.
                 if let Some(langs) = next.get_mut("language").and_then(Value::as_object_mut) {
-                    langs.retain(|_, v| {
-                        v.as_object()
-                            .is_some_and(|o| o.values().any(|x| !x.is_null()))
-                    });
+                    langs.retain(|_, v| holds_value(v));
                     if langs.len() > MAX_LANGUAGE_SETTINGS {
                         return Err(SettingsError::Invalid(format!(
                             "at most {MAX_LANGUAGE_SETTINGS} languages have their own settings"
@@ -1073,8 +1165,14 @@ impl Ide {
         // Read where they are used: saving and replacing is applying.
         next.save(&self.config_paths().settings())
             .map_err(|e| SettingsError::Persist(e.to_string()))?;
+        let owners = key
+            .starts_with(LANGUAGE_ONLY)
+            .then(|| self.hidden_diagnostics());
         self.settings = next;
         self.ai_workbench_sync();
+        if let Some(hidden) = owners {
+            self.feature_owners_changed(&hidden);
+        }
         Ok(())
     }
 }
@@ -1087,7 +1185,7 @@ mod tests {
     fn every_schema_setting_is_catalogued() {
         let schema = schema();
         assert!(!schema.is_null(), "the bundled settings schema");
-        let leaves = leaves(schema);
+        let leaves = all_leaves(schema);
         for (key, _) in &leaves {
             let listed =
                 META.iter().any(|m| m.key == key) || LEFT_OUT.iter().any(|(k, _)| k == key);

@@ -506,7 +506,20 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
             doc?;
             let s = ide.language_status(active?);
             let syntax = match s.grammar {
-                Some(g) => format!("Syntax: Tree-sitter ({})", g.name()),
+                Some(g) => {
+                    let version = ide.language_version(active?);
+                    let mut text = format!("Syntax: Tree-sitter ({})", g.name());
+                    if let Some(v) = &version {
+                        text.push_str(&format!("\nVersion: {} ({})", v.text, v.from));
+                    }
+                    if let Some(note) = ide_core::languages::syntax_versions::of(g)
+                        .and_then(|t| t.describe(version.as_ref()))
+                    {
+                        text.push('\n');
+                        text.push_str(&note);
+                    }
+                    text
+                }
                 None if s.syntax_too_large => "Syntax: off (file over 1 MiB)".into(),
                 None => "Syntax: none".into(),
             };

@@ -89,7 +89,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// lexical highlighting for languages without a grammar
 /// ([`LanguageProvider::highlighter`]), P4-035. 3.33 added code actions
 /// grouped behind a client-side menu
-/// ([`LanguageProvider::action_groups`]), P4-035.
+/// ([`LanguageProvider::action_groups`]), P4-035. 3.34 added the language
+/// version a file is written in ([`LanguageProvider::language_version`]),
+/// P4-035.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -98,7 +100,20 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 32);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 34);
+
+/// The version a file's language is compiled as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageVersion {
+    /// Comparable within one language: `2024` for a Rust edition, `14` for
+    /// C# 14, `313` for Python 3.13. `None` when the project names a
+    /// version that has no number (`preview`).
+    pub number: Option<u32>,
+    /// As shown: "the 2024 edition", "C# 14".
+    pub text: String,
+    /// Where it comes from: "Cargo.toml", "the default of net10.0".
+    pub from: String,
+}
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -747,6 +762,17 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// (`workspace/applyEdit`). Every other server command is never run.
     fn refactor_commands(&self) -> &[crate::refactoring::RefactorCommand] {
         &[]
+    }
+
+    /// The language version (or edition) `file` is compiled as, from the
+    /// project's static facts: `None` when it is not known. Never from the
+    /// installed toolchain alone, and never by running anything.
+    fn language_version(
+        &self,
+        _project: &ProjectDescriptor,
+        _file: &Path,
+    ) -> Option<LanguageVersion> {
+        None
     }
 
     /// How this provider's language server groups code actions behind a

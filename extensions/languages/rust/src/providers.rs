@@ -515,6 +515,25 @@ impl LanguageProvider for CargoProjects {
             RootMarker::File("Cargo.lock"),
         ]
     }
+    fn language_version(
+        &self,
+        project: &ProjectDescriptor,
+        file: &Path,
+    ) -> Option<ide_language_api::LanguageVersion> {
+        let package = project.model.target_of(file)?;
+        let edition = project
+            .targets
+            .iter()
+            .find(|t| t.kind == TargetKind::Package && t.name == package)?
+            .frameworks
+            .iter()
+            .find_map(|f| f.strip_prefix("edition "))?;
+        Some(ide_language_api::LanguageVersion {
+            number: Some(edition.parse().ok()?),
+            text: format!("the {edition} edition"),
+            from: "Cargo.toml".into(),
+        })
+    }
     fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
         Some(crate::project_facts::consent(project))
     }
@@ -1500,6 +1519,38 @@ mod tests {
         assert_eq!(refs("top"), ["base", "mid"]);
         assert_eq!(crate::project_facts::normalise("a/b/../c/./d/"), "a/c/d");
         assert_eq!(crate::project_facts::normalise("../x"), "../x");
+    }
+
+    #[test]
+    fn a_file_has_its_packages_edition() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"new\", \"old\"]\n[workspace.package]\nedition = \"2024\"\n",
+        );
+        write(
+            root,
+            "new/Cargo.toml",
+            "[package]\nname = \"new\"\nedition.workspace = true\n",
+        );
+        write(root, "new/src/lib.rs", "");
+        write(root, "old/Cargo.toml", "[package]\nname = \"old\"\n");
+        write(root, "old/tests/t.rs", "");
+        let provider = CargoProjects::new();
+        let cancel = CancelToken::new();
+        let snapshot = WorkspaceSnapshot::scan(root, &SnapshotLimits::default(), &cancel).unwrap();
+        let projects = provider.discover_projects(&snapshot, &cancel).unwrap();
+        let edition = |file: &str| {
+            projects
+                .iter()
+                .find_map(|p| provider.language_version(p, &root.join(file)))
+                .and_then(|v| v.number)
+        };
+        assert_eq!(edition("new/src/lib.rs"), Some(2024));
+        assert_eq!(edition("old/tests/t.rs"), Some(2015), "Cargo's default");
+        assert_eq!(edition("elsewhere.rs"), None);
     }
 
     #[test]

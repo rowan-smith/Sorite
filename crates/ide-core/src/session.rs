@@ -199,6 +199,8 @@ pub(crate) mod extension_settings;
 pub mod extension_suggestions;
 #[path = "extension_surfaces.rs"]
 pub mod extension_surfaces;
+#[path = "feature_owners.rs"]
+pub mod feature_owners;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
@@ -3022,6 +3024,16 @@ impl Ide {
         caps
     }
 
+    /// The language version a file is compiled as, when its project's files
+    /// say so (P4-035). Nothing is run to find it.
+    pub fn language_version(&self, id: DocumentId) -> Option<ide_languages::LanguageVersion> {
+        let path = &self.documents.get(&id)?.path;
+        let project = self.project_context_for(path)?;
+        self.providers
+            .get(&project.provider)?
+            .language_version(project, path)
+    }
+
     pub fn language_status(&self, id: DocumentId) -> LanguageStatus {
         let Some(doc) = self.documents.get(&id) else {
             return LanguageStatus {
@@ -4068,8 +4080,12 @@ impl Ide {
             .documents
             .iter()
             .find(|(_, d)| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
-            .map(|(id, _)| *id);
+            .map(|(id, d)| (*id, self.server_diagnostics_hidden(d.language.as_str())));
         let mut converted = converted;
+        if id.is_some_and(|(_, hidden)| hidden) {
+            converted.clear();
+        }
+        let id = id.map(|(id, _)| id);
         if let Some(id) = id {
             // An analyser's diagnostics stay when they are merged.
             self.analysis_merge_into(id, &mut converted);
@@ -4081,6 +4097,26 @@ impl Ide {
         doc.diagnostics_freshness = freshness;
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
         true
+    }
+
+    /// Take what the server last reported about `id` again: it is shown or
+    /// hidden differently now. A report about an older text waits for the
+    /// server's next one.
+    pub(crate) fn show_server_diagnostics_again(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let (Some(key), Some(uri)) = (doc.service.clone(), doc.uri.clone()) else {
+            return;
+        };
+        let current = doc.lsp_version();
+        let (version, stored) = self
+            .semantic
+            .diagnostics
+            .stored(&key.server_id, &doc.path)
+            .filter(|(version, _)| version.is_none_or(|v| v == current))
+            .unwrap_or((Some(current), Vec::new()));
+        self.apply_diagnostics(&key, &uri, version, stored);
     }
 
     /// Put the caret at an LSP position, if it exists in the document.

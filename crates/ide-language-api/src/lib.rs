@@ -39,6 +39,7 @@ pub mod uri;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
+pub use provider::LanguageVersion;
 pub use server::{SaveCheck, ServerConfig, ServerExtension, ServerReadiness, ServerStartup};
 
 /// The contract types a provider implementation uses, in one import.

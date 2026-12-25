@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
+use ide_core::feature_owners::LanguageFeature;
 use ide_core::languages::HighlightClass;
 use ide_core::semantics::SemanticRefreshes;
 use ide_core::text::Document;
@@ -327,6 +328,28 @@ pub struct Sent {
 }
 
 impl Semantic {
+    /// The person chose anew who answers: nothing drawn is kept, as it may
+    /// be from a provider that no longer answers, and everything still
+    /// wanted is asked for again.
+    fn forget_answers(&mut self) {
+        self.tokens.clear();
+        self.hints.clear();
+        self.lenses.clear();
+        self.lenses_titled = 0;
+        self.lenses_unresolved = false;
+        self.occurrences.clear();
+        self.occurrences_from = None;
+        self.outline.clear();
+        self.outline_from = None;
+        self.outline_truncated = false;
+        self.asked = Asked::default();
+        self.tokens_from = None;
+        self.hints_from = None;
+        self.lenses_from = None;
+        self.hints_lost = (0, 0);
+        self.changed();
+    }
+
     /// The core marked this document's semantic state changed.
     pub fn invalidate(&mut self) {
         self.stale = true;
@@ -354,6 +377,15 @@ impl Semantic {
         frame: &Frame,
     ) -> Option<Instant> {
         let rev = ide.document(id)?.revision().0;
+        // What the settings turn off for the language is not asked for.
+        let on = |feature| ide.feature_wanted(id, feature);
+        let wants = Wants {
+            tokens: wants.tokens && on(LanguageFeature::SemanticColors),
+            hints: wants.hints && on(LanguageFeature::InlayHints),
+            lenses: wants.lenses && on(LanguageFeature::CodeLenses),
+            occurrences: wants.occurrences && on(LanguageFeature::SymbolHighlights),
+            ..wants
+        };
         if rev != self.rev {
             self.carry(ide, id, rev);
             self.changed_at = Some(now);
@@ -372,6 +404,9 @@ impl Semantic {
         let refreshes = ide.semantic_refreshes(id);
         if refreshes != self.refreshes {
             let seen = std::mem::replace(&mut self.refreshes, refreshes);
+            if refreshes.owners != seen.owners {
+                self.forget_answers();
+            }
             if refreshes.tokens != seen.tokens && ide.semantic_tokens(id).is_none() {
                 self.asked.tokens = Ask::default();
                 self.tokens_from = None;

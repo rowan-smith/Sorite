@@ -1247,6 +1247,9 @@ pub struct LanguageSettings {
     /// Who serves this language when both an in-process analyser and a
     /// language server could (ADR 0095).
     pub analysis: Option<AnalysisPreference>,
+    /// The same, for one feature at a time (P4-035).
+    #[serde(skip_serializing_if = "crate::feature_owners::LanguageFeatures::is_empty")]
+    pub features: crate::feature_owners::LanguageFeatures,
 }
 
 /// Precedence between an in-process analyser and a language server, per

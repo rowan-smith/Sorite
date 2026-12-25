@@ -217,7 +217,24 @@
         "properties": {
           "tab_size": {"type": "integer", "minimum": 1, "maximum": 16},
           "insert_spaces": {"type": "boolean"},
-          "format_on_save": {"type": "boolean"}
+          "format_on_save": {"type": "boolean"},
+          "analysis": {"type": "string", "enum": ["auto", "merge", "server", "analyser"], "default": "auto", "description": "Who answers when Sorite has its own analyser for the language and a language server runs too. Automatic asks the server for what it offers. The choices below decide for one feature."},
+          "features": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Who answers one feature (`[language.rust.features]`), over `analysis`.",
+            "properties": {
+              "diagnostics": {"type": "string", "enum": ["auto", "external", "native"], "default": "auto", "description": "Whose problems are shown."},
+              "completion": {"type": "string", "enum": ["auto", "external", "native"], "default": "auto", "description": "Who suggests completions."},
+              "outline": {"type": "string", "enum": ["auto", "external", "native"], "default": "auto", "description": "Who lists the symbols of a file."},
+              "folding": {"type": "string", "enum": ["auto", "external", "native"], "default": "auto", "description": "Who says which blocks fold. Without an answer they fold by indentation."},
+              "formatting": {"type": "string", "enum": ["auto", "external", "native"], "default": "auto", "description": "Who formats."},
+              "inlay_hints": {"type": "string", "enum": ["auto", "off"], "default": "auto", "description": "Types and parameter names drawn in the text."},
+              "semantic_colors": {"type": "string", "enum": ["auto", "off"], "default": "auto", "description": "Colours from the language server, over those of the syntax."},
+              "code_lenses": {"type": "string", "enum": ["auto", "off"], "default": "auto", "description": "Lines above declarations, such as the number of references."},
+              "symbol_highlights": {"type": "string", "enum": ["auto", "off"], "default": "auto", "description": "Marks the other uses of the symbol at the caret."}
+            }
+          }
         }
       }
     },

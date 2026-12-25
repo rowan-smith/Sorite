@@ -16,6 +16,7 @@ pub mod structural;
 pub mod structured;
 pub mod syntax;
 pub mod syntax_service;
+pub mod syntax_versions;
 
 pub use ide_language_api::analysis;
 pub use ide_language_api::dependencies;
@@ -34,7 +35,9 @@ pub use ide_language_api::refactoring;
 pub use ide_language_api::relations;
 pub use ide_language_api::support;
 pub use ide_language_api::testing;
-pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
+pub use ide_language_api::{
+    Capability, CapabilitySet, DocumentCapabilities, LanguageVersion, ProviderKind,
+};
 pub use language::{
     CommentSyntax, DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId,
     LanguageRegistry, PLAIN_TEXT, RegistrationError,

@@ -310,8 +310,14 @@ fn page_body(
     if s.category == Category::Appearance {
         ui.weak("Changes here are shown at once; Cancel puts the previous look back.");
     }
-    if page.iter().any(|f| f.scoped) {
+    let languages = s.category == Category::Languages;
+    if languages || page.iter().any(|f| f.scoped) {
         scope_selector(ui, s, acts);
+    }
+    if languages && s.scope == ide_core::settings_catalogue::SettingScope::Application {
+        ui.weak(
+            "Choose a language in Scope to set who answers for it: a language server or Sorite.",
+        );
     }
     ui.add_space(t.spacing.s);
     for field in page {
@@ -439,7 +445,8 @@ pub(super) fn field_row(ui: &mut egui::Ui, field: &Field, acts: &mut Vec<Act>) {
             }
         }
     }
-    if field.scoped {
+    // Settings only languages have show once a language is chosen.
+    if field.scoped && !field.id.starts_with("language.") {
         ui.weak("Can be set for one language: choose it in Scope above.");
     }
     ui.weak(&field.description);

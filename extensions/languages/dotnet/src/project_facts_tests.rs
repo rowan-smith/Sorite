@@ -226,7 +226,7 @@ fn each_framework_has_its_own_references_and_packages() {
         (
             "msbuild src/Lib/Lib.csproj net8.0".to_owned(),
             serde_json::json!({
-                "Properties": props(root, &[("TargetFramework", "net8.0"), ("AssemblyName", "Lib"), ("DefineConstants", ";FROM_PROPS;TRACE;DEBUG")]),
+                "Properties": props(root, &[("TargetFramework", "net8.0"), ("LangVersion", "12.0"), ("AssemblyName", "Lib"), ("DefineConstants", ";FROM_PROPS;TRACE;DEBUG")]),
                 "Items": {
                     "ProjectReference": [{"Identity": "..\\Legacy\\Legacy.csproj"}],
                     "PackageReference": [{"Identity": "Newtonsoft.Json"}, {"Identity": "System.Memory"}],
@@ -237,7 +237,7 @@ fn each_framework_has_its_own_references_and_packages() {
         (
             "msbuild src/Lib/Lib.csproj net10.0".to_owned(),
             serde_json::json!({
-                "Properties": props(root, &[("TargetFramework", "net10.0"), ("AssemblyName", "Lib")]),
+                "Properties": props(root, &[("TargetFramework", "net10.0"), ("LangVersion", "14.0"), ("AssemblyName", "Lib")]),
                 "Items": {"ProjectReference": [], "PackageReference": [{"Identity": "Newtonsoft.Json"}], "PackageVersion": central()}
             }),
         ),
@@ -283,6 +283,11 @@ fn each_framework_has_its_own_references_and_packages() {
     assert_eq!(lib10.packages, ["Newtonsoft.Json@13.0.3"]);
     assert!(lib8.defines.contains(&"FROM_PROPS".to_owned()));
     assert_eq!(f.meta("dotnet.sdk"), Some("10.0.405"));
+    // The newest of the frameworks' versions, as MSBuild says it.
+    let mut evaluated = project.clone();
+    evaluated.model = f.clone();
+    let v = language_version(&evaluated, &root.join("src/Lib/a.cs")).unwrap();
+    assert_eq!((v.number, v.from.as_str()), (Some(14), "MSBuild"));
     assert_eq!(f.meta("dotnet.central-packages"), Some("true"));
     assert!(
         f.source_sets
@@ -346,4 +351,77 @@ fn nothing_to_evaluate_without_project_files() {
     write(dir.path(), "Empty.slnx", "<Solution />");
     let project = discover(dir.path()).remove(0);
     assert!(consent(&project).is_none());
+}
+
+#[test]
+fn the_c_sharp_version_is_stated_or_the_frameworks_default_and_never_guessed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (name, properties) in [
+        (
+            "Stated",
+            "<TargetFramework>net10.0</TargetFramework><LangVersion>12</LangVersion>",
+        ),
+        (
+            "Preview",
+            "<TargetFramework>net10.0</TargetFramework><LangVersion>preview</LangVersion>",
+        ),
+        (
+            "Default",
+            "<TargetFrameworks>net8.0;net9.0-windows</TargetFrameworks>",
+        ),
+        ("Old", "<TargetFramework>netstandard2.0</TargetFramework>"),
+        ("Future", "<TargetFramework>net42.0</TargetFramework>"),
+        (
+            "Property",
+            "<TargetFramework>net10.0</TargetFramework><LangVersion>$(Ours)</LangVersion>",
+        ),
+    ] {
+        write(
+            root,
+            &format!("{name}/{name}.csproj"),
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup></Project>"
+            ),
+        );
+        write(root, &format!("{name}/a.cs"), "class A { }");
+    }
+    let projects = discover(root);
+    let version = |name: &str, file: &str| {
+        let file = root.join(name).join(file);
+        projects
+            .iter()
+            .find_map(|p| language_version(p, &file))
+            .map(|v| (v.number, v.text, v.from))
+    };
+    let expect = |number, text: &str, from: &str| Some((number, text.to_owned(), from.to_owned()));
+    let stated = "LangVersion in the project file";
+    assert_eq!(version("Stated", "a.cs"), expect(Some(12), "C# 12", stated));
+    assert_eq!(
+        version("Preview", "a.cs"),
+        expect(None, "C# preview", stated)
+    );
+    assert_eq!(
+        version("Default", "a.cs"),
+        expect(Some(13), "C# 13", "the default of net9.0-windows")
+    );
+    assert_eq!(
+        version("Old", "a.cs"),
+        expect(Some(7), "C# 7", "the default of netstandard2.0")
+    );
+    assert_eq!(version("Future", "a.cs"), None);
+    assert_eq!(version("Property", "a.cs"), None);
+    assert_eq!(version("Stated", "a.razor"), None);
+    // A file above the project folders can change it, and is named.
+    write(root, "Directory.Build.props", "<Project />");
+    let projects = discover(root);
+    let v = projects
+        .iter()
+        .find_map(|p| language_version(p, &root.join("Old/a.cs")))
+        .unwrap();
+    assert!(
+        v.from.contains("Directory.Build.props can change"),
+        "{}",
+        v.from
+    );
 }

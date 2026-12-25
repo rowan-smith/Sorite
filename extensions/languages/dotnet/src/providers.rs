@@ -113,6 +113,8 @@ pub(crate) struct CsProject {
     /// or `--report-xunit-trx` (xunit.v3's own). `None`: results come only
     /// from the exit status and output.
     pub trx_switch: Option<&'static str>,
+    /// `<LangVersion>` as written in the project file, unconditionally.
+    pub lang_version: Option<String>,
 }
 
 /// Where the `evaluate` task asks MSBuild (`-getResultOutputFile`) to
@@ -154,6 +156,7 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
         mtp: false,
         evaluated: false,
         trx_switch: None,
+        lang_version: None,
     };
     if has_build_props {
         project
@@ -194,7 +197,7 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
                 .is_some_and(|p| p.has_attribute("Condition"));
         match name {
             "TargetFramework" | "TargetFrameworks" | "OutputType" | "AssemblyName"
-            | "IsTestProject" => {
+            | "IsTestProject" | "LangVersion" => {
                 let value = node.text().unwrap_or_default().trim().to_owned();
                 if conditional || value.contains("$(") {
                     project
@@ -203,6 +206,7 @@ pub(crate) fn read_csproj(root: &Path, rel: &str, has_build_props: bool) -> CsPr
                     continue;
                 }
                 match name {
+                    "LangVersion" if !value.is_empty() => project.lang_version = Some(value),
                     "TargetFramework" | "TargetFrameworks" => {
                         project.frameworks = value
                             .split(';')
@@ -636,6 +640,13 @@ impl LanguageProvider for DotnetProjects {
             RootMarker::Suffix(".sln"),
             RootMarker::Suffix(".slnx"),
         ]
+    }
+    fn language_version(
+        &self,
+        project: &ProjectDescriptor,
+        file: &Path,
+    ) -> Option<ide_language_api::LanguageVersion> {
+        crate::project_facts::language_version(project, file)
     }
     fn evaluation_consent(&self, project: &ProjectDescriptor) -> Option<String> {
         crate::project_facts::consent(project)
