@@ -470,6 +470,46 @@ fn roslyn_language_server_refactorings_across_three_projects() {
     csharp_refactorings(true);
 }
 
+/// Choose `index` inside the one group `op` finds at `needle`.
+fn from_group(ide: &mut Ide, doc: DocumentId, needle: &str, op: O, index: usize) -> EditProposal {
+    ide.close_code_actions();
+    select(ide, doc, needle, 0);
+    ide.refactor(doc, op).unwrap();
+    wait(ide, "the group", 60, |ide, _| {
+        ide.code_action_group().is_some()
+    });
+    ide.choose_code_action(index).unwrap();
+    let events = wait(ide, "the inner action", 60, |_, e| review(e).is_some());
+    review(&events).unwrap()
+}
+
+/// Open the first Fix All at `needle`, fix the solution, and return the
+/// scopes it offered.
+fn fix_all_scopes(ide: &mut Ide, doc: DocumentId, needle: &str) -> Vec<String> {
+    ide.close_code_actions();
+    select(ide, doc, needle, 0);
+    ide.request_code_actions(doc).unwrap();
+    wait(ide, "the actions", 60, |ide, _| {
+        ide.code_actions().is_some()
+    });
+    let menu = ide.code_actions().unwrap();
+    let all = menu
+        .iter()
+        .position(|a| a.title.starts_with("Fix All"))
+        .unwrap_or_else(|| panic!("{menu:?}"));
+    ide.choose_code_action(all).unwrap();
+    let scopes: Vec<String> = ide
+        .code_actions()
+        .unwrap()
+        .into_iter()
+        .map(|a| a.title)
+        .collect();
+    ide.choose_code_action(scopes.len() - 1).unwrap();
+    let events = wait(ide, "the fix", 60, |_, e| review(e).is_some());
+    assert!(!review(&events).unwrap().changes.is_empty());
+    scopes
+}
+
 fn csharp_refactorings(roslyn: bool) {
     let f = Fixture::new();
     let project = |refs: &[&str]| {
@@ -528,9 +568,41 @@ fn csharp_refactorings(roslyn: bool) {
     );
 
     if roslyn {
-        // Behind a nested menu command only its own clients run.
-        let variable = ide.refactor_availability(calc, O::ExtractVariable);
-        assert!(variable.disabled.unwrap().contains("menu command"));
+        // Behind a menu: the actions inside, each reviewed (P4-035).
+        let p = from_group(&mut ide, calc, "price * 2", O::ExtractVariable, 0);
+        assert!(new_texts(&p).contains("= price * 2;"), "{}", new_texts(&p));
+        let p = from_group(&mut ide, calc, "2", O::ExtractConstant, 0);
+        assert!(new_texts(&p).contains("const int"), "{}", new_texts(&p));
+        // The call sites of the other projects change with it.
+        ide.close_code_actions();
+        select(&mut ide, calc, "price * 2", 0);
+        ide.refactor(calc, O::IntroduceParameter).unwrap();
+        wait(&mut ide, "the parameter actions", 60, |ide, _| {
+            ide.code_actions().is_some()
+        });
+        let menu = ide.code_actions().unwrap();
+        assert!(menu.iter().all(|a| a.opens), "{menu:?}");
+        ide.choose_code_action(0).unwrap();
+        assert!(ide.code_actions().unwrap()[0].title.contains("call sites"));
+        ide.choose_code_action(0).unwrap();
+        let events = wait(&mut ide, "the parameter", 60, |_, e| review(e).is_some());
+        let p = review(&events).unwrap();
+        assert_eq!(
+            files(&ide, &p, &f.root),
+            ["App/Program.cs", "Core/Calc.cs", "Mid/Twice.cs"]
+        );
+        // The fix for one place, in every scope.
+        let fixes = fix_all_scopes(&mut ide, calc, "price * 2");
+        assert_eq!(
+            fixes,
+            [
+                "In this member",
+                "In this type",
+                "In this file",
+                "In this project",
+                "In the whole solution"
+            ]
+        );
     } else {
         let p = propose(&mut ide, calc, "price * 2", O::ExtractVariable);
         assert!(new_texts(&p).contains("price * 2"), "{}", new_texts(&p));

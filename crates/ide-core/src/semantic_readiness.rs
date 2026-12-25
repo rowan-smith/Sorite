@@ -42,6 +42,7 @@ fn gate(op: SemanticOp, purpose: Purpose) -> Gate {
         (SemanticOp::Rename | SemanticOp::WillRenameFiles | SemanticOp::StructuralReplace, _) => {
             Gate::Strict
         }
+        (SemanticOp::CodeActionFixAll, _) => Gate::Strict,
         (SemanticOp::CodeActions, Purpose::Actions(ActionScope::Operation(op))) => {
             if op.project_wide() {
                 Gate::Strict

@@ -881,6 +881,14 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
                   "disabled": { "reason": "not applicable here" } },
             ])
         }
+        "codeAction/resolveFixAll" => {
+            let mut action = params.clone();
+            let data = &params["data"];
+            let target = data["uri"].as_str().unwrap_or_default();
+            action["edit"] = json!({ "changes": { target: [
+                { "range": data["range"], "newText": params["scope"] } ] } });
+            action
+        }
         "codeAction/resolve" => {
             let mut action = params.clone();
             let data = &params["data"];
@@ -916,6 +924,23 @@ fn scoped_actions(doc: &Document, uri: &str, range: &Value, only: &[Value]) -> V
             "edit": edit(range.clone(), "moved".into()) }));
         out.push(json!({ "title": "A quick fix", "kind": "quickfix",
             "edit": edit(range.clone(), "fixed".into()) }));
+        // Two menus only the server's own client opens; the second one
+        // is not as a provider would expect it.
+        let inner = |title: &str| {
+            json!({ "title": title, "kind": "refactor.rewrite",
+            "data": { "uri": uri, "range": range } })
+        };
+        for (title, inside) in [
+            (
+                "Convert number",
+                json!([inner("Convert to hex"), inner("Convert to binary")]),
+            ),
+            ("Convert oddly", json!("later")),
+        ] {
+            out.push(json!({ "title": title, "kind": "refactor.rewrite",
+                "command": { "title": title, "command": "fake.menu", "arguments": [inside] },
+                "data": { "uri": uri, "range": range } }));
+        }
         // Computed by a server command (allowlisted by a test provider)
         // and by one that is not.
         out.push(

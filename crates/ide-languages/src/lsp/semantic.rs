@@ -72,6 +72,10 @@ pub enum SemanticOp {
     Rename,
     CodeActions,
     CodeActionResolve,
+    /// The Roslyn server's own request for the edit that fixes every
+    /// occurrence in a scope; asked only for an action a provider's
+    /// [`crate::refactoring::ActionGroups`] lists.
+    CodeActionFixAll,
     /// `workspace/symbol`: not about one document; sent to each running
     /// server of the workspace.
     WorkspaceSymbols,
@@ -165,6 +169,7 @@ impl SemanticOp {
             SemanticOp::Rename => "textDocument/rename",
             SemanticOp::CodeActions => "textDocument/codeAction",
             SemanticOp::CodeActionResolve => "codeAction/resolve",
+            SemanticOp::CodeActionFixAll => "codeAction/resolveFixAll",
             SemanticOp::WorkspaceSymbols => "workspace/symbol",
             SemanticOp::DocumentSymbols => "textDocument/documentSymbol",
             SemanticOp::DocumentHighlight => "textDocument/documentHighlight",
@@ -206,6 +211,7 @@ impl SemanticOp {
             SemanticOp::Rename => "rename",
             SemanticOp::CodeActions => "code actions",
             SemanticOp::CodeActionResolve => "code action details",
+            SemanticOp::CodeActionFixAll => "fix all details",
             SemanticOp::WorkspaceSymbols => "workspace symbols",
             SemanticOp::DocumentSymbols => "outline",
             SemanticOp::DocumentHighlight => "occurrences",
@@ -268,7 +274,7 @@ impl SemanticOp {
                         | CodeActionProviderCapability::Options(_)
                 )
             ),
-            SemanticOp::CodeActionResolve => matches!(
+            SemanticOp::CodeActionResolve | SemanticOp::CodeActionFixAll => matches!(
                 &caps.code_action_provider,
                 Some(CodeActionProviderCapability::Options(options))
                     if options.resolve_provider == Some(true)
@@ -472,6 +478,8 @@ pub enum SemanticRequest {
         only: Option<Vec<String>>,
     },
     CodeActionResolve(Box<CodeAction>),
+    /// An action with the `scope` to fix, as its provider made it.
+    CodeActionFixAll(Value),
     /// Symbols matching `query` anywhere the server knows (its project and,
     /// for some servers, dependencies). The document is ignored.
     WorkspaceSymbols {
@@ -545,6 +553,7 @@ impl SemanticRequest {
             SemanticRequest::Rename { .. } => SemanticOp::Rename,
             SemanticRequest::CodeActions { .. } => SemanticOp::CodeActions,
             SemanticRequest::CodeActionResolve(_) => SemanticOp::CodeActionResolve,
+            SemanticRequest::CodeActionFixAll(_) => SemanticOp::CodeActionFixAll,
             SemanticRequest::WorkspaceSymbols { .. } => SemanticOp::WorkspaceSymbols,
             SemanticRequest::DocumentSymbols => SemanticOp::DocumentSymbols,
             SemanticRequest::DocumentHighlight { .. } => SemanticOp::DocumentHighlight,
@@ -717,6 +726,7 @@ impl SemanticRequest {
                 partial_result_params: Default::default(),
             }),
             SemanticRequest::CodeActionResolve(action) => serde_json::to_value(action),
+            SemanticRequest::CodeActionFixAll(action) => Ok(action.clone()),
             SemanticRequest::DocumentSymbols => serde_json::to_value(DocumentSymbolParams {
                 text_document: document(),
                 work_done_progress_params: Default::default(),
@@ -1153,7 +1163,9 @@ pub fn decode(op: SemanticOp, value: Value) -> Result<SemanticResponse, String> 
             actions.truncate(MAX_CODE_ACTIONS);
             SemanticResponse::CodeActions(actions)
         }
-        SemanticOp::CodeActionResolve => SemanticResponse::CodeAction(parse(op, value)?),
+        SemanticOp::CodeActionResolve | SemanticOp::CodeActionFixAll => {
+            SemanticResponse::CodeAction(parse(op, value)?)
+        }
         SemanticOp::DocumentSymbols => {
             let (symbols, truncated) = outline(parse(op, value)?);
             SemanticResponse::Outline { symbols, truncated }

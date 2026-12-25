@@ -3957,6 +3957,9 @@ impl SoriteApp {
                     .iter()
                     .map(|a| {
                         let mut label = a.title.clone();
+                        if a.opens {
+                            label.push('…');
+                        }
                         if a.preferred {
                             label.push_str("  (preferred)");
                         }
@@ -3976,14 +3979,19 @@ impl SoriteApp {
                     .map(|(i, _)| i)
                     .collect();
                 let shown: Vec<String> = filtered.iter().map(|&i| labels[i].clone()).collect();
+                let title = self.ide.code_action_group().unwrap_or("Quick Fix");
                 let mut picked = Picked::Nothing;
                 modal.show(ctx, |ui| {
                     ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.strong("Quick Fix");
+                    ui.strong(title);
                     picked = workflows::picker(ui, &mut picker, "Filter actions", &shown);
                 });
                 match picked {
                     Picked::Chosen(i) => match self.ide.choose_code_action(filtered[i]) {
+                        // The actions inside a group, from their top.
+                        Ok(_) if self.ide.code_action_group().is_some() => {
+                            next = Some(Dialog::CodeActions(Default::default()));
+                        }
                         Ok(events) => self.handle_ide_events(events),
                         Err(err) => {
                             self.notify(Notice::Warning(err));

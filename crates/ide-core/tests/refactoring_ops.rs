@@ -21,7 +21,8 @@ use ide_core::languages::provider::{
     LanguageProvider, ProviderError, ProviderId, ProviderRole, SemanticConfig,
 };
 use ide_core::languages::refactoring::{
-    Mechanism, RefactorCommand, RefactorEntry as E, RefactorOp as O, Support as S,
+    ActionGroups, InnerAction, Mechanism, RefactorCommand, RefactorEntry as E, RefactorOp as O,
+    Support as S,
 };
 use ide_core::text::{EditCommand, Selection};
 use ide_core::transaction::{ChangeKind, EditProposal};
@@ -102,6 +103,18 @@ const TABLE: &[E] = &[
         S::Verified,
         "",
     ),
+    E::new(
+        O::Convert,
+        action(&["refactor.rewrite"], &["convert number"]),
+        S::Verified,
+        "",
+    ),
+    E::new(
+        O::ExtractConstant,
+        action(&["refactor.rewrite"], &["convert oddly"]),
+        S::Verified,
+        "",
+    ),
     E::unsupported(O::SafeDelete, "the fake server cannot"),
 ];
 
@@ -133,7 +146,35 @@ impl LanguageProvider for Refactors {
     fn refactor_commands(&self) -> &[RefactorCommand] {
         self.commands
     }
+    fn action_groups(&self) -> Option<&'static ActionGroups> {
+        Some(&GROUPS)
+    }
 }
+
+/// The fake's `fake.menu`: its argument is the list of actions, and one
+/// more fixes all of them.
+const GROUPS: ActionGroups = ActionGroups {
+    commands: &["fake.menu"],
+    open: |_, arguments| {
+        let inside = arguments[0].as_array().ok_or("it holds no list")?;
+        let mut out: Vec<InnerAction> = inside
+            .iter()
+            .map(|a| InnerAction {
+                title: a["title"].as_str().unwrap_or_default().to_owned(),
+                action: a.clone(),
+                fix_all: false,
+            })
+            .collect();
+        let mut all = inside[0].clone();
+        all["scope"] = "Document".into();
+        out.push(InnerAction {
+            title: "In this file".into(),
+            action: all,
+            fix_all: true,
+        });
+        Ok(out)
+    },
+};
 
 const ALLOWED: &[RefactorCommand] = &[RefactorCommand {
     command: "fake.refactor",
@@ -505,4 +546,63 @@ fn while_the_server_indexes_project_wide_operations_are_disabled_and_local_ones_
         .unwrap_err();
     assert!(refused.contains("loading the project"), "{refused}");
     assert!(from.exists(), "nothing moved");
+}
+
+/// Entries whose menu only the server's own client opens: the actions
+/// inside are listed, the chosen one is resolved and reviewed, and the
+/// client command is never sent (P4-035).
+#[test]
+fn a_grouped_action_lists_what_is_inside_and_proposes_the_chosen_one() {
+    let mut f = fixture(&[], &[], &[("src/main.rs", MAIN)]);
+    let doc = open(&mut f, "src/main.rs");
+    let titles = |ide: &Ide| -> Vec<String> {
+        let menu = ide.code_actions().unwrap_or_default();
+        menu.into_iter().map(|a| a.title).collect()
+    };
+    for (choice, method, text) in [
+        (1, "codeAction/resolve", "FIXED"),
+        (2, "codeAction/resolveFixAll", "Document"),
+    ] {
+        select(&mut f.ide, doc, "2 * 3");
+        f.ide.refactor(doc, O::Convert).unwrap();
+        // The only match opens at once.
+        poll_until(&mut f.ide, "the group", |ide, _| {
+            ide.code_action_group().is_some()
+        });
+        assert_eq!(f.ide.code_action_group(), Some("Convert number"));
+        assert_eq!(
+            titles(&f.ide),
+            ["Convert to hex", "Convert to binary", "In this file"]
+        );
+        let before = asked(&f, method);
+        assert!(f.ide.choose_code_action(9).is_err());
+        assert!(f.ide.choose_code_action(choice).unwrap().is_empty());
+        let p = wait_review(&mut f.ide, "the chosen action");
+        assert_eq!(new_texts(&p), [text]);
+        assert_eq!(p.kind, ChangeKind::Semantic);
+        assert_eq!(asked(&f, method), before + 1);
+        assert!(f.ide.code_actions().is_none());
+    }
+    assert_eq!(f.ide.document(doc).unwrap().text.text(), MAIN);
+
+    // A menu in another shape is said to be one, not opened or guessed.
+    f.ide.refactor(doc, O::ExtractConstant).unwrap();
+    poll_until(&mut f.ide, "the menu", |ide, _| {
+        ide.code_actions().is_some()
+    });
+    let menu = f.ide.code_actions().unwrap();
+    assert!(!menu[0].opens);
+    assert!(menu[0].disabled.as_deref().unwrap().contains("no list"));
+    let before = asked(&f, "codeAction/resolve");
+    assert!(f.ide.choose_code_action(0).is_err());
+
+    // An edit ends an open group: its actions were for the old text.
+    f.ide.refactor(doc, O::Convert).unwrap();
+    poll_until(&mut f.ide, "the group", |ide, _| {
+        ide.code_action_group().is_some()
+    });
+    f.ide.edit(doc, EditCommand::Insert("x".into()));
+    assert!(f.ide.code_actions().is_none());
+    assert_eq!(asked(&f, "codeAction/resolve"), before);
+    assert_eq!(asked(&f, "workspace/executeCommand"), 0);
 }

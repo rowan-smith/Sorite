@@ -24,6 +24,7 @@ use ide_languages::lsp::semantic::{
 };
 use ide_languages::lsp::uri_to_path;
 use ide_languages::lsp::{RefreshKind, ServiceKey};
+use ide_languages::refactoring::InnerAction;
 use ide_text::{Selection, Utf16Position};
 
 use super::transaction::{
@@ -485,6 +486,8 @@ pub struct CodeActionItem {
     pub preferred: bool,
     /// Why it cannot be chosen.
     pub disabled: Option<String>,
+    /// Choosing it lists the actions inside it.
+    pub opens: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -492,7 +495,12 @@ struct CodeActionMenu {
     doc: DocumentId,
     key: ServiceKey,
     actions: Vec<CodeActionOrCommand>,
+    /// The group the person opened: its title and the actions inside,
+    /// shown instead of `actions`.
+    group: Option<(String, Vec<InnerAction>)>,
 }
+
+const NOT_RUN: &str = "runs a server command, which Sorite does not do";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenameTarget {
@@ -3016,33 +3024,109 @@ impl Ide {
 
     pub fn code_actions(&self) -> Option<Vec<CodeActionItem>> {
         let menu = self.semantic.code_actions.as_ref()?;
+        if let Some((_, inside)) = &menu.group {
+            let item = |i: &InnerAction| CodeActionItem {
+                title: i.title.clone(),
+                kind: None,
+                preferred: false,
+                disabled: None,
+                opens: false,
+            };
+            return Some(inside.iter().map(item).collect());
+        }
         Some(
             menu.actions
                 .iter()
-                .map(|a| match a {
-                    CodeActionOrCommand::Command(c) => CodeActionItem {
-                        title: c.title.clone(),
-                        kind: None,
-                        preferred: false,
-                        disabled: (!self.refactor_command_allowed(&menu.key, &c.command))
-                            .then(|| "runs a server command, which Sorite does not do".into()),
-                    },
-                    CodeActionOrCommand::CodeAction(a) => CodeActionItem {
-                        title: a.title.clone(),
-                        kind: a.kind.as_ref().map(|k| k.as_str().to_owned()),
-                        preferred: a.is_preferred == Some(true),
-                        disabled: a.disabled.as_ref().map(|d| d.reason.clone()).or_else(|| {
-                            (a.edit.is_none()
-                                && a.data.is_none()
-                                && a.command.as_ref().is_some_and(|c| {
-                                    !self.refactor_command_allowed(&menu.key, &c.command)
-                                }))
-                            .then(|| "runs a server command, which Sorite does not do".into())
-                        }),
-                    },
+                .map(|a| {
+                    let group = self.action_group(&menu.key, a);
+                    let opens = matches!(group, Some(Ok(_)));
+                    let unknown = match group {
+                        Some(Err(why)) => Some(format!("not a menu Sorite knows: {why}")),
+                        _ => None,
+                    };
+                    match a {
+                        CodeActionOrCommand::Command(c) => CodeActionItem {
+                            title: c.title.clone(),
+                            kind: None,
+                            preferred: false,
+                            disabled: unknown.or_else(|| {
+                                (!opens && !self.refactor_command_allowed(&menu.key, &c.command))
+                                    .then(|| NOT_RUN.into())
+                            }),
+                            opens,
+                        },
+                        CodeActionOrCommand::CodeAction(a) => CodeActionItem {
+                            title: a.title.clone(),
+                            kind: a.kind.as_ref().map(|k| k.as_str().to_owned()),
+                            preferred: a.is_preferred == Some(true),
+                            disabled: a
+                                .disabled
+                                .as_ref()
+                                .map(|d| d.reason.clone())
+                                .or(unknown)
+                                .or_else(|| {
+                                    (!opens
+                                        && a.edit.is_none()
+                                        && a.data.is_none()
+                                        && a.command.as_ref().is_some_and(|c| {
+                                            !self.refactor_command_allowed(&menu.key, &c.command)
+                                        }))
+                                    .then(|| NOT_RUN.into())
+                                }),
+                            opens,
+                        },
+                    }
                 })
                 .collect(),
         )
+    }
+
+    /// The title of the group whose actions [`Ide::code_actions`] lists.
+    pub fn code_action_group(&self) -> Option<&str> {
+        let menu = self.semantic.code_actions.as_ref()?;
+        menu.group.as_ref().map(|(title, _)| title.as_str())
+    }
+
+    /// The actions inside `action`, when its command is one the provider
+    /// says stands for a menu ([`ide_languages::refactoring::ActionGroups`]);
+    /// an error when it is not in the shape the provider knows. The
+    /// command itself is never run.
+    fn action_group(
+        &self,
+        key: &ServiceKey,
+        action: &CodeActionOrCommand,
+    ) -> Option<Result<Vec<InnerAction>, String>> {
+        let command = match action {
+            CodeActionOrCommand::Command(c) => c,
+            CodeActionOrCommand::CodeAction(a) => a.command.as_ref()?,
+        };
+        let groups = self.semantic_provider_of(&key.server_id)?.action_groups()?;
+        groups
+            .commands
+            .contains(&command.command.as_str())
+            .then(|| {
+                (groups.open)(
+                    &command.command,
+                    command.arguments.as_deref().unwrap_or_default(),
+                )
+            })
+    }
+
+    /// Ask the server for the edit of an action inside a group.
+    fn choose_inner_action(
+        &mut self,
+        doc: DocumentId,
+        inner: InnerAction,
+    ) -> Result<Vec<IdeEvent>, String> {
+        let request = if inner.fix_all {
+            SemanticRequest::CodeActionFixAll(inner.action)
+        } else {
+            let action = serde_json::from_value(inner.action)
+                .map_err(|e| format!("“{}” is not an action: {e}", inner.title))?;
+            SemanticRequest::CodeActionResolve(Box::new(action))
+        };
+        self.send_semantic(doc, request, Purpose::ResolveApply)?;
+        Ok(Vec::new())
     }
 
     /// The document the open code-action menu belongs to.
@@ -3054,6 +3138,7 @@ impl Ide {
         self.semantic.touched = true;
         self.semantic.code_actions = None;
         self.cancel_semantic(SemanticOp::CodeActionResolve);
+        self.cancel_semantic(SemanticOp::CodeActionFixAll);
     }
 
     /// Choose a code action: its edit is proposed for review. Actions that
@@ -3065,7 +3150,25 @@ impl Ide {
             .code_actions
             .clone()
             .ok_or("no code actions")?;
-        let action = match menu.actions.get(index).ok_or("no such action")? {
+        if let Some((_, inside)) = menu.group {
+            let inner = inside.into_iter().nth(index).ok_or("no such action")?;
+            self.semantic.code_actions = None;
+            return self.choose_inner_action(menu.doc, inner);
+        }
+        let chosen = menu.actions.get(index).ok_or("no such action")?;
+        if let Some(group) = self.action_group(&menu.key, chosen) {
+            let title = match chosen {
+                CodeActionOrCommand::Command(c) => c.title.clone(),
+                CodeActionOrCommand::CodeAction(a) => a.title.clone(),
+            };
+            let inside = group
+                .map_err(|why| format!("“{title}” opens a menu Sorite does not know: {why}"))?;
+            if let Some(open) = &mut self.semantic.code_actions {
+                open.group = Some((title, inside));
+            }
+            return Ok(Vec::new());
+        }
+        let action = match chosen {
             CodeActionOrCommand::Command(c) => {
                 // Only a refactoring command its provider allowlists for
                 // this server version (P4-014); its edit is reviewed.
@@ -3133,7 +3236,8 @@ impl Ide {
             self.propose_safe_fixes(&key, actions, events);
             return;
         }
-        let runs = |a: &CodeActionOrCommand| match a {
+        let runs = |action: &CodeActionOrCommand| match action {
+            _ if matches!(self.action_group(&key, action), Some(Err(_))) => false,
             CodeActionOrCommand::CodeAction(a) => {
                 a.disabled.is_none()
                     && (a.edit.is_some()
@@ -3142,7 +3246,10 @@ impl Ide {
                             .as_ref()
                             .is_none_or(|c| self.refactor_command_allowed(&key, &c.command)))
             }
-            CodeActionOrCommand::Command(c) => self.refactor_command_allowed(&key, &c.command),
+            CodeActionOrCommand::Command(c) => {
+                self.refactor_command_allowed(&key, &c.command)
+                    || self.action_group(&key, action).is_some()
+            }
         };
         let usable: Vec<bool> = actions.iter().map(runs).collect();
         if actions.is_empty() {
@@ -3166,6 +3273,7 @@ impl Ide {
                 doc: id,
                 key,
                 actions,
+                group: None,
             });
             if single {
                 match self.choose_code_action(index) {
@@ -3286,6 +3394,14 @@ impl Ide {
             return;
         };
         match self.proposal_from_lsp(&key.server_id, &action.title, edit) {
+            // Some actions answer with an edit of nothing (a setting that
+            // has no file to be written to).
+            Ok(p) if p.resources.is_empty() && p.changes.iter().all(|c| c.edits.is_empty()) => {
+                events.push(IdeEvent::Notice(Notice::Info(format!(
+                    "“{}” changes nothing here",
+                    action.title
+                ))));
+            }
             Ok(mut proposal) => {
                 if key.root.as_os_str().is_empty() && key.server_id == "Sorite" {
                     // The core's own fixes for structured files do not

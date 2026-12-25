@@ -129,7 +129,7 @@ impl Ide {
     }
 
     /// The language provider whose server has id `server_id`.
-    fn semantic_provider_of(
+    pub(crate) fn semantic_provider_of(
         &self,
         server_id: &str,
     ) -> Option<&std::sync::Arc<dyn ide_languages::provider::LanguageProvider>> {

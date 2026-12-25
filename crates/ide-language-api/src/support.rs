@@ -33,6 +33,7 @@ pub struct ServerProvider {
     server: ServerConfig,
     lens_commands: &'static [&'static str],
     refactorings: &'static [crate::refactoring::RefactorEntry],
+    action_groups: Option<&'static crate::refactoring::ActionGroups>,
     relations: Vec<std::sync::Arc<dyn crate::relations::RelationProvider>>,
     inspections: &'static [crate::inspections::InspectionFamily],
     unused_code: Option<&'static crate::inspections::UnusedCode>,
@@ -57,6 +58,7 @@ impl ServerProvider {
             server,
             lens_commands: &[],
             refactorings: &[],
+            action_groups: None,
             relations: Vec::new(),
             inspections: &[],
             unused_code: None,
@@ -105,6 +107,12 @@ impl ServerProvider {
         self
     }
 
+    /// Grouped code actions ([`LanguageProvider::action_groups`]).
+    pub fn with_action_groups(mut self, groups: &'static crate::refactoring::ActionGroups) -> Self {
+        self.action_groups = Some(groups);
+        self
+    }
+
     /// Inspection families ([`LanguageProvider::inspections`]).
     pub fn with_inspections(
         mut self,
@@ -133,6 +141,9 @@ impl ServerProvider {
 impl LanguageProvider for ServerProvider {
     fn refactorings(&self) -> &[crate::refactoring::RefactorEntry] {
         self.refactorings
+    }
+    fn action_groups(&self) -> Option<&'static crate::refactoring::ActionGroups> {
+        self.action_groups
     }
     fn inspections(&self) -> &[crate::inspections::InspectionFamily] {
         self.inspections

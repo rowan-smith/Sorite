@@ -240,6 +240,31 @@ impl RefactorCommand {
     }
 }
 
+/// Code actions a server groups under one entry whose menu it expects its
+/// own client to open (contract 3.33). The entry carries a client command;
+/// the actions inside are data the server resolves like any other action.
+#[derive(Debug, Clone, Copy)]
+pub struct ActionGroups {
+    /// The client commands such an entry carries.
+    pub commands: &'static [&'static str],
+    /// The actions inside an entry, from its command and arguments. An
+    /// error says what is not as expected: the entry is then not opened.
+    pub open:
+        fn(command: &str, arguments: &[serde_json::Value]) -> Result<Vec<InnerAction>, String>,
+}
+
+/// An action inside a group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InnerAction {
+    /// What it does, for a menu under the group's own title.
+    pub title: String,
+    /// As it is sent back to the server to get its edit.
+    pub action: serde_json::Value,
+    /// It fixes every occurrence in a scope that `action` names, so the
+    /// server is asked with its fix-all request.
+    pub fix_all: bool,
+}
+
 /// Compare dotted numeric versions (`6.10.1` > `6.9`); text after the
 /// numbers (`-beta`) is ignored.
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {

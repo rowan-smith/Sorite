@@ -77,6 +77,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(
             ServerProvider::new(roslyn::EXPERIMENT.id, roslyn::server())
                 .with_refactorings(roslyn::TABLE)
+                .with_action_groups(&roslyn::ACTION_GROUPS)
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED)
                 .with_open_project(roslyn::open_project)

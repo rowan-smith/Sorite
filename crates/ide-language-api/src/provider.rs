@@ -87,7 +87,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// 3.31 added the check a server runs after a save
 /// ([`crate::ServerConfig::save_check`]), P4-034B. 3.32 added
 /// lexical highlighting for languages without a grammar
-/// ([`LanguageProvider::highlighter`]), P4-035.
+/// ([`LanguageProvider::highlighter`]), P4-035. 3.33 added code actions
+/// grouped behind a client-side menu
+/// ([`LanguageProvider::action_groups`]), P4-035.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -745,6 +747,13 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// (`workspace/applyEdit`). Every other server command is never run.
     fn refactor_commands(&self) -> &[crate::refactoring::RefactorCommand] {
         &[]
+    }
+
+    /// How this provider's language server groups code actions behind a
+    /// menu only its own client opens. Such an entry's command is never
+    /// run or sent; the host lists the actions inside it.
+    fn action_groups(&self) -> Option<&'static crate::refactoring::ActionGroups> {
+        None
     }
 
     /// The version of this provider's language server when the server

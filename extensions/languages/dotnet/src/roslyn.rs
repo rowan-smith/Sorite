@@ -20,10 +20,11 @@ use ide_language_api::prelude::{
     ExperimentalServer, ProjectDescriptor, ServerConfig, ServerExtension, ServerStartup, TargetKind,
 };
 use ide_language_api::refactoring::{
-    Mechanism, NO_SAFE_DELETE, RefactorEntry as E, RefactorOp as O, Support as S,
+    ActionGroups, InnerAction, Mechanism, NO_SAFE_DELETE, RefactorEntry as E, RefactorOp as O,
+    Support as S,
 };
 use ide_language_api::uri::file_uri;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The server's id, and the name of its program.
 pub const ID: &str = "roslyn-language-server";
@@ -132,7 +133,92 @@ pub fn open_project(project: &ProjectDescriptor, server: &mut ServerConfig) {
     startup.ready = Some("workspace/projectInitializationComplete".into());
 }
 
-const NESTED: &str = "The Roslyn language server groups this behind a client-side menu command that Sorite does not run (experimental server)";
+/// The commands the server gives entries whose menu its client opens.
+const NESTED: &str = "roslyn.client.nestedCodeAction";
+const FIX_ALL: &str = "roslyn.client.fixAllCodeAction";
+
+/// Entries such as Introduce local and Fix All, as version
+/// 5.13.0-1.26514.10 sends them. The unmodified server reports no version,
+/// so an entry counts only when all of it has the known shape.
+pub const ACTION_GROUPS: ActionGroups = ActionGroups {
+    commands: &[NESTED, FIX_ALL],
+    open: inner_actions,
+};
+
+/// Most actions one entry may hold.
+const MAX_INNER: usize = 200;
+
+/// The scopes of a Fix All, smallest first, as people name them.
+const FIX_ALL_SCOPES: [(&str, &str); 5] = [
+    ("ContainingMember", "In this member"),
+    ("ContainingType", "In this type"),
+    ("Document", "In this file"),
+    ("Project", "In this project"),
+    ("Solution", "In the whole solution"),
+];
+
+fn inner_actions(command: &str, arguments: &[Value]) -> Result<Vec<InnerAction>, String> {
+    let [group] = arguments else {
+        return Err("it has no single argument".into());
+    };
+    let path = |data: &Value| -> Option<Vec<String>> {
+        let path: Option<Vec<String>> = data["CodeActionPath"]
+            .as_array()?
+            .iter()
+            .map(|p| p.as_str().map(str::to_owned))
+            .collect();
+        path.filter(|p| !p.is_empty() && data["TextDocument"]["uri"].is_string())
+    };
+    let outer = path(group).ok_or("its place in the menu is missing")?;
+    let actions = match command {
+        NESTED => group["NestedCodeActions"]
+            .as_array()
+            .ok_or("its actions are missing")?
+            .iter()
+            .take(MAX_INNER)
+            .map(|action| {
+                let inside = path(&action["data"])
+                    .filter(|p| p.len() > outer.len() && p.starts_with(&outer))
+                    .filter(|_| action["data"]["TextDocument"] == group["TextDocument"])
+                    .filter(|_| action["title"].is_string() && action.get("command").is_none())
+                    .ok_or("one of its actions is not as expected")?;
+                Ok(InnerAction {
+                    title: inside[outer.len()..].join(" › "),
+                    action: action.clone(),
+                    fix_all: false,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        FIX_ALL => {
+            let flavours = group["FixAllFlavors"]
+                .as_array()
+                .ok_or("its scopes are missing")?;
+            if let Some(unknown) = flavours
+                .iter()
+                .find(|f| !FIX_ALL_SCOPES.iter().any(|(id, _)| *f == id))
+            {
+                return Err(format!("the scope {unknown} is not known"));
+            }
+            let title = group["UniqueIdentifier"]
+                .as_str()
+                .ok_or("its title is missing")?;
+            FIX_ALL_SCOPES
+                .iter()
+                .filter(|(id, _)| flavours.iter().any(|f| f == id))
+                .map(|(id, label)| InnerAction {
+                    title: (*label).to_owned(),
+                    action: json!({ "title": title, "data": group, "scope": id }),
+                    fix_all: true,
+                })
+                .collect()
+        }
+        _ => return Err("the command is not known".into()),
+    };
+    if actions.is_empty() {
+        return Err("it is empty".into());
+    }
+    Ok(actions)
+}
 
 const fn titled(titles: &'static [&'static str]) -> Mechanism {
     Mechanism::CodeAction { kinds: &[], titles }
@@ -156,8 +242,18 @@ pub const TABLE: &[E] = &[
         S::Partial,
         "Moving a type to its own file",
     ),
-    E::unsupported(O::ExtractVariable, NESTED),
-    E::unsupported(O::ExtractConstant, NESTED),
+    E::new(
+        O::ExtractVariable,
+        titled(&["introduce local"]),
+        S::Verified,
+        "One occurrence or all of them",
+    ),
+    E::new(
+        O::ExtractConstant,
+        titled(&["introduce constant"]),
+        S::Verified,
+        "In the type or the method; one occurrence or all of them",
+    ),
     E::new(
         O::ExtractFunction,
         titled(&["extract method", "extract local function"]),
@@ -170,7 +266,12 @@ pub const TABLE: &[E] = &[
         S::Partial,
         "Roslyn asks for options in a dialog; the defaults are used",
     ),
-    E::unsupported(O::IntroduceParameter, NESTED),
+    E::new(
+        O::IntroduceParameter,
+        titled(&["introduce parameter"]),
+        S::Verified,
+        "Updates the call sites, or adds a method or an overload",
+    ),
     E::new(
         O::Inline,
         titled(&["inline temporary variable", "inline '"]),
@@ -304,5 +405,63 @@ mod tests {
             assert_eq!(params["projects"].as_array().unwrap().len(), 2);
         }
         assert_eq!(opened(Vec::new()), None, "nothing to wait for");
+    }
+
+    fn entry(name: &str, path: &[&str]) -> Value {
+        json!({ "UniqueIdentifier": name, "CustomTags": [], "CodeActionPath": path,
+                "TextDocument": { "uri": "file:///w/Calc.cs" } })
+    }
+
+    fn nested() -> Value {
+        let mut group = entry("Suppress", &["Suppress"]);
+        group["NestedCodeActions"] = json!([
+            { "title": "None", "kind": "quickfix", "data": entry("None", &["Suppress", "Severity", "None"]) },
+        ]);
+        group
+    }
+
+    #[test]
+    fn grouped_actions_are_listed_as_the_server_sends_them() {
+        let inner = inner_actions(NESTED, &[nested()]).unwrap();
+        assert_eq!(inner[0].title, "Severity › None");
+        assert_eq!(inner[0].action, nested()["NestedCodeActions"][0], "as sent");
+        assert!(!inner[0].fix_all);
+
+        let mut all = entry("Fix All: x", &["x"]);
+        all["FixAllFlavors"] = json!(["Solution", "Document", "ContainingMember"]);
+        let inner = inner_actions(FIX_ALL, &[all]).unwrap();
+        let titles: Vec<&str> = inner.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["In this member", "In this file", "In the whole solution"]
+        );
+        assert_eq!(inner[1].action["scope"], "Document");
+        assert_eq!(inner[1].action["title"], "Fix All: x");
+        assert!(inner[1].fix_all);
+    }
+
+    #[test]
+    fn an_unknown_shape_is_refused_whole() {
+        type Change = fn(&mut Value);
+        let changes: [Change; 8] = [
+            |g| g["NestedCodeActions"] = json!([]),
+            |g| g["NestedCodeActions"] = json!({}),
+            |g| g["CodeActionPath"] = json!("Suppress"),
+            |g| g["NestedCodeActions"][0]["data"]["CodeActionPath"] = json!(["Other", "None"]),
+            |g| g["NestedCodeActions"][0]["data"]["TextDocument"]["uri"] = json!("file:///w/B.cs"),
+            |g| g["NestedCodeActions"][0]["data"] = json!(null),
+            |g| g["NestedCodeActions"][0]["title"] = json!(1),
+            |g| g["NestedCodeActions"][0]["command"] = json!({ "command": "x" }),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut group = nested();
+            change(&mut group);
+            assert!(inner_actions(NESTED, &[group]).is_err(), "change {i}");
+        }
+        assert!(inner_actions(NESTED, &[]).is_err());
+        assert!(inner_actions("roslyn.client.other", &[nested()]).is_err());
+        let mut all = entry("Fix All: x", &["x"]);
+        all["FixAllFlavors"] = json!(["Document", "Universe"]);
+        assert!(inner_actions(FIX_ALL, &[all]).is_err());
     }
 }
