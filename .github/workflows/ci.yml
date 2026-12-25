@@ -594,17 +594,32 @@ jobs:
         with:
           path: ~/.cache/sorite-ci/adapters
           key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
+      # Says how the repositories answer this runner; the tests decide.
+      - name: How Maven Central answers
+        if: ${{ contains(matrix.tools, ' java ') }}
+        continue-on-error: true
+        run: |
+          for host in repo.maven.apache.org/maven2 repo1.maven.org/maven2; do
+            curl -sS -o /dev/null --max-time 20 -w "$host: HTTP %{http_code}, retry after: %header{retry-after}\n" \
+              "https://$host/org/apache/commons/commons-text/1.12.0/commons-text-1.12.0.pom"
+          done
       # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
       # keep the artefacts the Java tests download between runs.
-      - name: Cache Maven and Gradle downloads
+      # Each slice keeps its own: they shared one key, whose first (12 MB)
+      # entry always matched exactly and so was never saved again, and the
+      # dependency and package tests fetched everything on every run.
+      - name: Restore Maven and Gradle downloads
+        id: java-downloads
         if: ${{ contains(matrix.tools, ' java ') }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.m2/repository
             ~/.gradle/caches/modules-2
-          key: java-real-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'extensions/languages/java/tests/*.rs') }}
-          restore-keys: java-real-
+          key: java-real-${{ matrix.slice }}-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'crates/ide-core/tests/dependencies_real.rs', 'crates/ide-core/tests/packages_real.rs', 'extensions/languages/java/tests/*.rs') }}
+          restore-keys: |
+            java-real-${{ matrix.slice }}-
+            java-real-
       # One Rust cache for the legs that share the dependency graph, saved
       # by the core leg only (even if its tests fail: the dependencies are
       # still good); fuzzing keeps its own. Eleven per-leg caches did not
@@ -860,6 +875,26 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked --manifest-path apps/desktop-web/src-tauri/Cargo.toml --test acceptance -- --ignored --test-threads=1
+      # What was fetched is kept even when a test failed: a refused download
+      # then has less to fetch next time. The key of a failed run is its own.
+      # Both tools remember "not found" (Maven for a day, Gradle likewise),
+      # and Maven Central also answers 404 to a runner it slows down: keep
+      # the files, not those answers.
+      - name: Forget artefacts Maven and Gradle did not find
+        if: ${{ failure() && steps.java-downloads.outputs.cache-primary-key != '' }}
+        run: |
+          mkdir -p ~/.m2/repository ~/.gradle/caches/modules-2
+          find ~/.m2/repository -name '*.lastUpdated' -print -delete
+          find ~/.gradle/caches/modules-2 -maxdepth 1 -name 'metadata-*' -exec rm -r {} +
+      - name: Save Maven and Gradle downloads
+        if: ${{ !cancelled() && steps.java-downloads.outputs.cache-primary-key != '' && steps.java-downloads.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/caches/modules-2
+          key: ${{ steps.java-downloads.outputs.cache-primary-key }}${{ job.status != 'success' && format('-partial-{0}', github.run_id) || '' }}
       - name: Disk space at the end
         if: always()
         run: df -h /
