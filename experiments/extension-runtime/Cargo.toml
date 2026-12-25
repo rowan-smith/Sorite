@@ -1,0 +1,33 @@
+# Extension runtime prototypes (P4-036; docs/docs/roadmap/extension-runtime-prototypes.md).
+# Its own workspace: not part of the product, its lockfile or its required
+# CI. Nothing here is a decision to adopt a runtime.
+[workspace]
+resolver = "3"
+members = ["contract", "guest", "host", "confine"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# The unsafe policy lints (ADR 0064); keep in step with the root Cargo.toml.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+
+[profile.release]
+strip = "symbols"
+
+# The runtime's compiler is far too slow for the tests without this.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

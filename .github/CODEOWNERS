@@ -15,6 +15,7 @@
 /apps/desktop-web/hosts/tauri2-servo/Cargo.toml       @rowan-smith
 /experiments/native-frontend/Cargo.toml               @rowan-smith
 /experiments/native-frontend/webview-lab/Cargo.toml   @rowan-smith
+/experiments/extension-runtime/Cargo.toml             @rowan-smith
 /.cargo/                                              @rowan-smith
 /clippy.toml                                          @rowan-smith
 /rust-toolchain.toml                                  @rowan-smith

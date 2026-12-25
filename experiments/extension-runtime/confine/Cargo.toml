@@ -1,0 +1,15 @@
+[package]
+name = "ert-confine"
+description = "Gives up files and network, then becomes another program (Linux)."
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+seccompiler = "0.5.0"
+libc = "0.2"

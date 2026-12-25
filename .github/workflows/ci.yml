@@ -30,6 +30,10 @@ on:
         description: Also compare and measure the C# providers on Linux, macOS and Windows (ADR 0108, advisory)
         type: boolean
         default: false
+      extension_runtime:
+        description: Also test the extension runtime prototypes on Linux, macOS and Windows (P4-036, advisory)
+        type: boolean
+        default: false
       corpus:
         description: Also run the dogfooding corpus (restricted) on Linux, macOS and Windows (advisory)
         type: boolean
@@ -981,6 +985,33 @@ jobs:
             crates/ide-core/csharp-providers.md
             measurements.txt
           retention-days: 30
+
+  extension-runtime:
+    # Manual only (input extension_runtime), never part of CI result: the
+    # hostile suite of the P4-036 prototypes, which are not in the product.
+    name: Extension runtime prototypes (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.extension_runtime
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/extension-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-wasip2
+      - run: ./build.sh
+      - run: cargo test --locked --no-fail-fast
+      - name: Measurements (advisory)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        run: |
+          ./build.sh --release
+          NODE=$(which node) ./target/release/bench | tee "$GITHUB_STEP_SUMMARY"
 
   corpus:
     # Manual only (input corpus), never part of CI result: the dogfooding
