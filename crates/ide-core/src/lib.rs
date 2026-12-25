@@ -62,6 +62,7 @@ pub mod output;
 pub mod pool;
 pub mod presentation;
 pub mod profile;
+pub mod project_env;
 pub mod proposals;
 pub mod run_configs;
 pub(crate) mod run_pages;

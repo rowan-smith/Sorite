@@ -11,12 +11,28 @@ Sorite edits any text file. For Rust, C#, Python, Java, JavaScript and TypeScrip
 Open it from the command palette (**Show Development Environment**) or the activity rail. It is the one place where tools are set up, for every language:
 
 - **Projects.** For each project, the tools its files ask for (`rust-toolchain.toml`, `global.json`, `.python-version`, `requires-python` and the others), what each resolves to (version, where it was found, architecture) and why. A tool that is missing or does not fit is marked, with the fix next to it: choose another installation for this project, **Install…** (when Sorite can download it), or **Override…**.
-- **Task environment.** **Show task environment** lists exactly the `PATH` a build, test, run or debug launch of that project gets: the resolved tools' folders first, then the environment Sorite was started with. Nothing runs to compute it.
+- **Task environment.** Each project lists what its builds, tests, runs and debug launches get (in the WebView workbench under **Show task environment**): exactly the `PATH` a build, test, run or debug launch of that project gets: the resolved tools' folders first, then the environment Sorite was started with. Nothing runs to compute it.
 - **Found on this machine.** Every installation discovery found, by ecosystem, with health (broken, wrong architecture, confined to a folder that may not run programs). **Rediscover** looks again.
 - **Overrides.** An override names the executable (or its folder) to use for a tool, before anything discovery finds. **Set override…** opens your system's file picker; the choice is kept in your own configuration (`toolchains.toml` in the config folder), never in the workspace. Overrides written by hand in `settings.toml` (`[[toolchains.override]]`) are listed too and win. A path inside an open folder needs that folder's permission to run programs.
 - **Installed by Sorite.** Tools Sorite can download (Node.js, the .NET SDK) and the ones it installed. Every download needs your confirmation in a native dialog, and every download source is off until enabled in `settings.toml`; see [toolchains](../architecture/toolchains.md) for how discovery, resolution and installation work.
 
 A missing or incompatible tool also appears in the **Problems** view and as a notice, with the same text and the same actions.
+
+### Variables of a project {#project-variables}
+
+In the settings under **Build, Execution and Deployment**, each project shows the environment it gets. **Edit Variables…** adds your own, for example a region or an access key.
+
+![A project's environment: the folders of its tools in PATH, two variables and a masked secret.](/img/docs/guides/setup/project-variables-dark.png)
+
+- They reach builds, tests, runs, debugging and profiling of that project, whoever starts them. A [run configuration's](./tasks.md#run-settings) variable of the same name wins.
+- Press **Secret** for passwords and keys. The value goes to your system's credential store and is hidden in output.
+- They stay on this computer. To share a variable with your team, put it in a shared run configuration.
+- `PATH` is not set here: choose the project's tools instead.
+- Language servers do not get them.
+
+![Editing the variables: name, value, Secret and a button to remove each.](/img/docs/guides/setup/project-variables-edit-dark.png)
+
+**`.env` files.** Sorite does not read them, not even the names in them, because they usually hold passwords. If your program loads its `.env` file itself, that keeps working.
 
 ### What a tool lacks
 

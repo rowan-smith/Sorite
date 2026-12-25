@@ -9,14 +9,18 @@
 //! `managed_version` for installations and jobs): reading the managed
 //! installations touches their folder, which is not for every frame.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ide_core::Ide;
+use ide_core::project_env::{EnvSource, PreviewVariable};
 use ide_core::project_requirements::RequirementsView;
 use ide_core::toolchain_install::{CatalogueEntry, JobAction, JobView, ManagedView, PlanView};
 use ide_core::toolchains::install::catalogue::Class;
 use ide_core::toolchains::model::{Health, Installation};
 use ide_core::toolchains::requirements::{Outcome, Resolution};
+
+use super::run_configs::EnvRow;
 
 /// Bound on the installations listed per page.
 pub const MAX_ROWS: usize = 200;
@@ -227,6 +231,30 @@ impl Confirm {
     }
 }
 
+/// The variables of one project while the person edits them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvEdit {
+    pub project: String,
+    pub rows: Vec<EnvRow>,
+    /// The names of its secrets that have a value on this computer.
+    pub stored: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// A variable of a project's environment, in one line.
+pub fn variable_text(v: &PreviewVariable) -> String {
+    let source = match v.source {
+        EnvSource::Tools => "from its tools",
+        EnvSource::Project => "set for this project",
+    };
+    let missing = if v.missing {
+        "; its secret is not stored on this computer, so nothing of the project starts"
+    } else {
+        ""
+    };
+    format!("{} = {} ({source}{missing})", v.name, v.shown)
+}
+
 /// What the pages show, read again when the core's versions move.
 #[derive(Debug, Clone, Default)]
 pub struct Toolchains {
@@ -234,6 +262,10 @@ pub struct Toolchains {
     managed_version: Option<u64>,
     pub managed: Option<ManagedView>,
     pub requirements: RequirementsView,
+    /// What each listed project's tasks get, by project id.
+    pub environments: BTreeMap<String, Vec<PreviewVariable>>,
+    /// The project whose variables are being edited.
+    pub env_edit: Option<EnvEdit>,
     pub confirm: Option<Confirm>,
     /// A managed installation waiting for the person to confirm its
     /// removal (the WebView host's "Remove Tool" confirmation).
@@ -252,6 +284,12 @@ impl Toolchains {
         if self.version != Some(v) {
             self.version = Some(v);
             self.requirements = ide.project_toolchains();
+            self.environments = (self.requirements.projects.iter())
+                .map(|p| {
+                    let shown = ide.project_environment_preview(&p.project);
+                    (p.project.clone(), shown)
+                })
+                .collect();
             self.reads += 1;
         }
         let m = ide.managed_version();
@@ -345,6 +383,74 @@ impl Toolchains {
             self.error = Some(e);
         }
         self.version = None;
+    }
+
+    /// Start editing the variables of `project`.
+    pub fn edit_env(&mut self, ide: &Ide, project: &str) {
+        let rows: Vec<EnvRow> = (ide.project_environment(project).iter())
+            .map(EnvRow::of)
+            .collect();
+        let known = ide.run_secret_names();
+        self.env_edit = Some(EnvEdit {
+            project: project.to_owned(),
+            stored: (rows.iter())
+                .filter(|r| r.secret && known.contains(&r.secret_name))
+                .map(|r| r.secret_name.clone())
+                .collect(),
+            rows,
+            error: None,
+        });
+    }
+
+    /// Keep the edited variables: new secret values first, then the list.
+    /// Secrets of variables that are gone are forgotten.
+    pub fn save_env(&mut self, ide: &mut Ide) {
+        let Some(mut edit) = self.env_edit.take() else {
+            return;
+        };
+        match Self::store_env(ide, &mut edit) {
+            Ok(()) => self.version = None,
+            Err(why) => {
+                edit.error = Some(why);
+                self.env_edit = Some(edit);
+            }
+        }
+    }
+
+    fn store_env(ide: &mut Ide, edit: &mut EnvEdit) -> Result<(), String> {
+        let project = edit.project.clone();
+        let stored = ide.run_secret_names();
+        for row in edit.rows.iter_mut().filter(|r| r.secret) {
+            let name = row.name.trim().to_owned();
+            if row.secret_name.is_empty() && !name.is_empty() {
+                row.secret_name = ide.project_secret_name(&project, &name);
+            }
+            if row.value.is_empty() && !name.is_empty() && !stored.contains(&row.secret_name) {
+                return Err(format!("{name} needs a value"));
+            }
+        }
+        let env: Vec<_> = edit.rows.iter().filter_map(EnvRow::entry).collect();
+        let before: Vec<EnvRow> = (ide.project_environment(&project).iter())
+            .map(EnvRow::of)
+            .collect();
+        ide.check_project_environment(&env)?;
+        for row in edit.rows.iter().filter(|r| r.secret && !r.value.is_empty()) {
+            ide.set_run_secret(&row.secret_name, Some(row.value.clone()))?;
+        }
+        ide.set_project_environment(&project, env)?;
+        for old in before.iter().filter(|r| r.secret) {
+            // Only what was stored for this project; a secret the person
+            // shares with a run configuration stays.
+            if old.secret_name == ide.project_secret_name(&project, &old.name)
+                && !edit
+                    .rows
+                    .iter()
+                    .any(|r| r.secret && r.secret_name == old.secret_name)
+            {
+                ide.set_run_secret(&old.secret_name, None)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn clear_override(&mut self, ide: &mut Ide, tool: &str) {

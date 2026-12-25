@@ -256,7 +256,7 @@ fn session_steps(
 }
 
 /// Mask for secret values in previews.
-const MASK: &str = "••••••";
+pub(crate) const MASK: &str = "••••••";
 
 /// The readiness rule in words, for a failure message.
 fn ready_rule(ready: &Readiness) -> String {
@@ -333,8 +333,18 @@ impl Ide {
                 },
                 None => None,
             };
-            let env = config
-                .env
+            let mut env = config.env.clone();
+            for entry in
+                (config.project.as_deref()).map_or(&[][..], |p| self.project_environment(p))
+            {
+                if !env
+                    .iter()
+                    .any(|e| crate::project_env::same_name(&e.name, &entry.name))
+                {
+                    env.push(entry.clone());
+                }
+            }
+            let env = env
                 .iter()
                 .map(|e| {
                     let value = match &e.value {
@@ -1043,6 +1053,22 @@ impl Ide {
         }
     }
 
+    /// A variable with its value; a secret is read now.
+    pub(crate) fn env_override(
+        &self,
+        entry: &crate::runconfig::EnvEntry,
+    ) -> Result<EnvOverride, String> {
+        let (value, secret) = match &entry.value {
+            EnvEntryValue::Value(v) => (v.clone(), false),
+            EnvEntryValue::Secret(name) => (self.run_secret(name)?.to_owned(), true),
+        };
+        Ok(EnvOverride {
+            name: entry.name.clone(),
+            value,
+            secret,
+        })
+    }
+
     /// A configuration's variables as Run and Debug both pass them:
     /// values, secrets read now (marked secret), then the toolchain's
     /// variables (its `PATH` first) unless the configuration sets them.
@@ -1052,15 +1078,7 @@ impl Ide {
     ) -> Result<Vec<EnvOverride>, String> {
         let mut env: Vec<EnvOverride> = Vec::new();
         for entry in &config.env {
-            let (value, secret) = match &entry.value {
-                EnvEntryValue::Value(v) => (v.clone(), false),
-                EnvEntryValue::Secret(name) => (self.run_secret(name)?.to_owned(), true),
-            };
-            env.push(EnvOverride {
-                name: entry.name.clone(),
-                value,
-                secret,
-            });
+            env.push(self.env_override(entry)?);
         }
         if let Some(req) = &config.toolchain {
             let (_, variables) = self.run_toolchain(req)?;

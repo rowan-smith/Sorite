@@ -1203,11 +1203,17 @@ impl ToolSession<'_> {
         self.ide
             .authorize(Permission::WorkspaceExecution)
             .map_err(|e| ToolError::new(ToolErrorKind::Denied, e))?;
+        // The person's variables for the project belong to what is
+        // approved: named in the question, and a change asks again.
+        let mut shown = config.clone();
+        self.ide
+            .add_project_env(config.project.as_deref(), &mut shown.env)
+            .map_err(|e| ToolError::new(ToolErrorKind::Denied, e))?;
         Ok(ExecutionPlan {
             task_id: config.id.0.clone(),
             label: config.label.clone(),
-            details: describe(config),
-            fingerprint: config_fingerprint(config),
+            details: describe(&shown),
+            fingerprint: config_fingerprint(&shown),
             epoch: self.ide.permission_epoch(),
         })
     }

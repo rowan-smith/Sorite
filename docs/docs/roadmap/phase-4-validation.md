@@ -3757,7 +3757,7 @@ In progress since 2026-12-25; delivered in parts. The package file stays until t
 |---|---|
 | 1. Build and Test ask once when several tasks fit | Done |
 | 2. Health checks: components, tools that fail, a server's missing runtime | Done |
-| 3. Run configuration settings that did nothing; environment per project | The four settings done; environment per project open |
+| 3. Run configuration settings that did nothing; environment per project | Done |
 | 4. Runtime selection applied by every consumer, Python first | Open |
 | 5. One summary for an unfamiliar repository, against expectation files | Open |
 | 6. Managed store, dependency and licence inventory, debugger items | Open |
@@ -3792,6 +3792,15 @@ Evidence: `build_asks_once_when_several_tasks_fit_and_remembers_the_answer` (cor
 - **Not verified:** a Release run on Windows and macOS with real tools, and Debug of a Release build in a real debugger.
 - **Sorite used for this** (persistent CLI, session 16; figures kept apart from any MCP session): 8 calls, 1 refused because my call lacked its path, 105 s of waiting (mostly rust-analyzer getting ready), 4 KiB of answers. It answered who reads the four fields: only the form and the checker, without the name collisions of a text search (`adapter` is also a field elsewhere), and it found a use in a test that my own text search had left out. The first useful answer came after about 100 s; a text search takes under a second. No token or cost figures: this session does not show them.
 
+### Part 3: variables per project {#p4-037-environment}
+
+[What it does and where it does not apply](../architecture/run-configurations.md#project-variables).
+
+- `a_projects_own_variables_reach_what_is_started_for_it` (core): tasks, a configuration that overrides one, the preview, a debug launch without a configuration, a masked secret that is not in the file, a missing secret, another project that gets none, and the approval fingerprint that changes.
+- `a_damaged_project_entry_costs_only_itself` (core), `a_projects_variables_are_set_in_the_settings` (native form, with the secret's removal).
+- **Decision on `.env` files** (carried from P4-035): they are not read, not even for names. Reversible; no code reads them.
+- **Not verified:** the real credential stores of Windows and macOS with these entries (tests use a store in memory; the store itself was accepted with Phase 3 036). An older Sorite that saves the private file drops the projects' variables, because it does not know them.
+
 ### CI: Maven Central {#p4-037-ci}
 
 The slice `dependencies-packages` failed twice on its four tests that download from Maven Central. Its cache of downloads was shared by all Java slices, and its first entry (12 MB) always matched exactly, so it was never saved again and these tests fetched everything each time. Each slice now has its own cache, saved after a failed run too. Whether refused downloads were the only cause is not proven yet: the next run's messages carry Maven's own reason (`d0d14e66`).
@@ -3815,3 +3824,17 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 ### CI: macOS finding of run 51803266062 {#p4-037-macos}
 
 `installed_fonts_are_found_and_measured` failed on macOS: a font family in the list was not found when it was asked for by name. The system scan lists font files in an order that differs each time. When two files hold a family's regular face and one of them has no letters, that order decided which one was looked at. **Product defect:** a font offered in the settings could then be reported as not installed. The faces are now looked at in a fixed order and the first with letters is taken. `a_family_with_two_regular_faces_does_not_depend_on_their_order` fails without the fix (on Linux, with two fonts under one name); the macOS test itself waits for the next run.
+
+### CI: run 51803266062 (extended, `9a3eb34d`) {#p4-037-ci-result}
+
+| Job | Result |
+|---|---|
+| Linux Rust, the other real toolchain slices, WebView and native builds on Linux and Windows | Passed |
+| macOS Rust | One failure: the font finding above. Product defect, fixed |
+| Windows Rust | One failure: `an_open_page_costs_no_work_and_opening_again_leaves_nothing` counted one reading more than expected |
+| Real toolchains, `debug-acceptance` | Five desktop workflows waited for a build that never started |
+| macOS native build (Apple silicon) | Passed |
+| macOS WebView builds, Intel native build, WebView candidate and preview host | **Not verified:** no runner took the jobs |
+
+- **Windows, agent files page.** The reading is the one the page makes when the system reports a change in its folders. The likeliest cause is a late report of the files the test had just written; it was not reproduced on Linux, so this is inferred. **Harness:** the test now needs one round of 50 turns without any reading, allows at most two readings before it, and still fails for a page that keeps reading.
+- **Desktop workflows.** Since part 1, Build and Test ask once when several tasks fit, and these tests did not answer. **Harness:** they now take the first task with Enter. On the Linux VM the Rust and the mixed workspace workflows pass to the end with real tools. C#, Python and Java got past the question or were stopped by tools this machine lacks (netcoredbg, a system debugpy, JDT LS); the next run has to show them.

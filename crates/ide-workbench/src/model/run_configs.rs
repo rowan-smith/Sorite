@@ -315,6 +315,37 @@ pub struct EnvRow {
     pub secret_name: String,
 }
 
+impl EnvRow {
+    /// A stored variable; a secret's value never reaches the form.
+    pub fn of(entry: &EnvEntry) -> Self {
+        match &entry.value {
+            EnvEntryValue::Value(v) => EnvRow {
+                name: entry.name.clone(),
+                value: v.clone(),
+                secret: false,
+                secret_name: String::new(),
+            },
+            EnvEntryValue::Secret(s) => EnvRow {
+                name: entry.name.clone(),
+                value: String::new(),
+                secret: true,
+                secret_name: s.clone(),
+            },
+        }
+    }
+
+    /// The variable to store; `None` for a row without a name.
+    pub fn entry(&self) -> Option<EnvEntry> {
+        let name = optional(&self.name)?;
+        Some(if self.secret {
+            let secret = optional(&self.secret_name).unwrap_or_else(|| name.clone());
+            EnvEntry::secret(name, secret)
+        } else {
+            EnvEntry::text(name, self.value.clone())
+        })
+    }
+}
+
 /// When a compound's component counts as ready, as the form edits it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReadyChoice {
@@ -467,24 +498,7 @@ impl Draft {
             module: text(&config.module),
             args: config.args.join("\n"),
             cwd: text(&config.cwd),
-            env: config
-                .env
-                .iter()
-                .map(|e| match &e.value {
-                    EnvEntryValue::Value(v) => EnvRow {
-                        name: e.name.clone(),
-                        value: v.clone(),
-                        secret: false,
-                        secret_name: String::new(),
-                    },
-                    EnvEntryValue::Secret(s) => EnvRow {
-                        name: e.name.clone(),
-                        value: String::new(),
-                        secret: true,
-                        secret_name: s.clone(),
-                    },
-                })
-                .collect(),
+            env: config.env.iter().map(EnvRow::of).collect(),
             toolchain: text(&config.toolchain),
             build_configuration: text(&config.build_configuration),
             launch_profile: text(&config.launch_profile),
@@ -580,20 +594,7 @@ impl Draft {
             c.cwd = optional(&self.cwd);
         }
         if has(Field::Environment) && self.shows(Field::Environment) {
-            c.env = self
-                .env
-                .iter()
-                .filter(|e| !e.name.trim().is_empty())
-                .map(|e| {
-                    let name = e.name.trim().to_owned();
-                    if e.secret {
-                        let secret = optional(&e.secret_name).unwrap_or_else(|| name.clone());
-                        EnvEntry::secret(name, secret)
-                    } else {
-                        EnvEntry::text(name, e.value.clone())
-                    }
-                })
-                .collect();
+            c.env = self.env.iter().filter_map(EnvRow::entry).collect();
         }
         if has(Field::Toolchain) {
             c.toolchain = optional(&self.toolchain);

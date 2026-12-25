@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ide_core::toolchains::model::Snapshot;
+use ide_workbench::model::run_configs::EnvRow;
 use ide_workbench::model::settings::{self as model, Category, Field, Set, Settings, Value};
 use ide_workbench::model::toolchains::{self as tc, Offer, State};
 
@@ -39,6 +40,10 @@ pub(super) enum Act {
     CancelJob(u64),
     Choose(String, String, String),
     ClearOverride(String),
+    EditEnv(String),
+    EnvRows(Vec<EnvRow>),
+    SaveEnv,
+    LeaveEnv,
     Scope(ide_core::settings_catalogue::SettingScope),
     Command(String),
     Apply,
@@ -184,6 +189,14 @@ impl SoriteApp {
                     s.toolchains.select(&mut self.ide, &project, &tool, &exe)
                 }
                 Act::ClearOverride(tool) => s.toolchains.clear_override(&mut self.ide, &tool),
+                Act::EditEnv(project) => s.toolchains.edit_env(&self.ide, &project),
+                Act::EnvRows(rows) => {
+                    if let Some(edit) = &mut s.toolchains.env_edit {
+                        edit.rows = rows;
+                    }
+                }
+                Act::SaveEnv => s.toolchains.save_env(&mut self.ide),
+                Act::LeaveEnv => s.toolchains.env_edit = None,
                 Act::Scope(scope) => s.set_scope(&self.ide, scope),
                 Act::Command(id) => {
                     // Leave the dialog for the command's own place.
@@ -194,9 +207,13 @@ impl SoriteApp {
                 }
                 Act::Apply => {
                     s.apply(&mut self.ide);
+                    s.toolchains.save_env(&mut self.ide);
                 }
+                // Variables still being edited are kept as well; when
+                // they cannot be, the dialog stays and says why.
                 Act::Ok => {
-                    if s.apply(&mut self.ide) {
+                    s.toolchains.save_env(&mut self.ide);
+                    if s.apply(&mut self.ide) && s.toolchains.env_edit.is_none() {
                         open = false;
                     }
                 }
@@ -870,6 +887,56 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
         for (file, message) in &project.file_problems {
             ui.colored_label(c.warning, format!("{}: {message}", file.display()));
         }
+        project_environment(ui, t, &project.project, &project.root, acts);
+    }
+}
+
+/// The environment what is started for one project gets, and the
+/// person's variables in it.
+fn project_environment(
+    ui: &mut egui::Ui,
+    t: &tc::Toolchains,
+    project: &str,
+    root: &std::path::Path,
+    acts: &mut Vec<Act>,
+) {
+    let c = style::colors(ui.ctx());
+    if let Some(edit) = t.env_edit.as_ref().filter(|e| e.project == project) {
+        let mut rows = edit.rows.clone();
+        super::run_configs_ui::environment(ui, &mut rows, &edit.stored);
+        if rows != edit.rows {
+            acts.push(Act::EnvRows(rows));
+        }
+        if let Some(e) = &edit.error {
+            ui.colored_label(c.error, e);
+        }
+        ui.weak(
+            "For builds, tests, runs and debugging of this project. A run configuration's own \
+             variables win. Kept on this computer; secrets in its credential store.",
+        );
+        ui.horizontal(|ui| {
+            if ui.button("Save Variables").clicked() {
+                acts.push(Act::SaveEnv);
+            }
+            if ui.button("Leave Unchanged").clicked() {
+                acts.push(Act::LeaveEnv);
+            }
+        });
+        return;
+    }
+    for v in t.environments.get(project).into_iter().flatten() {
+        let text = tc::variable_text(v);
+        if v.missing {
+            ui.colored_label(c.warning, text);
+        } else {
+            ui.weak(text);
+        }
+    }
+    let edit = ui.button("Edit Variables…");
+    let name = format!("Edit variables of {}", root.display());
+    edit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    if edit.clicked() {
+        acts.push(Act::EditEnv(project.to_owned()));
     }
 }
 

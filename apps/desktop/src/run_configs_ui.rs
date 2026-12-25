@@ -610,7 +610,7 @@ fn hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
 }
 
 /// Variables: name, value or secret; a secret's value is never shown.
-fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[String]) {
+pub(super) fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[String]) {
     let s = style::sizes(ui.ctx());
     labelled(ui, "Environment", |ui| {
         ui.vertical(|ui| {

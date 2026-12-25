@@ -1641,7 +1641,8 @@ impl Ide {
     /// A configuration's effective fingerprint (ADR 0063, AG-004): what
     /// would actually run, not only what the file says. It covers the
     /// configuration with this platform's overrides applied (environment
-    /// names and secret names, never secret values), its scope and folder,
+    /// names and secret names, never secret values), its project's own
+    /// variables, its scope and folder,
     /// the folder's execution target, the toolchain its requirement
     /// resolves to now, and the same for every compound component and
     /// `before` configuration. `None` when it does not exist.
@@ -1662,6 +1663,11 @@ impl Ide {
     ) {
         let config = config.for_platform(crate::runconfig::current_platform());
         serde_json::to_vec(&config).unwrap_or_default().hash(h);
+        // The person's variables for its project reach it as well.
+        if let Some(project) = &config.project {
+            let set = self.project_environment(project);
+            serde_json::to_vec(set).unwrap_or_default().hash(h);
+        }
         match self.configuration_folder(&config) {
             Ok(folder) => {
                 folder.hash(h);

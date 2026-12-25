@@ -695,6 +695,9 @@ pub struct PrivateWorkspace {
     /// Selected when nothing else is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// The variables the person set for its projects (P4-037).
+    #[serde(rename = "project", skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::project_env::ProjectEnv>,
     /// The person's own configurations and overrides of shared ones.
     #[serde(rename = "configuration", skip_serializing_if = "Vec::is_empty")]
     pub configurations: Vec<RunConfiguration>,
@@ -744,6 +747,7 @@ impl PrivateFile {
                 _ => continue,
             };
             let configurations = table.remove("configuration");
+            let projects = table.remove("project");
             let Ok(mut workspace) = toml::Value::Table(table).try_into::<PrivateWorkspace>() else {
                 out.issues
                     .push(Issue::error(None, "a workspace entry is not valid"));
@@ -752,6 +756,20 @@ impl PrivateFile {
             let mut parsed = ParsedFile::default();
             if let Some(toml::Value::Array(values)) = configurations {
                 parse_entries(values, Scope::Private, &mut parsed);
+            }
+            if let Some(toml::Value::Array(values)) = projects {
+                for value in values.into_iter().take(crate::project_env::MAX_PROJECTS) {
+                    match value.try_into::<crate::project_env::ProjectEnv>() {
+                        Ok(project) => workspace.projects.push(project),
+                        Err(e) => parsed.issues.push(Issue::error(
+                            None,
+                            format!(
+                                "the variables of a project are not valid and are not used: {}",
+                                e.message()
+                            ),
+                        )),
+                    }
+                }
             }
             workspace.configurations = parsed.configurations;
             out.issues.extend(parsed.issues);
@@ -1093,6 +1111,16 @@ fn check_env(id: &str, env: &[EnvEntry], scope: Scope, issues: &mut Vec<Issue>) 
             }
         }
     }
+}
+
+/// The first reason why `env` is not a valid list of variables.
+pub(crate) fn env_error(env: &[EnvEntry]) -> Option<String> {
+    let mut issues = Vec::new();
+    check_env("", env, Scope::Private, &mut issues);
+    issues
+        .into_iter()
+        .find(|i| i.severity == Severity::Error)
+        .map(|i| i.message)
 }
 
 /// Check one configuration on its own (references to others are checked
@@ -1532,6 +1560,24 @@ components = [
                     type = \"custom\"\nprogram = \"tool\"\nconsole = \"none\"\n";
         let parsed = parse_shared(text);
         assert_eq!(parsed.configurations[0].console, Console::Integrated);
+    }
+
+    #[test]
+    fn a_damaged_project_entry_costs_only_itself() {
+        let file = PrivateFile::parse(
+            "version = 1\n[[workspace]]\nroot = \"/w\"\nselected = \"api\"\n\
+             [[workspace.project]]\nfolder = \"/w\"\nid = \"a\"\n\
+             env = [{ name = \"MODE\", value = \"x\" }]\n\
+             [[workspace.project]]\nfolder = \"/w\"\nenv = 3\n",
+        );
+        let kept = file.workspace(Path::new("/w")).unwrap();
+        assert_eq!(kept.selected.as_deref(), Some("api"));
+        assert_eq!(kept.projects.len(), 1);
+        assert_eq!(file.issues.len(), 1, "{:?}", file.issues);
+        // Written and read again unchanged.
+        let again = PrivateFile::parse(&file.to_text().unwrap());
+        assert_eq!(again.workspaces, file.workspaces);
+        assert!(again.issues.is_empty());
     }
 
     #[test]

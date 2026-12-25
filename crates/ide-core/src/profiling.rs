@@ -691,6 +691,7 @@ impl Ide {
             return Err("the profiler would write its capture outside the private folder".into());
         }
         let mut env = self.resolved_env(&config)?;
+        self.add_project_env(Some(&project.id), &mut env)?;
         env.extend(plan.env.iter().map(|(name, value)| EnvOverride {
             name: name.clone(),
             value: value.clone(),

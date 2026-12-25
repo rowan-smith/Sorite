@@ -914,7 +914,7 @@ impl Ide {
 
     fn queue_task(
         &mut self,
-        config: TaskConfig,
+        mut config: TaskConfig,
         folder: Option<&Path>,
         tests: Option<ide_languages::testing::TestRequest>,
         holder: ide_process::Holder,
@@ -956,6 +956,10 @@ impl Ide {
         if let Some(scope) = scope {
             self.authorize_scope(Permission::WorkspaceExecution, &scope)?;
         }
+        // The person's variables for the project (P4-037), whoever asked
+        // for the task; the task's own win.
+        let project = config.project.clone();
+        self.add_project_env(project.as_deref(), &mut config.env)?;
         let provenance = match &config.command {
             TaskCommand::Provider { provider, .. } => Provenance::Provider(provider.clone()),
             TaskCommand::Custom { .. } => Provenance::Custom,

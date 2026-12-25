@@ -1205,3 +1205,119 @@ fn a_launch_profile_reaches_run_and_debug_alike() {
     let kept = &f.ide.run_configuration("local").unwrap().config;
     assert_eq!(*kept, config);
 }
+
+/// P4-037: the variables a person sets for a project reach its tasks,
+/// runs and debug launches, a configuration's own win, a secret is masked
+/// and kept out of the file, and another project gets none of them.
+#[test]
+fn a_projects_own_variables_reach_what_is_started_for_it() {
+    use ide_core::project_env::EnvSource;
+    use ide_core::runconfig::EnvEntry;
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    let other = project_of(&f.ide, "webb");
+    f.ide
+        .set_run_secret("shop.token", Some("t0ken-value".into()))
+        .unwrap();
+    f.ide
+        .set_project_environment(
+            &project,
+            vec![
+                EnvEntry::text("MODE", "project"),
+                EnvEntry::text("REGION", "north"),
+                EnvEntry::secret("TOKEN", "shop.token"),
+            ],
+        )
+        .unwrap();
+    // The file names the secret and never holds it.
+    let file = ConfigPaths::at(f._dir.path().join("config")).run_configurations();
+    let kept = fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("shop.token") && !kept.contains("t0ken-value"));
+
+    // Shown before anything runs, the secret masked.
+    let shown: Vec<(String, String, EnvSource)> = (f.ide.project_environment_preview(&project))
+        .into_iter()
+        .filter(|v| v.source == EnvSource::Project)
+        .map(|v| (v.name, v.shown, v.source))
+        .collect();
+    assert_eq!(shown[0].1, "project");
+    assert_eq!(
+        (shown[2].0.as_str(), shown[2].1.as_str()),
+        ("TOKEN", "••••••")
+    );
+
+    let build = |ide: &mut Ide, id: &str, project: &str, env: Vec<EnvEntry>| {
+        let mut config = RunConfiguration::new(id, id, RunKind::Build);
+        config.project = Some(project.to_owned());
+        config.target = Some("app".into());
+        config.args = ["MODE", "REGION", "TOKEN"]
+            .map(|n| format!("env:{n}"))
+            .into();
+        config.env = env;
+        ide.save_run_configuration(config, Scope::Private, None)
+            .unwrap();
+        let session = ide.start_run_configuration(id, RunMode::Run).unwrap();
+        wait(ide, id, |ide| {
+            ide.run_session(&session).unwrap().is_finished()
+        });
+        stdout(ide, &session)
+    };
+    let out = build(&mut f.ide, "plain", &project, Vec::new());
+    assert!(out.contains("project") && out.contains("north"), "{out}");
+    assert!(out.contains("******") && !out.contains("t0ken"), "{out}");
+    // The configuration's own variable wins, in the preview as well.
+    let own = vec![EnvEntry::text("MODE", "own")];
+    let out = build(&mut f.ide, "own", &project, own);
+    assert!(out.contains("own") && out.contains("north"), "{out}");
+    let preview = (f.ide)
+        .run_configuration_preview("own", RunMode::Run)
+        .unwrap();
+    let env = &preview.components[0].env;
+    assert_eq!(env.len(), 3, "{env:?}");
+    assert_eq!(env[0], ("MODE".to_owned(), "own".to_owned()));
+    // The other project has none.
+    let out = build(&mut f.ide, "other", &other, Vec::new());
+    assert!(!out.contains("north") && !out.contains("******"), "{out}");
+
+    // The debugger launches with them, also without a configuration.
+    let script = project_root(&f.ide, "apia").join("script.apia");
+    let id = f.ide.debug_program(&project, &script).unwrap();
+    let out = wait_console(&mut f.ide, id, "ENV REGION=north");
+    assert!(out.contains("ENV TOKEN=******"), "{out}");
+    assert!(!out.contains("t0ken-value"), "{out}");
+    f.ide.debug_stop();
+
+    let approved = f.ide.effective_configuration_fingerprint("plain");
+    assert!(approved.is_some());
+
+    // A secret without a value stops the start and says whose it is.
+    f.ide.set_run_secret("shop.token", None).unwrap();
+    assert!(
+        (f.ide.project_environment_preview(&project))
+            .iter()
+            .any(|v| v.name == "TOKEN" && v.missing)
+    );
+    let why = (f.ide)
+        .start_run_configuration("plain", RunMode::Run)
+        .unwrap_err();
+    assert!(why.contains("TOKEN of this project"), "{why}");
+
+    // What cannot be a project's variables, and forgetting them.
+    for (env, words) in [
+        (vec![EnvEntry::text("Path", "/x")], "tools chosen"),
+        (vec![EnvEntry::text("A=B", "x")], "not a valid"),
+        (
+            vec![EnvEntry::text("A", "1"), EnvEntry::text("A", "2")],
+            "set twice",
+        ),
+    ] {
+        let why = f.ide.set_project_environment(&project, env).unwrap_err();
+        assert!(why.contains(words), "{why}");
+        assert_eq!(f.ide.project_environment(&project).len(), 3);
+    }
+    f.ide.set_project_environment(&project, Vec::new()).unwrap();
+    assert!(f.ide.project_environment(&project).is_empty());
+    assert!(!fs::read_to_string(&file).unwrap().contains("north"));
+    // An agent's approval of a configuration covers them: it changed.
+    assert_ne!(f.ide.effective_configuration_fingerprint("plain"), approved);
+}

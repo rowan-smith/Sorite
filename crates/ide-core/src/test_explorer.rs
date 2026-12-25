@@ -1904,6 +1904,8 @@ impl crate::Ide {
             .get(&id)
             .cloned()
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let mut options = crate::debug::LaunchOptions::default();
+        self.add_project_env_to_launch(Some(&project.id), &mut options)?;
         let config = ide_languages::provider::DebugConfig {
             toolchain: project.toolchain.clone(),
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1913,7 +1915,7 @@ impl crate::Ide {
                 program: project.root.clone(),
                 args: args.clone(),
             },
-            env: Default::default(),
+            env: options.env,
             cwd: Some(project.root.clone()),
             adapter: None,
         };
@@ -1924,7 +1926,7 @@ impl crate::Ide {
         self.start_debugging_masked(
             plan,
             module,
-            Vec::new(),
+            options.secret_values,
             Some(&project.id),
             crate::debug::Holder::Person,
         )

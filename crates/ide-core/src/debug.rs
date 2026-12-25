@@ -1256,15 +1256,7 @@ impl Ide {
 
     /// Debug a source program (for example a Python file) of a project.
     pub fn debug_program(&mut self, project: &str, program: &Path) -> Result<u64, String> {
-        let mut plan = self.debug_launch_plan_for_program(project, program, Vec::new())?;
-        if let Some(provider) = self.debug_provider_of(project) {
-            self.approve_declared_plan(&provider, &mut plan)?;
-        }
-        let label = program
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.start_debugging(plan, &label)
+        self.debug_program_options(project, program, LaunchOptions::default(), Holder::Person)
     }
 
     /// A process as an attach picker shows it, checked against the
@@ -1348,9 +1340,10 @@ impl Ide {
         &mut self,
         project: &str,
         program: &Path,
-        options: LaunchOptions,
+        mut options: LaunchOptions,
         holder: Holder,
     ) -> Result<u64, String> {
+        self.add_project_env_to_launch(Some(project), &mut options)?;
         let secrets = options.secret_values.clone();
         let mut plan = self.debug_launch_plan_for_program_with(project, program, options)?;
         if let Some(provider) = self.debug_provider_of(project) {
@@ -1369,9 +1362,10 @@ impl Ide {
         &mut self,
         project: &str,
         module: &str,
-        options: LaunchOptions,
+        mut options: LaunchOptions,
         holder: Holder,
     ) -> Result<u64, String> {
+        self.add_project_env_to_launch(Some(project), &mut options)?;
         let secrets = options.secret_values.clone();
         let mut plan = self.debug_launch_plan_for_module(project, module, options)?;
         if let Some(provider) = self.debug_provider_of(project) {
@@ -1431,11 +1425,12 @@ impl Ide {
         &mut self,
         run: super::tasks::RunId,
         target: &str,
-        options: LaunchOptions,
+        mut options: LaunchOptions,
     ) -> Result<u64, String> {
+        let project = self.tasks.run_project(run);
+        self.add_project_env_to_launch(project.as_deref(), &mut options)?;
         let secrets = options.secret_values.clone();
         let mut plan = self.debug_launch_plan_with(run, target, options)?;
-        let project = self.tasks.run_project(run);
         if let Some(provider) = project.as_deref().and_then(|p| self.debug_provider_of(p)) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }

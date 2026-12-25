@@ -251,6 +251,75 @@ fn the_development_environment_pages_read_only_while_shown() {
     assert!(h.query_by_label("Project requirements").is_some());
 }
 
+/// P4-037: the variables of a project are set on the Build page. The
+/// secret goes to the credential store, is masked, and is forgotten with
+/// its variable.
+#[test]
+fn a_projects_variables_are_set_in_the_settings() {
+    use egui_kittest::kittest::by;
+    let ws = Workspace::new()
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_until(&mut h, "the project", |app| match &app.dialog {
+        Some(Dialog::Settings(s)) => !s.toolchains.environments.is_empty(),
+        _ => false,
+    });
+    frames(&mut h, 2);
+    let edit = |h: &mut Harness<'static, SoriteApp>| {
+        h.get_by_label_contains("Edit variables of").click();
+        frames(h, 3);
+    };
+    let fill = |h: &mut Harness<'static, SoriteApp>, label: &str, text: &str| {
+        h.get(by().label(label).role(Role::TextInput)).click();
+        frames(h, 2);
+        h.event(eframe::egui::Event::Text(text.into()));
+        frames(h, 2);
+    };
+    edit(&mut h);
+    h.get_by_label("Add variable").click();
+    frames(&mut h, 2);
+    fill(&mut h, "Variable 1 name", "REGION");
+    fill(&mut h, "Variable 1 value", "north");
+    h.get_by_label("Add variable").click();
+    frames(&mut h, 2);
+    fill(&mut h, "Variable 2 name", "TOKEN");
+    h.get_by_label("Variable 2 is a secret").click();
+    frames(&mut h, 2);
+    // A secret without a value is not kept as if it had one.
+    h.get_by_label("Save Variables").click();
+    frames(&mut h, 3);
+    h.get_by_label("TOKEN needs a value");
+    fill(&mut h, "Variable 2 value", "t0ken-value");
+    h.get_by_label("Save Variables").click();
+    frames(&mut h, 3);
+    h.get_by_label("REGION = north (set for this project)");
+    h.get_by_label("TOKEN = •••••• (set for this project)");
+    let project = h.state_mut().ide.project_toolchains().projects[0]
+        .project
+        .clone();
+    assert_eq!(h.state().ide.project_environment(&project).len(), 2);
+    assert_eq!(h.state().ide.run_secret_names().len(), 1);
+    assert_every_control_named(h.root().accesskit_node());
+    // Removed again, with its secret; OK keeps an open edit too.
+    edit(&mut h);
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Remove variable 2").click();
+    frames(&mut h, 2);
+    h.get_by_label("OK").click();
+    frames(&mut h, 3);
+    assert!(!is_open(h.state()));
+    assert_eq!(h.state().ide.project_environment(&project).len(), 1);
+    assert!(h.state().ide.run_secret_names().is_empty());
+}
+
 /// The Languages page lists the settings file's language and schema
 /// associations and leads to the file to edit them.
 #[test]

@@ -34,6 +34,16 @@ Every configuration also takes a description, folder, project, target, toolchain
 - **The page** must be an `http` or `https` address without a user name. For an address on this computer Sorite waits up to a minute until something accepts a connection on that port, so a program that already used the port is taken for yours. Other addresses open when the program starts. Only a start by the person opens a page.
 - `console = "none"` of older files reads as `integrated`, which is how it always ran.
 
+## Variables of a project {#project-variables}
+
+`project_env.rs` keeps variables per project (at most 256 projects of a workspace, 128 variables each) in the private file, under the folder and the project's id in it. A damaged entry costs only itself.
+
+- **One place adds them:** the task queue for everything that runs for a project, and the debugger's launch options. What a task or configuration sets itself wins; then the toolchain a configuration asks for; then the project's; then the tools' own.
+- **Secrets** are read when something starts. One without a value stops the start and names the variable. Each project has its own entry in the credential store, so two projects' `TOKEN` never meet.
+- **Agents** get them as they get a configuration's: names are in the approval, the output is masked, and a change of the variables needs a new approval.
+- **Not applied to** language servers, package operations, project evaluation and commands without a project.
+- **`.env` files are not read** (P4-037 decision, 2026-12-25): neither values nor names, with or without trust. Names alone tell which services and accounts a project uses, and the file would have to be opened for them. Asking for them would need its own consent, which nothing needs yet.
+
 ## Files and precedence
 
 ```mermaid

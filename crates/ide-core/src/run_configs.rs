@@ -92,17 +92,29 @@ impl RunConfigState {
         true
     }
 
-    /// A configuration refers to a secret (the credential service is
-    /// needed).
+    /// The variables kept for the project `id` of `folder`.
+    pub(crate) fn project_env(&self, folder: &Path, id: &str) -> &[runconfig::EnvEntry] {
+        self.primary
+            .as_deref()
+            .and_then(|root| self.private.workspace(root))
+            .map_or(&[], |w| crate::project_env::of(&w.projects, folder, id))
+    }
+
+    /// A configuration or a project refers to a secret (the credential
+    /// service is needed).
     pub(crate) fn uses_secrets(&self) -> bool {
-        self.entries.iter().any(|entry| {
-            entry
-                .config
-                .env
-                .iter()
-                .chain(entry.config.platform.values().flat_map(|p| p.env.iter()))
-                .any(|e| matches!(e.value, runconfig::EnvEntryValue::Secret(_)))
-        })
+        self.workspace()
+            .projects
+            .iter()
+            .any(|p| (p.env.iter()).any(|e| matches!(e.value, runconfig::EnvEntryValue::Secret(_))))
+            || self.entries.iter().any(|entry| {
+                entry
+                    .config
+                    .env
+                    .iter()
+                    .chain(entry.config.platform.values().flat_map(|p| p.env.iter()))
+                    .any(|e| matches!(e.value, runconfig::EnvEntryValue::Secret(_)))
+            })
     }
 
     fn workspace(&self) -> PrivateWorkspace {
@@ -718,6 +730,28 @@ impl Ide {
         self.run_configs.combine();
         self.mark(Invalidation::RunConfigurations);
         Ok(())
+    }
+
+    /// Keep `project`'s variables, or forget the project without any.
+    pub(crate) fn store_project_env(
+        &mut self,
+        project: crate::project_env::ProjectEnv,
+    ) -> Result<(), String> {
+        let kept = self.run_configs.workspace().projects;
+        let same =
+            |p: &crate::project_env::ProjectEnv| p.folder == project.folder && p.id == project.id;
+        if !kept.iter().any(same) && kept.len() >= crate::project_env::MAX_PROJECTS {
+            return Err(format!(
+                "at most {} projects of a workspace can have variables",
+                crate::project_env::MAX_PROJECTS
+            ));
+        }
+        self.update_private(|w| {
+            w.projects.retain(|p| !same(p));
+            if !project.env.is_empty() {
+                w.projects.push(project.clone());
+            }
+        })
     }
 
     /// The watcher saw these paths change: re-read if a run file did.

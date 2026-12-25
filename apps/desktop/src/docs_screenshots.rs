@@ -865,6 +865,38 @@ fn missing_components(theme: &str) {
     shoot(&mut h, "guides/setup/missing-components", theme);
 }
 
+/// The variables of a project, being edited.
+fn project_variables(theme: &str) {
+    use ide_core::runconfig::EnvEntry;
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    wait_long(&mut h, "the requirements", |app| {
+        app.ide.toolchains().is_some() && !app.ide.toolchains_discovering()
+    });
+    let ide = &mut h.state_mut().ide;
+    let project = ide.project_toolchains().projects[0].project.clone();
+    let secret = ide.project_secret_name(&project, "SHOP_API_KEY");
+    ide.set_run_secret(&secret, Some("example-only".into()))
+        .unwrap();
+    let env = vec![
+        EnvEntry::text("SHOP_REGION", "north"),
+        EnvEntry::text("RUST_LOG", "shop=debug"),
+        EnvEntry::secret("SHOP_API_KEY", secret),
+    ];
+    ide.set_project_environment(&project, env).unwrap();
+    // Opened again, so that it lists what was just set.
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Build));
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/project-variables", theme);
+    h.get_by_label_contains("Edit variables of").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/setup/project-variables-edit", theme);
+}
+
 /// Who answers the features of a language, beside a real rust-analyzer.
 fn language_features(theme: &str) {
     use ide_core::feature_owners::LanguageFeature;
@@ -3789,6 +3821,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/tasks/tasks", tasks_view, DARK),
     ("guides/tasks/choose-build-task", choose_build_task, DARK),
     ("guides/setup/missing-components", missing_components, DARK),
+    ("guides/setup/project-variables", project_variables, DARK),
     ("guides/notifications/plan", run_plan, BOTH),
     (
         "guides/search-and-problems/problems-badge",
