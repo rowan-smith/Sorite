@@ -39,9 +39,15 @@ pub fn run(n: usize, repository: &Path) -> Result<Report, String> {
         )));
         let mut turns = Vec::new();
         let mut scans = Vec::new();
+        let mut settled = Vec::new();
         for _ in 0..n {
             let started = Instant::now();
             ide.open_guidance()?;
+            until(&mut ide, &mut turns, |ide| {
+                matches!(ide.guidance(), GuidanceView::Ready { .. })
+            })?;
+            scans.push(started.elapsed());
+            // Once its folders are watched, they are read a second time.
             until(&mut ide, &mut turns, |ide| {
                 matches!(
                     ide.guidance(),
@@ -51,10 +57,11 @@ pub fn run(n: usize, repository: &Path) -> Result<Report, String> {
                     }
                 )
             })?;
-            scans.push(started.elapsed());
+            settled.push(started.elapsed());
             ide.close_guidance();
         }
         results.push(summarize(&format!("{name}_open_to_listed"), &mut scans));
+        results.push(summarize(&format!("{name}_open_to_watched"), &mut settled));
         results.push(summarize(
             &format!("{name}_owner_turn_while_reading"),
             &mut turns,

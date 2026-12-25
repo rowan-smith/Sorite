@@ -622,7 +622,30 @@ mod tests {
             .into_iter()
             .filter(|id| ide.commands().get(id).is_none())
             .collect();
-        assert!(missing.is_empty(), "not registered: {missing:?}");
+        // The AI workbench's commands exist while AI is on; the menu leaves
+        // them out until then.
+        let of_ai = |id: &str| {
+            ide_core::ai_workbench::COMMANDS
+                .iter()
+                .any(|(known, _)| *known == id)
+        };
+        assert!(
+            !missing.is_empty() && missing.iter().all(|id| of_ai(id)),
+            "not registered: {missing:?}"
+        );
+        std::fs::create_dir_all(dir.join("with-ai")).unwrap();
+        std::fs::write(
+            dir.join("with-ai/settings.toml"),
+            "[ai]\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n",
+        )
+        .unwrap();
+        let mut with_ai = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("with-ai")),
+        ));
+        crate::model::shell::register_commands(&mut with_ai);
+        for id in &missing {
+            assert!(with_ai.commands().get(id).is_some(), "{id} with AI on");
+        }
         // The editor's context menu: the language commands and the
         // shell's clipboard, in groups.
         let context = editor_context(&ide);

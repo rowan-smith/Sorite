@@ -52,7 +52,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 034B: Open files for analysis without a tab, waiting calls, development-session limits, and one trial folder for the agent and Sorite: done 2026-12-25 (ledger #p4-034b)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity: done 2026-12-25 (ledger #p4-035).
-- 035A: Agent, skill and capability management (`035A-agent-skill-capability-management.md`; depends: P4-035, P4-034B, EM-016, AW-009/011/012; before AW-013).
+- 035A: Agent, skill and capability management: done 2026-12-25 (ledger #p4-035a).
 - 035B: Framework templates and further inspectors (`035B-framework-language-intelligence.md`; **proposed, not placed**: carried from P4-035, skipped until the owner places it).
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
 - 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)

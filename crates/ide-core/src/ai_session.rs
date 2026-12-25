@@ -866,6 +866,12 @@ impl AiSession {
             self.job_runs.insert(job, run);
         }
         let chat = &mut self.chat;
+        // A guidance file is attached for one message
+        // ([`AiSession::attach_guidance`]); a retry still has it.
+        chat.attachments.retain(|a| {
+            !matches!(a.request, ContextRequest::Guidance { .. })
+                || !pending.requests.contains(&a.request)
+        });
         chat.turns.push(ChatTurn {
             role: Role::User,
             text: pending.shown.clone(),

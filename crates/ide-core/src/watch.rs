@@ -374,6 +374,7 @@ impl Ide {
         self.vcs_watch_folders().hash(&mut h);
         self.toolchains_active().len().hash(&mut h);
         self.project_model_watched_inputs().0.hash(&mut h);
+        self.guidance_scan_shown().hash(&mut h);
         let inputs = h.finish();
         if inputs == self.watch.inputs {
             return;
@@ -384,6 +385,7 @@ impl Ide {
         // Newly watched folders that are already listed are read once more
         // (a change between their listing and the watch had no event).
         let relist = std::mem::take(&mut self.watch.relist);
+        self.guidance_watched(&relist);
         let mut reread: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
         for dir in &relist {
             for root in &self.roots {
@@ -495,6 +497,8 @@ impl Ide {
         }
         folders.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         wanted.extend(folders.into_iter().map(|(_, p, n)| (p, n)));
+        // Agent files, while their page is open (bounded by the scan).
+        wanted.extend(self.guidance_watch_folders().map(|d| (d.clone(), true)));
         wanted
     }
 

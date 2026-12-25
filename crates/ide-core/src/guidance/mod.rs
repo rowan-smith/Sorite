@@ -16,7 +16,7 @@
 //! passes sharing, exclusion and budget checks and shows the file in its
 //! preview.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -54,6 +54,8 @@ pub const MAX_CHOSEN: usize = 32;
 const MAX_CHOICE_WORKSPACES: usize = 256;
 /// Most personal folders looked in.
 pub const MAX_USER_FOLDERS: usize = 8;
+/// Most folders watched for changes while the catalogue is open.
+const MAX_WATCHED: usize = 512;
 /// Bounds of the walk of one folder.
 const WALK: WalkBudget = WalkBudget {
     max_entries: 200_000,
@@ -181,6 +183,9 @@ pub struct GuidanceCatalogue {
     /// The digest of each chosen file as it is on disk (`None` when it
     /// cannot be read).
     chosen: BTreeMap<PathBuf, Option<String>>,
+    /// The folders these files are in, for the file watcher: it watches
+    /// folders someone looks at, not trees.
+    folders: BTreeSet<PathBuf>,
 }
 
 impl GuidanceCatalogue {
@@ -440,6 +445,30 @@ impl Ide {
         if let Some(g) = self.guidance.as_deref_mut()
             && (rescan || changed.iter().any(|p| formats::may_be_guidance(p)))
         {
+            g.stale = true;
+        }
+    }
+
+    /// The folders to watch while the catalogue is open; none otherwise.
+    pub(crate) fn guidance_watch_folders(&self) -> impl Iterator<Item = &PathBuf> {
+        self.guidance
+            .as_deref()
+            .and_then(|g| g.catalogue.as_deref())
+            .into_iter()
+            .flat_map(|c| &c.folders)
+    }
+
+    /// Which scan's folders those are: cheap to compare on every turn.
+    pub(crate) fn guidance_scan_shown(&self) -> Option<u64> {
+        let catalogue = self.guidance.as_deref()?.catalogue.as_deref()?;
+        Some(catalogue.scan)
+    }
+
+    /// The watcher now covers `added`: one of the catalogue's folders may
+    /// have changed between the scan and that, so it is read once more.
+    pub(crate) fn guidance_watched(&mut self, added: &BTreeSet<PathBuf>) {
+        let ours = self.guidance_watch_folders().any(|f| added.contains(f));
+        if ours && let Some(g) = self.guidance.as_deref_mut() {
             g.stale = true;
         }
     }
@@ -860,6 +889,8 @@ fn scan_folder(
     let mut found: Vec<(RelPath, GuidanceFormat, usize)> = Vec::new();
     let mut stop = None;
     let mut full = false;
+    // Taken out while the walk borrows the scan.
+    let mut folders = std::mem::take(&mut scan.out.folders);
     for start in starts {
         if !start.is_root() && files.check_file(start) == Ok(true) {
             if let Some((format, scope)) = recognise_in(&origin, &start.display()) {
@@ -868,6 +899,7 @@ fn scan_folder(
             continue;
         }
         let exclusions = scan.exclusions;
+        let folders = &mut folders;
         let walked = files.walk(start, &WALK, &|| scan.stopped(), &mut |rel, kind| {
             let shown = rel.display();
             if kind == EntryKind::Dir {
@@ -879,6 +911,10 @@ fn scan_folder(
                         || !exclusions.visits(Consumer::Scan, &path, true);
                     if skip {
                         return Visit::Skip;
+                    }
+                    let parts: Vec<&str> = shown.split('/').collect();
+                    if formats::holds_guidance(&parts) && folders.len() < MAX_WATCHED {
+                        folders.insert(path);
                     }
                 }
                 return Visit::Continue;
@@ -893,6 +929,12 @@ fn scan_folder(
                 full = true;
                 return Visit::Stop;
             }
+            if project
+                && folders.len() < MAX_WATCHED
+                && let Some(parent) = files.join(rel).parent()
+            {
+                folders.insert(parent.to_path_buf());
+            }
             found.push((rel.clone(), format, scope));
             Visit::Continue
         });
@@ -906,6 +948,7 @@ fn scan_folder(
             Ok(reason) => stop = stop.or(reason),
         }
     }
+    scan.out.folders = folders;
     if scan.cancel.load(Ordering::Relaxed) {
         return;
     }

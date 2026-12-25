@@ -5,7 +5,7 @@ sidebar_label: Agents, skills and capabilities
 
 # Agent, skill and capability management
 
-**Status: owner-requested scope, proposed design (2026-12-25).** P4-035A follows P4-035, before P4-036 and AW-013. [ADR 0115](../../adr/0115-agent-skill-capability-management.md) is proposed. This is not implementation or production MCP approval.
+**Status: owner-requested scope, proposed design (2026-12-25).** P4-035A follows P4-035, before P4-036 and AW-013. [ADR 0115](../../adr/0115-agent-skill-capability-management.md) is proposed. Built on 2026-12-25 as described here ([evidence, limits and open choices](../../roadmap/phase-4-validation.md#p4-035a)); that is not a decision on the ADR and not production MCP approval.
 
 ## 1. Purpose and foundations
 

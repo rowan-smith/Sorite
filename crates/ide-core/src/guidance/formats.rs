@@ -123,6 +123,18 @@ pub(super) fn recognise(parts: &[&str]) -> Option<(GuidanceFormat, usize)> {
     None
 }
 
+/// Whether agent files are looked for right in this folder (`parts` of
+/// its path), so that a file added there is one: `.skills` and each skill,
+/// `.claude`, its `skills` and each of them, and its `agents` with
+/// everything in it.
+pub(super) fn holds_guidance(parts: &[&str]) -> bool {
+    match parts {
+        [.., ".skills" | ".claude"] | [.., ".skills", _] => true,
+        [.., ".claude", "skills"] | [.., ".claude", "skills", _] => true,
+        _ => parts.windows(2).any(|w| w == [".claude", "agents"]),
+    }
+}
+
 /// Whether a changed path can change the catalogue.
 pub(super) fn may_be_guidance(path: &std::path::Path) -> bool {
     let named = path.file_name().is_some_and(|n| {

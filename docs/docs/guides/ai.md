@@ -228,7 +228,7 @@ These files are definitions. The agents working right now are in [the Agents win
 
 - The buttons above the list choose between **Agents**, **Skills** and **Instructions**. Type in the filter to find a name, or turn on **Only files with problems**. The arrow keys move through the list.
 - The right side shows where the file is, what it applies to, problems found in it, and its text.
-- **Edit File** opens the file in the editor. The page follows changes to files of the project.
+- **Edit File** opens the file in the editor. The page follows changes to the listed files, and new files next to them or in `.skills` and `.claude`. Press **Refresh** after adding an `AGENTS.md` in a folder that had no such file.
 - For instructions deeper in a project, the page also lists the ones above them, from the widest to the nearest.
 - Agents or skills with the same name are all listed, with a note. Sorite does not pick one for you.
 

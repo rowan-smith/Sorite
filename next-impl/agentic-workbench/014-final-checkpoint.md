@@ -73,3 +73,5 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Trace P4-035A management views (definitions vs runs, scoped skill/instruction selection and provenance, exact capability/connection projections, unknown/conditional authority, lazy lifecycle and security) to delivered tests, user documentation/screenshots and AW-013 measurements or explicit owner deferral. Production MCP/inbound tools/executable runtime remain separate gates.
+
+Carried from P4-035A: files chosen on **Agents & Skills** go to conversations and edit requests only. Ask the owner whether agent runs should get them, and how the person sees them first, since a run's requests have no preview; and whether files of personal folders may ever be sent.

@@ -1,6 +1,6 @@
 # 0115: Agent, skill and capability management
 
-- Status: Proposed (2026-12-25). Owner requested the specification and placement; no design acceptance or implementation claimed.
+- Status: Proposed (2026-12-25). Owner requested the specification and placement; no design acceptance claimed. Implemented as P4-035A on 2026-12-25 ([evidence](../roadmap/phase-4-validation.md#p4-035a)); the decision stays with the owner.
 - Date: 2026-12-25
 - Specification: [Agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md).
 - Builds on ADRs 0051/0053/0054/0055/0056, 0072, 0076/0077, 0080–0082, 0092/0098 and 0112. Preserves open ADR 0093 decision.

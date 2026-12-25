@@ -3609,7 +3609,7 @@ In session 8 rust-analyzer was ready after 101 s. The reference questions then t
 
 **Extended runs.** 51742578962 on `87ea342a` was cancelled by the agent when the desktop build defect was found. 51743855011 on `0c3c8869` (parts A to E): Linux Rust failed on the `embedded_cost` example (above). Windows Rust failed in `surfaces_follow_the_extension`, a **harness** fault: the test looked for text with `\n` in the example's manifest, which a Windows checkout writes with `\r\n`. Reproduced here with such a copy, and fixed in the helper that edits the manifest. macOS Rust passed, as did the native builds for both kinds of Mac. The macOS WebView candidate and the WebView build for Apple silicon were cancelled: **not verified** on this commit.
 
-The next run covers part F.
+51750934163 on `a980f0ef` covers part F and the whole package: 34 jobs passed, among them the Rust tests on Linux, Windows and macOS and the native builds for both kinds of Mac. Two macOS jobs never got a machine from GitHub, the preview host and the WebView build for Intel Macs: **not verified** on this commit. The run therefore ends as failed.
 
 ### Requirement list {#p4-035-requirements}
 
@@ -3637,3 +3637,77 @@ The next run covers part F.
 | Framework completion, run configurations, configuration-key relations, `framework.*` keys | [Part F](#p4-035-frameworks). Code roles stay name rules in the language manifests |
 | Angular and Vue templates; the other framework inspectors | **Not delivered.** Language intelligence with its own grammar, server or compiler, not a gap in the extension API. Written up as [P4-035B](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4/035B-framework-language-intelligence.md), proposed; the owner places it |
 | `apply_selection` of other servers; `.env` keys | **Not delivered**; carried to P4-037 |
+
+## P4-035A: agents, skills and capabilities {#p4-035a}
+
+Agent files, the real capabilities and the known connections, shown in three native tabs: [guide](../guides/ai.md#agents--skills), [specification](../architecture/platform/agent-skill-capability-management.md). ADR 0115 stays **proposed**: the owner has not decided on it. No new runtime, listener, network access, model use or authority was added.
+
+### What was built
+
+| Area | Delivered |
+|---|---|
+| Discovery | `crates/ide-core/src/guidance/`: `AGENTS.md`, `CLAUDE.md`, `.skills`, `.claude/skills` and `.claude/agents` of every open folder, and of personal folders the person adds. One worker, only while the tab is open. It reads at most the first 16 KiB of each file; a whole file is read when it is previewed. Limits: 512 files a folder, 2,048 in all, 128 KiB a file |
+| Use in conversations | The person reviews a text and chooses it. The choice holds the SHA-256 of that text; a changed file is left out until it is reviewed again. It goes through the ordinary context sources (`sorite.context.guidance`), so sharing, exclusions, budgets and the request preview apply |
+| Capabilities | A projection of the one capability registry, of the agent's tool list and of the catalogue a real external agent is offered. Registered, offered, missing and "who decides" are separate lines |
+| MCP connections | What this Sorite knows is connected, and on request the names in a project's `.mcp.json`. Commands, addresses and secrets are counted and never kept |
+| Commands | **Agents & Skills**, **Capabilities** and **MCP Connections**, in the AI menu and the palette while AI is on. They belong to `sorite.ai` and go with it |
+
+The formats and fields are in the guide's [table](../guides/ai.md#supported-files). They were checked on 2026-12-25 against the published pages for AGENTS.md, Agent Skills and Claude Code.
+
+### Evidence
+
+| Required | Tests |
+|---|---|
+| Discovery | `crates/ide-core/tests/guidance.rs`: scopes, nested files, duplicates, broken files, two folders, personal folders, edit, rename and removal. The formats have unit tests |
+| Security | Hostile text and fields change no tool, permission or setting and cannot leave their frame in the request; links are not followed; ignored, foreign and unshared files are refused even when written into the settings by hand; nothing in `.mcp.json` runs and no secret of it is kept |
+| Capability parity | `tests/ai_interop.rs`: the report against the registry and the catalogue of a connected external agent, after a capability is withdrawn and with things missing |
+| Lifecycle | Closing the tab, turning AI off and changing folders free everything; an answer from an earlier opening is never taken; an open tab reads nothing again on its own |
+| Native UI | `apps/desktop/src/ai_management_tests.rs`: arrow keys and focus, names for screen readers, filters, choosing, the request preview, a narrow window, closing, AI off and on |
+| Performance | Below |
+
+**Measurements**, Linux VM with software rendering, optimised build, 2026-12-25. Advisory.
+
+| Measurement | Result |
+|---|---|
+| Usable after start, tabs never opened, median of 5 | AI off 116.4 ms, AI on 116.6 ms |
+| Memory of the process (PSS) at that moment, median of 5 | AI off 184.3 MiB, AI on 185.3 MiB; single runs differ by up to 14 MiB |
+| Memory after 8 s idle, 3 runs | No conclusion: 196 to 253 MiB in both cases, because the repository is being indexed |
+| Listing this repository's 32 files | 9.5 ms, slowest 11.5 ms; read the second time, once watched, after 18 ms |
+| Listing a folder at the limit (1,024 skills, two thirds broken, 512 listed) | 98 ms, slowest 100 ms; the second time after 180 ms |
+| Longest turn of the main thread while opening | 1.5 ms (repository); 18 ms at the limit, once, when 512 folders are handed to the file watcher |
+| A turn with the page open and nothing changing | 0.001 ms |
+| Preview of one file | 1.2 ms |
+| Capability report | 0.09 ms |
+| Memory after opening and closing 20 times | 1.0 MiB more (repository), none at the limit; keeping the page open added 0.1 MiB |
+
+The start and memory figures were taken before the watcher fix below, which does nothing until a page is opened. The others were taken after it.
+
+Repeat with `cargo run --release -p sorite-perf -- --guidance . --iterations 20` and the application's `--perf-startup`.
+
+**Defects found and fixed in this package.**
+
+- **Product:** a file attached "to the next message" stayed attached to every later one. No test covered it, which showed when Sorite was asked who uses `attach_guidance`. Test: `a_file_attached_once_goes_with_the_next_message_only`.
+- **Product:** an open page missed files changed in folders that the Project window had not opened, because the file watcher covers folders someone looks at, not whole trees. The page's folders (512 at most) are now watched while it is open and read once more when the watch begins. Test: `a_change_on_disk_reaches_the_open_page_without_a_refresh`.
+- **Product:** after AI was turned off and on again, the page could wait for ever for a text, because scans were numbered from one again. Test: `turning_ai_off_closes_the_reading_and_the_tabs_say_why`.
+- **Harness:** a test expected the second scan to be still running when it looked. It now checks what matters, that the first folder's answer is never shown for two.
+
+**Sorite used for this work.** Two sessions of the [persistent CLI](#persistent-cli) by the development agent itself. These are CLI figures.
+
+| Session | Copy | Calls | Result |
+|---|---|---|---|
+| 9 | `a980f0ef`, 2,941 files | 19, 3 refused (the index was still being built) | Found the registry, the external catalogue and the context request types by name in 0.1 to 0.2 s. After that the agent went on with ordinary tools |
+| 10 | the feature commit, 2,965 files | 23, 2 refused (time limit, rust-analyzer still loading) | "Who uses this?" for 17 new functions and fields. 15 had the callers and tests expected. `attach_guidance` had no test, which led to the first defect above; the file watcher's part had none either, and writing one led to the second |
+
+In session 10 rust-analyzer was ready only at the third wait, about four minutes after the start, while an optimised build ran beside it. Once it had loaded, answers took 0.1 to 0.6 s. The calls waited 169 s in all, most of it for loading; `grep` would also have shown the missing test, and faster, had the question been asked. One agent, questions of its own choosing: no productivity gain is claimed.
+
+**Checks.** Linux: 689 core tests in the 54 affected test files and the library; desktop 303 with the bridge and 299 without; the small crates; CI's own commands; Clippy for Linux and Windows; docs build. The whole core suite was not repeated here; the extended run does that on all three systems.
+
+### Limits and choices for the owner {#p4-035a-limits}
+
+- Files of personal folders are shown and never sent. This is the careful choice; allowing them needs the owner's word.
+- Chosen files go to conversations and edit requests, not to agent runs, whose requests have no preview. Carried to AW-014.
+- Extensions cannot contribute agents or skills: there is no contract for it. The page says so in the guide's table.
+- Personal folders are not watched, and neither is a project folder that has had no agent file so far and is not open in the Project window; **Refresh** reads them again.
+- Where instructions disagree, the page suggests the nearest file. Other tools have their own rules, and Sorite never says that another client loaded a file.
+- No model was asked anything. Whether chosen files improve answers is not known.
+- Not verified: a real screen reader, and hardware rendering (ADR 0098).
