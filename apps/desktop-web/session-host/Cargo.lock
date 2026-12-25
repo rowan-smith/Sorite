@@ -1053,6 +1053,7 @@ dependencies = [
 name = "ide-extensions"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "ide-contracts",
  "log",
  "regex",
@@ -1064,6 +1065,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+ "zip",
 ]
 
 [[package]]
