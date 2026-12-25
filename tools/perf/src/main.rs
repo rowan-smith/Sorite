@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 mod corpus;
 mod decoration_workload;
 mod extension_baseline;
+mod guidance_workload;
 mod polyglot;
 
 struct Options {
@@ -41,6 +42,9 @@ struct Options {
     extension_baseline: bool,
     /// The rainbow decoration workload (EM-005B) instead.
     decorations: bool,
+    /// Agent and skill files of this repository (P4-035A,
+    /// `guidance_workload.rs`).
+    guidance: Option<PathBuf>,
     /// Run the dogfooding corpus workflows on this repository instead
     /// (P4-001, `corpus.rs`).
     corpus: Option<corpus::Plan>,
@@ -55,6 +59,7 @@ fn parse_options() -> Result<Options, String> {
         extensions: None,
         extension_baseline: false,
         decorations: false,
+        guidance: None,
         corpus: None,
     };
     let mut args = std::env::args().skip(1);
@@ -70,6 +75,13 @@ fn parse_options() -> Result<Options, String> {
             "--json" => options.json = true,
             "--extension-baseline" => options.extension_baseline = true,
             "--decorations" => options.decorations = true,
+            "--guidance" => {
+                options.guidance = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .ok_or("--guidance needs a repository folder")?,
+                );
+            }
             "--rust-analyzer" => options.rust_analyzer = true,
             "--polyglot" => {
                 options.polyglot = Some(
@@ -125,7 +137,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
                 );
                 std::process::exit(0);
             }
@@ -361,6 +373,10 @@ fn main() -> Result<(), String> {
     }
     if options.decorations {
         let (results, memory, notes) = decoration_workload::run(n)?;
+        return report(&options, results, memory, notes);
+    }
+    if let Some(repository) = &options.guidance {
+        let (results, memory, notes) = guidance_workload::run(n, repository)?;
         return report(&options, results, memory, notes);
     }
     if let Some(count) = options.extensions {

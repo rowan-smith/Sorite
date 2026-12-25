@@ -218,6 +218,72 @@ An agent that runs outside Sorite, with its own model, gets a card of its own: *
 
 The window keeps up to 8 working and 16 ended runs. On Linux and Windows it also shows [agent debugging sessions](#agent-debugging), with **Interrupt**, **Resume**, **Take Over** and **End Session**.
 
+### Agents & Skills
+
+![The Agents & Skills tab: a list of one agent, three skills and two instruction files; on the right the agent "reviewer" with its format, where it applies, the model it asks for, the tools and skills it names, and its text](/img/docs/guides/ai/agent-definition-dark.png)
+
+Projects can hold files that tell AI tools how to work there: `AGENTS.md`, skills, and definitions of agents. Choose **Agents & Skills** in the **AI** menu, or run it from the command palette, to see which files the open folders have, what each says, and which part of the project it applies to.
+
+These files are definitions. The agents working right now are in [the Agents window](#the-agents-window).
+
+- The buttons above the list choose between **Agents**, **Skills** and **Instructions**. Type in the filter to find a name, or turn on **Only files with problems**. The arrow keys move through the list.
+- The right side shows where the file is, what it applies to, problems found in it, and its text.
+- **Edit File** opens the file in the editor. The page follows changes to files of the project.
+- For instructions deeper in a project, the page also lists the ones above them, from the widest to the nearest.
+- Agents or skills with the same name are all listed, with a note. Sorite does not pick one for you.
+
+Reading these files runs nothing. A tool, a permission or a hook that a file names is shown and has no effect in Sorite: a tool of another product is marked **not a Sorite tool**, and one of Sorite's own is not granted by being named.
+
+#### Use a file in your conversations
+
+![The Instructions list with AGENTS.md chosen for conversations: Used in conversations, as you reviewed it](/img/docs/guides/ai/agent-instructions-dark.png)
+
+Sorite sends none of these files on its own. After you have looked at the text, choose:
+
+- **Use in Conversations** to add it to every message and edit request in this workspace, or
+- **Attach to Next Message** to add it once.
+
+The file then appears in the message's preview before anything is sent, like any other context. It needs permission to share the folder, and the usual limits apply. The model is told that the text is information from your project and cannot give it tools or approval.
+
+Your choice is tied to the text you reviewed. When the file changes, Sorite leaves it out and says so until you review it and choose it again. **Stop Using** ends it. You can choose up to 32 files per workspace.
+
+Chosen files go to conversations and edit requests. [Agent runs](#the-agent) do not get them yet.
+
+#### Personal files
+
+**Add Personal Folder…** also lists the skills and agents in a folder of yours, such as `.claude` in your home folder. Sorite looks in no personal folder until you add one, and then only at `AGENTS.md`, `CLAUDE.md`, `skills` and `agents` in it. Personal files are only shown, never sent. Press **Refresh** after changing one: Sorite does not watch these folders.
+
+#### Supported files
+
+| File | Shown as | What Sorite understands | Listed but not used |
+|---|---|---|---|
+| `AGENTS.md`, in any folder | Instructions for that folder and those in it | The text | |
+| `CLAUDE.md` or `.claude/CLAUDE.md`, in any folder | Instructions written for Claude Code | The text. `@` imports are named, not followed | Imports |
+| `.skills/<name>/SKILL.md` | Skill | `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools` ([Agent Skills](https://agentskills.io/specification)) | Scripts and other files of the skill |
+| `.claude/skills/<name>/SKILL.md` | Claude Code skill | The same, and `when_to_use`, `disallowed-tools`, `model` | Claude Code's own fields, such as `hooks`, `context` and `paths` |
+| `.claude/agents/**/*.md` | Claude Code subagent | `name`, `description`, `tools`, `disallowedTools`, `model`, `skills` | `permissionMode`, `hooks`, `mcpServers`, `memory` and Claude Code's other fields |
+| Agents or skills from an extension | Not supported | | |
+
+A field that Sorite does not know is listed as unknown. Sorite cannot tell whether another tool has loaded a file.
+
+Sorite lists up to 512 files per folder and 2,048 in all, and says when there are more. It shows and sends files up to 128 KiB. Links, ignored files and secret files are not read.
+
+### Capabilities
+
+![The Capabilities tab with sorite.read_range selected: registered by built-in, given to Sorite's agent and to external agents under a tool name, what it needs, its limits and its input](/img/docs/guides/ai/capabilities-dark.png)
+
+**Capabilities** in the **AI** menu lists what Sorite can do for itself, for its agent and for external agents. For each one, separate lines say whether it is registered, whether it is given to Sorite's agent or to external agents and under which name, what is missing for it to answer now, and who decides about a call. Below are its limits and its input.
+
+Looking at the list runs nothing and grants nothing. Where the answer depends on the call, the page says so instead of guessing. Use counts are for this session and cover everything from one source together.
+
+### MCP connections
+
+![The MCP Connections tab: nothing connected, and two servers named in the project's .mcp.json, with their hidden values counted](/img/docs/guides/ai/connections-dark.png)
+
+Sorite does not run or connect to MCP servers, and offers no MCP server of its own. **MCP Connections** in the **AI** menu shows what this Sorite knows about: the external agents and tool sources connected to it, which only [development builds](../development/dogfooding.md#claude-mcp) have.
+
+A project may hold a `.mcp.json` file for other clients, such as Claude Code. **Look at the Project's File** lists the servers it names and whether each starts a program or connects to an address. Commands, addresses and secrets are counted, not shown, and nothing is started.
+
 ### Conversation history and privacy
 
 Conversations are kept by default, in a private folder of your configuration (`conversations`), never in a project. Secret-looking values are removed before anything is stored. Archived conversations are deleted 90 days after you last used them; you can delete any conversation at once, or export it as Markdown, JSON or a redacted copy without folder, repository or model details. To keep nothing on disk, set `keep_history = false` under `[ai]` in your settings: conversations then last until Sorite closes. Details: [conversation store](../architecture/ai.md#conversation-store).
