@@ -56,6 +56,7 @@ pub mod indexing;
 pub mod inspections;
 pub mod invalidations;
 pub mod keybindings;
+pub mod launch_record;
 pub mod metrics;
 pub mod notifications;
 pub mod output;

@@ -5,8 +5,10 @@
 use std::time::{Duration, Instant};
 
 use ide_core::Ide;
+use ide_core::launch_record::{LaunchRecord, LaunchVariable, VariableSource};
 use ide_core::program_history::{Figures, Point, ProgramHistory, ProgramId, is_gap};
-use ide_core::resource_monitor::{MemoryMeasure, ProcessFigure, SAMPLE_INTERVAL};
+use ide_core::resource_monitor::{MemoryMeasure, ProcessFigure, ResourceAction, SAMPLE_INTERVAL};
+use ide_core::tasks::TaskId;
 
 use super::resource_monitor::{cpu_text, kib_text, measures};
 
@@ -43,6 +45,86 @@ pub struct ProgramView {
     pub processes: Vec<String>,
     /// What the figures do and do not cover.
     pub notes: Vec<String>,
+    /// Ends it, through its owner; `None` once it ended.
+    pub stop: Option<ResourceAction>,
+    /// The task that runs it again, once it ended.
+    pub again: Option<TaskId>,
+}
+
+/// How a program was started, as the window lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchView {
+    /// `Program`, `Arguments`, `Folder`, each with its lines.
+    pub parts: Vec<(&'static str, Vec<String>)>,
+    /// The variables by where they came from: `PORT = 80`.
+    pub variables: Vec<(&'static str, Vec<String>)>,
+    /// Those Sorite only passed on.
+    pub inherited: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// How a hidden value reads.
+const HIDDEN: &str = "••••••";
+
+/// How `id` was started; `None` when Sorite did not start it.
+pub fn launch(ide: &Ide, id: ProgramId) -> Option<LaunchView> {
+    let (record, debugged) = match id {
+        ProgramId::Task(run) => (ide.task_launch(run)?, false),
+        ProgramId::Debug(session) => (ide.debug_launch(session)?, true),
+    };
+    Some(launch_view(&record, debugged))
+}
+
+fn launch_view(r: &LaunchRecord, debugged: bool) -> LaunchView {
+    let line = |v: &LaunchVariable| {
+        let value = v.value.as_deref().unwrap_or(HIDDEN);
+        format!("{} = {value}", v.name)
+    };
+    let of = |source: VariableSource| -> Vec<String> {
+        (r.env.iter())
+            .filter(|v| v.source == source)
+            .map(line)
+            .collect()
+    };
+    let mut parts = vec![("Program", vec![r.program.display().to_string()])];
+    if !r.args.is_empty() {
+        parts.push(("Arguments", r.args.clone()));
+    }
+    parts.push(("Folder", vec![r.cwd.display().to_string()]));
+    let variables = [
+        ("Variables of this run", VariableSource::Run),
+        ("Variables of the project", VariableSource::Project),
+        ("Variables for the chosen tools", VariableSource::Tools),
+        (
+            "Variables of the build tool's command",
+            VariableSource::Command,
+        ),
+    ]
+    .into_iter()
+    .map(|(title, source)| (title, of(source)))
+    .filter(|(_, lines)| !lines.is_empty())
+    .collect();
+    let mut notes = Vec::new();
+    if debugged {
+        notes.push(
+            "The debugger starts the program and passes on its own variables too, which are not listed.".to_owned(),
+        );
+    }
+    if r.left_out > 0 {
+        notes.push(format!(
+            "{} more arguments and variables are not listed.",
+            r.left_out
+        ));
+    }
+    notes.push(
+        "Values at the start: the program may have changed its variables since. Editing the configuration affects its next start.".to_owned(),
+    );
+    LaunchView {
+        parts,
+        variables,
+        inherited: of(VariableSource::Inherited),
+        notes,
+    }
 }
 
 /// Every program, the latest first.
@@ -64,7 +146,13 @@ pub fn programs(ide: &Ide, now: Instant) -> Vec<ProgramView> {
                     )
                 }
             };
-            program(p, state, attached, MemoryMeasure::for_platform(), now)
+            let mut view = program(p, state, attached, MemoryMeasure::for_platform(), now);
+            if let (true, ProgramId::Task(run)) = (view.ended, p.id) {
+                view.again = (ide.task_run(run))
+                    .map(|r| r.task)
+                    .filter(|task| ide.task_config(task).is_some());
+            }
+            view
         })
         .collect()
 }
@@ -191,6 +279,11 @@ fn program(
             .map(|m| process_text(m, platform))
             .collect(),
         notes,
+        stop: p.ended.is_none().then_some(match p.id {
+            ProgramId::Task(run) => ResourceAction::CancelTask(run),
+            ProgramId::Debug(id) => ResourceAction::StopDebugSession(id),
+        }),
+        again: None,
     }
 }
 
@@ -410,6 +503,45 @@ mod tests {
         assert!(v.charts.is_empty() && v.notes[0].contains("Only the debugger"));
         let v = program(&alone, running(), true, LINUX, start);
         assert!(v.charts.is_empty() && v.notes[0].contains("already running"));
+    }
+
+    #[test]
+    fn how_a_program_was_started_is_listed_by_where_it_came_from() {
+        let var = |name: &str, value: Option<&str>, source| LaunchVariable {
+            name: name.into(),
+            value: value.map(str::to_owned),
+            source,
+        };
+        let mut record = LaunchRecord {
+            program: "node".into(),
+            args: vec!["server.js".into()],
+            cwd: "shop".into(),
+            env: vec![
+                var("PORT", Some("80"), VariableSource::Run),
+                var("TOKEN", None, VariableSource::Project),
+                var("LANG", Some("C"), VariableSource::Inherited),
+            ],
+            left_out: 0,
+        };
+        let v = launch_view(&record, false);
+        assert_eq!(v.parts[1], ("Arguments", vec!["server.js".to_owned()]));
+        assert_eq!(
+            v.variables,
+            [
+                ("Variables of this run", vec!["PORT = 80".to_owned()]),
+                (
+                    "Variables of the project",
+                    vec!["TOKEN = ••••••".to_owned()]
+                ),
+            ]
+        );
+        assert_eq!(v.inherited, ["LANG = C"]);
+        assert_eq!(v.notes.len(), 1);
+        record.args.clear();
+        record.left_out = 3;
+        let v = launch_view(&record, true);
+        assert_eq!(v.parts.len(), 2, "no empty heading");
+        assert!(v.notes[0].contains("debugger") && v.notes[1].starts_with("3 more"));
     }
 
     #[test]

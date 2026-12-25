@@ -1906,6 +1906,7 @@ impl crate::Ide {
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
         let mut options = crate::debug::LaunchOptions::default();
         self.add_project_env_to_launch(Some(&project.id), &mut options)?;
+        let launched = crate::debug::Launched::from(&options);
         let config = ide_languages::provider::DebugConfig {
             toolchain: self.launch_toolchain(project)?,
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1926,7 +1927,7 @@ impl crate::Ide {
         self.start_debugging_masked(
             plan,
             module,
-            options.secret_values,
+            launched,
             Some(&project.id),
             crate::debug::Holder::Person,
         )

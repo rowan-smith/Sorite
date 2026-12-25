@@ -80,6 +80,8 @@ impl TasksPanel {
 pub enum TasksAction {
     Run(TaskId),
     Cancel(RunId),
+    /// Show the shown run's CPU and memory.
+    Resources(RunId),
     Configure(Option<TaskId>),
     NewCustom,
     OpenProblem(RunId, usize),
@@ -143,6 +145,13 @@ pub fn tasks_panel(
                 enabled: stop.is_some(),
             },
             ToolItem {
+                icon: Icon::Table,
+                name: "Show CPU and Memory",
+                shortcut: None,
+                priority: 1,
+                enabled: view.run().is_some(),
+            },
+            ToolItem {
                 icon: Icon::Settings,
                 name: "Edit Task…",
                 shortcut: None,
@@ -161,8 +170,9 @@ pub fn tasks_panel(
             Some(0) => actions.extend(selected.clone().map(TasksAction::Run)),
             Some(1) => actions.extend(rerun.map(TasksAction::Run)),
             Some(2) => actions.extend(stop.map(TasksAction::Cancel)),
-            Some(3) => actions.push(TasksAction::Configure(selected.clone())),
-            Some(4) => actions.push(TasksAction::NewCustom),
+            Some(3) => actions.extend(view.run().map(|r| TasksAction::Resources(r.id))),
+            Some(4) => actions.push(TasksAction::Configure(selected.clone())),
+            Some(5) => actions.push(TasksAction::NewCustom),
             _ => {}
         }
     });

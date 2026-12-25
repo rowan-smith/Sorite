@@ -1153,6 +1153,7 @@ impl Ide {
             env: env.into_iter().map(|e| (e.name, e.value)).collect(),
             cwd,
             adapter: config.adapter.clone(),
+            project_env: Vec::new(),
         })
     }
 

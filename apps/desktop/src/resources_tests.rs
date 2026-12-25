@@ -161,8 +161,34 @@ fn a_running_program_is_shown_over_time() {
     frames(&mut h, 3);
     assert!(h.state().shell_view_shown("tasks"));
 
-    h.state_mut().ide.cancel_task(run);
+    // How it was started, reached from its output.
+    h.get_by_label("Show CPU and Memory").click();
+    frames(&mut h, 3);
+    assert!(h.state().shell_view_shown("resources"));
+    h.get_by_label("How sleeper was started").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Arguments").is_some());
+    assert!(h.query_by_label("300").is_some());
+    assert!(!h.state().resource_monitor.show_inherited);
+    let inherited = h.get_all_by_label_contains("inherited variables").next();
+    inherited.unwrap().click();
+    frames(&mut h, 3);
+    assert!(h.state().resource_monitor.show_inherited);
+    assert_every_control_named(h.root().accesskit_node());
+
+    h.get_by_label("Stop sleeper").click();
     wait_until(&mut h, "the end", |app| {
+        app.resource_monitor.programs.iter().all(|p| p.ended)
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Run sleeper again").click();
+    wait_until(&mut h, "the second run", |app| {
+        app.resource_monitor.programs.len() == 2 && !app.resource_monitor.programs[0].ended
+    });
+    let again = h.state().ide.task_runs().last().unwrap().id;
+    assert_ne!(again, run);
+    h.state_mut().ide.cancel_task(again);
+    wait_until(&mut h, "the end of both", |app| {
         app.resource_monitor.programs.iter().all(|p| p.ended)
     });
     frames(&mut h, 3);

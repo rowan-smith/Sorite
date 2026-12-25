@@ -45,6 +45,7 @@ use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
 use crate::invalidations::Invalidation;
+use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 use crate::trust::Permission;
 use ide_text::Utf16Position;
 
@@ -64,6 +65,58 @@ pub struct LaunchOptions {
     pub cwd: Option<PathBuf>,
     /// The debug adapter to use, when the provider offers several.
     pub adapter: Option<String>,
+    /// Names among `env` that are the project's variables.
+    pub project_env: Vec<String>,
+}
+
+/// What a session's console hides and its launch record shows.
+#[derive(Debug, Default)]
+pub(crate) struct Launched {
+    pub secret_values: Vec<String>,
+    env: BTreeMap<String, String>,
+    project_env: Vec<String>,
+}
+
+impl From<&LaunchOptions> for Launched {
+    fn from(options: &LaunchOptions) -> Self {
+        Self {
+            secret_values: options.secret_values.clone(),
+            env: options.env.clone(),
+            project_env: options.project_env.clone(),
+        }
+    }
+}
+
+/// What the debugger was asked to start; `None` when it starts nothing of
+/// its own (attached, or a page). What the debugger itself passes on is
+/// not known here, so no inherited variables are listed.
+fn launch_record(plan: &LaunchPlan, launched: &Launched) -> Option<LaunchRecord> {
+    let (program, args) = match &plan.request {
+        DebugRequest::Launch { program, args } => (program.clone(), args.clone()),
+        DebugRequest::Module { module, args } => (module.into(), args.clone()),
+        DebugRequest::Attach { .. } | DebugRequest::Connect { .. } | DebugRequest::Page { .. } => {
+            return None;
+        }
+    };
+    let planned = (launched.env.iter())
+        .map(|(name, value)| Planned {
+            name: name.clone(),
+            value: value.clone(),
+            source: if launched.project_env.contains(name) {
+                VariableSource::Project
+            } else {
+                VariableSource::Run
+            },
+            secret: launched.secret_values.contains(value),
+        })
+        .collect();
+    Some(LaunchRecord::new(
+        program,
+        &args,
+        plan.cwd.clone(),
+        planned,
+        [],
+    ))
 }
 
 /// One session as listed for a session chooser.
@@ -215,6 +268,8 @@ pub(crate) struct Active {
     /// program's threads and tasks.
     provider: Option<ProviderId>,
     attached: bool,
+    /// What it was started with, made safe to show.
+    launch: Option<Arc<LaunchRecord>>,
     /// The throw-away profile of a debugged browser, deleted when the
     /// session has ended.
     profile: Option<crate::run_pages::PageProfile>,
@@ -769,7 +824,7 @@ impl Ide {
     /// Other sessions keep running (up to [`MAX_LIVE_SESSIONS`]); the new
     /// one is focused.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
-        self.start_debugging_masked(plan, label, Vec::new(), None, Holder::Person)
+        self.start_debugging_masked(plan, label, Launched::default(), None, Holder::Person)
     }
 
     /// Start a session that `holder` answers for. A session an agent
@@ -783,10 +838,10 @@ impl Ide {
         label: &str,
         holder: Holder,
     ) -> Result<u64, String> {
-        self.start_debugging_masked(plan, label, Vec::new(), None, holder)
+        self.start_debugging_masked(plan, label, Launched::default(), None, holder)
     }
 
-    /// [`Ide::start_debugging`], masking `secret_values` in the session's
+    /// [`Ide::start_debugging`], masking the secrets of `launched` in the session's
     /// console. `project` names the discovered project the program belongs
     /// to, when the caller knows it (a task run's project): its sources are
     /// the evidence for later stops even when the build output lies
@@ -795,7 +850,7 @@ impl Ide {
         &mut self,
         plan: LaunchPlan,
         label: &str,
-        secret_values: Vec<String>,
+        launched: Launched,
         project: Option<&str>,
         holder: Holder,
     ) -> Result<u64, String> {
@@ -986,7 +1041,8 @@ impl Ide {
                 return Err(e);
             }
         };
-        session.mask_values(secret_values);
+        let launch = launch_record(&plan, &launched).map(Arc::new);
+        session.mask_values(launched.secret_values);
         // What the program was built from, for checking stops later. An
         // attached process has no known build: its sources stay unknown. A
         // page loads its sources again whenever they change.
@@ -1014,6 +1070,7 @@ impl Ide {
                     locals_without_side_effects: plan.locals_without_side_effects,
                     provider: project.and_then(|p| self.debug_provider_of(p)),
                     attached: !matches!(plan.request, DebugRequest::Page { .. }),
+                    launch: None,
                     profile: None,
                     parent: None,
                     position: None,
@@ -1078,6 +1135,7 @@ impl Ide {
             locals_without_side_effects: plan.locals_without_side_effects,
             provider: project.and_then(|p| self.debug_provider_of(p)),
             attached: false,
+            launch,
             profile: None,
             parent: None,
             position: None,
@@ -1348,8 +1406,13 @@ impl Ide {
         if let Some(provider) = self.debug_provider_of(project) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
-        let id =
-            self.start_debugging_masked(plan, url, Vec::new(), Some(project), Holder::Person)?;
+        let id = self.start_debugging_masked(
+            plan,
+            url,
+            Launched::default(),
+            Some(project),
+            Holder::Person,
+        )?;
         if let Some(active) = self.debug.get_mut(id) {
             active.profile = Some(profile);
         }
@@ -1384,7 +1447,7 @@ impl Ide {
         holder: Holder,
     ) -> Result<u64, String> {
         self.add_project_env_to_launch(Some(project), &mut options)?;
-        let secrets = options.secret_values.clone();
+        let launched = Launched::from(&options);
         let mut plan = self.debug_launch_plan_for_program_with(project, program, options)?;
         if let Some(provider) = self.debug_provider_of(project) {
             self.approve_declared_plan(&provider, &mut plan)?;
@@ -1393,7 +1456,7 @@ impl Ide {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.start_debugging_masked(plan, &label, secrets, Some(project), holder)
+        self.start_debugging_masked(plan, &label, launched, Some(project), holder)
     }
 
     /// Debug a module of `project` by name (Python's `python -m`) as a
@@ -1406,12 +1469,12 @@ impl Ide {
         holder: Holder,
     ) -> Result<u64, String> {
         self.add_project_env_to_launch(Some(project), &mut options)?;
-        let secrets = options.secret_values.clone();
+        let launched = Launched::from(&options);
         let mut plan = self.debug_launch_plan_for_module(project, module, options)?;
         if let Some(provider) = self.debug_provider_of(project) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
-        self.start_debugging_masked(plan, module, secrets, Some(project), holder)
+        self.start_debugging_masked(plan, module, launched, Some(project), holder)
     }
 
     /// Debug a module of `project` by name, with arguments.
@@ -1457,7 +1520,13 @@ impl Ide {
             plan.adapter.env.insert((*name).into(), (*value).into());
         }
         let project = self.tasks.run_project(run);
-        self.start_debugging_masked(plan, target, Vec::new(), project.as_deref(), holder)
+        self.start_debugging_masked(
+            plan,
+            target,
+            Launched::default(),
+            project.as_deref(),
+            holder,
+        )
     }
 
     /// [`Ide::debug_artifact`] as a run configuration describes it.
@@ -1469,12 +1538,12 @@ impl Ide {
     ) -> Result<u64, String> {
         let project = self.tasks.run_project(run);
         self.add_project_env_to_launch(project.as_deref(), &mut options)?;
-        let secrets = options.secret_values.clone();
+        let launched = Launched::from(&options);
         let mut plan = self.debug_launch_plan_with(run, target, options)?;
         if let Some(provider) = project.as_deref().and_then(|p| self.debug_provider_of(p)) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
-        self.start_debugging_masked(plan, target, secrets, project.as_deref(), Holder::Person)
+        self.start_debugging_masked(plan, target, launched, project.as_deref(), Holder::Person)
     }
 
     /// The debug provider of a discovered project and the provider
@@ -1529,6 +1598,18 @@ impl Ide {
             .iter()
             .find(|a| a.id == id)
             .map(|a| &a.session)
+    }
+
+    /// What the debugger was asked to start in session `id`, or in the
+    /// session that started it; `None` for a program it joined. Secrets
+    /// are not in it.
+    pub fn debug_launch(&self, id: u64) -> Option<Arc<LaunchRecord>> {
+        let session = self.debug.get(id)?;
+        match (&session.launch, session.parent) {
+            (Some(launch), _) => Some(Arc::clone(launch)),
+            (None, Some(parent)) => self.debug.get(parent)?.launch.clone(),
+            (None, None) => None,
+        }
     }
 
     /// Every kept session, oldest first, for a session chooser.
@@ -2393,6 +2474,7 @@ impl Ide {
             locals_without_side_effects,
             provider,
             attached,
+            launch: None,
             profile: None,
             parent: Some(parent),
             position: None,

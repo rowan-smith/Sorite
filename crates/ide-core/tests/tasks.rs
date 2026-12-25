@@ -17,6 +17,7 @@ use ide_core::languages::provider::{
     TaskAction, TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
     WorkspaceSnapshot,
 };
+use ide_core::launch_record::VariableSource;
 use ide_core::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskLimits};
 use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState};
 
@@ -209,6 +210,20 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
         !format!("{snapshot:?}").contains("s3cr3t-value"),
         "{snapshot:?}"
     );
+
+    // What it was started with is on record, without the secret (P4-037A).
+    let launch = ide.task_launch(run).unwrap();
+    assert!(launch.program.is_absolute(), "the program that was found");
+    assert_eq!(launch.args[..2], ["getenv", "SORITE_PLAIN"]);
+    assert!(!format!("{launch:?}").contains("s3cr3t-value"));
+    let of = |name: &str| launch.env.iter().find(|v| v.name == name).unwrap();
+    let plain = of("SORITE_PLAIN");
+    assert_eq!(plain.value.as_deref(), Some("visible"));
+    assert_eq!(plain.source, VariableSource::Run);
+    assert_eq!(of("SORITE_TOKEN").value, None);
+    let inherited =
+        |v: &&ide_core::launch_record::LaunchVariable| v.source == VariableSource::Inherited;
+    assert!(launch.env.iter().any(|v| inherited(&v)));
 
     // Invalid names are refused before anything runs.
     let mut bad = ide.task_config(&id).unwrap().clone();

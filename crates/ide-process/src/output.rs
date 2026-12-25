@@ -77,7 +77,25 @@ const SECRET_MARKERS: &[&str] = &[
     "COOKIE",
 ];
 
+/// Named like secrets, but they only say where the person's desktop is: the
+/// X server's cookie file, the message bus and the kind of session. A
+/// program with a window cannot open one without them. They pass under
+/// [`EnvPolicy::InheritWithoutSecrets`] only.
+const DESKTOP: &[&str] = &[
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DESKTOP_SESSION",
+    "GDMSESSION",
+    "XDG_SESSION_CLASS",
+    "XDG_SESSION_DESKTOP",
+    "XDG_SESSION_ID",
+    "XDG_SESSION_TYPE",
+];
+
 fn looks_secret(name: &str) -> bool {
+    if DESKTOP.contains(&name) {
+        return false;
+    }
     let upper = name.to_ascii_uppercase();
     SECRET_MARKERS.iter().any(|m| upper.contains(m))
 }
@@ -240,6 +258,8 @@ mod tests {
             ("AWS_SECRET_ACCESS_KEY", "x"),
             ("GITHUB_TOKEN", "x"),
             ("EDITOR", "vim"),
+            ("XAUTHORITY", "/run/user/1/gdm/Xauthority"),
+            ("SSH_AUTH_SOCK", "/run/user/1/keyring/ssh"),
         ]
         .map(|(k, v)| (OsString::from(k), OsString::from(v)));
         let names = |policy, prefixes: &[&str]| {
@@ -259,7 +279,15 @@ mod tests {
         );
         assert_eq!(
             names(EnvPolicy::InheritWithoutSecrets, &[]),
-            ["CARGO_HOME", "EDITOR", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
+            [
+                "CARGO_HOME",
+                "EDITOR",
+                "LC_ALL",
+                "PATH",
+                "RUSTUP_TOOLCHAIN",
+                // A program with a window needs it; an agent's socket stays.
+                "XAUTHORITY"
+            ]
         );
     }
 

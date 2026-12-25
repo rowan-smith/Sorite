@@ -85,8 +85,19 @@ The window's **Your programs** section shows each task and debug session over ti
 - **Bounds.** 900 points a program (30 minutes), after which the oldest go and the window says so; the highest values are kept. Eight ended programs and 8 MiB together, ended ones going first. Histories live in memory only, for the session.
 - When a program ends, its last figures stay and nothing reads its processes again.
 
+## What a program was started with {#launch-record}
+
+`ide_core::launch_record` keeps one `LaunchRecord` per task run and debug session, made from the finished launch plan (`ProcessSpec`, or the debugger's `LaunchPlan`) just before the process starts. Nothing rebuilds it later, and no process is asked for its environment.
+
+- **Safe when made.** A secret's value is not in the record, so no reader can reveal one. Variables marked secret, variables named like one, passwords in addresses and the argument after an option such as `--password` are left out; a secret's value is masked wherever else it appears. A secret that nothing marks and that looks like ordinary text cannot be recognised.
+- **Sources.** The run's own variables, the project's, the resolved tools' (`PATH`, `JAVA_HOME`), the provider's command and what Sorite passes on from its own environment, which already lacks variables named like secrets.
+- **Debug sessions** list only what Sorite asked for: the adapter adds its own environment, which is not known here. A session another one started shows that one's record; an attached program has none.
+- **Bounds.** 512 variables, 512 arguments and 2,048 characters each; what was left out is counted. A record lives as long as its run or session is listed, in memory only. It is in no log, export, AI context or clipboard action.
+- **Stop** goes through the owner's own action; **Run Again** starts the same task with its present configuration, with the usual checks.
+
 ## API
 
+- `Ide::task_launch(run)`, `Ide::debug_launch(session)`: the launch record.
 - `Ide::program_histories()` and `Ide::clear_ended_programs()`.
 - `Ide::set_resource_monitor_visible(bool)`: the frontend says whether the view is shown.
 - `Ide::resource_view()`: sampling state, the last sample and the in-process rows.
@@ -129,4 +140,4 @@ Owner-approved P4-037A extends ADR 0087 to a run-specific **Application Monitor*
 - Environment is the redacted final launch-plan record from the existing owner/credential path (name, safe value, source, masked secret reference, selected runtime, configuration and overrides). Never retain secret values in this projection; never export to clipboard/logs/AI/history or reconstruct the live environment by scraping processes. A child may change its environment; label launch-plan versus actual runtime values, unknown if not observed. Sensitive args/paths redacted; changes to run configuration affect next launch. Do not imply complete environment for wrapper/adapter launches if not available.
 - Offer compatible profilers/live counters from existing profiling role, discover/provision optional dependencies through toolchains with consent. Explicit user-owned local target only; identity and permissions rechecked before attachment; no implicit attach, elevation, agent permission widening or remote transport. Stop attached collector without stopping app; target exit finalises/incompletes capture; launch-under-profiler retains normal lifecycle and requires explicit restart when needed. Present tool availability, runtime/OS compatibility, capture mode and overhead. Link to existing Profiler views rather than duplicating flame graphs or storage.
 
-Detailed package: /next-impl/phase-4/037A-launched-application-monitor.md. P4-040–043 validate lifecycle, privacy, cross-platform evidence and independent acceptance; P4H-010/011 measure monitor and collector overhead, history/storage bounds; P4E-042 is an optional enhancement of this same foundation, not another sampler; P5-008/013 polish existing native views. Preserve physical-verification and release gates. Live run histories exist ([above](#programs)). The launch environment, the profiler controls in the run context, live counters and attachment do not yet.
+Detailed package: /next-impl/phase-4/037A-launched-application-monitor.md. P4-040–043 validate lifecycle, privacy, cross-platform evidence and independent acceptance; P4H-010/011 measure monitor and collector overhead, history/storage bounds; P4E-042 is an optional enhancement of this same foundation, not another sampler; P5-008/013 polish existing native views. Preserve physical-verification and release gates. Live run histories ([above](#programs)) and the launch record ([above](#launch-record)) exist. The profiler controls in the run context, live counters and attachment do not yet.

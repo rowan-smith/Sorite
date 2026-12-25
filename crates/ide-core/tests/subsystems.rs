@@ -314,7 +314,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
             "services/workers.rs",
         ],
     ),
-    ("tasks", &["tasks.rs"]),
+    ("tasks", &["tasks.rs", "launch_record.rs"]),
     ("terminals", &["terminals.rs"]),
     (
         "test_explorer",

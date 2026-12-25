@@ -142,7 +142,7 @@ Input still queued for a program that never reads it is discarded once the sessi
 
 ## Environment
 
-Tasks and debug adapters inherit the environment without variables whose names look like secrets (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, `AUTH`, `SESSION`, …); language servers get only an allowlist of toolchain and system variables. Variables set explicitly in a task's or server's configuration are passed as given. Terminals inherit everything, because they are the user's own shell.
+Tasks and debug adapters inherit the environment without variables whose names look like secrets (`TOKEN`, `SECRET`, `PASSWORD`, `API_KEY`, `CREDENTIAL`, `AUTH`, `SESSION`, …). The names that only say where the desktop is (`XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `DESKTOP_SESSION`, `GDMSESSION`, `XDG_SESSION_*`) do pass, because a program with a window cannot start without them; an agent's socket such as `SSH_AUTH_SOCK` does not. Language servers get only an allowlist of toolchain and system variables. Variables set explicitly in a task's or server's configuration are passed as given. Terminals inherit everything, because they are the user's own shell.
 
 ## Language servers
 

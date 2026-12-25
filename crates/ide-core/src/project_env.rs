@@ -215,6 +215,7 @@ impl Ide {
             if var.secret {
                 options.secret_values.push(var.value.clone());
             }
+            options.project_env.push(var.name.clone());
             options.env.insert(var.name, var.value);
         }
         Ok(())

@@ -46,7 +46,7 @@ impl std::fmt::Debug for DebugPanel {
 }
 
 /// The execution controls, in the shared toolbar's order.
-fn controls(view: &DebugView) -> [(ToolItem<'static>, Option<Intent>); 8] {
+fn controls(view: &DebugView) -> [(ToolItem<'static>, Option<Intent>); 9] {
     let c = view.controls;
     let item = |icon, name, shortcut, priority, enabled| ToolItem {
         icon,
@@ -93,6 +93,10 @@ fn controls(view: &DebugView) -> [(ToolItem<'static>, Option<Intent>); 8] {
         (
             item(Icon::Stop, "Stop Debugging", Some("Shift+F5"), 6, c.live),
             Some(Intent::Stop),
+        ),
+        (
+            item(Icon::Table, "Show CPU and Memory", None, 1, c.live),
+            Some(Intent::ShowResources),
         ),
     ]
 }

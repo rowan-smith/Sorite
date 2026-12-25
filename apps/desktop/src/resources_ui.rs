@@ -7,6 +7,8 @@
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::program_history::ProgramId;
 use ide_core::resource_monitor::{MemoryMeasure, ResourceAction, ResourceRow, Sampling};
+use ide_core::tasks::TaskId;
+use ide_workbench::model::program_monitor::LaunchView;
 use ide_workbench::model::resource_monitor::{self as model, Monitor};
 
 use ide_workbench::model::icons::Icon;
@@ -24,6 +26,10 @@ enum Act {
     /// Show the program's output or its debugger.
     Open(ProgramId),
     ClearEnded,
+    /// Show or fold how the program was started, and what it inherited.
+    ToggleLaunch(ProgramId),
+    ToggleInherited,
+    RunAgain(TaskId),
 }
 
 impl SoriteApp {
@@ -34,6 +40,12 @@ impl SoriteApp {
         self.resource_monitor.follow(&mut self.ide, shown);
         let shown = self.shell_view_shown("extensions");
         self.extensions.follow_resources(&mut self.ide, shown);
+    }
+
+    /// Open the Resources window at a program's charts.
+    pub(super) fn show_program(&mut self, id: ProgramId) {
+        self.resource_monitor.show_program(id);
+        self.show_view("resources");
     }
 
     pub(super) fn resources_view(&mut self, ui: &mut egui::Ui) {
@@ -47,6 +59,7 @@ impl SoriteApp {
             &mut acts,
         );
         let mut open = None;
+        let mut again = None;
         let m = &mut self.resource_monitor;
         for act in acts {
             match act {
@@ -57,7 +70,14 @@ impl SoriteApp {
                 Act::ToggleProgram(id) => m.toggle_program(id),
                 Act::ClearEnded => m.clear_ended(&mut self.ide),
                 Act::Open(id) => open = Some(id),
+                Act::ToggleLaunch(id) => m.toggle_launch(&self.ide, id),
+                Act::ToggleInherited => m.show_inherited = !m.show_inherited,
+                Act::RunAgain(task) => again = Some(task),
             }
+        }
+        if let Some(task) = again {
+            // Stays here: the new run's charts open by themselves.
+            self.resource_monitor.error = self.ide.run_task(&task).err();
         }
         match open {
             Some(ProgramId::Task(run)) => {
@@ -195,6 +215,22 @@ fn programs(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, acts: &mut Vec<
                 if b.clicked() {
                     acts.push(Act::Open(p.id));
                 }
+                if let Some(stop) = &p.stop {
+                    let b = ui.button("Stop");
+                    let name = format!("Stop {}", p.label);
+                    b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    if b.clicked() {
+                        acts.push(Act::Do(stop.clone()));
+                    }
+                }
+                if let Some(task) = &p.again {
+                    let b = ui.button("Run Again");
+                    let name = format!("Run {} again", p.label);
+                    b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    if b.clicked() {
+                        acts.push(Act::RunAgain(task.clone()));
+                    }
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let room = ui.available_width();
                     labels.show_within(ui, &p.label, c.text, room);
@@ -219,9 +255,63 @@ fn programs(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, acts: &mut Vec<
             for note in &p.notes {
                 ui.weak(note);
             }
+            let launch = (m.launch.as_ref()).and_then(|(id, l)| (*id == p.id).then_some(l));
+            let name = format!("How {} was started", p.label);
+            if fold(ui, launch.is_some(), "How it was started", &name) {
+                acts.push(Act::ToggleLaunch(p.id));
+            }
+            if let Some(launch) = launch {
+                started(ui, launch, m.show_inherited, labels, acts);
+            }
         });
     }
     ui.add_space(sp.m);
+}
+
+/// A folding heading; true when it is clicked.
+fn fold(ui: &mut egui::Ui, open: bool, text: &str, name: &str) -> bool {
+    ui.horizontal(|ui| {
+        let icon = if open { Icon::Down } else { Icon::Chevron };
+        let clicked = crate::icons::button(ui, icon, name).clicked();
+        ui.label(text);
+        clicked
+    })
+    .inner
+}
+
+/// How a program was started. A line that does not fit is whole in its
+/// tooltip and its accessible name.
+fn started(
+    ui: &mut egui::Ui,
+    launch: &LaunchView,
+    inherited: bool,
+    labels: &mut Labels,
+    acts: &mut Vec<Act>,
+) {
+    let c = style::colors(ui.ctx());
+    let mut lines = |ui: &mut egui::Ui, lines: &[String]| {
+        for line in lines {
+            labels.show(ui, line, c.muted).on_hover_text(line);
+        }
+    };
+    ui.indent("started", |ui| {
+        for (title, part) in launch.parts.iter().chain(&launch.variables) {
+            ui.label(*title);
+            lines(ui, part);
+        }
+        if !launch.inherited.is_empty() {
+            let text = format!("{} inherited variables", launch.inherited.len());
+            if fold(ui, inherited, &text, &text) {
+                acts.push(Act::ToggleInherited);
+            }
+            if inherited {
+                lines(ui, &launch.inherited);
+            }
+        }
+        for note in &launch.notes {
+            ui.weak(note);
+        }
+    });
 }
 
 /// One row: its name and measures on one line, the owner's controls, and

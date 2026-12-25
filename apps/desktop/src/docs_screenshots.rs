@@ -2662,7 +2662,7 @@ fn resources_view(theme: &str) {
 /// and works a little in between.
 fn program_over_time(theme: &str) {
     use ide_core::languages::provider::TaskAction;
-    use ide_core::tasks::{TaskCommand, TaskConfig};
+    use ide_core::tasks::{EnvOverride, TaskCommand, TaskConfig};
     let ws = example(theme, "python");
     std::fs::write(
         ws.path("import_orders.py"),
@@ -2681,6 +2681,18 @@ fn program_over_time(theme: &str) {
     if let TaskCommand::Custom { args, .. } = &mut config.command {
         *args = vec!["import_orders.py".into()];
     }
+    config.env = vec![
+        EnvOverride {
+            name: "ORDERS_FILE".into(),
+            value: "orders.csv".into(),
+            secret: false,
+        },
+        EnvOverride {
+            name: "SHOP_TOKEN".into(),
+            value: "not-shown".into(),
+            secret: true,
+        },
+    ];
     let ide = &mut h.state_mut().ide;
     let task = ide.add_custom_task(config).unwrap();
     let run = ide.run_task(&task).unwrap();
@@ -2694,6 +2706,13 @@ fn program_over_time(theme: &str) {
     }
     settle(&mut h);
     shoot(&mut h, "guides/profiling-and-resources/program", theme);
+    h.get_by_label("How Import orders was started").click();
+    settle(&mut h);
+    shoot(
+        &mut h,
+        "guides/profiling-and-resources/program-start",
+        theme,
+    );
     h.state_mut().ide.cancel_task(run);
 }
 

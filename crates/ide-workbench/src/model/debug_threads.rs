@@ -235,12 +235,17 @@ mod tests {
             // A caller that has a lock is not what it waits for.
             frame("std::mutex::lock()", None, 0),
         ];
-        let place = place(&frames, NATIVE_WAITS, own);
-        assert_eq!(place.at, "work, a.cpp:7");
-        assert_eq!(
-            place.wait,
-            Some((Wait::Thread, "__pthread_clockjoin_ex".into()))
-        );
+        let join = Some((Wait::Thread, "std::thread::join".into()));
+        let seen = place(&frames, NATIVE_WAITS, own);
+        assert_eq!(seen.at, "work, a.cpp:7");
+        assert_eq!(seen.wait, join);
+        // The system's own frames have no names without its debug symbols.
+        let bare = [
+            frame("___lldb_unnamed_symbol_98d50", None, 0),
+            frame("std::thread::join()", None, 0),
+            frame("work", Some("/w/a.cpp"), 7),
+        ];
+        assert_eq!(place(&bare, NATIVE_WAITS, own).wait, join);
     }
 
     #[test]

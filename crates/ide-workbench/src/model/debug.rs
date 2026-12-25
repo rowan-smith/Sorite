@@ -574,6 +574,8 @@ pub enum Intent {
     ReadStacks(Vec<i64>),
     /// Ask the paused program for its tasks (runs code in it).
     ReadTasks,
+    /// Show the focused session's CPU and memory (the frontend does it).
+    ShowResources,
     /// Open a task's line in the editor (the frontend does it).
     OpenTask(PathBuf, u32),
     MoreFrames,
@@ -1491,7 +1493,7 @@ impl Debugger {
                 }
             }
             // The host opens files; nothing for the core.
-            Intent::OpenSource(_) | Intent::OpenTask(..) => Ok(Vec::new()),
+            Intent::OpenSource(_) | Intent::OpenTask(..) | Intent::ShowResources => Ok(Vec::new()),
             Intent::ShowTab(tab) => {
                 self.tab = tab;
                 Ok(Vec::new())

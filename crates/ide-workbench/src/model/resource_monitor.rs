@@ -17,7 +17,7 @@ use ide_core::resource_monitor::{
     ResourceView, Sampling,
 };
 
-use super::program_monitor::ProgramView;
+use super::program_monitor::{LaunchView, ProgramView};
 
 /// What a missing measure reads.
 pub const UNAVAILABLE: &str = "unavailable";
@@ -37,6 +37,10 @@ pub struct Monitor {
     pub programs: Vec<ProgramView>,
     /// The program whose charts are shown.
     pub open_program: Option<ProgramId>,
+    /// How the program was started, while that is unfolded for it.
+    pub launch: Option<(ProgramId, LaunchView)>,
+    /// The variables it inherited are listed too.
+    pub show_inherited: bool,
     /// The latest program seen: a newer one opens by itself.
     newest: Option<ProgramId>,
     /// The last refusal or failure, shown until the next action.
@@ -88,6 +92,24 @@ impl Monitor {
     /// Show or fold a program's charts.
     pub fn toggle_program(&mut self, id: ProgramId) {
         self.open_program = (self.open_program != Some(id)).then_some(id);
+    }
+
+    /// Show one program's charts, for a link from its output or debugger.
+    pub fn show_program(&mut self, id: ProgramId) {
+        self.open_program = Some(id);
+        if self.programs.iter().all(|p| p.id != id) {
+            // Not measured yet: it is the latest one when it is.
+            self.newest = Some(id);
+        }
+    }
+
+    /// Show or fold how a program was started.
+    pub fn toggle_launch(&mut self, ide: &Ide, id: ProgramId) {
+        self.show_inherited = false;
+        self.launch = match &self.launch {
+            Some((shown, _)) if *shown == id => None,
+            _ => super::program_monitor::launch(ide, id).map(|l| (id, l)),
+        };
     }
 
     /// Forget the programs that ended.

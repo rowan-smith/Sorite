@@ -3754,7 +3754,7 @@ Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe
 | Part | Content | State |
 |---|---|---|
 | 1 | CPU, memory, processes and threads of each program over time | Done |
-| 2 | What was started: program, arguments, folder and environment with secrets hidden; exit reason; stop and restart; compound parts; links from Run, Debug and Profiler | Open |
+| 2 | What was started: program, arguments, folder and environment with secrets hidden; exit reason; stop and restart; compound parts; links from Run and Debug | Done |
 | 3 | Profiler controls beside the program, and one real live collector or a recorded blocker | Open |
 
 ### Part 1: a program over time {#p4-037a-history}
@@ -3767,6 +3767,27 @@ The Resources window lists each task and debug session with its CPU and memory o
 - **Not verified:** the window with real figures on Windows and macOS until the extended run, a real debugger on any system, and the cost of a full history (P4H-010).
 
 **Sorite used on this change**, session 17 of the [persistent CLI](#persistent-cli), by the development agent: 10 calls, none refused, 98.2 s waiting, of which 91.4 s for rust-analyzer to load; six references took 0.2 to 1.9 s. The question was which recorded figures nothing shows. Thread counts were recorded, with their highest value, and read by nothing but their own arithmetic. The window now shows them. A text search for `threads` gives many unrelated matches, so the references were the shorter way here; one case, no general gain is claimed.
+
+### Part 2: what was started {#p4-037a-launch}
+
+**How it was started** lists the program, arguments, folder and variables by source ([guide](../guides/profiling-and-resources.md#your-programs), [design](../architecture/resource-monitor.md#launch-record)). **Stop**, **Run Again** and links from the Run and Debugger windows go with it.
+
+- **Secrets:** `a_secret_is_in_no_part_of_a_record` puts marked, named and embedded secrets in variables, arguments and addresses and finds none in the record. `environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots` checks a real task, `a_projects_own_variables_reach_what_is_started_for_it` a task and a debug session.
+- **Window:** `a_running_program_is_shown_over_time` now also goes from the output to the charts, unfolds the record, stops the program and runs it again.
+- **Compound configurations:** each component is a program of its own in the list. They are not grouped under the compound.
+- **Not known:** the variables a debugger adds, and what a program changes after its start.
+
+### Programs with a window on Linux {#p4-037a-xauthority}
+
+`js_debug_stops_in_a_page_of_a_real_browser` ran for the first time in extended run 51843651080 on `616198c1` and failed: js-debug stopped because its browser ended at once. **Product defect, for every program with a window that is run or debugged on Linux under X11:** Sorite leaves out variables named like secrets, and `XAUTHORITY`, the path of the X server's cookie file, has `AUTH` in its name. Chrome under Xvfb on the development machine shows the same: it stays open with the variable and ends with "Missing X server" without it. The desktop's own variables now pass to tasks and debuggers ([list](../architecture/process-supervision.md)); language servers still get an allowlist without them. `minimal_env_keeps_toolchain_and_drops_secrets` checks both.
+
+The message only said `}`, the last line of Node.js's report. A stopped adapter is now described by the line that names its error (`a_stopped_adapters_error_is_named_not_its_last_line`).
+
+**Not verified yet:** the page test itself, which needs js-debug and so runs in CI only.
+
+### Threads that wait for another one {#p4-037a-join}
+
+Extended run 51841036354 on `de4d3ae1` failed in `debug-acceptance`: two tests with a real LLDB found no thread that waits for another to end. **Product defect:** the rule knew only the system library's own function, and that has no name where the library's debug symbols are missing, as on CI's Ubuntu and on most people's systems. The development machine has them. The rules now also know Rust's `JoinHandle::join` and C++'s `std::thread::join`; `the_functions_native_debuggers_name_are_known` holds the names CI reported. **Cancelled, not verified in that run:** Rust (macOS), the preview host on macOS and three macOS development builds. All other jobs passed.
 
 ## P4-037: toolchain and environment maturity {#p4-037}
 
@@ -3988,6 +4009,18 @@ Extended run 51833709404 on `a155b20d`:
 | Debugger acceptance (Linux) | **Failed**: `lldb --version` could not answer in discovery's 3 s while 18 real debugger tests and their builds ran side by side, so the agent test was refused, as it should be. An environment failure. Linux now runs them one at a time, as Windows and macOS do; the limit is unchanged |
 | Native and WebView builds for Apple silicon, WebView build for Intel Macs | **Cancelled, not verified** |
 | All others | Passed, js-debug attaching to Node.js and Rust on Windows among them |
+
+Extended run 51832688975 on `94d8b8ca` was **cancelled, not verified**. The push runs 51837805749 on `47cf2bd5` and 51841037251 on `de4d3ae1` passed. Extended run 51841036354 on `de4d3ae1` is recorded [below its fix](#p4-037a-join).
+
+Extended run 51843651080 on `616198c1`:
+
+| Jobs | Result |
+|---|---|
+| Debugger acceptance (Linux) | **Failed**: the two tests that [the run before](#p4-037a-join) had found; this commit did not have the fix |
+| JavaScript tools (Linux) | **Failed**: the page test, by [a product defect](#p4-037a-xauthority) |
+| Rust, WebView candidate and preview host on macOS | **Cancelled, not verified** |
+| Rust (Windows) | Still running when this was written |
+| All others | Passed |
 
 ### Runs on parts 4 and 5 {#p4-037-ci-part-5}
 

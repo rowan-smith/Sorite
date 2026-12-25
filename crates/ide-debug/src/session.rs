@@ -2361,7 +2361,9 @@ impl Session {
             None if ending => self.state = SessionState::Ended,
             None => {
                 let tail = self.connection.stderr_tail();
-                let detail = tail.last().map(|l| format!(": {l}")).unwrap_or_default();
+                let detail = failure_line(&tail)
+                    .map(|l| format!(": {l}"))
+                    .unwrap_or_default();
                 self.state =
                     SessionState::Failed(format!("the debug adapter stopped unexpectedly{detail}"));
             }
@@ -3278,6 +3280,30 @@ impl Drop for Session {
     }
 }
 
+/// The line of a stopped adapter's errors that says what went wrong. A
+/// runtime prints its error first and then a trace, the error's fields or
+/// its own version, so the last line alone often says nothing.
+fn failure_line(tail: &[String]) -> Option<&str> {
+    let named = |l: &&String| {
+        let l = l.trim_start();
+        // `TypeError: x`, `Error [ERR_X]: y`, `java.io.IOException: z`,
+        // `error: w`, but no `at …` line of a trace.
+        !l.starts_with("at ")
+            && l.split_once(':').is_some_and(|(kind, rest)| {
+                let kind = kind.split(" [").next().unwrap_or(kind);
+                let last = kind.rsplit(['.', ' ']).next().unwrap_or(kind);
+                !rest.trim().is_empty()
+                    && (last.ends_with("Error")
+                        || last.ends_with("Exception")
+                        || last.eq_ignore_ascii_case("error"))
+            })
+    };
+    let words = |l: &&String| l.chars().any(char::is_alphanumeric);
+    (tail.iter().rfind(named))
+        .or_else(|| tail.iter().rfind(words))
+        .map(|l| l.trim())
+}
+
 #[cfg(test)]
 mod masking_tests {
     use super::mask_text;
@@ -3320,5 +3346,33 @@ mod masking_tests {
     fn multibyte_values_are_masked_without_breaking_text() {
         let masked = values(&["пароль"]);
         assert_eq!(mask_text(&masked, None, "a пароль ü".into()), "a ****** ü");
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::failure_line;
+
+    #[test]
+    fn a_stopped_adapters_error_is_named_not_its_last_line() {
+        let of = |lines: &[&str]| {
+            let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+            failure_line(&lines).map(str::to_owned)
+        };
+        // Node.js: the error, its trace and its fields.
+        let node = [
+            "      throw er; // Unhandled 'error' event",
+            "      ^",
+            "",
+            "Error: write EPIPE",
+            "    at afterWriteDispatched (node:internal/stream_base_commons:159:15)",
+            "  errno: -32,",
+            "}",
+        ];
+        assert_eq!(of(&node).as_deref(), Some("Error: write EPIPE"));
+        let python = ["Traceback (most recent call last):", "ValueError: no port"];
+        assert_eq!(of(&python).as_deref(), Some("ValueError: no port"));
+        assert_eq!(of(&["cannot start", "}"]).as_deref(), Some("cannot start"));
+        assert_eq!(of(&["}"]), None);
     }
 }

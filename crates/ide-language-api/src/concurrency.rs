@@ -78,10 +78,15 @@ pub const NATIVE_WAITS: &[WaitRule] = &[
     rule(&["sync::mpsc", "::recv"], Wait::Message),
     rule(&["sync::mpsc", "::send"], Wait::Message),
     rule(&["thread::functions::park"], Wait::Wake),
+    // Waiting for a thread, by the library's own function: the system's
+    // one has no name where its debug symbols are not installed.
+    rule(&["thread", "JoinHandle<", ">::join"], Wait::Thread),
     // C++'s, where they do the same
     rule(&["std::", "future", "::get"], Wait::Result),
     rule(&["std::", "future", "::wait"], Wait::Result),
     rule(&["std::counting_semaphore", "::acquire"], Wait::Semaphore),
+    rule(&["std::thread::join("], Wait::Thread),
+    rule(&["std::jthread::join("], Wait::Thread),
     // Linux (glibc)
     rule(&["pthread_mutex_lock"], Wait::Lock),
     rule(&["pthread_rwlock_"], Wait::Lock),
@@ -230,6 +235,15 @@ mod tests {
         let park = "std::thread::functions::park";
         assert_eq!(of(park), Some(Wait::Wake));
         assert_eq!(of("std::future<int>::get()"), Some(Wait::Result));
+        // Without the system's debug symbols (CI's Ubuntu).
+        for name in [
+            "<std::thread::join_handle::JoinHandle<()>>::join",
+            "std::thread::join_handle::JoinHandle<()>::join<()>",
+            "std::thread::join()",
+        ] {
+            assert_eq!(of(name), Some(Wait::Thread), "{name}");
+        }
+        assert_eq!(of("std::thread::join_handle::JoinInner<()>::new"), None);
         assert_eq!(of("main"), None);
         assert_eq!(of("shop::Mutexes::locked"), None);
     }

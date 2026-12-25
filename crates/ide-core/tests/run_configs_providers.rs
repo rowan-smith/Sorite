@@ -1246,6 +1246,7 @@ fn a_launch_profile_reaches_run_and_debug_alike() {
 /// and kept out of the file, and another project gets none of them.
 #[test]
 fn a_projects_own_variables_reach_what_is_started_for_it() {
+    use ide_core::launch_record::VariableSource;
     use ide_core::project_env::EnvSource;
     use ide_core::runconfig::EnvEntry;
     let mut f = fixture();
@@ -1310,6 +1311,11 @@ fn a_projects_own_variables_reach_what_is_started_for_it() {
     let env = &preview.components[0].env;
     assert_eq!(env.len(), 3, "{env:?}");
     assert_eq!(env[0], ("MODE".to_owned(), "own".to_owned()));
+    let run = f.ide.task_runs().last().unwrap().id;
+    let launch = f.ide.task_launch(run).unwrap();
+    let from = |name: &str| launch.env.iter().find(|v| v.name == name).unwrap().source;
+    assert_eq!(from("MODE"), VariableSource::Run);
+    assert_eq!(from("REGION"), VariableSource::Project);
     // The other project has none.
     let out = build(&mut f.ide, "other", &other, Vec::new());
     assert!(!out.contains("north") && !out.contains("******"), "{out}");
@@ -1321,6 +1327,13 @@ fn a_projects_own_variables_reach_what_is_started_for_it() {
     assert!(out.contains("ENV REGION=north"), "{out}");
     assert!(out.contains("ENV TOKEN=******"), "{out}");
     assert!(!out.contains("t0ken-value"), "{out}");
+    // The record says which variables are the project's (P4-037A).
+    let debugged = f.ide.debug_launch(id).unwrap();
+    assert_eq!(debugged.program, script);
+    let of = |name: &str| debugged.env.iter().find(|v| v.name == name).unwrap();
+    assert_eq!(of("REGION").value.as_deref(), Some("north"));
+    assert_eq!(of("REGION").source, VariableSource::Project);
+    assert_eq!(of("TOKEN").value, None);
     f.ide.debug_stop();
 
     let approved = f.ide.effective_configuration_fingerprint("plain");

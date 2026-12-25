@@ -96,6 +96,16 @@ While you run or debug something, **Your programs** at the top of the **Resource
 - Under a debugger only your program is counted, not the debugger. A program that was already running when you attached is not measured, because Sorite did not start it.
 - A program that ended stays listed with its charts until you choose **Clear Ended**. Sorite keeps the last eight and forgets them when it closes; nothing is written to disk.
 
+- **Stop** ends the program and **Run Again** starts it once more. **Show CPU and Memory** in the Run and Debugger windows brings you here.
+
+**How it was started** unfolds the program, its arguments, its folder and its variables, grouped by where each came from: this run, the project, the chosen tools, the build tool, or Sorite's own environment.
+
+![The same window with How it was started unfolded: the Python program, its argument, the folder, the variable ORDERS_FILE with its value and SHOP_TOKEN with its value hidden, then PATH and a folded list of inherited variables.](/img/docs/guides/profiling-and-resources/program-start-dark.png)
+
+- Secrets are never shown, and neither are values whose name or form looks like one (`API_TOKEN`, a password in a web address). Such a value can still be missed if nothing marks it: keep secrets in the [credential store](../architecture/run-configurations.md#files-and-precedence).
+- These are the values at the start. Sorite does not look into the running program, which may have changed them.
+- For a debugged program the list has only what you and the project set, because the debugger passes on its own variables too.
+
 ### Everything Sorite started
 
 The **Resources** window (**View → Resources**, right dock) lists Sorite and everything it started, grouped by owner: language servers, builds and tests, debug sessions, terminals and package operations.

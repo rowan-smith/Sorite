@@ -14,7 +14,7 @@
 
 use crate::invalidations::Invalidation;
 use std::collections::{BTreeSet, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -31,6 +31,7 @@ use ide_languages::provider::{
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
+use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 use crate::subsystem::{Cx, Subsystem};
 use crate::text::Utf16Position;
 use crate::tool_runs::on_service_path;
@@ -427,6 +428,8 @@ struct RunInner {
     handle: Option<ide_process::ProcessHandle>,
     program: Option<PathBuf>,
     cwd: Option<PathBuf>,
+    /// What it was started with, made safe to show.
+    launch: Option<Arc<LaunchRecord>>,
     terminal: Option<TaskTerminal>,
     started: Option<Instant>,
     finished: Option<Instant>,
@@ -436,6 +439,9 @@ struct RunInner {
 struct RunShared {
     id: RunId,
     config: TaskConfig,
+    /// How many of the configuration's variables are its own; the ones
+    /// after them are the project's.
+    own_env: usize,
     provenance: Provenance,
     root: PathBuf,
     inner: Mutex<RunInner>,
@@ -965,6 +971,7 @@ impl Ide {
         // The person's variables for the project (P4-037), whoever asked
         // for the task; the task's own win.
         let project = config.project.clone();
+        let own_env = config.env.len();
         self.add_project_env(project.as_deref(), &mut config.env)?;
         let provenance = match &config.command {
             TaskCommand::Provider { provider, .. } => Provenance::Provider(provider.clone()),
@@ -978,6 +985,7 @@ impl Ide {
         let run = Arc::new(RunShared {
             id,
             config,
+            own_env,
             provenance,
             root: authorization.root.clone(),
             inner: Mutex::new(RunInner {
@@ -993,6 +1001,7 @@ impl Ide {
                 handle: None,
                 program: None,
                 cwd: None,
+                launch: None,
                 terminal: None,
                 started: None,
                 finished: None,
@@ -1313,6 +1322,12 @@ impl Ide {
 
     pub fn task_run(&self, run: RunId) -> Option<RunView> {
         self.tasks.run(run).map(|r| view(r))
+    }
+
+    /// What a task was started with; `None` before it starts. Secrets are
+    /// not in it.
+    pub fn task_launch(&self, run: RunId) -> Option<Arc<LaunchRecord>> {
+        lock(&self.tasks.run(run)?.inner).launch.clone()
     }
 
     /// The toolchain a discovered project would use: found (with the
@@ -2412,6 +2427,42 @@ enum TaskTerminal {
 }
 
 /// Runs on its own thread: prepare, start, read output, wait.
+/// What `spec` starts, with where each variable came from.
+fn launch_record(run: &RunShared, spec: &ProcessSpec, homes: &[String]) -> LaunchRecord {
+    let text = |s: &OsStr| s.to_string_lossy().into_owned();
+    let planned = spec
+        .env
+        .iter()
+        .map(|(name, value)| {
+            let name = text(name);
+            let own = run.config.env.iter().position(|v| v.name == name);
+            let source = match own {
+                Some(at) if at < run.own_env => VariableSource::Run,
+                Some(_) => VariableSource::Project,
+                None if name == "PATH" || homes.contains(&name) => VariableSource::Tools,
+                None => VariableSource::Command,
+            };
+            Planned {
+                secret: own.is_some_and(|at| run.config.env[at].secret),
+                value: text(value),
+                name,
+                source,
+            }
+        })
+        .collect();
+    let args: Vec<String> = spec.args.iter().map(|a| text(a)).collect();
+    let inherited = ide_process::inherited_environment(spec.env_policy)
+        .into_iter()
+        .map(|(name, value)| (text(&name), text(&value)));
+    LaunchRecord::new(
+        spec.program.clone(),
+        &args,
+        spec.cwd.clone(),
+        planned,
+        inherited,
+    )
+}
+
 fn launch(
     run: &Arc<RunShared>,
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
@@ -2420,6 +2471,7 @@ fn launch(
     homes: Vec<(String, PathBuf)>,
     scope: &crate::trust::ScopeCheck,
 ) {
+    let home_names: Vec<String> = homes.iter().map(|(name, _)| name.clone()).collect();
     let (spec, parser) = match prepare(run, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
@@ -2447,6 +2499,7 @@ fn launch(
     }
     let program = spec.program.clone();
     let cwd = spec.cwd.clone();
+    lock(&run.inner).launch = Some(Arc::new(launch_record(run, &spec, &home_names)));
     // The owner opens the terminal ([`Ide::sync_task_terminals`]).
     if run.config.terminal {
         {

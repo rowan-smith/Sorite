@@ -2685,6 +2685,9 @@ impl SoriteApp {
             match action {
                 TasksAction::Run(task) => self.run_task(&task),
                 TasksAction::Cancel(run) => self.ide.cancel_task(run),
+                TasksAction::Resources(run) => {
+                    self.show_program(ide_core::program_history::ProgramId::Task(run));
+                }
                 TasksAction::Configure(task) => {
                     let draft = task
                         .and_then(|t| self.ide.task_config(&t).map(TaskDraft::from_config))
@@ -2744,6 +2747,12 @@ impl SoriteApp {
     /// Hand a debugger intent to the core through the Debugger's model
     /// (the one debugger state); the editor follows frame changes.
     fn debug_action(&mut self, intent: DebugAction) {
+        if matches!(intent, DebugAction::ShowResources) {
+            if let Some((id, _)) = self.ide.debug_label() {
+                self.show_program(ide_core::program_history::ProgramId::Debug(id));
+            }
+            return;
+        }
         if let DebugAction::OpenTask(path, line) = &intent {
             return self.open_at(path, Some(*line as usize));
         }
