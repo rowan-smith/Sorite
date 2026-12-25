@@ -170,3 +170,10 @@ extension_packages
 # Subsystem: which extensions suit the workspace, and which suggestions the
 # person put away (P4-035). It decides nothing about any extension.
 extension_suggestions
+# Subsystem: the catalogue of agent files, its worker and its preview
+# (P4-035A). It exists only while the page is open; closing the page, AI off
+# and other folders drop it, which stops the worker.
+guidance
+# Not a subsystem: one bounded read of the folders' `.mcp.json` files, made
+# on request and dropped with the page (P4-035A).
+mcp_inspection
