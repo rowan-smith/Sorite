@@ -4,7 +4,7 @@ title: Remote development assessment
 
 # Remote development assessment (P4-039)
 
-Written 2026-12-25. **Nothing here is approved or built.** The proposal is [ADR 0117](../adr/0117-remote-development.md); the boundaries that keep it possible are in [remote development boundaries](../architecture/platform/remote.md).
+Written 2026-12-25. **Nothing here is built.** The owner accepted [ADR 0117](../adr/0117-remote-development.md#owner-decision-2026-12-26) on 2026-12-26, with an experimental WSL slice (P4-039A); the boundaries that keep it possible are in [remote development boundaries](../architecture/platform/remote.md).
 
 ## What was compared
 

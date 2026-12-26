@@ -95,3 +95,11 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 
 - A service's program gets a clean environment, but the CLI still reads its own configuration under the person's home: plugins in `cli-plugins`, the current context, proxies and credential stores. Give each call a configuration folder of Sorite's own, or show with a test that nothing in the person's folder can change what an allowed call reaches or runs. Compose and Buildx are named by the toolchain service and never searched for by the CLI.
 - The program is passed only its own folder on `PATH`. If the CLI needs another program (a credential helper, for example), declare it so that the toolchain service finds it; do not pass the launch `PATH` on.
+
+## Amendment 2026-12-26: owner decision at DS-006 (/docs/docs/roadmap/docker-services-validation.md#ds-006-owner)
+
+- The provider is compiled in, although a runtime direction now exists (ADR 0116); the first bullet of the amendment of 2026-12-11 does not apply.
+- Address here: configuration, contexts, plugin discovery and redirection of the program; which engine an address really is and a permission bound to it; credentials and environment kept apart.
+- **One limit for started programs over all connections**, before real work is enabled (today 32 calls of 4 programs each).
+- Use a real engine, and check the security limits independently of the provider's own tests.
+- No contract for action inputs or tables here; each comes with its first real use.

@@ -4,7 +4,7 @@ title: Docker services extension
 
 # Docker services extension: gap assessment and plan
 
-Status: **plan, decisions D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)). This approves the plan and the architectural direction only, and no package starts before its approved prerequisites are met.** Stage A started on 2026-12-25; the gap table below is the one of 2026-12-11, [checked again](./docker-services-validation.md#ds-001) at that point. Stage A is built and waits for the owner at [checkpoint A](./docker-services-validation.md#ds-006). Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"), which asked for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E.
+Status: **plan, decisions D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)). This approves the plan and the architectural direction only, and no package starts before its approved prerequisites are met.** Stage A started on 2026-12-25; the gap table below is the one of 2026-12-11, [checked again](./docker-services-validation.md#ds-001) at that point. Stage A was accepted by the owner on 2026-12-26 ([checkpoint A](./docker-services-validation.md#ds-006-owner)). Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"), which asked for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E.
 
 Deliverables of this plan:
 

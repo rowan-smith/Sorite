@@ -12,7 +12,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 
 ## Dependencies and prerequisites
 
-- P4-039 decision approved by the owner; without it this package stays blocked.
+- **Blocked:** ADR 0117 is accepted (2026-12-26), but remote Docker connections stay separately gated (R6). They need the owner's approval of their own.
 
 ## Existing implementation to inspect or reuse
 

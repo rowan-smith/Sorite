@@ -1,6 +1,6 @@
 # 0117: Remote development: where the workspace lives and how Sorite reaches it
 
-- Status: Proposed (2026-12-25, P4-039). **Nothing remote is implemented or approved.** A transport, a helper program and a first slice each need the owner's approval.
+- Status: **Accepted** by the owner on 2026-12-26 ([decision](#owner-decision-2026-12-26)), with one bounded, experimental WSL slice. Nothing remote is built yet, and WSL support is not production-ready until it is verified.
 - Date: 2026-12-25
 - Builds on [0012](./0012-process-supervision.md), [0028](./0028-rendering-runtime-independence.md), [0044](./0044-native-workbench-and-editor.md) and [0057](./0057-execution-targets-and-remote-boundaries.md). Evidence: [assessment](../roadmap/remote-development-assessment.md).
 
@@ -8,7 +8,7 @@
 
 A folder can live in a WSL distribution, on another computer or in a container. [ADR 0057](./0057-execution-targets-and-remote-boundaries.md) named the roles and left the main question open: do only the tools run there, or the whole workspace? Sorite today reads, watches, searches and indexes local files, and starts tools beside them.
 
-## Proposed decision
+## Decision
 
 1. **The workspace runs where its files are.** A program without a window, the *workspace host*, holds files, watching, search, indexes, version control, toolchains, language servers, debug adapters, tasks and terminals on the target. It is the existing core, not a second implementation.
 2. **The person's machine keeps what belongs to the person:** the window, settings, consent, trust, credentials, AI provider calls, and the text that is not saved yet.
@@ -34,7 +34,7 @@ A folder can live in a WSL distribution, on another computer or in a container. 
 - Contracts between window and core become a protocol. The WebView frontend's session protocol is the starting point; it checks a version number, but both sides are always built together.
 - Another machine is another trust boundary: everything it sends is untrusted input.
 
-## Decisions the owner is asked for
+## Questions put to the owner
 
 | | Question | Recommendation |
 |---|---|---|
@@ -48,3 +48,24 @@ A folder can live in a WSL distribution, on another computer or in a container. 
 ## Validation
 
 Built with this record: the rule in point 7, with tests on the synthetic target. Everything else is argued from the code, from the documentation of other editors and from the synthetic target's tests. No remote machine was used.
+
+## Owner decision (2026-12-26) {#owner-decision-2026-12-26}
+
+The architecture above is accepted, and an experimental WSL slice is approved (P4-039A).
+
+| | Decision |
+|---|---|
+| R1 | The existing shared core runs where the files are. Window, unsaved text, credentials, AI provider calls and consent stay on the person's machine |
+| R2 | The person's own `wsl` and `ssh` programs. No listener, no authentication of Sorite's own |
+| R3 | A separate workspace host program without a window is approved **for the experiment** |
+| R4 | WSL first: one real task and one language server |
+| R5 | Attaching a debugger to any other computer stays restricted |
+| R6 | Remote Docker connections and wider remote execution stay separately gated |
+
+Conditions:
+
+- **One protocol, versioned and independent of the transport**, for WSL, SSH and containers. No separate implementation for each.
+- The slice includes document changes checked against a revision, cancellation, recovery after a lost connection, version negotiation, and trust for each target.
+- An operation that is not available remotely is refused. It never runs here instead.
+- The slice is placed so that it does not hold up the reliability and acceptance work of Phase 4.
+- Checks on physical machines stay outstanding under [ADR 0098](./0098-verification-policy-and-frontend-roles.md) and FINAL-000.

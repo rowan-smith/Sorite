@@ -6,7 +6,7 @@
 
 - Stage A (EM-001 to EM-006, with EM-005A to EM-005C): after the owner clears the Phase 3 stop that follows package 025, before 026, by the Phase 3 queue owner, who owns `ide-extensions` and `ide-core`. Native parts are built by the native frontend owner: EM-005 inside NF-022 as agreed, rendering and appearance settings of EM-005B in the NF package in progress when the core part lands and in NF-023, the capability-negotiated VCS views in NF-019. Current Phase 3 work is not interrupted.
 - Stages B and C (EM-007 to EM-016): in Phase 4, before P4-035, by the Phase 4 queue owner. P4-035 then builds on format 5, the scopes and the diagnostics instead of redoing them.
-- Stage D (EM-017, EM-018): only after an explicit owner decision on the runtime following P4-036. This approval selects no runtime.
+- Stage D (EM-017, EM-018): only after an explicit owner decision on the runtime following P4-036. The owner chose the direction on 2026-12-26 (ADR 0116); EM-016A plans it and asks for the exceptions.
 - An owner review stop ends every stage (EM-006, EM-013, EM-016, EM-018).
 - **Within this directory, always take the lowest remaining file** (004A sorts after 004; 005A, 005B, 005C after 005 and before 006). Identifiers EM-001 to EM-018, EM-004A and EM-005A to EM-005C are unique across queues.
 
@@ -31,6 +31,8 @@
 
 ## Order
 
-- 017 — Runtime-hosted extensions in the manager (conditional) (`017-runtime-lifecycle.md`)
+- 016A — Extension runtime: detailed plan, preparation and exceptions (`016A-runtime-plan.md`)
+  - **Checkpoint: stop for the owner's approval of the exceptions.**
+- 017 — Runtime-hosted extensions in the manager (blocked until 016A is approved) (`017-runtime-lifecycle.md`)
 - 018 — Checkpoint D: final acceptance (`018-checkpoint-final.md`)
   - **Checkpoint: stop for owner review.**

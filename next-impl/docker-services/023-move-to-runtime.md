@@ -12,6 +12,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 
 ## Dependencies and prerequisites
 
+- **Blocked (owner, 2026-12-26):** Docker stays compiled in unless a separate decision authorises the move.
 - The owner's runtime decision after P4-036; without it this package stays queued and is reviewed at Phase 4 final acceptance.
 
 ## Existing implementation to inspect or reuse

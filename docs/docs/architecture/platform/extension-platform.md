@@ -258,7 +258,7 @@ The package format carries a signature field from the start so that adding ident
 
 ## Execution model candidates
 
-No runtime is selected. This section fixes what a runtime must satisfy and how candidates will be compared. The written evaluation is done ([PF-003](../../roadmap/extension-runtime-evaluation.md)); measured prototypes and the decision remain in P4-036.
+WebAssembly components in a process of their own are the accepted direction for third-party code ([ADR 0116](../../adr/0116-executable-extension-runtime.md), 2026-12-26). No runtime is in the product. This section fixes what a runtime must satisfy and how candidates will be compared. The written evaluation is done ([PF-003](../../roadmap/extension-runtime-evaluation.md)); the [measured prototypes](../../roadmap/extension-runtime-prototypes.md) followed in P4-036.
 
 ### Requirements
 

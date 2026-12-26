@@ -3749,6 +3749,10 @@ Done on 2026-12-25. An evaluation: nothing in the product changed and nothing is
 
 Checks: the prototypes' tests, Clippy and formatting on the Linux VM; the unsafe boundary check covers the new workspace; docs build. The language matrices do not change.
 
+### Owner decision (2026-12-26) {#p4-036-owner}
+
+WebAssembly components in a process of their own are accepted as the direction for third-party code ([ADR 0116](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-26)). Planning and preparation continue as EM-016A; the licence and `unsafe` exceptions, and turning the runtime on, stay with the owner. A separate assessment of other extension ecosystems is P4-036A.
+
 ## P4-037A: launched application monitor {#p4-037a}
 
 | Part | Content | State |
@@ -4186,7 +4190,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 ## P4-039: remote development, contract and assessment {#p4-039}
 
-**State: delivered, waiting for the owner's decision.** The package asks for a recorded decision, so its file stays until there is one. No transport, no helper program and no slice was built.
+**State: done; accepted by the owner on 2026-12-26** ([ADR 0117](../adr/0117-remote-development.md#owner-decision-2026-12-26)). No transport, no helper program and no slice was built here. The approved experimental WSL slice is P4-039A.
 
 | Requirement | Result |
 |---|---|
@@ -4195,7 +4199,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 | A contract so that work can run on a named target | [One rule](./remote-development-assessment.md#contract) for every process: it goes to the target of its folder, or is refused |
 | Contract tests with a loopback target | `nothing_of_a_folder_elsewhere_starts_here` (a task, a terminal and Git, none of which names a target; closing the folder ends it), `a_folder_on_another_target_starts_nothing_here` (`ide-process`); the synthetic target's older tests pass unchanged |
 | Local behaviour unchanged | The regression suites below |
-| A slice on WSL or SSH | Not started: needs approval |
+| A slice on WSL or SSH | Not started. WSL approved on 2026-12-26 as P4-039A |
 | Attaching a debugger to another computer | Assessed: keep refusing it. The adapter attaches on the other machine once there is a workspace host |
 
 **The gap that was closed.** Only the language server client and the debug adapter connection named a target ([found with Sorite](#p4-038)). Everything else would have started on this machine for a folder that belongs elsewhere. The rule sits in `Supervisor::spawn`, with a check for terminals, which start another way. Its cost for a local folder is one lock on an empty list for each started process.

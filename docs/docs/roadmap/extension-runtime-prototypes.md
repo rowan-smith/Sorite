@@ -7,7 +7,7 @@ sidebar_label: Extension runtime prototypes
 
 :::info[Status]
 
-Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product and nothing is selected.** The prototypes follow the measurement plan of the [written evaluation](./extension-runtime-evaluation.md#measurement-plan-for-p4-036). The recommendation is [ADR 0116](../adr/0116-executable-extension-runtime.md), which waits for the owner.
+Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product.** The prototypes follow the measurement plan of the [written evaluation](./extension-runtime-evaluation.md#measurement-plan-for-p4-036). The owner accepted the recommended direction on 2026-12-26 ([ADR 0116](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-26)); the exceptions it needs are still to be approved.
 
 :::
 
@@ -16,7 +16,7 @@ Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product and nothing
 - **Recommended for third-party code: a WebAssembly component in a process of its own.** The runtime keeps files and network away on every platform, and the process gives back all memory and survives a fault in the runtime. Sorite's own program does not grow.
 - **A process alone is faster and smaller, but it is not a sandbox.** In the test it read a file it was never given, wrote one, and opened connections. Only Linux has a restriction that was tried here.
 - **A component inside Sorite's process is not recommended.** It adds about 15 MiB to the program for everyone, keeps 40 to 55 MiB after its extensions are turned off, and puts a compiler into the process that holds the person's documents.
-- **It needs three owner decisions first**: a licence exception, how `unsafe` in generated bindings is treated, and which limits count as good enough. See [ADR 0116](../adr/0116-executable-extension-runtime.md#decisions-for-the-owner).
+- **It needs three owner decisions first**: a licence exception, how `unsafe` in generated bindings is treated, and which limits count as good enough. See [ADR 0116](../adr/0116-executable-extension-runtime.md#questions-put-to-the-owner).
 
 ## What was built
 

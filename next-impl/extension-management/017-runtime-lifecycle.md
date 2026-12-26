@@ -12,7 +12,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 
 ## Dependencies and prerequisites
 
-- EM-016; the owner's runtime decision after P4-036. **Blocked until then.**
+- EM-016A. The owner chose the direction on 2026-12-26 (ADR 0116). **Blocked until the owner approves the licence and `unsafe` exceptions and the plan of EM-016A.**
 
 ## Existing implementation to inspect or reuse
 
@@ -21,7 +21,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 ## Functional requirements
 
 - Unload on disable; per-extension memory and CPU from the runtime; cancellation of in-flight host calls; crash shown as Failed with restart policy.
-- ADR 0069 interim providers (for example `sorite.docker`) migrate as the runtime decision says (DS-023).
+- First-party providers (for example `sorite.docker`) stay compiled in (owner, 2026-12-26); moving one needs a separate decision (DS-023).
 
 ## Architectural and integration requirements
 
