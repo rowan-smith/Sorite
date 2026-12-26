@@ -68,8 +68,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - AG-018 (only if database tooling is approved and P4-029 is complete; otherwise deferred explicitly), then AG-019 final agentic checkpoint. Gated or optional AG packages unfinished here move behind P4-043 with the owner's agreement and never block P4-040 to P4-043
 - AG-020 and AW-015: designs accepted 2026-12-26, built after P4-040 and before P4-041, so that its review covers them (`../agentic/`, `../agentic-workbench/`; each stops before activation)
 - AW-013 (performance and resource validation; needs EM-011's `sorite.ai` packaging) and AW-014 final agentic workbench checkpoint, before P4-040
-- 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
-- 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)
+- 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`)
 - 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)
 - 043: Independent Phase 4 acceptance (`043-final-acceptance.md`; depends: All Phase 4 packages complete or explicitly deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4. Phase 4H does not start without the owner's approval.

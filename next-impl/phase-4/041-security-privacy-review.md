@@ -12,7 +12,7 @@ Phase 4 spec 19. Boundaries: workspace trust and per-root permissions, native co
 
 ## Dependencies and prerequisites
 
-P4-040.
+P4-040 (done 2026-12-26).
 
 ## Existing implementation to inspect or reuse
 
@@ -141,3 +141,7 @@ Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/d
 
 - Review who holds the converter of a recording and what limits it has, also when it starts or goes on after the session ended (`profiling.rs` `conversion`, ledger #ag-019-fix).
 - On Windows the audit and the stored conversations have the permissions of their folder and no list of their own.
+
+## Amendment 2026-12-26: agent builds and chosen files in agent runs
+
+AG-020 and AW-015 are built for test builds. Review both independently of their author's tests, close the gaps marked in bold in /docs/docs/roadmap/agentic-operation-validation.md#ag-020-built and /docs/docs/roadmap/agentic-workbench-validation.md#aw-015-built, then ask the owner about each activation separately.

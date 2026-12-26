@@ -207,7 +207,7 @@ Status of every Phase 4 package against what Phase 3 delivered, read from the [P
 | P4-037 Toolchain maturity | Partial | Discovery, resolution, managed installs, settings (013A to 013E) | Health checks, environment config, build-system discovery; two carried defects |
 | P4-038 Containers | Missing | — | Development containers, container targets (Docker work is the DS queue) |
 | P4-039 Remote development | Partial | Workspace service boundary and local assumptions documented (NF) | Contract and assessment; gated beyond that |
-| P4-040 Reliability | Partial | Recovery of unsaved work, supervised restarts | SI-1 to SI-7, JS/TS mixed workspace tests, long sessions |
+| P4-040 Reliability | Done | Recovery of unsaved work, supervised restarts, damaged stores, two windows, a three-hour run ([ledger](#p4-040)) | Low memory and slow disks for stores other than conversations were not tried |
 | P4-041 to P4-043 | Not started | Process packages | — |
 | DS, EM, AG, AW queues | Not started (EM Stage A done in Phase 3) | Plans and ADRs accepted | At their positions in the queue |
 
@@ -4210,7 +4210,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 ## P4-040: reliability and recovery {#p4-040}
 
-Started on 2026-12-26 with a finding of CI. The package itself is open.
+Done on 2026-12-26. It began with a finding of CI. What is not done or not explained: [requirements](#p4-040-requirements) and the two unresolved rows in [tests and CI](#p4-040-ci).
 
 ### A reviewed commit was refused for no reason {#p4-040-reviewed-plans}
 
@@ -4323,7 +4323,18 @@ Decision D1 of the acceptance review. `acceptance_real.rs` runs Jest in the mixe
 
 **What it found.** Private memory grew by about 1 KiB a round without levelling off: 11 MiB at the start, 38 MiB after 20,881 rounds. A heap profile (Massif) named the indexer's queue. Each save writes a temporary file and renames it; the watcher reports that name, and each one waited in the queue for as long as background indexing was held back for typing. The queue is bounded at 100,000 entries, so this was waste and not an endless leak. A path that is gone and that the index never recorded is not queued any more. `names_that_came_and_went_do_not_pile_up_while_work_is_held` leaves 62 paths waiting after 60 saves of one file without the fix, and at most 6 with it.
 
-With the fix, private memory was 25,528 KiB after 20,145 rounds (20 minutes), and open files, threads and processes were level. A run of three hours was still going when this was written; its result is added here when it ends.
+With the fix, private memory was 25,528 KiB after 20,145 rounds (20 minutes), and open files, threads and processes were level.
+
+**Three hours** (2026-12-26, 04:13 to 07:13 UTC, Linux virtual machine with 4 cores, other builds running beside it): 114,379 rounds, passed.
+
+| | First third, after warming up | Last third |
+|---|---|---|
+| Private memory, median | 26,244 KiB | 26,892 KiB |
+| Open files, median | 17 | 17 |
+| Threads, median | 22 | 22 |
+| Child processes, median | 2 | 2 |
+
+Private memory rose by 648 KiB over the run, about 6 bytes a round. That is not explained and too small to act on. Only Linux was measured for hours.
 
 ### Services that stop or crash {#p4-040-services}
 
@@ -4379,7 +4390,7 @@ Most cases asked for by the amendments were tested when their feature was built.
 | Faults: random kills, failing and full disk, network loss, malformed configuration, edits from outside, hostile content | Done | The sections above; `differential.rs`, `store_damage.rs`, the fuzz slice |
 | Slow disk | Partly: conversations (`a_slow_disk_holds_nobody_up_and_later_changes_are_written_once`). No other store was tried on one | |
 | Low memory | **Not done.** Rust ends the program when an allocation fails, so what counts is recovery after a sudden end, which the random kills cover. The system's own out-of-memory killer was not tried | |
-| Hours of work without growth | See [the soak](#p4-040-soak) | `soak.rs` |
+| Hours of work without growth | Done on Linux: three hours, files, threads and processes level, private memory up 0.6 MiB | [The soak](#p4-040-soak), `soak.rs` |
 
 User interface: the report, the interrupted save and refused settings use the existing notifications, menu and editor. No new kind of dialog was added.
 
@@ -4391,7 +4402,6 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `results_follow_edits_and_file_changes` (Linux, run 51521567528) | Product defect | Fixed earlier, in `9f306117`, with a test of the cause |
 | `the_branch_selector_follows_the_repository` (Windows) | Unresolved | Did not fail in run 51882690152. Prints Git's message if it does. Sorite's own Git commands take no optional locks, so the usual cause, a held `index.lock`, is ruled out |
 | The WebView window check on Linux ended with status 1 at the close step (run 51578092584) | Unresolved, but not a failure to close | The app left no process behind. The step runs the app's compatibility checks, and the app exits with 1 when one of them fails; the script threw away which one. `cleanup_check.py` now prints it |
-
 | `no_damaged_store_stops_the_work_or_is_written_over` (Windows, run 51891251635) | Harness fault: the test dropped its session without closing it, which the application never does, and listed the settings folder during a write | It closes the session as the application does (`Ide::shutdown` waits for the writer) |
 | `damaged_mapping_files_for_a_long_time` (fuzz, seed 51891251635) | Product defect, minor: the message about a wrong name in an icon pack repeated a control character from the pack's own file | Control characters are spelled out. Test: `a_control_character_in_a_name_is_spelled_out`. The same seed passes a million inputs |
 | `merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown` (local, full desktop run) | Harness race: after signing in the test waited for the request only, and the files and checks that arrive later moved the button under the press | It waits for everything it waited for the first time. Under load (96 runs, 24 at once) 6 failed before and none after |
@@ -4399,8 +4409,9 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `names_that_came_and_went_do_not_pile_up_while_work_is_held` (Windows, runs 51897257932 and 51900909715) | Product defect, small: a file that was queued while it existed and was gone when its turn came stayed in the queue. "7 paths wait after 60 saves" against the budget of 6, which is unchanged | The queue forgets a file that is gone and was never indexed. Test: `a_file_that_went_is_forgotten_and_nothing_else` |
 | `workspace_boundary` (Windows, run 51897257932) | Harness race: the test failed the next reply of any kind, and another one than the save's could come first | It drops the reply to the save by kind |
 | `a_check_still_running_at_the_bound_is_said_to_be_running` (macOS, run 51900909715) | Harness fault: with a bound of 60 ms, comparing the files with disk alone took it on a busy machine, and the tool said so correctly | The test asks again, as the tool says. The check it waits for outlasts every such answer |
+| `rust_tests_through_cargo` (Linux, real toolchains, run 51910540461) | Product defect of AG-020: the run before wrote a lock file, so the projects were being found again while the agent session was approved. What was approved could not be read in that moment, and every test run of the session failed with "the project is no longer available". A build asked for then was refused with the same words | The last known project is used to find out what would run; the start still waits for the new report and compares. Tests that fail without the fix: `tests_can_be_approved_while_the_projects_are_found_again`, `a_build_can_be_asked_for_while_the_projects_are_found_again` |
 
-Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux and Windows with the tests above. The native build for Apple silicon was cancelled (**not verified**). Extended run 51900909715 on `02244adb`: Rust on Linux passed, macOS and Windows failed with the tests above; at the time of writing the WebView build for Intel macOS was still running.
+Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux and Windows with the tests above. The native build for Apple silicon was cancelled (**not verified**). Extended run 51900909715 on `02244adb`: Rust on Linux passed, macOS and Windows failed with the tests above; every other job passed.
 
 Extended run 51891251635 on `faa65ba7`: 30 jobs passed. Rust on Windows and the fuzz slice failed with the two tests above. Rust on macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).
 
