@@ -5,9 +5,9 @@ sidebar_label: Agentic workbench assessment
 
 # Agentic workbench: security and performance assessment
 
-:::caution[Status: approved plan 2026-12-12, not implemented]
+:::info[Status: implemented; tests traced in AW-014]
 
-Assessment for the [unified agentic workbench specification](../architecture/platform/agentic-workbench.md) and ADRs [0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md), [0081](../adr/0081-conversations-agent-runs-and-execution-authority.md) and [0082](../adr/0082-sorite-ai-bundled-extension.md). It **adds to** the [agentic operation security assessment](./agentic-operation-security.md) (threats T1 to T23), which stays authoritative for agent sessions and agentic debugging. Approved with the plan on 2026-12-12; conversations are persisted by default (decision D5), which makes W5 and W6 mandatory before AW-005 ships. Nothing is built.
+Each threat is matched to its test in [AW-014](./agentic-workbench-validation.md#aw-014-security). Assessment for the [unified agentic workbench specification](../architecture/platform/agentic-workbench.md) and ADRs [0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md), [0081](../adr/0081-conversations-agent-runs-and-execution-authority.md) and [0082](../adr/0082-sorite-ai-bundled-extension.md). It **adds to** the [agentic operation security assessment](./agentic-operation-security.md) (threats T1 to T23), which stays authoritative for agent sessions and agentic debugging. Approved with the plan on 2026-12-12; conversations are persisted by default (decision D5), which makes W5 and W6 mandatory before AW-005 ships. Nothing is built.
 
 :::
 

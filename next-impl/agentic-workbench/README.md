@@ -1,4 +1,4 @@
-# Unified agentic workbench queue (AW-001 to AW-014) — approved, in progress (AW-001 done 2026-12-18)
+# Unified agentic workbench queue (AW-001 to AW-014) — approved; every package is done. AW-014 reported 2026-12-26, waiting for the owner
 
 Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"); **approved on 2026-12-12 as recommended**, decisions D1 to D11 included (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (points marked "AW" in `../phase-4/README.md`). No change to accepted access policies, no extension runtime, no frontend architecture change, no change to running queues.
 
@@ -20,7 +20,6 @@ Stage A — generic workbench mechanisms (no AI)
 Stage B — conversations, runs and views
 
 Stage C — integration and validation
-- 014 Final checkpoint (STOP)
 
 ## Placement (approved, D1)
 

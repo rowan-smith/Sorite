@@ -5,9 +5,9 @@ sidebar_label: Agentic workbench plan
 
 # Unified agentic workbench: plan
 
-:::caution[Status: approved 2026-12-12, not implemented]
+:::info[Status: implemented, final checkpoint reported]
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and **approved the same day as recommended**, decisions D1 to D11 included ([owner decision](#owner-decision-2026-12-12)). ADRs 0080 to 0082 were accepted in principle, then formally accepted at AW-010 on 2026-12-19 ([checkpoint](./agentic-workbench-validation.md#aw-010)). AW-001 to AW-010 are done ([ledger](./agentic-workbench-validation.md)). No change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. The amendments of section 6 are applied.
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and **approved the same day as recommended**, decisions D1 to D11 included ([owner decision](#owner-decision-2026-12-12)). ADRs 0080 to 0082 were accepted in principle, then formally accepted at AW-010 on 2026-12-19 ([checkpoint](./agentic-workbench-validation.md#aw-010)). All packages are built and traced in [AW-014](./agentic-workbench-validation.md#aw-014). The text below is the plan as approved. No change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. The amendments of section 6 are applied.
 
 :::
 

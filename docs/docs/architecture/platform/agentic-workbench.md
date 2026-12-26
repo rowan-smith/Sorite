@@ -5,11 +5,11 @@ sidebar_label: Agentic workbench
 
 # Unified agentic workbench
 
-:::caution[Status: approved plan 2026-12-12, not implemented]
+:::info[Status: implemented]
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and approved the same day as recommended ([owner decision](../../roadmap/agentic-workbench.md#owner-decision-2026-12-12)); ADRs 0080 to 0082 are accepted in principle, formally at AW-010. **Nothing here is built yet.** Decided with [ADR 0080](../../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (generic workbench contributions), [ADR 0081](../../adr/0081-conversations-agent-runs-and-execution-authority.md) (conversations, agent runs and execution authority) and [ADR 0082](../../adr/0082-sorite-ai-bundled-extension.md) (Sorite AI as a bundled extension). Plan, audit, placement and owner decisions: [Agentic workbench plan](../../roadmap/agentic-workbench.md). Security and performance: [assessment](../../roadmap/agentic-workbench-assessment.md). Queue: `/next-impl/agentic-workbench/` (AW-001 to AW-014).
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and approved the same day as recommended ([owner decision](../../roadmap/agentic-workbench.md#owner-decision-2026-12-12)); ADRs 0080 to 0082 were accepted at AW-010 on 2026-12-19. It is built, except for delegated child runs ([final checkpoint](../../roadmap/agentic-workbench-validation.md#aw-014)). Decided with [ADR 0080](../../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (generic workbench contributions), [ADR 0081](../../adr/0081-conversations-agent-runs-and-execution-authority.md) (conversations, agent runs and execution authority) and [ADR 0082](../../adr/0082-sorite-ai-bundled-extension.md) (Sorite AI as a bundled extension). Plan, audit, placement and owner decisions: [Agentic workbench plan](../../roadmap/agentic-workbench.md). Security and performance: [assessment](../../roadmap/agentic-workbench-assessment.md). Queue: `/next-impl/agentic-workbench/` (AW-001 to AW-014).
 
-This specification **builds on** the approved [agentic operation](./agentic-operation.md) architecture (ADRs 0076 and 0077, AG-001 to AG-019) and does not replace or weaken any part of it. The AI debugger-control exclusion stays in force until AG-006; agentic debugging reaches normal sessions only after AG-012.
+This specification **builds on** the approved [agentic operation](./agentic-operation.md) architecture (ADRs 0076 and 0077, AG-001 to AG-019) and does not replace or weaken any part of it. Agentic debugging has been available in normal sessions on Linux and Windows since AG-012 (2026-12-22).
 
 :::
 

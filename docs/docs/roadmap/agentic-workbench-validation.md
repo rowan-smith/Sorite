@@ -5,9 +5,9 @@ sidebar_label: Agentic workbench validation
 
 # Agentic workbench validation
 
-:::info[In progress]
+:::info[Final checkpoint reported]
 
-Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18); The owner accepted AW-010 and ADRs 0080 to 0082 on 2026-12-19.
+Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18). The owner accepted AW-010 and ADRs 0080 to 0082 on 2026-12-19. The whole queue is traced in [AW-014](#aw-014); older sections say what was true when they were written.
 
 :::
 
@@ -20,7 +20,10 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-003 | Subject contexts, view badges and structured progress | Done ([below](#aw-003)) |
 | AW-004 to AW-009 | Conversations, runs and views | Done ([AW-004](#aw-004) to [AW-009](#aw-009)) |
 | AW-010 | Checkpoint A (STOP) | Accepted by the owner 2026-12-19 ([below](#aw-010)) |
-| AW-011 to AW-014 | Integration, evaluation, performance, final checkpoint | After the P4-034 checkpoint and AG-019 |
+| AW-011 | Engineering integration and provenance | Done ([below](#aw-011)) |
+| AW-012 | Concurrency, conflicts, worktree evaluation | Done; owner decision 2026-12-24 ([below](#aw-012-owner)) |
+| AW-013 | Performance and resources | Done ([below](#aw-013)) |
+| AW-014 | Final checkpoint (STOP) | Reported, waiting for the owner ([below](#aw-014)) |
 
 ## AW-001: Reconcile the baseline {#aw-001}
 
@@ -265,7 +268,7 @@ Date 2026-12-18. ADR 0081 decisions 1 to 3 and 8; [implementation notes](../adr/
 | Legacy history moved once, old file kept | `the_legacy_history_moves_in_once` |
 | Retention: archived after 90 days only | `archived_conversations_go_after_ninety_days_and_others_stay` |
 | Damaged, oversized and planted entries isolated (W6) | `damaged_files_affect_only_their_conversation` |
-| A failed write (read-only folder, standing in for a full disk) changes nothing (W6) | `a_failed_write_leaves_the_conversation_as_it_was` |
+| A failed write (read-only folder, standing in for a full disk) changes nothing (W6) | `a_failed_write_leaves_the_conversation_as_it_was` (since AW-013: `a_message_that_cannot_be_saved_is_kept_reported_and_saved_later`) |
 | `keep_history = false`: memory only | `keep_history_off_keeps_conversations_in_memory_only` |
 | 10,000-turn conversation: memory set by the visible window | `a_ten_thousand_turn_conversation_opens_with_bounded_memory` |
 | Ids, cache bounds, title and turn cleaning, chunk parsing | `conversation_store::tests` (4 unit tests) |
@@ -820,3 +823,88 @@ The older `ai` workload no longer reached its preview: it opened the chat first,
 ### Checks {#aw-013-checks}
 
 Linux VM: the CI lint, feature and product build steps; 66 core test programs; the language, contract, workbench, extension and schema suites; the desktop suite with the development features (323 tests) and without (319); clippy for the Windows target; the documentation build. One desktop test failed in the full run, `the_sessions_window_lists_and_manages_conversations`: it read the result of a text search two frames after asking. It now waits until the search has ended and checks the same result; it and the other Sessions tests passed three times after that, and the whole desktop suite was not run again. Windows and macOS: CI, recorded with the next run.
+
+## AW-014: Final checkpoint {#aw-014}
+
+Date: 2026-12-26. No product code changed. **The queue stops here for the owner's review.**
+
+### What was delivered {#aw-014-delivered}
+
+| Part | Delivered | Evidence |
+|---|---|---|
+| Generic workbench mechanisms | Contributed tab types, subject menus, view badges, step progress; each used by something that is not AI | [AW-002](#aw-002), [AW-003](#aw-003) |
+| Sorite AI as a bundled extension | Can be turned off as a whole; activates on first use only | [AW-004](#aw-004), `extension_ai.rs` |
+| Conversations | Kept locally by default, off switch, search, export, archive for 90 days; saved and searched off the main thread | [AW-005](#aw-005), [AW-007](#aw-007), [AW-013](#aw-013) |
+| Conversation tabs | Ordinary tabs, restored with the layout without contacting anyone | [AW-008](#aw-008), P4-010 |
+| Agent runs and the Agents window | 2 live runs per workspace, 4 in all; they go on when views close; authorisations and history shown | [AW-006](#aw-006), [AW-009](#aw-009), AG-010 |
+| Links from answers to results | Tests, coverage, profiles, diagnostics and more, resolved by the core | [AW-011](#aw-011) |
+| Two agents at once | Each writer owns named folders; a run says which files changed under it | [AW-012](#aw-012) |
+| Agents, skills and capabilities | Three views, with reviewed files sent to conversations | [P4-035A](./phase-4-validation.md#p4-035a), [guide](../guides/ai.md#agents--skills) |
+
+### The approved decisions {#aw-014-decisions}
+
+D1 to D5, D7, D9 and D11 are followed as approved. Two need a word:
+
+- **D6 and D8, one delegated child run:** **not built.** No package asked for it and nothing starts one. A run cannot start another run.
+- **D10, AI code in its own extension crate:** revisited at P4-035 and not moved; it stays compiled in under `crates/`.
+
+### Threats W1 to W14 {#aw-014-security}
+
+| # | Test |
+|---|---|
+| W1 regained authority | `a_conversation_run_gets_a_summary_and_resuming_starts_a_new_run_without_authority` |
+| W2, W3 imitated controls, planted links | `model_text_in_a_conversation_is_never_a_control_or_an_unchecked_link` |
+| W4 planted conversations | `nothing_exists_while_ai_is_off_or_unused`; the store is outside every workspace |
+| W5 disclosure | `turns_are_redacted_bounded_and_secrets_never_reach_disk_or_exports`, `the_store_is_owner_only_on_unix`. On Windows the folder's inherited permissions apply |
+| W6 damage and size | `damaged_files_affect_only_their_conversation`, `a_message_that_cannot_be_saved_is_kept_reported_and_saved_later` |
+| W7 another workspace | `a_conversation_of_another_workspace_is_history_only` |
+| W8 limits split over runs | `aggregate_limits_hold_across_sessions`, `live_runs_are_bounded_per_workspace_and_in_total`, `a_refusal_flood_ends_the_session` |
+| W9 hidden work | `hiding_the_ai_views_never_stops_an_agent_run` |
+| W10 stale proposals | `ide-core/tests/proposals.rs` |
+| W11 imitated trust chrome | `tab_types_are_validated_like_views_and_share_their_namespace`, `a_badge_answer_is_a_bounded_count_and_level_never_reserved_chrome` |
+| W12 forged subjects | `a_test_menu_runs_on_a_subject_the_core_resolved_and_refuses_forged_ones` |
+| W13 leftovers after turning AI off | `disabling_sorite_ai_ends_ai_and_keeps_its_settings_and_conversations`, `switching_ai_off_revokes_every_session`, `with_ai_off_nothing_is_registered_and_the_registries_match_a_build_without_ai` |
+| W14 history to a new provider | `history_goes_only_where_the_person_agreed_and_a_new_model_asks_again` |
+
+The assessment also asks for a **build** without AI. There is none; AI turned off is what is tested. Every test this ledger names exists, but for two that newer ones replaced: the failed write (table above) and `two_writers_in_one_workspace_conflict_even_on_different_folders`, now `…_unless_they_name_independent_folders`, because the owner's decision changed the rule.
+
+### Measurements {#aw-014-measurements}
+
+One Linux VM, advisory; the full table is in [AW-013](#aw-013). AI turned on and unused costs nothing measurable at start (100.4 ms against 99.8 ms), in memory, threads or processor time. A conversation of 10,000 messages opens in 8.8 ms. Typing is as fast while messages are saved (median 6.2 ms against 5.8 ms).
+
+### Platforms {#aw-014-platforms}
+
+Extended run 51855299547 on `8e62eea4` (CI runners), the core tests of this queue:
+
+| Tests | Linux | macOS | Windows |
+|---|---|---|---|
+| Runs, ownership, revisions, two agents at once (30) | 30 | 30 | 30 |
+| Agents and skills (16) | 16 | 16 | 15; symbolic links are tested on Unix only |
+| External agent adapter (19) | 19 | 19 | 19 |
+| Conversations before AW-013 (12) | 12 | 12 | 10; two are for Unix only |
+
+**Not yet verified outside Linux:** the four tests AW-013 added or replaced (saving and searching in the background). They came after that run; the extended run on `3a7a6443` is to be recorded here. Physical machines, Wayland, a GPU and a real screen reader were not exercised (ADR 0098). No hosted AI service was contacted in any of this: the tests use local stand-ins.
+
+### Limits, and where each goes {#aw-014-limits}
+
+| Limit | Proposed place |
+|---|---|
+| References in a prompt are files only, not symbols, diagnostics, tests or changes | Phase 5, P5-005 |
+| Agent runs report per step, not word by word | Phase 5, P5-016 |
+| The chat's attachments and options are shared by all conversation tabs | Phase 5, P5-005 |
+| Processor time and memory per run are shown as unavailable | Phase 4H, P4H-010 |
+| Memory of long conversations and many tabs; stores near 1 GiB | Phase 4H, P4H-007 |
+| Store recovery after a crash or a full disk, AI turned off under load | P4-040 (already in its scope) |
+| Privacy of kept conversations, permissions on Windows | P4-041 (already in its scope) |
+| Keyboard and screen-reader paths on real systems | Phase 5, P5-017 (already in its scope) |
+| Delegated child runs | Nowhere: built only if the owner asks |
+| Whether any of this makes work better or faster | Not known. Needs model runs, which need the owner's consent and a cost limit (P4H-018) |
+
+### Decisions left to the owner {#aw-014-open}
+
+1. Accept the queue, with the limits placed as above.
+2. [ADR 0115](../adr/0115-agent-skill-capability-management.md) is still **proposed**, though what it describes is built.
+3. Files chosen on **Agents & Skills** go to conversations and edit requests. **Agent runs do not get them**, because their requests have no preview. Changing that needs a way for the person to see them first.
+4. Files of **personal folders** are shown and never sent. Allowing it would let private notes leave the machine after a review of each file.
+
+Recommended: accept, accept ADR 0115, and keep 3 and 4 as they are.
