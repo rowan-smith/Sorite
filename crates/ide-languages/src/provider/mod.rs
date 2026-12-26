@@ -20,6 +20,10 @@ pub use bundled::{
 };
 /// The provider contract itself lives in `ide-language-api` (ADR 0042);
 /// it is re-exported here unchanged.
+pub use ide_language_api::build_definition::{
+    AgentBuild, AgentTests, BuildBlocked, BuildCode, BuildCodeKind, BuildDefinition, BuildInputs,
+    BuildVariables, MAX_DEFINITION_FILES, definition_plan,
+};
 pub use ide_language_api::provider::*;
 pub use ide_language_api::snapshot::{SnapshotEntry, SnapshotLimits, WorkspaceSnapshot};
 pub use ide_language_api::task::{

@@ -22,6 +22,9 @@ use serde_json::Value;
 
 use crate::providers::{System, build_dir};
 use crate::tasks::{CppParser, ctest_report, report_path};
+use ide_language_api::build_definition::{
+    AgentTests, BuildDefinition, BuildVariables, definition_plan,
+};
 use ide_language_api::prelude::*;
 use ide_language_api::testing::{
     CodeSyntax, MAX_TEST_ITEMS, TestFile, TestRef, code_only, string_at,
@@ -380,6 +383,39 @@ pub(crate) fn plan(
             stdout: String::new(),
             cut: false,
         }),
+    })
+}
+
+/// The tests as an agent may run them (ADR 0118): CTest starts
+/// programs built before, so a run says nothing about a change made since
+/// (`builds` is false).
+pub(crate) fn agent_plan(
+    project: &ProjectDescriptor,
+    request: Option<&TestRequest>,
+    variables: &BuildVariables<'_>,
+) -> Result<AgentTests, ProviderError> {
+    let build = build_folder(project)?;
+    let plan = match request {
+        Some(request) => plan(project, request)?,
+        None => definition_plan("ctest", &project.root, Default::default()),
+    };
+    let mut definition = BuildDefinition::default();
+    // Which programs CTest starts, folder by folder.
+    definition.add_below(&build, &|name| {
+        name.ends_with(".cmake") && name.contains("est") || name == "CTestCustom.ctest"
+    })?;
+    // The coverage report is made by another program (gcovr) and runs no
+    // test: what decides which code runs stays the same.
+    definition.add_program(
+        "ctest",
+        std::path::Path::new("ctest"),
+        &project.root,
+        variables,
+    );
+    Ok(AgentTests {
+        plan,
+        builds: false,
+        definition,
     })
 }
 

@@ -51,3 +51,7 @@ Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4
 Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
 
 - The independent comparisons of agents with and without Sorite belong here. The approvals for consent, authentication and cost stay as they are.
+
+## Amendment 2026-12-26: repeated instructions (owner)
+
+Measure what the instructions of an agent run (AW-015) cost at every step, and how well the prompt cache of each provider works for them, from the usage the provider reports. Do not invent savings, and never summarise reviewed instructions silently. Model runs still need authentication, consent and a cost decision.

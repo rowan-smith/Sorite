@@ -259,6 +259,7 @@ impl OutputParser for Artifacts {
     fn line(&mut self, _: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
         if let Some(target) = line.strip_prefix("BUILT ") {
             out.push(ParsedItem::Artifact(BuildArtifact {
+                fresh: false,
                 target: target.into(),
                 kind: "bin".into(),
                 executable: self.0.clone(),

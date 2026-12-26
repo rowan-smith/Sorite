@@ -34,7 +34,7 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-017 | HTTP client | Done ([below](#ag-017)) |
 | AG-018 | Database tooling | **Not built**: database tooling is not approved ([deferral](#ag-019-deferred)) |
 | AG-019 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#ag-019-owner)) |
-| AG-020 | Design: agents rebuild an approved program | Approved to design only ([decision](#ag-019-owner)) |
+| AG-020 | Agents rebuild an approved program | Built 2026-12-26 for Cargo, **test builds only**; the independent review and the owner's decision to turn it on are open ([record](#ag-020-built)) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -1355,6 +1355,52 @@ Carried: requests in flight when a session ends (P4-040); the converters of reco
 
 ## AG-020: Design of agent builds {#ag-020}
 
-Design only, 2026-12-26: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md) with security amendments 8 to 14, [threats T24 to T31 and tests 19 to 30](./agentic-operation-security.md#proposed-builds). No code changed and agents still cannot build. It awaits the owner's decision.
+Design only, 2026-12-26: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md) with security amendments 8 to 14, [threats T24 to T31 and tests 19 to 30](./agentic-operation-security.md#proposed-builds). No code changed and agents still cannot build. The owner accepted it the same day ([decision](#ag-020-owner)).
 
-Found while reading the code for it: an agent's test run compiles code under an approval that does not cover the build definition, and for Rust passes neither `--locked` nor `--offline` ([finding](../adr/0118-agent-builds-of-an-approved-program.md#finding-test-runs)). Behaviour is unchanged until the owner decides.
+Found while reading the code for it: an agent's test run compiles code under an approval that does not cover the build definition, and for Rust passes neither `--locked` nor `--offline` ([finding](../adr/0118-agent-builds-of-an-approved-program.md#finding-test-runs)).
+
+### Owner decision on the design (2026-12-26) {#ag-020-owner}
+
+**ADR 0118 accepted, Rust first**, with five builds for each approval and one agent build at a time. The [additional requirements](../adr/0118-agent-builds-of-an-approved-program.md#owner-additions) are part of the record. The capability stays in test builds until the mandatory tests, an independent review and a separate decision to turn it on.
+
+### What was built {#ag-020-built}
+
+`build.run` with three tools (`sorite.build_run`, `sorite.build_approval`, `sorite.build_result`), the approval on the session card, and the same protections for agent test runs in all six languages. How it works: [agent builds](../architecture/platform/agentic-operation.md#agent-builds). What differs from the design: [as built](../adr/0118-agent-builds-of-an-approved-program.md#as-built). A product build has neither the class nor the tools (`agent_product.py`).
+
+| Requirement of the owner | How it is met | Shown by |
+|---|---|---|
+| Build scripts, macros, wrappers, local dependencies and generated code can run | Named in the approval and part of the fingerprint; the approval says that building runs code with the person's rights | `the_person_approves_what_a_build_runs_and_it_is_built`; `ide-lang-rust` `agent_build` tests (wrappers, linkers, what a script includes) |
+| The fingerprint covers executables, configuration, transitive definitions and executable inputs | Identity of Cargo, the compiler and its library, linker and wrappers; every manifest, lock file, `.cargo` file up to the root, toolchain file; build scripts and macro sources; variables as keyed digests | `each_changed_part_of_the_build_definition_asks_again` (six kinds of change, two of them files that did not exist before); `each_part_that_changes_is_named` |
+| The race between check and start | Compared right before the start, looked at again right after it (the tree is stopped) and at the end | `a_definition_that_changes_while_it_builds_leaves_the_program_in_doubt`; `a_file_changed_and_changed_back_is_noticed` |
+| The protections for agent test runs | A form that installs nothing and the approved definition, per language | `a_changed_build_definition_needs_the_persons_approval_before_tests_run`; `tests_real` with Cargo, .NET, Maven, Gradle, pytest, unittest, Jest, Vitest and CTest |
+| Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
+| An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes; a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
+| Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 16 tests that run in the normal suite on Linux and Windows | The file |
+
+**Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
+
+| Test | State |
+|---|---|
+| 19 Only an approved configuration | Passes for a configuration outside the charter, one that does not exist and one that was changed. The other excluded kinds are refused in code (`agent_build_target`) and **have no test of their own yet** |
+| 20 Each part of the plan | Passes. The check right after the start has unit tests of what it compares, **not a test that hits that moment** |
+| 21 Proposals | Passes |
+| 22 Missing dependency | Passes: typed result, unchanged lock file. Cargo is held to `--frozen`; **no local registry watches for connections**. A missing toolchain is refused before anything runs (`ide-lang-rust`) |
+| 23 What a script leaves behind | Passes on Linux, also for a process that left its group. **Windows has no such test yet** |
+| 24 Other, missing, linked and replaced programs | Passes for links, replaced and missing programs. **Another target has no test** |
+| 25 States of a program | Passes |
+| 26 Evidence | Passes |
+| 27 The person's work | Passes for unsaved files, a running build and the reverse case. **Debugging and focus have no test** |
+| 28 Everything that ends it | Passes: interrupt, take over, end, permission withdrawn, folder closed, AI off, time limit |
+| 29 One call | Passes: one operation, bounded output. **Planted secrets have no test here**; the redaction is the existing one |
+| 30 Not after its run, not elsewhere | Passes; macOS and product builds are refused (`agent_access`, `agent_product.py`) |
+
+The gaps in bold are for the independent review in P4-041 to close or accept. None is claimed as done.
+
+**Defects found by these tests, all fixed before the first push:** a program counted as up to date after its manifest changed; a missing dependency was reported as an ordinary failure, because Cargo words it in several ways; Interrupt left a build running.
+
+### Sorite used on itself {#ag-020-cli}
+
+Persistent CLI, session 23, on the uncommitted code. Question: can an agent's test run start by a way that misses the new check? `references` of `resolve_tests` and of the function that prepares a run gave the answer: one caller each in the product, both behind the check. Following the coverage step from there found a defect: the C++ report starts another program than the tests, which would have looked like a changed build and been refused. Fixed.
+
+8 calls, 2 refused, 149.6 s waiting, 3 KiB of answers. **What failed:** `open_for_analysis` with `wait` answered twice at 45 s that the project was still loading, so it took three calls (130 s) until the answers were complete. One question about a file that was not open was refused, as it should. The MCP adapter was not used in this session.

@@ -78,6 +78,23 @@ pub(crate) enum WaitFor {
         session: AgentSessionId,
         exchange: u64,
     },
+    /// What a build would run is known.
+    BuildPlan {
+        session: AgentSessionId,
+        approval: u64,
+    },
+    /// The person decided on the build.
+    BuildApproval {
+        session: AgentSessionId,
+        approval: u64,
+    },
+    /// The build ended and its program was looked at.
+    Build { session: AgentSessionId, build: u64 },
+    /// The program was looked at.
+    Program {
+        session: AgentSessionId,
+        configuration: String,
+    },
     Profile {
         session: AgentSessionId,
         capture: u64,
@@ -172,6 +189,15 @@ impl WaitFor {
             WaitFor::HttpResult { session, exchange } => {
                 ide.agent_http_finished(*session, *exchange)
             }
+            WaitFor::BuildPlan { session, approval } => ide.agent_build_read(*session, *approval),
+            WaitFor::BuildApproval { session, approval } => {
+                ide.agent_build_decided(*session, *approval)
+            }
+            WaitFor::Build { session, build } => ide.agent_build_settled(*session, *build),
+            WaitFor::Program {
+                session,
+                configuration,
+            } => ide.agent_program_seen(*session, configuration).is_some(),
             WaitFor::Profile { session, capture } => ide.agent_profile_finished(*session, *capture),
             WaitFor::Artifact { session, artifact } => {
                 ide.agent_artifact_finished(*session, *artifact)
@@ -213,7 +239,13 @@ impl ToolSession<'_> {
         start: StartFn,
     ) -> ToolStart {
         // A tool with a shorter time limit answers within it.
-        let bound = self.ide.tool_wait_bound().min(limits.timeout.mul_f32(0.75));
+        // A build has a time limit of its own, which the person set: it ends
+        // with its result, not with a question to ask again.
+        let bound = if matches!(what, WaitFor::Build { .. }) {
+            limits.timeout.mul_f32(0.95)
+        } else {
+            self.ide.tool_wait_bound().min(limits.timeout.mul_f32(0.75))
+        };
         let until = Instant::now() + bound;
         self.ide.wake_waiting_call_at(until);
         self.tools.pend_wait(

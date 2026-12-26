@@ -187,6 +187,8 @@ The audit trail is the same mechanism as `ide_core::access::AuditEntry`, extende
 | `artifacts.inspect` | Inspect an approved configuration's program read-only; make compiler listings of its project's sources through the installed listing provider (AG-014) | Off | Charter |
 | `http.send` | Send a saved request of a saved `.http` file to a loopback destination while the agent's own launch runs; each request needs the person's approval, bound to destination, method, content, credentials and environment (AG-017) | Off | Charter plus per-request approval |
 
+| `build.run` | Build the program an approved configuration launches, in a form in which the build tool downloads nothing; each build plan needs the person's approval (AG-020, [below](#agent-builds)). **Test builds only** | Off | Charter plus an approval of the build plan |
+
 Separately considered, **not part of this proposal**, each needing its own ADR and the owner's approval before any agent may use it:
 
 | Capability | Why it is separate |
@@ -369,3 +371,30 @@ The same session model applies to other subsystems. Each row reuses that subsyst
 ## Amendment 2026-12-24: external-agent MCP dogfooding pilot
 
 External clients are drivers of the same run/session and capability dispatch, not first-party frontend callers. The [development pilot](./external-agent-dogfooding.md) reuses the same charter, ownership, operation classes, evidence, permission checks, budgets and cleanup. No generic UI input/command dispatch or automated approvals are authorised: optional bounded observation and narrow typed navigation of an isolated native development instance are proposed only for dogfooding, using classified capabilities. Existing agentic operation restrictions (including platform gates) apply. No production protocol or authority expansion is authorised.
+
+## Agent builds {#agent-builds}
+
+[ADR 0118](../../adr/0118-agent-builds-of-an-approved-program.md). Cargo only, on Linux and Windows, and **not in product builds** until the owner turns it on.
+
+![A build waiting on the session card: the command, the build script it runs, what offline does not mean, how many builds, and Approve Build and Decline](/img/docs/guides/ai/agent-build-dark.png)
+
+| Part | Where |
+|---|---|
+| What a build runs, from files only | `LanguageProvider::agent_build` and `agent_tests` (contract 3.45, `ide-language-api/src/build_definition.rs`); Cargo in `extensions/languages/rust/src/agent_build.rs` |
+| What the approval is bound to | `ide-core/src/build_fingerprint.rs`: command, folder, variables (keyed digests), content of the definition's files, identity of the programs |
+| Approvals, limits, results | `ide-core/src/agent_builds.rs` |
+| Whether a program is what its sources say | `ide-core/src/build_records.rs` |
+| Start and end | The task runner (`ide-core/src/tasks.rs`) with the existing supervisor |
+
+**Between the check and the start.** The plan is made again and compared right before the process starts. Another program can still change a file in the moment that follows. So the files are looked at once more right after the start, and the process tree is stopped if one moved; and again when the build ended, which leaves the program *not known to be up to date*. No change goes unnoticed on Unix, where the system keeps the time of the last change. On Windows a program can set that time.
+
+**Offline is not cut off.** `--frozen` keeps Cargo itself from the network and from the lock file. A build script or procedural macro is an ordinary program with the person's rights and can open connections. Sorite says so in the approval and never calls it isolation.
+
+**Three states of a program.** *Up to date*: Sorite saw it built, and neither it nor anything it was built from changed since that build started. *Out of date*: something did, manifests and settings included. *Not known*: no record, the tool did not name its inputs, a build was stopped, or the program is behind a link. Only the first lets a result name the applied proposals it includes. A program the agent built and something else wrote since is not started.
+
+**Agent test runs** are held to the same rules in every language: a form that installs nothing (`--frozen`, `--no-restore`, `--offline`, `-o`; a Gradle or Maven wrapper only when its tool is already there), and the build definition as it was when the session was approved. A change to it asks the person again. A CTest run starts programs built earlier, so it verifies no proposal.
+
+What remains:
+
+- Files a build script finds by itself, and the sources of downloaded packages in Cargo's cache, are not in the fingerprint. Cargo checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
+- Programs a script starts by name are found on the `PATH` it gets. The path is part of the approval, the programs behind it are not.

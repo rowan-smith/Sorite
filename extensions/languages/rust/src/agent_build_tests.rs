@@ -1,0 +1,414 @@
+//! What decides the code a Cargo build runs, from folders laid out like
+//! real ones. The builds themselves run in `ide-core`'s
+//! `agent_builds_real.rs`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ide_language_api::build_definition::{BuildCodeKind, BuildVariables};
+use ide_language_api::prelude::*;
+
+use super::*;
+
+struct Machine {
+    dir: tempfile::TempDir,
+    vars: BTreeMap<String, String>,
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// A workspace `w` with a program, a build script, a procedural macro and a
+/// plain library, a rustup with two toolchains, and an outer folder.
+fn machine() -> Machine {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let w = base.join("w");
+    write(
+        &w,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nshared = { path = \"crates/shared\" }\n",
+    );
+    write(
+        &w,
+        "Cargo.lock",
+        "version = 4\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\nsource = \"registry+https://example.org\"\n",
+    );
+    write(
+        &w,
+        "crates/app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nderive = { path = \"../derive\" }\nshared.workspace = true\n",
+    );
+    write(&w, "crates/app/src/main.rs", "fn main() {}");
+    write(
+        &w,
+        "crates/app/build.rs",
+        "mod helper;\nfn main() { println!(\"cargo:rerun-if-changed=x\"); include_str!(\"schema.txt\"); }",
+    );
+    write(&w, "crates/app/helper.rs", "pub fn f() {}");
+    write(&w, "crates/app/schema.txt", "a");
+    write(
+        &w,
+        "crates/derive/Cargo.toml",
+        "[package]\nname = \"derive\"\nversion = \"0.1.0\"\n[lib]\nproc-macro = true\n[dependencies]\nparts = { path = \"../../../outside/parts\" }\n",
+    );
+    write(&w, "crates/derive/src/lib.rs", "// macros");
+    write(
+        &w,
+        "crates/shared/Cargo.toml",
+        "[package]\nname = \"shared\"\nversion = \"0.1.0\"\n",
+    );
+    write(&w, "crates/shared/src/lib.rs", "// ordinary");
+    write(
+        &base,
+        "outside/parts/Cargo.toml",
+        "[package]\nname = \"parts\"\nversion = \"0.1.0\"\n",
+    );
+    write(&base, "outside/parts/src/lib.rs", "// used by the macro");
+    for name in ["cargo", "rustc", "rustup"] {
+        write(&base, &format!("bin/{}", exe(name)), "launcher");
+    }
+    for toolchain in ["stable-host", "1.90-host"] {
+        for name in ["cargo", "rustc"] {
+            write(
+                &base,
+                &format!("rustup/toolchains/{toolchain}/bin/{}", exe(name)),
+                toolchain,
+            );
+        }
+    }
+    write(
+        &base,
+        "rustup/settings.toml",
+        "default_toolchain = \"stable\"\ndefault_host_triple = \"host\"\n",
+    );
+    std::fs::create_dir_all(base.join("cargo-home")).unwrap();
+    let text = |p: &str| base.join(p).to_str().unwrap().to_owned();
+    let vars = BTreeMap::from([
+        ("PATH".into(), text("bin")),
+        ("RUSTUP_HOME".into(), text("rustup")),
+        ("CARGO_HOME".into(), text("cargo-home")),
+    ]);
+    Machine { dir, vars }
+}
+
+impl Machine {
+    fn base(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap()
+    }
+    fn root(&self) -> PathBuf {
+        self.base().join("w")
+    }
+    fn project(&self) -> ProjectDescriptor {
+        let snapshot = WorkspaceSnapshot::scan(
+            &self.root(),
+            &SnapshotLimits::default(),
+            &CancelToken::default(),
+        )
+        .unwrap();
+        crate::providers::CargoProjects::new()
+            .discover_projects(&snapshot, &CancelToken::default())
+            .unwrap()
+            .remove(0)
+    }
+    fn build(&self, program: &str) -> Result<AgentBuild, ProviderError> {
+        let get = |name: &str| self.vars.get(name).cloned();
+        build(
+            &self.project(),
+            &self.root().join(program),
+            &BuildVariables(&get),
+        )
+    }
+    fn why(&self, program: &str) -> String {
+        self.build(program).unwrap_err().to_string()
+    }
+    fn app(&self) -> AgentBuild {
+        self.build(&format!("target/debug/{}", exe("app"))).unwrap()
+    }
+    /// The files named, relative to the folder all lies in.
+    fn files(&self) -> Vec<String> {
+        let base = self.base();
+        self.app()
+            .definition
+            .files
+            .iter()
+            .map(|f| {
+                f.strip_prefix(&base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_files_that_decide_what_runs_are_named_and_ordinary_sources_are_not() {
+    let m = machine();
+    assert_eq!(
+        m.files(),
+        [
+            // Needed by a procedural macro, so it runs at build time.
+            "outside/parts/Cargo.toml",
+            "outside/parts/src/lib.rs",
+            "rustup/settings.toml",
+            "w/Cargo.lock",
+            "w/Cargo.toml",
+            "w/crates/app/Cargo.toml",
+            "w/crates/app/build.rs",
+            "w/crates/app/helper.rs",
+            "w/crates/app/schema.txt",
+            "w/crates/derive/Cargo.toml",
+            "w/crates/derive/src/lib.rs",
+            "w/crates/shared/Cargo.toml",
+        ]
+    );
+    let built = m.app();
+    let code: Vec<_> = built
+        .definition
+        .code
+        .iter()
+        .map(|c| (c.kind, c.name.as_str()))
+        .collect();
+    assert_eq!(
+        code,
+        [
+            (BuildCodeKind::Script, "app"),
+            (BuildCodeKind::CompilerPlugin, "derive")
+        ]
+    );
+    assert_eq!(built.definition.external_packages, Some(1));
+}
+
+#[test]
+fn a_library_a_build_script_needs_counts_with_all_its_files() {
+    let m = machine();
+    write(
+        &m.root(),
+        "crates/app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[target.'cfg(unix)'.build-dependencies]\nshared.workspace = true\n",
+    );
+    assert!(m.files().contains(&"w/crates/shared/src/lib.rs".into()));
+}
+
+#[test]
+fn a_local_package_in_place_of_a_downloaded_one_counts_with_all_its_files() {
+    let m = machine();
+    write(
+        &m.root(),
+        ".cargo/config.toml",
+        "[patch.crates-io]\nx = { path = \"crates/shared\" }\n",
+    );
+    let files = m.files();
+    assert!(files.contains(&"w/crates/shared/src/lib.rs".into()));
+    assert!(files.contains(&"w/.cargo/config.toml".into()));
+}
+
+#[test]
+fn configuration_counts_wherever_cargo_reads_it() {
+    let m = machine();
+    write(&m.base(), ".cargo/config.toml", "include = \"more.toml\"\n");
+    write(&m.base(), ".cargo/more.toml", "[env]\nA = \"1\"\n");
+    write(&m.base(), "cargo-home/config.toml", "");
+    let files = m.files();
+    for file in [
+        ".cargo/config.toml",
+        ".cargo/more.toml",
+        "cargo-home/config.toml",
+    ] {
+        assert!(files.contains(&file.to_owned()), "{file}: {files:?}");
+    }
+    write(&m.base(), ".cargo/config.toml", "include = \"gone.toml\"\n");
+    assert!(m.why("target/debug/app").contains("gone.toml"));
+}
+
+#[test]
+fn programs_around_the_compiler_are_named_with_the_setting_that_chose_them() {
+    let mut m = machine();
+    write(&m.root(), &format!("tools/{}", exe("wrap")), "w");
+    write(
+        &m.root(),
+        ".cargo/config.toml",
+        &format!("[build]\nrustc-wrapper = \"tools/{}\"\n", exe("wrap")),
+    );
+    let built = m.app();
+    assert_eq!(
+        built.definition.programs["build.rustc-wrapper"],
+        m.root().join("tools").join(exe("wrap"))
+    );
+    assert!(
+        built
+            .definition
+            .code
+            .iter()
+            .any(|c| c.kind == BuildCodeKind::Wrapper && c.name == "build.rustc-wrapper")
+    );
+    // A variable wins over the file, as in Cargo.
+    write(&m.base(), &format!("bin/{}", exe("other")), "o");
+    m.vars.insert("RUSTC_WRAPPER".into(), "other".into());
+    let built = m.app();
+    assert!(built.definition.programs.contains_key("RUSTC_WRAPPER"));
+    // One that is not there is not passed over.
+    m.vars.insert("RUSTC_WRAPPER".into(), "nowhere".into());
+    assert!(m.why("target/debug/app").contains("nowhere"));
+}
+
+#[test]
+fn the_toolchains_own_cargo_runs_and_not_rustups_launcher() {
+    let mut m = machine();
+    let toolchain = |name: &str| m.base().join("rustup/toolchains").join(name).join("bin");
+    let stable = toolchain("stable-host");
+    let pinned = toolchain("1.90-host");
+    let plan = m.app().plan.invocation;
+    assert_eq!(plan.program, stable.join(exe("cargo")));
+    assert_eq!(
+        plan.env["RUSTC"],
+        stable.join(exe("rustc")).to_str().unwrap()
+    );
+    assert_eq!(plan.env["RUSTUP_AUTO_INSTALL"], "0");
+    assert_eq!(
+        std::env::split_paths(&plan.env["PATH"]).next().unwrap(),
+        stable
+    );
+    write(
+        &m.root(),
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.90\"\n",
+    );
+    assert_eq!(m.app().plan.invocation.program, pinned.join(exe("cargo")));
+    assert!(m.files().contains(&"w/rust-toolchain.toml".into()));
+    write(
+        &m.root(),
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.91\"\n",
+    );
+    assert!(
+        m.why("target/debug/app")
+            .contains("rustup toolchain install 1.91")
+    );
+    m.vars.insert("RUSTUP_TOOLCHAIN".into(), "stable".into());
+    assert_eq!(m.app().plan.invocation.program, stable.join(exe("cargo")));
+}
+
+#[test]
+fn the_command_builds_the_launched_program_and_nothing_else() {
+    let mut m = machine();
+    let args = |b: AgentBuild| b.plan.invocation.args.join(" ");
+    assert_eq!(
+        args(m.app()),
+        "build --frozen -p app --bin app --message-format=json"
+    );
+    let built = m.build(&format!("target/release/{}", exe("app"))).unwrap();
+    assert_eq!((built.target.as_str(), built.kind.as_str()), ("app", "bin"));
+    assert_eq!(built.output, m.root().join("target"));
+    assert_eq!(
+        args(built),
+        "build --frozen -p app --bin app --profile release --message-format=json"
+    );
+    for (program, why) in [
+        ("target/debug/other", "no package"),
+        ("target/debug/deps/app-1", "not where"),
+        ("target/--x/app", "not where"),
+        ("elsewhere/app", "not where"),
+        ("target/debug/../../elsewhere/app", "not where"),
+    ] {
+        let program = if cfg!(windows) {
+            format!("{program}.exe")
+        } else {
+            program.to_owned()
+        };
+        assert!(m.why(&program).contains(why), "{program}");
+    }
+    // The configuration's own output folder and target.
+    let out = m.base().join("out");
+    m.vars
+        .insert("CARGO_TARGET_DIR".into(), out.to_str().unwrap().into());
+    m.vars
+        .insert("CARGO_BUILD_TARGET".into(), "some-triple".into());
+    assert!(m.why("target/debug/app").contains("not where"));
+    let program = out.join("some-triple/debug").join(exe("app"));
+    assert!(m.build(program.to_str().unwrap()).is_ok());
+}
+
+#[test]
+fn what_is_not_understood_is_refused() {
+    let m = machine();
+    std::fs::remove_file(m.root().join("Cargo.lock")).unwrap();
+    assert!(m.why("target/debug/app").contains("Cargo.lock"));
+    let m = machine();
+    write(
+        &m.root(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/**\"]\n",
+    );
+    assert!(m.why("target/debug/app").contains("not understood"));
+    let m = machine();
+    write(&m.root(), ".cargo/config.toml", "include = 3\n");
+    assert!(m.why("target/debug/app").contains("not understood"));
+    let m = machine();
+    write(&m.root(), "crates/derive/Cargo.toml", "not toml");
+    assert!(m.why("target/debug/app").contains("cannot be read"));
+}
+
+#[test]
+fn agent_tests_download_nothing_either() {
+    let m = machine();
+    let get = |name: &str| m.vars.get(name).cloned();
+    let run = test_run(
+        &m.project(),
+        Some(&TestRequest::Run(TestSelection::All)),
+        &BuildVariables(&get),
+    )
+    .unwrap();
+    assert_eq!(run.plan.invocation.args[..2], ["test", "--frozen"]);
+    assert!(!run.definition.files.is_empty());
+}
+
+#[test]
+fn inputs_are_read_as_cargo_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("a b").join(exe("app"));
+    let escaped = program.to_str().unwrap().replace(' ', "\\ ");
+    write(
+        dir.path(),
+        "a b/app.d",
+        &format!("{escaped}: /x/src/main.rs /y\\ z/lib.rs\n"),
+    );
+    assert_eq!(
+        inputs(&program).unwrap().files,
+        [
+            PathBuf::from("/x/src/main.rs"),
+            PathBuf::from("/y z/lib.rs")
+        ]
+    );
+    // Another program's list, and none.
+    write(dir.path(), "a b/app.d", "/other: /x\n");
+    assert_eq!(inputs(&program), None);
+    assert_eq!(inputs(&dir.path().join("none")), None);
+}
+
+#[test]
+fn what_decides_how_a_program_is_built_is_looked_for_up_to_the_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "Cargo.toml", "[workspace]\n");
+    write(root, "app/Cargo.toml", "[package]\n");
+    write(root, "app/src/main.rs", "fn main() {}\n");
+    let found = definition_of(&[root.join("app/src/main.rs")]);
+    for name in [
+        "Cargo.toml",
+        "app/Cargo.toml",
+        // Neither exists: one that appears counts.
+        "app/build.rs",
+        ".cargo/config.toml",
+    ] {
+        assert!(found.contains(&root.join(name)), "{name}");
+    }
+}

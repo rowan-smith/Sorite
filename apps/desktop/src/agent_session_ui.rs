@@ -6,10 +6,14 @@
 //! accepts AG-012, so in a product build none of this is ever drawn.
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::agent_builds::{
+    BUILDING_RUNS_CODE, DEFAULT_BUILD_MINUTES, DEFAULT_BUILDS, MAX_BUILD_MINUTES, MAX_BUILDS,
+    OFFLINE_IS_NOT_ISOLATION,
+};
 use ide_core::agent_sessions::{AgentSessionState, CharterDraft};
 use ide_core::ai::run::RunId;
 use ide_core::contracts::wire::{AgentSessionId, CharterBudgets, OperationClass};
-use ide_workbench::model::agents::SessionRow;
+use ide_workbench::model::agents::{BuildRow, BuildRunRow, SessionRow};
 
 use ide_core::Notice;
 
@@ -29,6 +33,14 @@ pub(super) enum SessionAct {
     /// The highlighted evidence row was shown: highlight once.
     Highlighted,
     DeclineHttp(AgentSessionId, u64),
+    ApproveBuild {
+        session: AgentSessionId,
+        approval: u64,
+        builds: u32,
+        minutes: u32,
+    },
+    DeclineBuild(AgentSessionId, u64),
+    StopBuild(AgentSessionId, u64),
 }
 
 /// What an operation class lets the agent do, in the person's words.
@@ -53,6 +65,9 @@ fn class_words(class: OperationClass) -> &'static str {
         }
         OperationClass::HttpSend => {
             "Send saved HTTP requests to this computer (loopback), each only after you approve it"
+        }
+        OperationClass::BuildRun => {
+            "Build the programs of the run configurations listed below, each only after you approve what its build runs"
         }
         _ => "An operation this version does not describe",
     }
@@ -106,6 +121,12 @@ pub(super) fn charter_dialog(
                 } else {
                     draft.classes.remove(class);
                 }
+            }
+            if [OperationClass::TestsRun, OperationClass::BuildRun]
+                .iter()
+                .any(|class| asked.classes.contains(class))
+            {
+                ui.label(egui::RichText::new(BUILDING_RUNS_CODE).color(c.muted));
             }
             if asked.classes.is_empty() {
                 ui.weak("Nothing: the request names no operation.");
@@ -214,6 +235,122 @@ fn budgets(ui: &mut egui::Ui, b: &mut CharterBudgets) {
             row(ui, "Launches", &mut b.launches, m.launches);
             row(ui, "Stops", &mut b.stops, m.stops);
         });
+}
+
+/// A build the agent asked for: what it runs, and how often it may.
+fn build_approval(
+    ui: &mut egui::Ui,
+    session: AgentSessionId,
+    build: &BuildRow,
+    acts: &mut Vec<SessionAct>,
+) {
+    let c = style::colors(ui.ctx());
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(format!("Agent build ({})", build.state));
+        ui.strong(&build.title);
+        if let Some(why) = &build.reason {
+            ui.label(why);
+        }
+        if !build.changed.is_empty() {
+            ui.colored_label(
+                c.warning,
+                format!("Changed since you approved: {}", build.changed.join(", ")),
+            );
+        }
+        if !build.waiting {
+            return;
+        }
+        if let Some(command) = &build.command {
+            ui.monospace(command);
+        }
+        for line in &build.makes {
+            ui.label(egui::RichText::new(line).color(c.muted));
+        }
+        if !build.code.is_empty() {
+            ui.label("Runs while it builds:");
+            for line in &build.code {
+                ui.label(format!("• {line}"));
+            }
+        }
+        if !build.tools.is_empty() {
+            egui::CollapsingHeader::new(format!("Tools it starts ({})", build.tools.len()))
+                .id_salt(("agent-build-tools", session.0, build.id))
+                .show(ui, |ui| {
+                    for line in &build.tools {
+                        ui.label(egui::RichText::new(line).monospace().color(c.muted));
+                    }
+                });
+        }
+        ui.label(egui::RichText::new(BUILDING_RUNS_CODE).color(c.muted));
+        ui.label(egui::RichText::new(OFFLINE_IS_NOT_ISOLATION).color(c.muted));
+        let key = egui::Id::unique(("agent-build-limits", session.0, build.id));
+        let (mut builds, mut minutes) = ui
+            .data(|d| d.get_temp(key))
+            .unwrap_or((DEFAULT_BUILDS, DEFAULT_BUILD_MINUTES));
+        if !build.tests {
+            ui.horizontal_wrapped(|ui| {
+                for (label, value, max) in [
+                    ("Builds", &mut builds, MAX_BUILDS),
+                    ("Minutes each", &mut minutes, MAX_BUILD_MINUTES),
+                ] {
+                    ui.label(label);
+                    let r = ui.add(egui::DragValue::new(value).range(1..=max));
+                    r.widget_info(|| {
+                        let mut info = WidgetInfo::labeled(Role::SpinButton, true, label);
+                        info.value = Some(f64::from(*value));
+                        info
+                    });
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(key, (builds, minutes)));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let (label, hint) = if build.tests {
+                (
+                    "Approve Test Build",
+                    "Let the agent's test runs build with these files. Any change asks again.",
+                )
+            } else {
+                (
+                    "Approve Build",
+                    "Let the agent run exactly this build. A change to what it runs asks again; ordinary source files may change.",
+                )
+            };
+            let (r, chosen) = crate::components::granting_button(ui, label, true);
+            r.on_hover_text(hint);
+            if chosen {
+                acts.push(SessionAct::ApproveBuild {
+                    session,
+                    approval: build.id,
+                    builds,
+                    minutes,
+                });
+            }
+            if ui.button("Decline").clicked() {
+                acts.push(SessionAct::DeclineBuild(session, build.id));
+            }
+        });
+    });
+}
+
+/// One build of the agent, with a way to stop it.
+fn build_run(
+    ui: &mut egui::Ui,
+    session: AgentSessionId,
+    build: &BuildRunRow,
+    acts: &mut Vec<SessionAct>,
+) {
+    let c = style::colors(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(&build.text);
+        if build.running && ui.button("Stop Build").clicked() {
+            acts.push(SessionAct::StopBuild(session, build.build));
+        }
+    });
+    if let Some(note) = &build.note {
+        ui.label(egui::RichText::new(note).color(c.muted));
+    }
 }
 
 /// The session part of a run card in the Agents window.
@@ -353,6 +490,12 @@ pub(super) fn session_card(
             });
         });
     }
+    for build in &session.approvals {
+        crate::components::protected_area(ui, |ui| build_approval(ui, session.id, build, acts));
+    }
+    for build in &session.builds {
+        build_run(ui, session.id, build, acts);
+    }
     if !session.evidence.is_empty() {
         let wanted = highlight
             .filter(|(s, _)| *s == session.id)
@@ -436,6 +579,24 @@ impl SoriteApp {
             }
             SessionAct::DeclineHttp(id, request) => {
                 self.ide.decline_agent_http(id, request);
+                Ok(())
+            }
+            SessionAct::ApproveBuild {
+                session,
+                approval,
+                builds,
+                minutes,
+            } => {
+                self.ide
+                    .approve_agent_build(session, approval, builds, minutes);
+                Ok(())
+            }
+            SessionAct::DeclineBuild(id, approval) => {
+                self.ide.decline_agent_build(id, approval);
+                Ok(())
+            }
+            SessionAct::StopBuild(id, build) => {
+                self.ide.stop_agent_build(id, build);
                 Ok(())
             }
         };

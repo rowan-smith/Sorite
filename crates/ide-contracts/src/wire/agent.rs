@@ -63,10 +63,14 @@ pub enum OperationClass {
     /// credentials (AG-017).
     #[serde(rename = "http.send")]
     HttpSend,
+    /// Build the program of an approved run configuration, each build held
+    /// to the plan the person approved (AG-020, ADR 0118). Test builds only.
+    #[serde(rename = "build.run")]
+    BuildRun,
 }
 
 impl OperationClass {
-    pub const ALL: [OperationClass; 12] = [
+    pub const ALL: [OperationClass; 13] = [
         OperationClass::DebugObserve,
         OperationClass::DebugObserveUser,
         OperationClass::DebugLaunch,
@@ -79,6 +83,7 @@ impl OperationClass {
         OperationClass::ProfileCapture,
         OperationClass::ArtifactsInspect,
         OperationClass::HttpSend,
+        OperationClass::BuildRun,
     ];
 
     /// The stable identifier (`debug.observe`).
@@ -96,6 +101,7 @@ impl OperationClass {
             OperationClass::ProfileCapture => "profile.capture",
             OperationClass::ArtifactsInspect => "artifacts.inspect",
             OperationClass::HttpSend => "http.send",
+            OperationClass::BuildRun => "build.run",
         }
     }
 

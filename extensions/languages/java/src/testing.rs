@@ -17,7 +17,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ide_language_api::build_definition::{
+    AgentTests, BuildDefinition, BuildVariables, definition_plan,
+};
 use ide_language_api::prelude::*;
+use ide_language_api::support::read_small_file;
 use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
 use crate::providers::BuildKind;
@@ -561,6 +565,161 @@ pub(crate) fn plan(
             reports,
         }),
     })
+}
+
+/// The tests as an agent may run them (ADR 0118): offline.
+/// Build files, plugins of the build (`buildSrc`, `.mvn`) and the person's
+/// own init scripts all run while it builds.
+pub(crate) fn agent_plan(
+    project: &ProjectDescriptor,
+    request: Option<&TestRequest>,
+    variables: &BuildVariables<'_>,
+) -> Result<AgentTests, ProviderError> {
+    let kind = BuildKind::of(&project.root);
+    let (tool, offline) = match kind {
+        BuildKind::Maven => (program(&project.root, "mvnw", "mvn"), "-o"),
+        BuildKind::Gradle => (program(&project.root, "gradlew", "gradle"), "--offline"),
+        BuildKind::Standalone => {
+            return Err(ProviderError::Invalid(
+                "tests run through Maven or Gradle; this folder has neither".into(),
+            ));
+        }
+    };
+    let mut plan = match request {
+        Some(request) => plan(project, request)?,
+        None => definition_plan(tool, &project.root, BTreeMap::new()),
+    };
+    if !plan.invocation.args.is_empty() {
+        plan.invocation.args.insert(0, offline.to_owned());
+    }
+    let root = &project.root;
+    let home = variables.home();
+    let mut definition = BuildDefinition::default();
+    if plan.invocation.program.components().count() > 1 {
+        wrapper_installed(root, kind, variables)?;
+    }
+    if kind == BuildKind::Gradle {
+        definition.add_below(root, &|name| {
+            name.ends_with(".gradle")
+                || name.ends_with(".gradle.kts")
+                || name.ends_with(".versions.toml")
+                || name.ends_with(".lockfile")
+                || matches!(
+                    name,
+                    "gradle.properties"
+                        | "gradle-wrapper.properties"
+                        | "gradle-wrapper.jar"
+                        | "gradlew"
+                        | "gradlew.bat"
+                )
+        })?;
+        for own in ["buildSrc", "build-logic"] {
+            if root.join(own).is_dir() {
+                definition.add_below(&root.join(own), &|_| true)?;
+            }
+        }
+        let gradle = variables
+            .get("GRADLE_USER_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(".gradle")));
+        if let Some(gradle) = gradle {
+            definition.add_existing(
+                &gradle,
+                &["gradle.properties", "init.gradle", "init.gradle.kts"],
+            )?;
+            if gradle.join("init.d").is_dir() {
+                definition.add_below(&gradle.join("init.d"), &|_| true)?;
+            }
+        }
+    } else {
+        definition.add_below(root, &|name| {
+            name == "pom.xml" || name.ends_with(".pom") || name == "mvnw" || name == "mvnw.cmd"
+        })?;
+        definition.add_above(root, &["pom.xml"])?;
+        if root.join(".mvn").is_dir() {
+            definition.add_below(&root.join(".mvn"), &|_| true)?;
+        }
+        if let Some(home) = &home {
+            definition.add_existing(
+                &home.join(".m2"),
+                &["settings.xml", "extensions.xml", "toolchains.xml"],
+            )?;
+        }
+    }
+    definition.add_program("build tool", &plan.invocation.program, root, variables);
+    let java = variables
+        .get("JAVA_HOME")
+        .map_or_else(|| PathBuf::from("java"), |h| Path::new(&h).join("bin/java"));
+    definition.add_program("java", &java, root, variables);
+    Ok(AgentTests {
+        plan,
+        builds: true,
+        definition,
+    })
+}
+
+/// A wrapper downloads its build tool when it is missing, whatever it is
+/// told about being offline.
+fn wrapper_installed(
+    root: &Path,
+    kind: BuildKind,
+    variables: &BuildVariables<'_>,
+) -> Result<(), ProviderError> {
+    let (settings, own, folder) = if kind == BuildKind::Gradle {
+        (
+            "gradle/wrapper/gradle-wrapper.properties",
+            "GRADLE_USER_HOME",
+            ".gradle",
+        )
+    } else {
+        (
+            ".mvn/wrapper/maven-wrapper.properties",
+            "MAVEN_USER_HOME",
+            ".m2",
+        )
+    };
+    let missing = || {
+        ProviderError::Invalid(format!(
+            "the project's wrapper ({settings}) would download its build tool; run it once yourself first"
+        ))
+    };
+    let text = read_small_file(&root.join(settings), 64 * 1024).ok_or_else(missing)?;
+    let url = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("distributionUrl"))
+        .map(|l| l.trim_start_matches([' ', '=', ':']).trim())
+        .ok_or_else(missing)?;
+    let name = url
+        .rsplit(['/', '\\'])
+        .next()
+        .and_then(|n| n.strip_suffix(".zip").or_else(|| n.strip_suffix(".tar.gz")))
+        .filter(|n| !n.is_empty() && !n.contains(".."))
+        .ok_or_else(missing)?;
+    let base = variables
+        .get(own)
+        .map(PathBuf::from)
+        .or_else(|| variables.home().map(|h| h.join(folder)))
+        .ok_or_else(missing)?
+        .join("wrapper/dists");
+    // `<name>/<digest of the address>/<unpacked tool>`; Maven's own script
+    // leaves `-bin` out.
+    let installed = [name, name.trim_end_matches("-bin")].iter().any(|name| {
+        std::fs::read_dir(base.join(name))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|digest| {
+                std::fs::read_dir(digest.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|e| {
+                        e.path().is_dir() && (e.path().join("bin").is_dir())
+                            || (e.file_name() == "bin" && e.path().is_dir())
+                    })
+            })
+    });
+    installed.then_some(()).ok_or_else(missing)
 }
 
 pub(crate) fn debug_plan(

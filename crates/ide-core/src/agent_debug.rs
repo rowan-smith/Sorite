@@ -32,6 +32,7 @@ use serde::Serialize;
 use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_sessions::{Acquire, AgentRefusal, OwnedResource};
+use crate::build_records::ProgramCheck;
 use crate::trust::Permission;
 use ide_process::Holder;
 
@@ -171,6 +172,17 @@ fn add_layer<'a>(held: &mut InitialBreakpoints, set: impl Iterator<Item = &'a Ag
     }
 }
 
+/// What an agent's debug session runs, as the agent is told.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct LaunchedProgram {
+    #[serde(flatten)]
+    check: ProgramCheck,
+    /// Applied proposals the program was built with; none unless it is up
+    /// to date.
+    includes: Vec<u64>,
+    evidence: Option<ide_contracts::wire::EvidenceId>,
+}
+
 fn refused(why: impl Into<String>) -> ContractError {
     agent_refusal_error(&AgentRefusal::Denied(why.into()))
 }
@@ -279,6 +291,18 @@ impl Ide {
         cx: &CallContext,
         configuration: &str,
     ) -> Result<u64, ContractError> {
+        self.agent_debug_launch_checked(cx, configuration)
+            .map(|(id, _)| id)
+    }
+
+    /// [`Ide::agent_debug_launch`], with what is known about the program:
+    /// whether it is what its sources say (ADR 0118). One an agent built
+    /// and something else wrote since is not started.
+    pub(crate) fn agent_debug_launch_checked(
+        &mut self,
+        cx: &CallContext,
+        configuration: &str,
+    ) -> Result<(u64, Option<LaunchedProgram>), ContractError> {
         let session = Self::bound_session(cx)?;
         let folder = self
             .run_configuration(configuration)
@@ -358,6 +382,9 @@ impl Ide {
                 crate::agent_sessions::BudgetKind::DebugSessions,
             )));
         }
+        let checked = self
+            .agent_program_ready(session, configuration)
+            .map_err(refused)?;
         self.agent_acquire(session, Acquire::DebugSession)?;
         if let Err(e) = self.agent_acquire(session, Acquire::Launch) {
             self.agent_release(session, Acquire::DebugSession);
@@ -401,7 +428,43 @@ impl Ide {
             self.debug_stop_session(debug);
             return Err(agent_refusal_error(&refusal));
         }
-        Ok(debug)
+        let program = checked.map(|check| self.agent_launched_program(session, debug, check));
+        Ok((debug, program))
+    }
+
+    /// Record what debug session `debug` runs, so that what is seen in it
+    /// can be cited for a change only if the program has that change.
+    fn agent_launched_program(
+        &mut self,
+        session: AgentSessionId,
+        debug: u64,
+        check: ProgramCheck,
+    ) -> LaunchedProgram {
+        let includes = self.agent_included(session, &check);
+        let mut summary = format!(
+            "debug session {debug} runs a program that is {}: {}",
+            check.state.label(),
+            check.reason
+        );
+        if !includes.is_empty() {
+            let ids: Vec<String> = includes.iter().map(u64::to_string).collect();
+            summary.push_str(&format!("; built with applied proposal {}", ids.join(", ")));
+        }
+        let mut program = LaunchedProgram {
+            check,
+            includes,
+            evidence: None,
+        };
+        let value = serde_json::to_value(&program).unwrap_or(serde_json::Value::Null);
+        program.evidence = self.record_observation(
+            session,
+            "build",
+            &format!("program of debug session {debug}"),
+            debug,
+            &summary,
+            &value,
+        );
+        program
     }
 
     fn agent_acquire(&mut self, id: AgentSessionId, what: Acquire) -> Result<(), ContractError> {

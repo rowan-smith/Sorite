@@ -1,6 +1,6 @@
 # 0115: Agent, skill and capability management
 
-- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Agent runs get no chosen files: the design of AW-015 is [proposed below](#agent-runs-amendment) and not decided.
+- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Chosen files in agent runs: [amendment below](#agent-runs-amendment), accepted on 2026-12-26 and not yet built.
 - Date: 2026-12-25
 - Specification: [Agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md).
 - Builds on ADRs 0051/0053/0054/0055/0056, 0072, 0076/0077, 0080–0082, 0092/0098 and 0112. Preserves open ADR 0093 decision.
@@ -25,11 +25,11 @@ Separate backends duplicate policy and lifecycle. Making MCP the source of truth
 
 Adds bounded on-demand metadata/read-model cost and parsing/security responsibilities. Require scoped identity, hostile-source/config, registry/adapter parity, no execution/network on inspect, invalidation/revocation, native scenes and matched measurements. See specification and package. Actual external model use and production adapter decisions remain unverified/open; no productivity or performance claim.
 
-## Proposed amendment (2026-12-26): chosen files in agent runs {#agent-runs-amendment}
+## Amendment (2026-12-26): chosen files in agent runs {#agent-runs-amendment}
 
-:::warning[Proposed, not implemented]
+:::warning[Accepted, not built yet]
 
-Requested by the owner at the [AW-014 checkpoint](../roadmap/agentic-workbench-validation.md#aw-014-owner) and not yet decided. Agent runs get no agent definitions, instructions or skills until this is approved separately.
+Accepted by the owner on 2026-12-26 with [further requirements](../roadmap/agentic-workbench-validation.md#aw-015-owner). Agent runs get no agent definitions, instructions or skills until it is built and the owner turns it on separately.
 
 :::
 
@@ -39,7 +39,7 @@ Requested by the owner at the [AW-014 checkpoint](../roadmap/agentic-workbench-v
 - An agent run has no such preview. Starting it sends the plan request at once: the objective and the list of tools. After the plan is approved, every step sends the objective, the plan and the results so far again, so whatever is included is paid for **at every step**.
 - An agent can already read an instruction file with its reading tools when the folder is shared. It then arrives as tool output, unreviewed and marked as data. This amendment does not change that.
 
-### Decision (proposed)
+### Decision on agent runs
 
 1. **Nothing is included on its own.** A run starts with no files. The person ticks project files for this run. Files already chosen for the workspace's conversations are listed first and are not ticked. The choice for one run is never saved as a default.
 2. **Project files only.** Files of personal folders are listed as "stays on this computer" and cannot be ticked. The host refuses them as well, whatever the settings say.

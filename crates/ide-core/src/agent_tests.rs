@@ -76,6 +76,11 @@ pub struct AgentTestReport {
     pub coverage: Option<AgentCoverage>,
     /// Applied proposals this run verifies.
     pub verifies: Vec<u64>,
+    /// Why it verifies none, when some were applied.
+    pub note: Option<String>,
+    /// The approval asked for because what decides which code the tests'
+    /// build runs is not what it was when the charter was approved.
+    pub approval: Option<u64>,
     /// The observed-evidence record of the results, once finished.
     pub evidence: Option<EvidenceId>,
 }
@@ -300,7 +305,9 @@ impl Ide {
         let Some(state) = self.test_explorer.run(kept.run) else {
             return true;
         };
-        if state.state == TestRunState::Running {
+        if state.state == TestRunState::Running
+            || (state.task).is_some_and(|task| self.agent_tests_to_ask(session, task))
+        {
             return false;
         }
         !kept
@@ -350,6 +357,24 @@ impl Ide {
                 functions: (c.totals.functions.covered, c.totals.functions.total),
                 files: c.files,
             });
+        // A run counts for a change only when it surely ran the changed
+        // code (ADR 0118).
+        let start = state.task.and_then(|task| self.agent_start(task));
+        let note = (!kept.verifies.is_empty())
+            .then_some(start.as_ref())
+            .flatten()
+            .and_then(|start| {
+                if !start.builds {
+                    Some("these tests run programs built earlier, so they say nothing about the applied proposals: the person has to build first".to_owned())
+                } else if !start.changed.is_empty() {
+                    Some(format!(
+                        "what decides which code the build runs changed during the run ({}), so it verifies nothing",
+                        start.changed.join(", ")
+                    ))
+                } else {
+                    None
+                }
+            });
         let mut report = AgentTestReport {
             run,
             project: kept.project.clone(),
@@ -362,7 +387,16 @@ impl Ide {
             failing,
             failing_total,
             coverage,
-            verifies: kept.verifies.clone(),
+            verifies: if note.is_some() {
+                Vec::new()
+            } else {
+                kept.verifies.clone()
+            },
+            note,
+            approval: start
+                .is_some_and(|s| s.refused.is_some())
+                .then(|| self.agent_tests_approval(session, &kept.project))
+                .flatten(),
             evidence: kept.evidence,
         };
         // Coverage is read after its tests: record once it is settled too.
@@ -372,10 +406,10 @@ impl Ide {
             .is_none_or(|c| c.state != "running" && c.state != "reading");
         if state.state != TestRunState::Running && coverage_settled && kept.evidence.is_none() {
             let value = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
-            let verifies = if kept.verifies.is_empty() {
+            let verifies = if report.verifies.is_empty() {
                 String::new()
             } else {
-                let ids: Vec<String> = kept.verifies.iter().map(u64::to_string).collect();
+                let ids: Vec<String> = report.verifies.iter().map(u64::to_string).collect();
                 format!("; verifies applied proposal {}", ids.join(", "))
             };
             let summary = format!(

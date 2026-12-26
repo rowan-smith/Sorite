@@ -1,8 +1,8 @@
 # 0118: An agent rebuilds an approved program
 
-- Status: **Proposed**, 2026-12-26. Nothing described here exists or is enabled. Agents still cannot build.
+- Status: **Accepted** by the owner on 2026-12-26 ([decision](../roadmap/agentic-operation-validation.md#ag-020-owner)), Rust first and in test builds only. A product build refuses it until the mandatory tests, an independent review and a separate decision of the owner.
 - Date: 2026-12-26
-- Would amend [0076](./0076-bounded-agent-sessions.md) and [0077](./0077-controlled-agentic-debugging.md), and builds on [0012](./0012-process-supervision.md), [0063](./0063-run-configurations.md) and [0102](./0102-agent-process-containment.md). Threat model: [proposed additions](../roadmap/agentic-operation-security.md#proposed-builds). Owner request: [AG-019](../roadmap/agentic-operation-validation.md#ag-019-owner).
+- Amends [0076](./0076-bounded-agent-sessions.md) and [0077](./0077-controlled-agentic-debugging.md), and builds on [0012](./0012-process-supervision.md), [0063](./0063-run-configurations.md) and [0102](./0102-agent-process-containment.md). Threat model: [additions](../roadmap/agentic-operation-security.md#proposed-builds). Owner request: [AG-019](../roadmap/agentic-operation-validation.md#ag-019-owner).
 
 ## Context
 
@@ -15,7 +15,7 @@ What exists today, read from the code on 2026-12-26:
 - Providers report the programs a build made (`BuildArtifact`). Nothing records which sources a program was built from, so Sorite cannot tell whether an existing program is up to date.
 - `tests.run` already builds and runs workspace code. For Rust it passes neither `--locked` nor `--offline`, so an agent's test run may let Cargo download dependencies or change `Cargo.lock` ([finding](#finding-test-runs)).
 
-## Decision (proposed)
+## Decision
 
 ### 1. One operation, one class
 
@@ -93,7 +93,7 @@ A build succeeds for the agent only if the tool ended successfully, reported a p
 
 Resolution and output reading are those of the task runner, the approval is an entry of the charter, processes go through the supervisor, waiting through the tool waits, and results through the evidence records. New are the build approval, the plan digest, the build record and one provider capability: the agent form of a build, its definition files and its inputs. There is no second runner.
 
-## Security amendments (proposed, continuing 1 to 7 of ADR 0076) {#security-amendments}
+## Security amendments (continuing 1 to 7 of ADR 0076) {#security-amendments}
 
 8. **Building is its own permission.** No other class, configuration or existing tool implies it.
 9. **The approval covers the resolved plan**, checked again immediately before the start, never only the configuration's name.
@@ -105,7 +105,28 @@ Resolution and output reading are those of the task runner, the approval is an e
 
 ## Finding: agent test runs {#finding-test-runs}
 
-`tests.run` compiles code already, with less protection than proposed here: its approval does not cover the build definition, and Cargo may download dependencies or change the lock file. Accepting this record would apply amendments 10 and 11 to agent test runs as well. An agent test run would then be refused where the dependencies were never fetched. It is written down separately because it narrows something that is allowed today.
+`tests.run` compiles code already, with less protection than proposed here: its approval does not cover the build definition, and Cargo may download dependencies or change the lock file. With the acceptance of this record, amendments 10 and 11 apply to agent test runs as well. An agent test run is then refused where the dependencies were never fetched, which narrows something that was allowed before.
+
+## Additions of the owner {#owner-additions}
+
+Accepted on 2026-12-26 with these requirements:
+
+1. Build scripts, procedural macros, compiler wrappers, local dependencies and generated code count as code that can run.
+2. The fingerprint covers the identity of executables, the configuration that applies, the build definitions of local dependencies and the executable inputs of the build.
+3. The time between checking a plan and starting its process is dealt with.
+4. The protections of dependencies and build definitions apply to agent test runs.
+5. Cargo's offline resolution is told apart from network isolation.
+6. An outdated or unverifiable program never counts as verification of a reviewed fix.
+7. The existing supervisor, task runner, evidence records and waiting are reused.
+
+## As built {#as-built}
+
+Differences from the text above, 2026-12-26:
+
+- Section 3: besides Cargo and the compiler, the approval lists the linker, wrappers and the compiler's own library.
+- Section 5: a program reached through a link is *unverifiable*. The person's settings and manifests count for the state of a program too, not only the inputs Cargo names.
+- Section 6: a person who starts a build while an agent's runs is refused with a notification that leads to **Stop Build**, instead of a question. A proposal applied during a build gives no notice of its own; the result says that the program is out of date.
+- Amendments 10 and 11 hold for the test runs of all six languages, not only Cargo's.
 
 ## Alternatives considered
 
@@ -126,4 +147,4 @@ Resolution and output reading are those of the task runner, the approval is an e
 
 ## Before it could be enabled
 
-The [proposed tests 19 to 30](../roadmap/agentic-operation-security.md#proposed-build-tests) pass on Linux and Windows, with a real Cargo project that has a build script and a procedural macro; an independent review of the change; and the owner's separate decision to turn it on. Until then the class would exist in test builds only, as debugging did before AG-012.
+The [tests 19 to 30](../roadmap/agentic-operation-security.md#proposed-build-tests) pass on Linux and Windows, with a real Cargo project that has a build script and a procedural macro; an independent review of the change; and the owner's separate decision to turn it on. Until then the class exists in test builds only, as debugging did before AG-012.

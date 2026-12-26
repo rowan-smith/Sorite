@@ -327,6 +327,9 @@ On Linux and Windows an agent can also run tests to check a fix you applied. It 
 
 - It names only tests Sorite discovered, never command-line arguments, filters or environment. Sorite builds the command exactly as for your own runs.
 - It runs one test run at a time, with or without coverage, and can cancel only its own runs. Your runs in the Tests window are never touched.
+- The run installs and downloads nothing: restore packages yourself first. Code that runs while the tests are built can still use the network.
+- If a file that decides how the tests are built changed since you approved the session (a manifest, lock file, build script or test configuration), the run is refused and the session card asks you to approve it again.
+- C and C++ tests run the programs you built last, so such a run does not count as a check of a fix.
 - It reads the counts, the failing test names (up to 32) and coverage totals, not the output. A finished run becomes evidence it can cite; a run started after you applied its proposed fix says which proposal it verifies.
 - It can wait for a run to finish in one request instead of asking again and again, so a long run does not use up the session's operations budget. The same goes for the debugger's next stop, profiles, saved requests and problems.
 - **End** or **Take Over** stops a run that is still going; finished results stay in the Tests window.

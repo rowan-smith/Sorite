@@ -116,7 +116,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// P4-037. 3.43 added debugging a page in a browser
 /// ([`DebugRequest::Page`]), P4-037. 3.44 added recording a program that
 /// runs already ([`LanguageProvider::records_running`],
-/// [`LanguageProvider::attach_profile`]), P4-037A.
+/// [`LanguageProvider::attach_profile`]), P4-037A. 3.45 added the builds and
+/// test runs an agent may start and what decides which code they run
+/// ([`LanguageProvider::agent_build`], [`LanguageProvider::agent_tests`],
+/// [`LanguageProvider::build_inputs`]), AG-020.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -125,7 +128,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 43);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 45);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1182,6 +1185,52 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _request: &crate::testing::TestRequest,
     ) -> Result<TaskPlan, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    /// The build of `program`, one of this project's, that an agent may
+    /// start (contract 3.45). Refuse unless the tool has a form that
+    /// downloads nothing and keeps the lock file, and what it runs can be
+    /// named. Reads files; never runs a tool.
+    fn agent_build(
+        &self,
+        project: &ProjectDescriptor,
+        _program: &Path,
+        _variables: &crate::build_definition::BuildVariables<'_>,
+    ) -> Result<crate::build_definition::AgentBuild, ProviderError> {
+        Err(ProviderError::Invalid(format!(
+            "agents cannot build {} projects yet",
+            project.language
+        )))
+    }
+
+    /// [`LanguageProvider::resolve_tests`] for an agent, under the terms of
+    /// [`LanguageProvider::agent_build`] (contract 3.45). Without a
+    /// request the host only wants to know what decides how the project's
+    /// tests are built, whichever of them run: the plan then names the
+    /// program and its variables, and is never started.
+    fn agent_tests(
+        &self,
+        project: &ProjectDescriptor,
+        _request: Option<&crate::testing::TestRequest>,
+        _variables: &crate::build_definition::BuildVariables<'_>,
+    ) -> Result<crate::build_definition::AgentTests, ProviderError> {
+        Err(ProviderError::Invalid(format!(
+            "agents cannot run the tests of {} projects: Sorite knows no form of them that installs nothing",
+            project.language
+        )))
+    }
+
+    /// What `program` was built from, as its build tool wrote it down
+    /// (contract 3.45). `None` when it wrote nothing: the host then
+    /// cannot say whether the program is up to date.
+    fn build_inputs(&self, _program: &Path) -> Option<crate::build_definition::BuildInputs> {
+        None
+    }
+
+    /// Why a build of [`LanguageProvider::agent_build`] ended, from its
+    /// error output (contract 3.45).
+    fn build_blocked(&self, _errors: &str) -> Option<crate::build_definition::BuildBlocked> {
+        None
     }
 
     /// How a coverage run of `project` uses `folder`, the host's empty

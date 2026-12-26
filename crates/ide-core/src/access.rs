@@ -250,6 +250,9 @@ pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> b
         | OperationClass::ArtifactsInspect => available,
         // AG-017: approved saved HTTP requests to loopback destinations.
         OperationClass::HttpSend => available,
+        // AG-020: builds of an approved program, in test builds until the
+        // owner turns them on (ADR 0118).
+        OperationClass::BuildRun => available && AGENT_TEST_BUILD,
         // A class added later is denied until it is decided.
         _ => false,
     }
@@ -263,6 +266,7 @@ pub const fn runs_processes(class: OperationClass) -> bool {
         OperationClass::TestsRun
             | OperationClass::ProfileCapture
             | OperationClass::ArtifactsInspect
+            | OperationClass::BuildRun
     )
 }
 
@@ -672,7 +676,7 @@ impl Access<'_> {
             && !class.is_some_and(runs_processes)
         {
             return Err(denied(
-                "in an agent session, tasks run only through the charter, and only its test runs, profiles and listings",
+                "in an agent session, tasks run only through the charter, and only its test runs, profiles, listings and builds",
                 Some("the owner's decision at checkpoint AG-006"),
             ));
         }

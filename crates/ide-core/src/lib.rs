@@ -7,6 +7,7 @@
 //! app is one client of this API, the benchmark tool another.
 
 pub mod access;
+pub mod agent_builds;
 pub mod agent_debug;
 pub mod agent_debug_tools;
 pub mod agent_evidence;
@@ -35,6 +36,8 @@ pub mod artifacts;
 pub mod attach;
 mod background;
 pub mod breakpoints;
+pub mod build_fingerprint;
+pub mod build_records;
 pub mod capabilities;
 mod capability_handlers;
 mod command_handlers;

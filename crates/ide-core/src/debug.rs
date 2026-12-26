@@ -1934,6 +1934,15 @@ impl Ide {
     }
 
     /// Live sessions `holder` answers for (children included).
+    /// Whether a program of folder `root` is being debugged, by anyone.
+    pub(crate) fn debugging_in(&self, root: &Path) -> bool {
+        self.debug
+            .sessions
+            .iter()
+            .filter(|a| a.session.state().is_live())
+            .any(|a| a.authorization.root().is_none_or(|r| r == root))
+    }
+
     pub(crate) fn debug_live_held(&self, holder: Holder) -> Vec<u64> {
         self.debug
             .sessions

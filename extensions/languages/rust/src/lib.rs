@@ -9,6 +9,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
+mod agent_build;
 mod dependencies;
 pub mod frameworks;
 mod inspections;

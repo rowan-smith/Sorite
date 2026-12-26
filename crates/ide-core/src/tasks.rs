@@ -13,7 +13,7 @@
 //! is inferred from the exit code.
 
 use crate::invalidations::Invalidation;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Read;
@@ -23,14 +23,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ide_languages::provider::{
-    BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
-    OutputParser, OutputStream, ParsedItem, Preparation, ProjectDescriptor, ProviderId,
-    ProviderRole, RawOutput, TaskAction, TaskDescriptor, TaskOptions, TaskPlan, TaskSeverity,
-    TestOutcome, TestResult, ToolchainRequest, ToolchainStatus,
+    BuildArtifact, BuildBlocked, BuildDefinition, BuildVariables, CancelToken, DebugConfig,
+    DebugRequest, LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem,
+    Preparation, ProjectDescriptor, ProviderId, ProviderRole, RawOutput, TaskAction,
+    TaskDescriptor, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainRequest,
+    ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
+use crate::build_fingerprint::{Compared, Fingerprint};
+use crate::build_records::{BuildRecord, Ended, Looking, ProgramCheck};
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 pub use crate::shared_ids::RunId;
 use crate::subsystem::{Cx, Subsystem};
@@ -224,6 +227,8 @@ struct RunInner {
     cwd: Option<PathBuf>,
     /// What it was started with, made safe to show.
     launch: Option<Arc<LaunchRecord>>,
+    /// How an agent's run compared with what the person approved.
+    agent: Option<AgentStart>,
     terminal: Option<TaskTerminal>,
     started: Option<Instant>,
     finished: Option<Instant>,
@@ -255,6 +260,12 @@ struct RunShared {
     /// Who answers for the run's process tree: an agent session's test
     /// runs (AG-013) start contained under its own supervisor (ADR 0102).
     holder: ide_process::Holder,
+    /// An agent's build or test run: what the person approved (ADR 0118).
+    agent: Option<AgentForm>,
+    /// Record what the programs it builds were built from.
+    records: Option<Records>,
+    /// Proposals already applied when it was queued.
+    applied: Vec<u64>,
     waker: Arc<dyn Fn() + Send + Sync>,
     /// [`TaskState::changed`].
     changed: Arc<AtomicBool>,
@@ -422,7 +433,12 @@ pub(crate) struct TaskState {
     /// it wrote (often in a build folder nothing watches) can change the
     /// project model, so discovery runs again.
     restored: bool,
+    /// What the programs built lately were built from (ADR 0118).
+    records: Records,
 }
+
+/// Shared with the run threads.
+pub(crate) type Records = Arc<Mutex<Vec<BuildRecord>>>;
 
 impl fmt::Debug for TaskState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -447,7 +463,24 @@ impl TaskState {
             artifacts_seen: 0,
             restores_seen: Vec::new(),
             restored: false,
+            records: Records::default(),
         }
+    }
+
+    /// How agent run `id` compared with what was approved.
+    pub(crate) fn agent_start(&self, id: RunId) -> Option<AgentStart> {
+        lock(&self.run(id)?.inner).agent.clone()
+    }
+
+    /// Active runs in `root` that build, test or run something, with who
+    /// answers for them.
+    pub(crate) fn building_in(&self, root: &Path) -> Vec<(RunId, ide_process::Holder, String)> {
+        self.runs
+            .iter()
+            .filter(|r| r.root == root && lock(&r.inner).state.is_active())
+            .filter(|r| !matches!(r.config.command, TaskCommand::Service { .. }))
+            .map(|r| (r.id, r.holder, r.config.label.clone()))
+            .collect()
     }
 
     /// The project a run belongs to, if any.
@@ -668,7 +701,18 @@ impl Ide {
         folder: Option<&Path>,
         holder: ide_process::Holder,
     ) -> Result<RunId, String> {
-        self.queue_task(config, folder, None, holder)
+        self.queue_task(config, folder, None, holder, None)
+    }
+
+    /// Queue an agent's build (ADR 0118): started only if it is still what
+    /// the person approved.
+    pub(crate) fn run_agent_build(
+        &mut self,
+        config: TaskConfig,
+        holder: ide_process::Holder,
+        form: AgentForm,
+    ) -> Result<RunId, String> {
+        self.queue_task(config, None, None, holder, Some(form))
     }
 
     /// Queue a test listing or run of `project` (Phase 3 026) as a task,
@@ -680,10 +724,24 @@ impl Ide {
         request: ide_languages::testing::TestRequest,
         holder: ide_process::Holder,
     ) -> Result<RunId, String> {
+        let config = self.tests_task(project, label)?;
+        // An agent's run is held to the build definition the person
+        // approved with the charter (ADR 0118).
+        let form = match holder {
+            ide_process::Holder::AgentSession(session) => {
+                Some(self.agent_tests_form(ide_contracts::wire::AgentSessionId(session), project)?)
+            }
+            ide_process::Holder::Person => None,
+        };
+        self.queue_task(config, None, Some(request), holder, form)
+    }
+
+    /// The task of `project`'s test runs.
+    pub(crate) fn tests_task(&self, project: &str, label: String) -> Result<TaskConfig, String> {
         let provider = self
             .tests_provider_of(project)
             .ok_or_else(|| "this project has no tests provider".to_string())?;
-        let config = TaskConfig {
+        Ok(TaskConfig {
             id: TaskId(format!("tests:{project}")),
             label,
             action: TaskAction::Test,
@@ -699,8 +757,7 @@ impl Ide {
             env: Vec::new(),
             configuration: None,
             terminal: false,
-        };
-        self.queue_task(config, None, Some(request), holder)
+        })
     }
 
     /// The tasks provider id of `project`'s language.
@@ -729,6 +786,7 @@ impl Ide {
         folder: Option<&Path>,
         tests: Option<ide_languages::testing::TestRequest>,
         holder: ide_process::Holder,
+        agent: Option<AgentForm>,
     ) -> Result<RunId, String> {
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the folder it was given,
@@ -742,6 +800,9 @@ impl Ide {
             _ => self.task_home(&config).ok_or("no workspace is open")?,
         };
         self.target_ready(&home).map_err(|e| e.to_string())?;
+        if holder == ide_process::Holder::Person && !config.is_service() {
+            self.agent_build_in_the_way(&home)?;
+        }
         let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
             return Err(format!(
@@ -801,6 +862,7 @@ impl Ide {
                 program: None,
                 cwd: None,
                 launch: None,
+                agent: None,
                 terminal: None,
                 started: None,
                 finished: None,
@@ -812,6 +874,11 @@ impl Ide {
             limits,
             tests,
             holder,
+            agent,
+            records: self
+                .agent_session_live()
+                .then(|| Arc::clone(&self.tasks.records)),
+            applied: self.proposals.applied(),
             waker: Arc::clone(&self.waker),
             changed: Arc::clone(&self.tasks.changed),
         });
@@ -1093,11 +1160,7 @@ impl Ide {
             };
             lock(&run.inner).state = RunState::Starting;
             let supervisor = self.tasks.supervisor.clone();
-            // The explicit environment from resolved installations (shown
-            // by `task_environment` before anything runs).
-            let environment = self.task_environment(provider.as_ref().map(|(_, p)| p));
-            let path_var = environment.path_value();
-            let homes = environment.homes;
+            let (path_var, homes) = self.resolved_environment(provider.as_ref().map(|(_, p)| p));
             let Some(scope) = self.scope_check_for(Permission::WorkspaceExecution, &run.root)
             else {
                 continue;
@@ -1110,6 +1173,126 @@ impl Ide {
             }
         }
         self.tasks.trim_history();
+    }
+
+    /// The explicit environment from resolved installations (shown by
+    /// [`Ide::task_environment`] before anything runs).
+    fn resolved_environment(&self, project: Option<&ProjectDescriptor>) -> LaunchEnvironment {
+        let environment = self.task_environment(project);
+        (environment.path_value(), environment.homes)
+    }
+
+    /// Find out on a thread of its own what an agent's build or test run
+    /// `config` would run, without running it.
+    pub(crate) fn read_agent_plan(
+        &mut self,
+        mut config: TaskConfig,
+        kind: AgentKind,
+        key: std::hash::RandomState,
+    ) -> Result<Arc<Reading>, String> {
+        let TaskCommand::Provider {
+            provider, project, ..
+        } = &config.command
+        else {
+            return Err("only a project's own build can be approved".into());
+        };
+        let project = self
+            .fresh_project(project)
+            .cloned()
+            .ok_or("the project is no longer available")?;
+        let provider = self
+            .providers
+            .get(provider)
+            .cloned()
+            .ok_or("the project's build tool is no longer available")?;
+        let home = self.task_home(&config).ok_or("no workspace is open")?;
+        self.authorize_in(Permission::WorkspaceExecution, &home)?;
+        self.authorize_scope(Permission::WorkspaceExecution, &project.root)?;
+        self.add_project_env(Some(&project.id), &mut config.env)?;
+        let (path_var, homes) = self.resolved_environment(Some(&project));
+        let reading = Arc::new(Reading::default());
+        let slot = Arc::clone(&reading);
+        let waker = Arc::clone(&self.waker);
+        std::thread::Builder::new()
+            .name("agent-build-plan".into())
+            .spawn(move || {
+                let asked = Preparing {
+                    config: &config,
+                    root: &home,
+                    tests: None,
+                    holder: ide_process::Holder::Person,
+                    run: 0,
+                    agent: Some(&kind),
+                };
+                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let prepared = prepare(&asked, Some((provider, project)), path_var, homes)?;
+                    AgentPlan::of(&prepared, &home, &key).map(Arc::new)
+                }))
+                .unwrap_or_else(|_| Err("the build could not be read".into()));
+                slot.fill(found);
+                waker();
+            })
+            .map_err(|e| format!("could not start a thread: {e}"))?;
+        Ok(reading)
+    }
+
+    /// Look at `program` of `project` on a thread of its own.
+    pub(crate) fn look_at_program(&self, project: &str, program: &Path) -> Arc<Looking> {
+        let provider = self
+            .tasks_provider_id_of(project)
+            .and_then(|id| self.providers.get(&id).cloned());
+        let records = Arc::clone(&self.tasks.records);
+        let program = program.to_path_buf();
+        let looking = Arc::new(Looking::default());
+        let slot = Arc::clone(&looking);
+        let waker = Arc::clone(&self.waker);
+        let spawned = std::thread::Builder::new()
+            .name("program-check".into())
+            .spawn(move || {
+                let record = lock(&records)
+                    .iter()
+                    .find(|r| r.program == program)
+                    .cloned();
+                slot.fill(crate::build_records::check(
+                    record.as_ref(),
+                    provider.as_deref(),
+                    &program,
+                ));
+                waker();
+            });
+        if let Err(err) = spawned {
+            log::error!("could not start a thread: {err}");
+            looking.fill(ProgramCheck::unknown("Sorite could not look at it"));
+        }
+        looking
+    }
+
+    /// Why the build of an agent `run` ended without building, where its
+    /// tool says so.
+    pub(crate) fn agent_build_blocked(&self, run: RunId, project: &str) -> Option<BuildBlocked> {
+        let errors = self.task_output(run, OutputStream::Stderr)?;
+        let provider = self.tasks_provider_id_of(project)?;
+        self.providers.get(&provider)?.build_blocked(&errors)
+    }
+
+    /// How agent run `run` compared with what was approved.
+    pub(crate) fn agent_start(&self, run: RunId) -> Option<AgentStart> {
+        self.tasks.agent_start(run)
+    }
+
+    pub(crate) fn task_active(&self, run: RunId) -> bool {
+        self.tasks.is_active(run)
+    }
+
+    pub(crate) fn tasks_building_in(
+        &self,
+        root: &Path,
+    ) -> Vec<(RunId, ide_process::Holder, String)> {
+        self.tasks.building_in(root)
+    }
+
+    pub(crate) fn forget_build_records(&self) {
+        lock(&self.tasks.records).clear();
     }
 
     // ---- results ----------------------------------------------------------
@@ -1982,6 +2165,9 @@ fn inside(root: &Path, base: &Path, path: &Path) -> Option<PathBuf> {
     resolved.starts_with(root).then_some(resolved)
 }
 
+/// `PATH` and the homes of resolved tools.
+type LaunchEnvironment = (Option<OsString>, Vec<(String, PathBuf)>);
+
 /// Program, arguments, working directory, environment and output parser.
 type Command = (
     String,
@@ -1991,22 +2177,213 @@ type Command = (
     Box<dyn OutputParser>,
 );
 
+/// What an agent's run is.
+#[derive(Debug, Clone)]
+pub(crate) enum AgentKind {
+    /// Build this program.
+    Build(PathBuf),
+    Tests,
+}
+
+/// An agent's run, held to what the person approved.
+pub(crate) struct AgentForm {
+    pub(crate) kind: AgentKind,
+    pub(crate) approved: Arc<Reading>,
+    pub(crate) key: std::hash::RandomState,
+    /// How long it may run.
+    pub(crate) limit: Option<Duration>,
+}
+
+/// What an agent's build or test run would run, as far as it can be told
+/// without running it.
+#[derive(Debug)]
+pub(crate) struct AgentPlan {
+    pub(crate) definition: BuildDefinition,
+    pub(crate) fingerprint: Fingerprint,
+    pub(crate) command: Vec<String>,
+    pub(crate) cwd: PathBuf,
+    /// The program a build is to make, as its tool names it.
+    pub(crate) made: Option<Made>,
+    /// Whether what it runs is built by it.
+    pub(crate) builds: bool,
+    /// Variables the command itself sets.
+    own: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Made {
+    pub(crate) target: String,
+    pub(crate) kind: String,
+    pub(crate) output: PathBuf,
+}
+
+impl AgentPlan {
+    fn of(prepared: &Prepared, root: &Path, key: &std::hash::RandomState) -> Result<Self, String> {
+        let form = prepared.agent.as_ref().ok_or("not an agent's run")?;
+        let text = |s: &OsStr| s.to_string_lossy().into_owned();
+        Ok(Self {
+            fingerprint: Fingerprint::take(&prepared.spec, &form.definition, root, key)?,
+            definition: form.definition.clone(),
+            command: std::iter::once(prepared.spec.program.as_os_str())
+                .chain(prepared.spec.args.iter().map(OsString::as_os_str))
+                .map(text)
+                .collect(),
+            cwd: prepared.spec.cwd.clone(),
+            made: form.made.clone(),
+            builds: form.builds,
+            own: form.own.clone(),
+        })
+    }
+
+    /// What `now` would run that this one, which was approved, did not.
+    fn changes(&self, now: &Self) -> Vec<String> {
+        let compared = match &self.made {
+            Some(_) => Compared::Whole,
+            None => Compared::Definition { own: &now.own },
+        };
+        self.fingerprint.changes(&now.fingerprint, compared)
+    }
+}
+
+/// A plan being read on another thread.
+#[derive(Default)]
+pub(crate) struct Reading {
+    slot: Mutex<Option<Result<Arc<AgentPlan>, String>>>,
+    filled: std::sync::Condvar,
+}
+
+impl fmt::Debug for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Reading")
+    }
+}
+
+impl Reading {
+    pub(crate) fn done(plan: Arc<AgentPlan>) -> Arc<Self> {
+        let reading = Self::default();
+        reading.fill(Ok(plan));
+        Arc::new(reading)
+    }
+
+    pub(crate) fn failed(why: String) -> Arc<Self> {
+        let reading = Self::default();
+        reading.fill(Err(why));
+        Arc::new(reading)
+    }
+
+    fn fill(&self, found: Result<Arc<AgentPlan>, String>) {
+        *lock(&self.slot) = Some(found);
+        self.filled.notify_all();
+    }
+
+    pub(crate) fn now(&self) -> Option<Result<Arc<AgentPlan>, String>> {
+        lock(&self.slot).clone()
+    }
+
+    /// Wait for it, on a run's own thread, for as long as the run may.
+    fn wait(&self, cancelled: impl Fn() -> bool) -> Option<Result<Arc<AgentPlan>, String>> {
+        let mut slot = lock(&self.slot);
+        loop {
+            if slot.is_some() || cancelled() {
+                return slot.clone();
+            }
+            slot = self
+                .filled
+                .wait_timeout(slot, Duration::from_millis(100))
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+}
+
+/// How an agent's run compared with what the person approved.
+#[derive(Debug, Clone)]
+pub(crate) struct AgentStart {
+    /// The digest of the approved plan.
+    pub(crate) plan: String,
+    /// What differed before it was started: it was not.
+    pub(crate) refused: Option<(Vec<String>, Arc<AgentPlan>)>,
+    /// What changed between the last look and the start: it was stopped
+    /// at once.
+    pub(crate) raced: Vec<String>,
+    /// What changed while it ran.
+    pub(crate) changed: Vec<String>,
+    /// Whether the run builds what it runs.
+    pub(crate) builds: bool,
+}
+
+/// A command to be worked out.
+struct Preparing<'a> {
+    config: &'a TaskConfig,
+    root: &'a Path,
+    tests: Option<&'a ide_languages::testing::TestRequest>,
+    holder: ide_process::Holder,
+    run: u64,
+    agent: Option<&'a AgentKind>,
+}
+
+/// A command ready to be started.
+struct Prepared {
+    spec: ProcessSpec,
+    parser: Box<dyn OutputParser>,
+    /// What it expects to find.
+    before: Vec<Preparation>,
+    agent: Option<AgentParts>,
+}
+
+/// What the provider said about an agent's form of a run.
+struct AgentParts {
+    definition: BuildDefinition,
+    made: Option<Made>,
+    builds: bool,
+    own: BTreeSet<String>,
+}
+
+/// The value of `name` in what a task gets, for a provider to follow. The
+/// person's settings for the task win, as in the task itself.
+fn variable(
+    config: &TaskConfig,
+    path_var: Option<&OsString>,
+    homes: &[(String, PathBuf)],
+    inherited: &HashMap<OsString, OsString>,
+    name: &str,
+) -> Option<String> {
+    if let Some(own) = config.env.iter().find(|v| v.name == name) {
+        return Some(own.value.clone());
+    }
+    if name == "PATH"
+        && let Some(path) = path_var
+    {
+        return path.to_str().map(str::to_owned);
+    }
+    homes
+        .iter()
+        .find(|(n, _)| n == name)
+        .and_then(|(_, home)| home.to_str().map(str::to_owned))
+        .or_else(|| {
+            inherited
+                .get(OsStr::new(name))
+                .and_then(|v| v.to_str().map(str::to_owned))
+        })
+}
+
 /// The final command: resolve with the provider (if any), apply the user's
-/// adjustments and check everything.
+/// adjustments and check everything. Changes nothing on disk.
 fn prepare(
-    run: &RunShared,
+    asked: &Preparing<'_>,
     provider: Option<(Arc<dyn LanguageProvider>, ProjectDescriptor)>,
     path_var: Option<OsString>,
     homes: Vec<(String, PathBuf)>,
-) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
-    let config = &run.config;
-    let root = &run.root;
+) -> Result<Prepared, String> {
+    let config = asked.config;
+    let root = asked.root;
     let mut before = Vec::new();
+    let mut agent = None;
     let (program, mut args, mut cwd, mut env, parser): Command = match (&config.command, provider) {
         (TaskCommand::Custom { program, args }, _) => (
             program.clone(),
             args.clone(),
-            root.clone(),
+            root.to_path_buf(),
             Vec::new(),
             Box::new(RawOutput),
         ),
@@ -2019,10 +2396,44 @@ fn prepare(
                 target: config.target.clone(),
                 action: config.action,
             };
-            let plan =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &run.tests {
-                    Some(request) => provider.resolve_tests(&project, request),
-                    None => provider.resolve_task_with(
+            let inherited: HashMap<OsString, OsString> = if asked.agent.is_some() {
+                ide_process::inherited_environment(ide_process::EnvPolicy::InheritWithoutSecrets)
+                    .into_iter()
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+            let look = |name: &str| variable(config, path_var.as_ref(), &homes, &inherited, name);
+            let variables = BuildVariables(&look);
+            let own = |plan: &TaskPlan| plan.invocation.env.keys().cloned().collect();
+            let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match (asked.agent, asked.tests) {
+                    (Some(AgentKind::Build(program)), _) => {
+                        let build = provider.agent_build(&project, program, &variables)?;
+                        agent = Some(AgentParts {
+                            definition: build.definition,
+                            made: Some(Made {
+                                target: build.target,
+                                kind: build.kind,
+                                output: build.output,
+                            }),
+                            builds: true,
+                            own: own(&build.plan),
+                        });
+                        Ok(build.plan)
+                    }
+                    (Some(AgentKind::Tests), request) => {
+                        let tests = provider.agent_tests(&project, request, &variables)?;
+                        agent = Some(AgentParts {
+                            definition: tests.definition,
+                            made: None,
+                            builds: tests.builds,
+                            own: own(&tests.plan),
+                        });
+                        Ok(tests.plan)
+                    }
+                    (_, Some(request)) => provider.resolve_tests(&project, request),
+                    (_, None) => provider.resolve_task_with(
                         &project,
                         &descriptor,
                         &TaskOptions {
@@ -2030,9 +2441,10 @@ fn prepare(
                             terminal: config.terminal,
                         },
                     ),
-                }))
-                .map_err(|_| "the task provider panicked".to_string())?
-                .map_err(|e| e.to_string())?;
+                }
+            }))
+            .map_err(|_| "the task provider panicked".to_string())?
+            .map_err(|e| e.to_string())?;
             let TaskPlan {
                 invocation,
                 prepare,
@@ -2047,7 +2459,7 @@ fn prepare(
                 parser,
             )
         }
-        (TaskCommand::Service { .. }, _) => return prepare_service(run),
+        (TaskCommand::Service { .. }, _) => return prepare_service(asked),
         (TaskCommand::Provider { .. }, None) => {
             return Err("the task's provider is not available".into());
         }
@@ -2077,6 +2489,11 @@ fn prepare(
         })?;
     for var in &config.env {
         check_env_name(&var.name)?;
+        // An agent's run keeps what its provider worked out from them (the
+        // toolchain, chosen without a launcher).
+        if agent.as_ref().is_some_and(|a| a.own.contains(&var.name)) {
+            continue;
+        }
         env.retain(|(name, _)| name != &var.name);
         env.push((var.name.clone(), var.value.clone()));
     }
@@ -2118,13 +2535,13 @@ fn prepare(
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?
     };
     let owner = Owner {
-        workspace: root.clone(),
+        workspace: root.to_path_buf(),
         provider: format!("task:{}", config.id),
-        operation: run.id.0,
+        operation: asked.run,
     };
     let mut spec = ProcessSpec::new(&resolved, &cwd, owner)
         .args(&args)
-        .held_by(run.holder);
+        .held_by(asked.holder);
     spec.env = env
         .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
@@ -2132,6 +2549,13 @@ fn prepare(
     // Build tools need their toolchain variables (CARGO_HOME, DOTNET_ROOT,
     // …); secrets are still filtered out.
     spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
+    // An agent's build gets what its tool reads and nothing else.
+    if let Some(parts) = agent.as_ref().filter(|a| a.made.is_some()) {
+        spec.env_policy = ide_process::EnvPolicy::Minimal;
+        spec.inherit_prefixes = (parts.definition.variables.iter())
+            .map(|p| (*p).to_owned())
+            .collect();
+    }
     spec.stdin = Input::Null;
     spec.stdout = OutputMode::Piped;
     // A parser that needs the order the tool wrote its streams in (a
@@ -2142,10 +2566,89 @@ fn prepare(
     } else {
         ErrorMode::Piped
     };
-    for step in before {
-        make(root, &step)?;
+    Ok(Prepared {
+        spec,
+        parser,
+        before,
+        agent,
+    })
+}
+
+/// Compare an agent's run with what the person approved, right before it
+/// starts. `Err` is how the run ends instead.
+fn admit(run: &RunShared, form: &AgentForm, prepared: &Prepared) -> Result<AgentPlan, RunState> {
+    let stopped = || run.revoked.load(Ordering::SeqCst) || run.cancel.load(Ordering::SeqCst);
+    let approved = match form.approved.wait(stopped) {
+        None => return Err(RunState::Cancelled),
+        Some(Err(why)) => return Err(RunState::Failed(why)),
+        Some(Ok(plan)) => plan,
+    };
+    let now = AgentPlan::of(prepared, &run.root, &form.key).map_err(RunState::Failed)?;
+    let changes = approved.changes(&now);
+    let mut start = AgentStart {
+        plan: approved.fingerprint.id(),
+        refused: None,
+        raced: Vec::new(),
+        changed: Vec::new(),
+        builds: now.builds,
+    };
+    if changes.is_empty() {
+        lock(&run.inner).agent = Some(start);
+        return Ok(now);
     }
-    Ok((spec, parser))
+    let what = changes.join(", ");
+    start.refused = Some((changes, Arc::new(now)));
+    lock(&run.inner).agent = Some(start);
+    Err(RunState::Failed(format!(
+        "not started: what it would run is not what was approved any more ({what})"
+    )))
+}
+
+/// Record what a run built and whether it can be told from what.
+fn record_programs(
+    run: &RunShared,
+    records: &Records,
+    provider: &dyn LanguageProvider,
+    started: std::time::SystemTime,
+    ended_well: bool,
+) {
+    let Some(project) = run.config.project.as_deref() else {
+        return;
+    };
+    let (artifacts, start) = {
+        let inner = lock(&run.inner);
+        (inner.artifacts.clone(), inner.agent.clone())
+    };
+    if !ended_well {
+        crate::build_records::stopped(&mut lock(records), project);
+        return;
+    }
+    let ended = Ended {
+        run: run.id.0,
+        project,
+        holder: run.holder,
+        started,
+        plan: start.as_ref().map(|s| s.plan.clone()),
+        applied: &run.applied,
+    };
+    let doubt = start.filter(|s| !s.changed.is_empty()).map(|s| {
+        format!(
+            "what decides what the build runs changed while it ran ({})",
+            s.changed.join(", ")
+        )
+    });
+    let made = artifacts
+        .iter()
+        .filter(|a| !a.test)
+        .map(|a| {
+            let mut record = BuildRecord::make(&ended, &a.executable, a.fresh, provider);
+            if doubt.is_some() {
+                record.doubt.clone_from(&doubt);
+            }
+            record
+        })
+        .collect();
+    crate::build_records::keep(&mut lock(records), made);
 }
 
 /// Make what a task's program expects to find, now that it is about to
@@ -2172,10 +2675,11 @@ fn make(root: &Path, step: &Preparation) -> Result<(), String> {
 /// A service's command: every part was decided before. The environment is
 /// a clean one, so that nothing Sorite was started with leads the program
 /// anywhere else.
-fn prepare_service(run: &RunShared) -> Result<(ProcessSpec, Box<dyn OutputParser>), String> {
+fn prepare_service(asked: &Preparing<'_>) -> Result<Prepared, String> {
+    let config = asked.config;
     let TaskCommand::Service {
         program, args, env, ..
-    } = &run.config.command
+    } = &config.command
     else {
         return Err("not a service's command".into());
     };
@@ -2184,27 +2688,32 @@ fn prepare_service(run: &RunShared) -> Result<(ProcessSpec, Box<dyn OutputParser
         return Err(format!("`{}` does not exist", program.display()));
     }
     let owner = Owner {
-        workspace: run.root.clone(),
-        provider: format!("task:{}", run.config.id),
-        operation: run.id.0,
+        workspace: asked.root.to_path_buf(),
+        provider: format!("task:{}", config.id),
+        operation: asked.run,
     };
-    let mut spec = ProcessSpec::new(program, &run.root, owner)
+    let mut spec = ProcessSpec::new(program, asked.root, owner)
         .args(args)
-        .held_by(run.holder);
-    for var in &run.config.env {
+        .held_by(asked.holder);
+    for var in &config.env {
         check_env_name(&var.name)?;
     }
     spec.env = env
         .iter()
         .map(|(k, v)| (k, v))
-        .chain(run.config.env.iter().map(|v| (&v.name, &v.value)))
+        .chain(config.env.iter().map(|v| (&v.name, &v.value)))
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect();
     spec.env_policy = ide_process::EnvPolicy::Minimal;
     spec.stdin = Input::Null;
     spec.stdout = OutputMode::Piped;
     spec.stderr = ErrorMode::Piped;
-    Ok((spec, Box::new(RawOutput)))
+    Ok(Prepared {
+        spec,
+        parser: Box::new(RawOutput),
+        before: Vec::new(),
+        agent: None,
+    })
 }
 
 fn finish(run: &RunShared, state: RunState) {
@@ -2271,13 +2780,23 @@ fn launch(
     scope: &crate::trust::ScopeCheck,
 ) {
     let home_names: Vec<String> = homes.iter().map(|(name, _)| name.clone()).collect();
-    let (spec, parser) = match prepare(run, provider, path_var, homes) {
+    let tool = provider.as_ref().map(|(p, _)| Arc::clone(p));
+    let asked = Preparing {
+        config: &run.config,
+        root: &run.root,
+        tests: run.tests.as_ref(),
+        holder: run.holder,
+        run: run.id.0,
+        agent: run.agent.as_ref().map(|a| &a.kind),
+    };
+    let prepared = match prepare(&asked, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
     };
     // The actual working folder and a program inside the workspace: the
     // nearest trust decision must allow them and nothing below the
     // working folder may be restricted.
+    let spec = &prepared.spec;
     let program_inside = spec.program.starts_with(&run.root);
     if let Err(reason) = scope.allows_scope(&spec.cwd).and_then(|()| {
         if program_inside {
@@ -2287,6 +2806,24 @@ fn launch(
         }
     }) {
         return finish(run, RunState::Failed(reason));
+    }
+    // From here to the start nothing but the start itself.
+    let plan = match run.agent.as_ref().map(|form| admit(run, form, &prepared)) {
+        Some(Err(state)) => return finish(run, state),
+        Some(Ok(plan)) => Some(plan),
+        None => None,
+    };
+    let Prepared {
+        mut spec,
+        parser,
+        before,
+        ..
+    } = prepared;
+    spec.deadline = run.agent.as_ref().and_then(|a| a.limit);
+    for step in before {
+        if let Err(reason) = make(&run.root, &step) {
+            return finish(run, RunState::Failed(reason));
+        }
     }
     *lock(&run.parser) = parser;
     // Last check before the process exists.
@@ -2309,10 +2846,24 @@ fn launch(
         }
         return notify(run);
     }
+    let started_at = std::time::SystemTime::now();
     let mut handle = match supervisor.spawn(spec, None) {
         Ok(handle) => handle,
         Err(err) => return finish(run, RunState::Failed(err.to_string())),
     };
+    // Nothing can keep another program from changing a file between the
+    // look and the start. A second look right after it sees that this
+    // happened, and ends what was started.
+    let raced = plan
+        .as_ref()
+        .map(|p| p.fingerprint.moved())
+        .unwrap_or_default();
+    if !raced.is_empty() {
+        handle.kill();
+        if let Some(start) = &mut lock(&run.inner).agent {
+            start.raced.clone_from(&raced);
+        }
+    }
     log::info!("task {} started: {}", run.config.id, program.display());
     let readers: Vec<_> = [
         handle
@@ -2388,8 +2939,32 @@ fn launch(
             }
         }
     }
+    let ended_itself = report.reason == ExitReason::Exited;
+    let ended_well = report.success && ended_itself;
+    if let Some(plan) = &plan {
+        let changed = plan.fingerprint.moved();
+        if let Some(start) = &mut lock(&run.inner).agent {
+            start.changed = changed;
+        }
+    }
+    if let (Some(records), Some(provider)) = (&run.records, &tool)
+        && lock(&run.disabled_by).is_none()
+    {
+        // A build that failed changed nothing that a look does not show;
+        // one that was stopped can have.
+        if ended_well || !ended_itself {
+            record_programs(run, records, provider.as_ref(), started_at, ended_well);
+        }
+    }
     let state = if run.revoked.load(Ordering::SeqCst) {
         RunState::Failed("stopped because trust was revoked".into())
+    } else if !raced.is_empty() {
+        RunState::Failed(format!(
+            "stopped at once: {} changed while it was started",
+            raced.join(", ")
+        ))
+    } else if report.reason == ExitReason::DeadlineExceeded && run.agent.is_some() {
+        RunState::Failed("stopped: it took longer than the person allowed".into())
     } else if report.reason == ExitReason::Killed || run.cancel.load(Ordering::SeqCst) {
         RunState::Cancelled
     } else {

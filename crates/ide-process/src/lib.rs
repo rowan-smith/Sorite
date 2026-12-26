@@ -100,6 +100,25 @@ pub fn inherited_environment(policy: EnvPolicy) -> Vec<(OsString, OsString)> {
     output::filtered_env(policy, &[], std::env::vars_os())
 }
 
+/// Every variable a child started from `spec` gets, each name once: what is
+/// passed on, then what the caller sets.
+pub fn child_environment(spec: &ProcessSpec) -> Vec<(OsString, OsString)> {
+    let mut env =
+        output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os());
+    for (name, value) in &spec.env {
+        env.retain(|(n, _)| {
+            // Names differ only in case for people on Windows.
+            if cfg!(windows) {
+                !n.eq_ignore_ascii_case(name)
+            } else {
+                n != name
+            }
+        });
+        env.push((name.clone(), value.clone()));
+    }
+    env
+}
+
 /// Standard input of the child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
@@ -651,12 +670,7 @@ impl Supervisor {
         let mut command = Command::new(resolved.as_deref().unwrap_or(&spec.program));
         command.args(&spec.args).current_dir(&spec.cwd);
         command.env_clear();
-        for (name, value) in
-            output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os())
-        {
-            command.env(name, value);
-        }
-        command.envs(spec.env.iter().map(|(k, v)| (k, v)));
+        command.envs(child_environment(&spec));
         command.stdin(match spec.stdin {
             Input::Null => Stdio::null(),
             Input::Piped => Stdio::piped(),
@@ -890,15 +904,7 @@ impl Supervisor {
                 Some(ChildStderr::from(OwnedFd::from(r))),
             )
         };
-        let env = {
-            let mut env =
-                output::filtered_env(spec.env_policy, &spec.inherit_prefixes, std::env::vars_os());
-            for (k, v) in &spec.env {
-                env.retain(|(name, _)| name != k);
-                env.push((k.clone(), v.clone()));
-            }
-            env
-        };
+        let env = child_environment(&spec);
         let holder_id = match spec.holder {
             Holder::AgentSession(id) => id,
             Holder::Person => 0,

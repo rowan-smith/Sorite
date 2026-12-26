@@ -120,6 +120,10 @@ impl TaskConfig {
     }
 
     /// It belongs to a folder, not to a project.
+    pub(crate) fn is_service(&self) -> bool {
+        matches!(self.command, TaskCommand::Service { .. })
+    }
+
     pub(crate) fn is_of_folder(&self) -> bool {
         !matches!(self.command, TaskCommand::Provider { .. })
     }

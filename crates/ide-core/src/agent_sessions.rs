@@ -417,6 +417,8 @@ pub enum OwnedResource {
     Capture(u64),
     /// A compiler listing the session's compiler run makes (AG-014).
     Listing(u64),
+    /// A build (AG-020).
+    Build(u64),
     TempFolder(PathBuf),
     LanguageServerHold(String),
 }
@@ -540,6 +542,9 @@ struct AgentSession {
     /// HTTP approvals and exchanges (AG-017); kept after the session
     /// closes, for the person.
     http: crate::agent_http::SessionHttp,
+    /// Build approvals and builds (AG-020); kept after the session closes,
+    /// for the person.
+    builds: crate::agent_builds::SessionBuilds,
 }
 
 /// A session as frontends and tests read it.
@@ -562,6 +567,8 @@ pub struct AgentSessionView {
     pub commits: Vec<crate::agent_vcs::CommitProposal>,
     /// HTTP requests the agent asked to send, as approved (AG-017).
     pub http: Vec<crate::agent_http::HttpApproval>,
+    /// Builds the agent asked for, as approved (AG-020).
+    pub build_approvals: Vec<crate::agent_builds::BuildApproval>,
 }
 
 /// The agent session subsystem.
@@ -745,6 +752,7 @@ impl AgentSessions {
                 .map_or_else(|| s.report.clone(), |c| c.report.clone()),
             commits: s.commits.clone(),
             http: s.http.approvals.clone(),
+            build_approvals: s.builds.approvals.clone(),
         })
     }
 
@@ -762,6 +770,36 @@ impl AgentSessions {
             .iter_mut()
             .find(|s| s.id == id)
             .map(|s| &mut s.http)
+    }
+
+    /// Whether a session is not closed.
+    pub(crate) fn any_live(&self) -> bool {
+        self.live().next().is_some()
+    }
+
+    /// Session `id`'s builds, live or closed.
+    pub(crate) fn builds_of(
+        &self,
+        id: AgentSessionId,
+    ) -> Option<&crate::agent_builds::SessionBuilds> {
+        self.sessions.iter().find(|s| s.id == id).map(|s| &s.builds)
+    }
+
+    pub(crate) fn builds_mut(
+        &mut self,
+        id: AgentSessionId,
+    ) -> Option<&mut crate::agent_builds::SessionBuilds> {
+        self.sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .map(|s| &mut s.builds)
+    }
+
+    /// Every session's builds.
+    pub(crate) fn all_builds(
+        &self,
+    ) -> impl Iterator<Item = (AgentSessionId, &crate::agent_builds::SessionBuilds)> {
+        self.sessions.iter().map(|s| (s.id, &s.builds))
     }
 
     /// Session `id`'s commit proposals, live or closed.
@@ -811,6 +849,7 @@ impl AgentSessions {
             observe: Default::default(),
             commits: Vec::new(),
             http: Default::default(),
+            builds: Default::default(),
         };
         let fingerprint = session.charter.fingerprint;
         session.transition(&Transition::Approve);
@@ -1882,6 +1921,9 @@ impl Ide {
             .with_agent_sessions(|a, cx| a.approve(cx, draft))
             .expect("created above")
             .map_err(|r| r.to_string());
+        if let Ok(id) = &approved {
+            self.agent_tests_baselines(*id);
+        }
         self.agent_tools_sync();
         approved
     }
@@ -2100,7 +2142,9 @@ impl Ide {
                 keep_reading,
                 why: "interrupted by you".into(),
             },
-        )
+        )?;
+        self.agent_stop_paused_builds();
+        Ok(())
     }
 
     pub fn resume_agent_session(&mut self, id: AgentSessionId) -> Result<(), String> {
@@ -2160,6 +2204,7 @@ impl Ide {
                 OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
                 OwnedResource::Capture(c) => self.agent_end_capture(id, *c),
                 OwnedResource::Listing(l) => self.agent_end_listing(*l),
+                OwnedResource::Build(b) => self.agent_end_build(*b),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: stays with its debug session")
                 }
@@ -2280,6 +2325,7 @@ impl Ide {
         self.agent_prune_kept_breakpoints();
         self.agent_observe_tick(now);
         self.agent_capture_tick(now);
+        self.agent_builds_tick();
         self.agent_tools_sync();
         if !ended.is_empty() {
             self.with_agent_sessions(|a, cx| {
@@ -2407,6 +2453,7 @@ impl Ide {
                 OwnedResource::TestRun(t) => self.agent_end_test_run(id, *t),
                 OwnedResource::Capture(c) => self.agent_end_capture(id, *c),
                 OwnedResource::Listing(l) => self.agent_end_listing(*l),
+                OwnedResource::Build(b) => self.agent_end_build(*b),
                 OwnedResource::LanguageServerHold(k) => {
                     format!("language server hold {k}: released with its debug session")
                 }
@@ -2941,6 +2988,7 @@ mod tests {
             observe: Default::default(),
             commits: Vec::new(),
             http: Default::default(),
+            builds: Default::default(),
         };
         // Ten in a minute are tolerated; the eleventh floods.
         for i in 0..MAX_REFUSALS_PER_MINUTE {

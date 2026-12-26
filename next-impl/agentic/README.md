@@ -23,7 +23,7 @@ Stage B — agentic debugging
 Stage C — broader orchestration (each after its subsystem exists)
 - 016 Docker Services (after DS checkpoint C and P4-043)
 - 018 Database tooling (gated on the database approval; after P4-043)
-- 020 Design: an agent rebuilds an approved program (STOP; after DS-007)
+- 020 An agent rebuilds an approved program (`020-agent-builds.md`; ADR 0118 accepted 2026-12-26; Rust, test builds only; STOP before activation)
 
 ## Placement (approved, D1)
 

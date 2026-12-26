@@ -43,7 +43,18 @@ impl Fixture {
     }
 
     fn open(&self, trusted: bool) -> Ide {
-        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&self.config)));
+        ide_core::containment::use_test_supervisor();
+        fs::create_dir_all(&self.config).unwrap();
+        fs::write(
+            self.config.join("settings.toml"),
+            "[ai]\nenabled = true\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n",
+        )
+        .unwrap();
+        let mut options = IdeOptions::new(ConfigPaths::at(&self.config));
+        options.credentials = ide_core::credentials::CredentialChoice::Store(std::sync::Arc::new(
+            ide_core::credentials::MemoryStore::default(),
+        ));
+        let mut ide = Ide::new(options);
         ide.open_workspace(&self.root).unwrap();
         if trusted {
             ide.set_workspace_trust(true).unwrap();
@@ -84,6 +95,61 @@ fn finish(ide: &mut Ide, run: TestRunId, seconds: u64) -> ide_core::test_explore
             .is_some_and(|r| r.state != TestRunState::Running)
     });
     ide.test_run(run).unwrap()
+}
+
+/// The same tests as an agent session runs them (AG-020): in the form that
+/// installs and downloads nothing, held to the build definition as it was
+/// when the session was approved. They end like the person's own `run`.
+fn agent_runs_the_same(ide: &mut Ide, project: &str, own: &ide_core::test_explorer::TestRun) {
+    use ide_contracts::wire::{CharterRequest, RootId};
+    use ide_core::access::{AgentBinding, CallContext, Caller, CancelToken, Deadline};
+    const RUN: u64 = 7;
+    let request = CharterRequest {
+        roots: ide.roots().iter().map(|w| RootId(w.id().0)).collect(),
+        configurations: Vec::new(),
+        tests: vec![project.to_owned()],
+        classes: vec!["tests.run".into()],
+        budgets: None,
+        purpose: "verify".into(),
+    };
+    let route = ide_core::agent_sessions::RouteBinding {
+        provider: "p".into(),
+        model: "m".into(),
+        endpoint: "http://127.0.0.1:9/v1".into(),
+    };
+    let draft = ide.agent_charter_draft(RUN, route, &request).unwrap();
+    let session = ide.approve_agent_charter(draft).unwrap();
+    let cx = CallContext::new(
+        Caller::Agent {
+            run: RUN,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    )
+    .in_agent_session(AgentBinding {
+        session,
+        generation: ide.agent_session(session).unwrap().generation,
+    })
+    .with_route_endpoint("http://127.0.0.1:9/v1");
+    let run = ide.agent_tests_run(&cx, project, &[], false).unwrap();
+    wait(ide, "the agent's test run", 600, |ide| {
+        ide.agent_test_settled(session, run)
+    });
+    let ended = ide.test_run(TestRunId(run)).unwrap();
+    assert_eq!(
+        (ended.passed, ended.failed),
+        (own.passed, own.failed),
+        "{}",
+        explain(ide, &ended)
+    );
+    assert_eq!(
+        ide.agent_test_results(&cx, run).unwrap().approval,
+        None,
+        "nothing changed"
+    );
+    ide.end_agent_session(session);
 }
 
 /// The run with its task: the command and the tail of its output, so a
@@ -201,6 +267,7 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
     for (id, want) in slice.tests {
         assert_eq!(status(&ide, &project, id), *want, "{id} after the full run");
     }
+    agent_runs_the_same(&mut ide, &project, &all);
     let failed = slice
         .tests
         .iter()
@@ -535,6 +602,7 @@ public class CalcTests
     let run = ide.run_tests(&project, TestSelection::All).unwrap();
     let all = finish(&mut ide, run, 300);
     assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    agent_runs_the_same(&mut ide, &project, &all);
     assert_eq!(status(&ide, &project, adds), TestStatus::Passed);
     assert_eq!(status(&ide, &project, subtracts), TestStatus::Failed);
     let run = ide
@@ -687,6 +755,7 @@ def test_slow():
     let run = ide.run_tests(&project, TestSelection::All).unwrap();
     let all = finish(&mut ide, run, 120);
     assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    agent_runs_the_same(&mut ide, &project, &all);
     assert_eq!(
         status(&ide, &project, "tests/test_calc.py::Calc::test_wrong"),
         TestStatus::Failed
@@ -890,6 +959,7 @@ test {{ useJUnitPlatform() }}
             .task
             .and_then(|t| ide.task_output(t, ide_core::languages::provider::OutputStream::Stderr));
         assert_eq!((all.passed, all.failed), (1, 1), "{all:?}\n{errors:?}");
+        agent_runs_the_same(&mut ide, &project, &all);
         let run = ide
             .run_tests(
                 &project,
@@ -1034,6 +1104,7 @@ test("slow", () => {{
     let run = ide.run_tests(&project, TestSelection::All).unwrap();
     let all = finish(&mut ide, run, 120);
     assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    agent_runs_the_same(&mut ide, &project, &all);
     let node = ide
         .test_node(&project, "calc.test.js::calc > wrong")
         .unwrap();

@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ide_language_api::build_definition::{
+    AgentTests, BuildDefinition, BuildVariables, definition_plan,
+};
 use ide_language_api::prelude::*;
 use ide_language_api::testing::{
     CodeSyntax, CoverageSetup, MAX_TEST_ITEMS, TestFile, TestRef, code_only,
@@ -468,6 +471,40 @@ pub(crate) fn plan(
                 .then_some(report),
             ..TestsParser::default()
         }),
+    })
+}
+
+/// The tests as an agent may run them (ADR 0118): pytest
+/// and unittest run the sources and install nothing.
+pub(crate) fn agent_plan(
+    project: &ProjectDescriptor,
+    request: Option<&TestRequest>,
+    variables: &BuildVariables<'_>,
+) -> Result<AgentTests, ProviderError> {
+    let plan = match request {
+        Some(request) => plan(project, request)?,
+        None => definition_plan(interpreter(project), &project.root, python_env(project)),
+    };
+    let mut definition = BuildDefinition::default();
+    definition.add_below(&project.root, &|name| {
+        matches!(
+            name,
+            "conftest.py"
+                | "pyproject.toml"
+                | "pytest.ini"
+                | ".pytest.ini"
+                | "pytest.toml"
+                | "setup.cfg"
+                | "tox.ini"
+                | "sitecustomize.py"
+                | "usercustomize.py"
+        )
+    })?;
+    definition.add_program("python", &plan.invocation.program, &project.root, variables);
+    Ok(AgentTests {
+        plan,
+        builds: true,
+        definition,
     })
 }
 

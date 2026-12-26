@@ -1182,6 +1182,8 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
             "sorite.commit_proposal_state",
             "sorite.http_approval",
             "sorite.http_result",
+            "sorite.build_approval",
+            "sorite.build_result",
         ]
         .contains(id)
         {
@@ -1194,7 +1196,9 @@ fn the_agent_tools_exist_only_while_a_session_is_active_and_answer_through_the_c
         assert_eq!(def.access, expected, "{id}");
         // A call that may wait has the time to: a wait ends with an answer
         // at its bound, never as an error at the tool's limit (P4-034B).
-        let waits = def.input_schema["properties"].get("wait").is_some();
+        // A build always waits: the call answers once, when it has ended.
+        let waits =
+            def.input_schema["properties"].get("wait").is_some() || *id == "sorite.build_run";
         assert_eq!(waits, def.limits.timeout > Duration::from_secs(45), "{id}");
     }
     let call = |ide: &mut Ide,

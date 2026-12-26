@@ -23,6 +23,9 @@ use crate::model::{self, Package};
 use crate::providers::installed_package;
 use crate::read_small;
 use crate::tasks::{JsParser, bin_path};
+use ide_language_api::build_definition::{
+    AgentTests, BuildDefinition, BuildVariables, definition_plan,
+};
 use ide_language_api::prelude::*;
 use ide_language_api::testing::{CodeSyntax, TestFile, TestRef, code_only, string_at};
 
@@ -478,6 +481,45 @@ pub(crate) fn plan(
             root: project.root.clone(),
             report: Some(report),
         }),
+    })
+}
+
+/// The tests as an agent may run them (ADR 0118): the
+/// installed runner, started by Node itself, so nothing is installed. Its
+/// configuration is code that decides what else runs.
+pub(crate) fn agent_plan(
+    project: &ProjectDescriptor,
+    request: Option<&TestRequest>,
+    variables: &BuildVariables<'_>,
+) -> Result<AgentTests, ProviderError> {
+    let mut definition = BuildDefinition::default();
+    let root = &project.root;
+    definition.add_below(root, &|name| {
+        matches!(
+            name,
+            "package.json"
+                | "package-lock.json"
+                | "npm-shrinkwrap.json"
+                | "yarn.lock"
+                | "pnpm-lock.yaml"
+                | "pnpm-workspace.yaml"
+                | "bun.lock"
+                | ".npmrc"
+                | ".babelrc"
+                | ".swcrc"
+        ) || ["jest.", "vitest.", "vite.", "babel.", "tsconfig"]
+            .iter()
+            .any(|start| name.starts_with(start))
+    })?;
+    let plan = match request {
+        Some(request) => plan(project, request)?,
+        None => definition_plan("node", root, BTreeMap::new()),
+    };
+    definition.add_program("node", &plan.invocation.program, root, variables);
+    Ok(AgentTests {
+        plan,
+        builds: true,
+        definition,
     })
 }
 

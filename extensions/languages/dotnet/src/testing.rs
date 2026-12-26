@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ide_language_api::build_definition::{
+    AgentTests, BuildDefinition, BuildVariables, definition_plan,
+};
 use ide_language_api::prelude::*;
 use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
@@ -645,6 +648,83 @@ pub(crate) fn plan(
             single,
             seen: BTreeSet::new(),
         }),
+    })
+}
+
+/// The tests as an agent may run them (ADR 0118): nothing is
+/// restored. MSBuild projects run code while they build; so do the files
+/// restored packages add to them, which NuGet lists in `obj`.
+pub(crate) fn agent_plan(
+    project: &ProjectDescriptor,
+    request: Option<&TestRequest>,
+    variables: &BuildVariables<'_>,
+) -> Result<AgentTests, ProviderError> {
+    let mut plan = match request {
+        Some(request) => plan(project, request)?,
+        None => definition_plan("dotnet", &project.root, dotnet_env()),
+    };
+    // After the command, before what is passed on to the test program.
+    if !plan.invocation.args.is_empty() {
+        plan.invocation.args.insert(1, "--no-restore".to_owned());
+    }
+    let mut definition = BuildDefinition::default();
+    let root = &project.root;
+    definition.add_below(root, &|name| {
+        let name = name.to_ascii_lowercase();
+        [
+            "proj",
+            ".props",
+            ".targets",
+            ".sln",
+            ".slnx",
+            ".runsettings",
+            ".rsp",
+        ]
+        .iter()
+        .any(|end| name.ends_with(end))
+            || matches!(
+                name.as_str(),
+                "nuget.config" | "global.json" | "packages.lock.json" | "dotnet-tools.json"
+            )
+    })?;
+    definition.add_above(
+        root,
+        &[
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "Directory.Build.rsp",
+            "Directory.Packages.props",
+            "global.json",
+            "NuGet.Config",
+            "nuget.config",
+        ],
+    )?;
+    let projects: Vec<PathBuf> = (definition.files.iter())
+        .filter(|f| {
+            f.extension()
+                .is_some_and(|e| e.to_string_lossy().ends_with("proj"))
+        })
+        .cloned()
+        .collect();
+    for file in projects {
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+            continue;
+        };
+        let name = name.to_string_lossy();
+        definition.add_existing(
+            &folder.join("obj"),
+            &[
+                &format!("{name}.nuget.g.props"),
+                &format!("{name}.nuget.g.targets"),
+                "project.assets.json",
+            ],
+        )?;
+    }
+    definition.add_program("dotnet", &plan.invocation.program, root, variables);
+    Ok(AgentTests {
+        plan,
+        builds: true,
+        definition,
     })
 }
 

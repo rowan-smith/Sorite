@@ -118,6 +118,14 @@ impl LanguageProvider for CppTasks {
     ) -> Result<TaskPlan, ProviderError> {
         crate::testing::plan(project, request)
     }
+    fn agent_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: Option<&ide_language_api::testing::TestRequest>,
+        variables: &ide_language_api::build_definition::BuildVariables<'_>,
+    ) -> Result<ide_language_api::build_definition::AgentTests, ProviderError> {
+        crate::testing::agent_plan(project, request, variables)
+    }
     fn debug_tests(
         &self,
         project: &ProjectDescriptor,
@@ -1205,6 +1213,7 @@ impl OutputParser for CppParser {
                         }
                         if let Some(executable) = t.artifacts.into_iter().find(|a| a.is_file()) {
                             out.push(ParsedItem::Artifact(BuildArtifact {
+                                fresh: false,
                                 test: tests.contains(&t.name),
                                 target: t.name,
                                 kind: "executable".into(),
@@ -1225,6 +1234,7 @@ impl OutputParser for CppParser {
                         }
                         if let Some(executable) = t.files.into_iter().find(|f| f.is_file()) {
                             out.push(ParsedItem::Artifact(BuildArtifact {
+                                fresh: false,
                                 test: tests.contains(&t.name),
                                 target: t.name,
                                 kind: "executable".into(),
@@ -1244,6 +1254,7 @@ impl OutputParser for CppParser {
                     .is_ok_and(|t| t >= since);
                 if fresh {
                     out.push(ParsedItem::Artifact(BuildArtifact {
+                        fresh: false,
                         target,
                         kind: "executable".into(),
                         executable: path,

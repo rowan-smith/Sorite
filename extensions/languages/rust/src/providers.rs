@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::read_small_toml;
+use ide_language_api::build_definition::{AgentBuild, AgentTests, BuildBlocked, BuildVariables};
 use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
@@ -893,6 +894,31 @@ impl LanguageProvider for CargoTasks {
             )),
         })
     }
+    fn agent_build(
+        &self,
+        project: &ProjectDescriptor,
+        program: &Path,
+        variables: &BuildVariables<'_>,
+    ) -> Result<AgentBuild, ProviderError> {
+        crate::agent_build::build(project, program, variables)
+    }
+    fn agent_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: Option<&TestRequest>,
+        variables: &BuildVariables<'_>,
+    ) -> Result<AgentTests, ProviderError> {
+        crate::agent_build::test_run(project, request, variables)
+    }
+    fn build_inputs(
+        &self,
+        program: &Path,
+    ) -> Option<ide_language_api::build_definition::BuildInputs> {
+        crate::agent_build::inputs(program)
+    }
+    fn build_blocked(&self, errors: &str) -> Option<BuildBlocked> {
+        crate::agent_build::blocked(errors)
+    }
     fn debug_tests(
         &self,
         project: &ProjectDescriptor,
@@ -1210,6 +1236,7 @@ fn artifact(value: &Value) -> Option<ParsedItem> {
             .and_then(|p| p.get("test"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        fresh: value.get("fresh").and_then(Value::as_bool) == Some(true),
     }))
 }
 

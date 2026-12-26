@@ -6537,6 +6537,145 @@ fn an_agent_http_request_is_approved_from_the_agents_window() {
     }
 }
 
+/// AG-020: a build an agent asks for waits on its session card, with the
+/// code it runs named; the person chooses how often, approves, and sees
+/// what became of it. A real Cargo build.
+#[test]
+fn an_agents_build_is_approved_from_the_agents_window() {
+    use ide_core::agent_builds::AgentBuildStart;
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    ide_core::containment::use_test_supervisor();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["1. Build the program".into()],
+        Duration::ZERO,
+    )]);
+    let f = fixture();
+    for (rel, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n",
+        ),
+        // The build lasts until the test has seen it run.
+        (
+            "build.rs",
+            "fn main() {\n    while !std::path::Path::new(\"go\").exists() {\n        std::thread::sleep(std::time::Duration::from_millis(10));\n    }\n}\n",
+        ),
+        ("src/main.rs", "fn main() {}\n"),
+    ] {
+        fs::create_dir_all(f.root.join(rel).parent().unwrap()).unwrap();
+        fs::write(f.root.join(rel), text).unwrap();
+    }
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut().ide.request_projects().unwrap();
+    let shop = |app: &SoriteApp| match app.ide.projects() {
+        ide_core::ProjectsState::Ready(report) => report
+            .projects
+            .iter()
+            .find(|p| p.targets.iter().any(|t| t.name == "shop"))
+            .map(|p| p.id.clone()),
+        _ => None,
+    };
+    wait_until(&mut h, "the project", |app| shop(app).is_some());
+    let mut config = RunConfiguration::new("shop", "Shop", RunKind::Launch);
+    config.project = shop(h.state());
+    config.program = Some(format!("target/debug/shop{}", std::env::consts::EXE_SUFFIX));
+    h.state_mut()
+        .ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    command(&mut h, "sorite.ai.showAgents");
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Build the shop", false, true)
+        .unwrap();
+    wait_until(&mut h, "the run's plan", |app| {
+        app.agents
+            .rows
+            .first()
+            .is_some_and(|row| matches!(row.agent.waiting, ide_workbench::model::ai::Waiting::Plan))
+    });
+    let app = h.state_mut();
+    let request = CharterRequest {
+        roots: vec![RootId(app.ide.roots()[0].id().0)],
+        configurations: vec!["shop".into()],
+        tests: Vec::new(),
+        classes: vec!["build.run".into()],
+        budgets: None,
+        purpose: "Build the shop".into(),
+    };
+    app.ide.agent_request_charter(run, &request).unwrap();
+    wait_for_label_containing(&mut h, "Review Session Request…");
+    frames(&mut h, 2);
+    h.get_by_label("Review Session Request…").click();
+    wait_for_label_containing(&mut h, "Approve Session");
+    // What building means is said before the session is approved.
+    h.get_by_label_contains("Building runs code of this project");
+    // The wrapped text settles the dialog's height in its first frames, and
+    // a press counts only once the button has stayed where it is.
+    frames(&mut h, 5);
+    h.get_by_label("Approve Session").click();
+    frames(&mut h, 3);
+    let context = |app: &SoriteApp| app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    wait_until(&mut h, "the session bound", |app| {
+        context(app).agent_session().is_some()
+    });
+    let cx = context(h.state());
+    let session = cx.agent_session().unwrap().session;
+    let Ok(AgentBuildStart::Reading { approval }) = h.state_mut().ide.agent_build_run(&cx, "shop")
+    else {
+        panic!("the build did not wait for the person");
+    };
+    wait_for_label_containing(&mut h, "Agent build (waiting for you)");
+    h.get_by_label("Build Shop");
+    h.get_by_label("• build script of shop: build.rs");
+    h.get_by_label_contains("cargo build --frozen");
+    h.get_by_label_contains("can still use the network");
+    assert!(!f.root.join("target").exists(), "nothing ran yet");
+    h.get_by_label("Approve Build").scroll_to_me();
+    frames(&mut h, 5);
+    h.get_by_label("Approve Build").click();
+    frames(&mut h, 2);
+    let approved = h
+        .state_mut()
+        .ide
+        .agent_build_approval_state(&cx, approval)
+        .unwrap();
+    assert_eq!(
+        approved.state,
+        ide_core::agent_builds::BuildApprovalState::Approved
+    );
+    wait_for_label_containing(
+        &mut h,
+        "Agent build (approved, 0 of 5 builds used, 10 min each)",
+    );
+    assert!(h.query_by_label("Approve Build").is_none());
+    let Ok(AgentBuildStart::Started { build }) = h.state_mut().ide.agent_build_run(&cx, "shop")
+    else {
+        panic!("the approved build did not start");
+    };
+    wait_for_label_containing(&mut h, "Build of Shop: running");
+    h.get_by_label("Stop Build");
+    fs::write(f.root.join("go"), "").unwrap();
+    wait_until(&mut h, "the build", |app| {
+        app.ide.agent_build_settled(session, build)
+    });
+    wait_for_label_containing(&mut h, "Build of Shop: built, 0 errors, 0 warnings");
+    h.get_by_label_contains("The program is up to date");
+    assert!(h.query_by_label("Stop Build").is_none());
+}
+
 #[test]
 fn a_proposed_change_set_is_used_from_the_agents_window() {
     use ide_core::contracts::wire::{CharterRequest, RootId};

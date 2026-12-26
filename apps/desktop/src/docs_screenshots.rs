@@ -2364,6 +2364,91 @@ fn ai_agent_commit(theme: &str) {
     shoot(&mut h, "guides/ai/agent-commit", theme);
 }
 
+/// A build an agent asked for (AG-020) on its session card: the command,
+/// the build script that runs with it, and how often it may.
+fn ai_agent_build(theme: &str) {
+    use ide_core::contracts::wire::{CharterRequest, RootId};
+    use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+    let url = stub_model("1. Apply the fix\n2. Build the program\n3. Debug it again");
+    let ws = example(theme, "rust").settings(&ai_settings_for(theme, &url));
+    std::fs::write(
+        ws.path("build.rs"),
+        "fn main() {\n    println!(\"cargo:rustc-env=PRICES=2026-12\");\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("build.rs"));
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    wait_until(
+        &mut h,
+        "the project",
+        |app| matches!(app.ide.projects(), ide_core::ProjectsState::Ready(r) if !r.projects.is_empty()),
+    );
+    let ide_core::ProjectsState::Ready(report) = h.state().ide.projects() else {
+        unreachable!()
+    };
+    let project = &report.projects[0];
+    let program = project
+        .targets
+        .iter()
+        .find(|t| t.kind == ide_core::languages::provider::TargetKind::Binary)
+        .unwrap()
+        .name
+        .clone();
+    let mut config = RunConfiguration::new("shop", "Shop", RunKind::Launch);
+    config.project = Some(project.id.clone());
+    config.program = Some(format!("target/debug/{program}"));
+    h.state_mut()
+        .ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("sorite.ai.showAgents", &ctx);
+    frames(&mut h, 2);
+    let (_, run) = h
+        .state_mut()
+        .ide
+        .conversation_new_run("Fix the total and check it", false, true)
+        .unwrap();
+    wait_until(&mut h, "the plan", |app| {
+        app.ide.ai().agent_runs().any(|(_, s)| {
+            s.agent
+                .run
+                .as_ref()
+                .is_some_and(|r| r.state().label() == "waiting for plan approval")
+        })
+    });
+    let app = h.state_mut();
+    let request = CharterRequest {
+        roots: vec![RootId(app.ide.roots()[0].id().0)],
+        configurations: vec!["shop".into()],
+        tests: Vec::new(),
+        classes: vec!["build.run".into()],
+        budgets: None,
+        purpose: "Build the shop after your fix and debug it".into(),
+    };
+    app.ide.agent_request_charter(run, &request).unwrap();
+    let draft = app.ide.agent_charter_request(run).unwrap().clone();
+    app.ide.agent_approve_charter_request(run, draft).unwrap();
+    let cx = app.ide.ai().agent_slot(run).unwrap().agent.tools.context();
+    app.ide.agent_build_run(&cx, "shop").unwrap();
+    wait_until(&mut h, "the approval", |app| {
+        (app.agents.rows.iter())
+            .filter_map(|r| r.session.as_ref())
+            .any(|s| s.approvals.iter().any(|a| a.waiting))
+    });
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    h.get_by_label("Approve Build").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/ai/agent-build", theme);
+}
+
 /// A saved HTTP request (AG-017) on the agent's session card, waiting for
 /// Approve Request: the destination, the masked token and the environment
 /// are what the approval binds. Nothing has been sent.
@@ -4470,6 +4555,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agent-profile", ai_agent_profile, BOTH),
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),
     ("guides/ai/agent-http", ai_agent_http, BOTH),
+    ("guides/ai/agent-build", ai_agent_build, BOTH),
     ("guides/ai/references", ai_references, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),

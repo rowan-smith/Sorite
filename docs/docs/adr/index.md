@@ -130,7 +130,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0115](./0115-agent-skill-capability-management.md) | Agent, skill and capability management: scoped data catalogue, reviewed selection and truthful capability/connection projections; no new authority | Accepted |
 | [0116](./0116-executable-extension-runtime.md) | Executable extension runtime: WebAssembly components in a process of their own for third-party code, Wasmtime preferred; exceptions and adoption still to be approved | Accepted as the direction |
 | [0117](./0117-remote-development.md) | Remote development: the workspace runs where its files are, reached through the person's own `wsl` or `ssh`; an experimental WSL slice is approved | Accepted |
-| [0118](./0118-agent-builds-of-an-approved-program.md) | An agent rebuilds an approved program: its own permission bound to the resolved build plan, no installation of dependencies, programs told apart as current, outdated or unverifiable; nothing enabled | Proposed |
+| [0118](./0118-agent-builds-of-an-approved-program.md) | An agent rebuilds an approved program: its own permission bound to the resolved build plan, no installation of dependencies, programs told apart as current, outdated or unverifiable; nothing enabled | Accepted |
 
 ## Template
 

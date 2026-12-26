@@ -13,6 +13,7 @@
 
 pub mod analysis;
 pub mod analysis_host;
+pub mod build_definition;
 mod capability;
 pub mod concurrency;
 pub mod dependencies;

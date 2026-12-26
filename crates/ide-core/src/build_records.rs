@@ -1,0 +1,539 @@
+//! What Sorite knows about programs it built (ADR 0118): from what, and
+//! whether that is still so.
+//!
+//! Kept in memory, and only while an agent session is live. A record says
+//! no more than was seen: without one, or when the build tool did not name
+//! what it read, a program is *unverifiable*, never current.
+//!
+//! Values and file reads only; never used on the owner thread.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use ide_languages::provider::LanguageProvider;
+use ide_process::Holder;
+use serde::Serialize;
+
+use crate::build_fingerprint::{FileMark, Stamp};
+
+/// Records kept; the oldest go first.
+pub(crate) const MAX_RECORDS: usize = 32;
+/// Largest program whose content is compared.
+const MAX_PROGRAM_BYTES: u64 = 1024 * 1024 * 1024;
+/// Inputs of one program, and what is read of them in all.
+const MAX_INPUTS: usize = 20_000;
+const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Whether a program is what its sources say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgramState {
+    /// Sorite saw it built, and neither it nor what it was built from
+    /// changed since that build started.
+    Current,
+    Outdated,
+    /// Nobody can say.
+    Unverifiable,
+}
+
+impl ProgramState {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProgramState::Current => "up to date",
+            ProgramState::Outdated => "out of date",
+            ProgramState::Unverifiable => "not known to be up to date",
+        }
+    }
+}
+
+/// What a look at a program found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProgramCheck {
+    pub state: ProgramState,
+    /// Why, in words.
+    pub reason: String,
+    /// The task run that built it, when Sorite did.
+    pub built_by: Option<u64>,
+    /// The digest of the approved build, when an agent's build made it.
+    pub plan: Option<String>,
+    /// Proposals already applied when that build started.
+    #[serde(skip)]
+    pub(crate) applied: Vec<u64>,
+    /// An agent's build made it, and something else wrote it since.
+    #[serde(skip)]
+    pub(crate) replaced: bool,
+    /// The file as it was when it was looked at.
+    #[serde(skip)]
+    pub(crate) stamp: Option<Stamp>,
+}
+
+impl ProgramCheck {
+    pub(crate) fn unknown(why: &str) -> Self {
+        Self {
+            state: ProgramState::Unverifiable,
+            reason: why.to_owned(),
+            built_by: None,
+            plan: None,
+            applied: Vec::new(),
+            replaced: false,
+            stamp: None,
+        }
+    }
+}
+
+/// A look at a program on another thread.
+#[derive(Debug, Default)]
+pub(crate) struct Looking(std::sync::Mutex<Option<ProgramCheck>>);
+
+impl Looking {
+    pub(crate) fn fill(&self, found: ProgramCheck) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(found);
+    }
+
+    pub(crate) fn now(&self) -> Option<ProgramCheck> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+/// One program of one build.
+#[derive(Debug, Clone)]
+pub(crate) struct BuildRecord {
+    pub(crate) run: u64,
+    pub(crate) project: String,
+    pub(crate) holder: Holder,
+    pub(crate) program: PathBuf,
+    file: FileMark,
+    /// `None`: the tool did not name them.
+    inputs: Option<Vec<(PathBuf, FileMark)>>,
+    /// What decides how it is built; a file that did not exist has no
+    /// stamp.
+    definition: Vec<(PathBuf, FileMark)>,
+    /// What changed while it was built.
+    changed: Option<String>,
+    /// Why nothing can be said, whatever the files look like.
+    pub(crate) doubt: Option<String>,
+    pub(crate) plan: Option<String>,
+    pub(crate) applied: Vec<u64>,
+}
+
+/// What is known of a build when it ends.
+pub(crate) struct Ended<'a> {
+    pub(crate) run: u64,
+    pub(crate) project: &'a str,
+    pub(crate) holder: Holder,
+    pub(crate) started: SystemTime,
+    pub(crate) plan: Option<String>,
+    pub(crate) applied: &'a [u64],
+}
+
+fn same(was: &FileMark, path: &Path) -> bool {
+    let Some(stamp) = was.stamp else {
+        return false;
+    };
+    let now = Stamp::of(path);
+    // On Unix the time of the last change is the system's own.
+    if cfg!(unix) && now == Some(stamp) {
+        return true;
+    }
+    match (was.content, now) {
+        (_, None) => false,
+        (Some(content), Some(now)) => {
+            now.len() == stamp.len() && FileMark::read(path, stamp.len()).content == Some(content)
+        }
+        (None, Some(now)) => now == stamp,
+    }
+}
+
+impl BuildRecord {
+    /// Of `program`, which the build `ended` just reported. `fresh`: the
+    /// tool said that there was nothing to do.
+    pub(crate) fn make(
+        ended: &Ended<'_>,
+        program: &Path,
+        fresh: bool,
+        provider: &dyn LanguageProvider,
+    ) -> Self {
+        let file = FileMark::read(program, MAX_PROGRAM_BYTES);
+        // What a build script writes into the output folder changes during
+        // the build, as it should.
+        let output = program.parent();
+        let mut doubt = file
+            .stamp
+            .is_none()
+            .then(|| "the program changed while Sorite looked at it".to_owned());
+        // What is reached through a link can be exchanged without a trace in
+        // the folder the person approved.
+        if doubt.is_none()
+            && crate::workspace::canonicalize(program).ok().as_deref() != Some(program)
+        {
+            doubt = Some("the program is reached through a link".into());
+        }
+        let mut changed = None;
+        // Changed after this, a file was not surely read as it is now.
+        let limit = if fresh {
+            file.stamp.and_then(|s| s.modified())
+        } else {
+            Some(ended.started)
+        };
+        let mut left = MAX_INPUT_BYTES;
+        let (inputs, definition) = match provider.build_inputs(program) {
+            Some(found) => (Some(found.files), found.definition),
+            None => (None, Vec::new()),
+        };
+        let mut touched = None;
+        let definition = definition
+            .into_iter()
+            .take(MAX_INPUTS)
+            .map(|path| {
+                let mark = FileMark::read(&path, left);
+                left -= mark.stamp.map_or(0, |s| s.len()).min(left);
+                // The build tool looks at these in every build, also when
+                // there is nothing to do.
+                if mark.stamp.and_then(|s| s.changed()) > Some(ended.started) {
+                    touched.get_or_insert_with(|| name_of(&path));
+                }
+                (path, mark)
+            })
+            .collect();
+        let inputs = inputs.map(|paths| {
+            if paths.len() > MAX_INPUTS {
+                doubt.get_or_insert_with(|| {
+                    format!("it is built from more than {MAX_INPUTS} files")
+                });
+            }
+            paths
+                .into_iter()
+                .take(MAX_INPUTS)
+                .map(|path| {
+                    let mark = FileMark::read(&path, left);
+                    left -= mark.stamp.map_or(0, |s| s.len()).min(left);
+                    let written = mark.stamp.and_then(|s| s.changed());
+                    if output.is_none_or(|o| !path.starts_with(o))
+                        && (mark.stamp.is_none() || written > limit)
+                    {
+                        changed.get_or_insert_with(|| name_of(&path));
+                    }
+                    (path, mark)
+                })
+                .collect()
+        });
+        Self {
+            run: ended.run,
+            project: ended.project.to_owned(),
+            holder: ended.holder,
+            program: program.to_path_buf(),
+            file,
+            inputs,
+            definition,
+            changed: changed
+                .map(|name| (name, fresh))
+                .or_else(|| touched.map(|name| (name, false)))
+                .map(|(name, missed)| {
+                if missed {
+                    format!("{name} changed after the program was built, and the build tool did not build it again")
+                } else {
+                    format!("{name} changed while the program was built")
+                }
+            }),
+            doubt,
+            plan: ended.plan.clone(),
+            applied: ended.applied.to_vec(),
+        }
+    }
+
+    fn state(&self) -> (ProgramState, String) {
+        if !same(&self.file, &self.program) {
+            return (
+                ProgramState::Outdated,
+                "something else wrote the program after Sorite's last build of it".into(),
+            );
+        }
+        if let Some(why) = &self.doubt {
+            return (ProgramState::Unverifiable, why.clone());
+        }
+        if let Some(why) = &self.changed {
+            return (ProgramState::Outdated, why.clone());
+        }
+        let Some(inputs) = &self.inputs else {
+            return (
+                ProgramState::Unverifiable,
+                "the build tool did not say what it built the program from".into(),
+            );
+        };
+        let moved = |(path, mark): &&(PathBuf, FileMark)| {
+            if mark.stamp.is_none() && mark.content.is_none() {
+                Stamp::of(path).is_some()
+            } else {
+                !same(mark, path)
+            }
+        };
+        match inputs
+            .iter()
+            .find(|(path, mark)| !same(mark, path))
+            .or_else(|| self.definition.iter().find(moved))
+        {
+            Some((path, _)) => (
+                ProgramState::Outdated,
+                format!("{} changed since the program was built", name_of(path)),
+            ),
+            None => (
+                ProgramState::Current,
+                "nothing it was built from changed since".into(),
+            ),
+        }
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// Look at `program`, with Sorite's `record` of it if there is one.
+pub(crate) fn check(
+    record: Option<&BuildRecord>,
+    provider: Option<&dyn LanguageProvider>,
+    program: &Path,
+) -> ProgramCheck {
+    // Taken first: a change during the look shows as another stamp when the
+    // program is started.
+    let stamp = Stamp::of(program);
+    let Some(record) = record else {
+        // Times cannot make a program current, but they can show that it is
+        // not.
+        let built = stamp.and_then(|s| s.modified());
+        let newer = provider
+            .and_then(|p| p.build_inputs(program))
+            .into_iter()
+            .flat_map(|found| found.files)
+            .take(MAX_INPUTS)
+            .find(|path| Stamp::of(path).is_none_or(|s| s.modified() > built));
+        let (state, reason) = match newer {
+            Some(path) => (
+                ProgramState::Outdated,
+                format!("{} is newer than the program", name_of(&path)),
+            ),
+            None => (
+                ProgramState::Unverifiable,
+                "Sorite did not see it being built".into(),
+            ),
+        };
+        return ProgramCheck {
+            state,
+            reason,
+            built_by: None,
+            plan: None,
+            applied: Vec::new(),
+            replaced: false,
+            stamp,
+        };
+    };
+    let (state, reason) = record.state();
+    ProgramCheck {
+        state,
+        reason,
+        built_by: Some(record.run),
+        plan: record.plan.clone(),
+        applied: record.applied.clone(),
+        replaced: matches!(record.holder, Holder::AgentSession(_)) && !same(&record.file, program),
+        stamp,
+    }
+}
+
+/// Add what a build made, in place of what was known of those programs.
+pub(crate) fn keep(records: &mut Vec<BuildRecord>, made: Vec<BuildRecord>) {
+    records.retain(|r| !made.iter().any(|m| m.program == r.program));
+    records.extend(made);
+    let extra = records.len().saturating_sub(MAX_RECORDS);
+    records.drain(..extra);
+}
+
+/// A build of `project` was stopped: what it left behind is anyone's guess.
+pub(crate) fn stopped(records: &mut [BuildRecord], project: &str) {
+    for record in records.iter_mut().filter(|r| r.project == project) {
+        record.doubt = Some("a later build of the project was stopped before it ended".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_languages::provider::{
+        BuildInputs, ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TaskDescriptor,
+        TaskPlan,
+    };
+    use std::fs;
+    use std::time::Duration;
+
+    /// Names `main.src` as the input and `build.conf` as the definition.
+    #[derive(Debug)]
+    struct Tool {
+        id: ProviderId,
+        names: bool,
+    }
+
+    impl LanguageProvider for Tool {
+        fn id(&self) -> &ProviderId {
+            &self.id
+        }
+        fn roles(&self) -> &[ProviderRole] {
+            &[]
+        }
+        fn tasks(&self, _: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
+            Ok(Vec::new())
+        }
+        fn resolve_task(
+            &self,
+            _: &ProjectDescriptor,
+            _: &TaskDescriptor,
+        ) -> Result<TaskPlan, ProviderError> {
+            Err(ProviderError::Invalid("none".into()))
+        }
+        fn build_inputs(&self, program: &Path) -> Option<BuildInputs> {
+            let folder = program.parent()?.parent()?;
+            self.names.then(|| BuildInputs {
+                files: vec![folder.join("main.src")],
+                definition: vec![folder.join("build.conf")],
+            })
+        }
+    }
+
+    struct Case {
+        dir: tempfile::TempDir,
+        tool: Tool,
+        program: PathBuf,
+    }
+
+    impl Case {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = crate::workspace::canonicalize(dir.path()).unwrap();
+            fs::create_dir(root.join("out")).unwrap();
+            fs::write(root.join("main.src"), "one").unwrap();
+            let program = root.join("out").join("app");
+            fs::write(&program, "program one").unwrap();
+            Self {
+                dir,
+                tool: Tool {
+                    id: ProviderId::parse("test.tool/p").unwrap(),
+                    names: true,
+                },
+                program,
+            }
+        }
+
+        fn made(&self, started: SystemTime, fresh: bool) -> BuildRecord {
+            BuildRecord::make(
+                &Ended {
+                    run: 3,
+                    project: "p",
+                    holder: Holder::AgentSession(1),
+                    started,
+                    plan: None,
+                    applied: &[],
+                },
+                &self.program,
+                fresh,
+                &self.tool,
+            )
+        }
+
+        fn check(&self, record: Option<&BuildRecord>) -> ProgramCheck {
+            check(record, Some(&self.tool), &self.program)
+        }
+    }
+
+    fn later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn a_program_is_current_until_something_it_was_built_from_changes() {
+        let c = Case::new();
+        let record = c.made(later(), false);
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Current);
+        fs::write(c.dir.path().join("main.src"), "two").unwrap();
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated);
+        assert!(found.reason.contains("main.src") && !found.replaced);
+    }
+
+    #[test]
+    fn a_setting_that_appears_makes_it_outdated() {
+        let c = Case::new();
+        let record = c.made(later(), false);
+        fs::write(c.dir.path().join("build.conf"), "x").unwrap();
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated);
+        assert!(found.reason.contains("build.conf"), "{found:?}");
+    }
+
+    #[test]
+    fn a_source_changed_during_the_build_makes_it_outdated() {
+        let c = Case::new();
+        let record = c.made(SystemTime::UNIX_EPOCH, false);
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated);
+        assert!(found.reason.contains("while"), "{found:?}");
+    }
+
+    #[test]
+    fn a_program_something_else_wrote_is_told_apart() {
+        let c = Case::new();
+        let record = c.made(later(), false);
+        fs::write(&c.program, "program two").unwrap();
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated);
+        assert!(found.replaced);
+        fs::remove_file(&c.program).unwrap();
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Outdated);
+    }
+
+    #[test]
+    fn without_a_record_or_named_inputs_nobody_can_say() {
+        let mut c = Case::new();
+        // A newer file time alone does not make a program current.
+        let found = c.check(None);
+        assert_eq!(found.state, ProgramState::Unverifiable);
+        // It can show that one is not.
+        let file = fs::File::options()
+            .write(true)
+            .open(c.dir.path().join("main.src"))
+            .unwrap();
+        file.set_modified(later()).unwrap();
+        assert_eq!(c.check(None).state, ProgramState::Outdated);
+        c.tool.names = false;
+        let record = c.made(later(), false);
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Unverifiable);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_program_behind_a_link_is_never_called_current() {
+        let mut c = Case::new();
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::write(elsewhere.path().join("app"), "elsewhere").unwrap();
+        fs::remove_file(&c.program).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path().join("app"), &c.program).unwrap();
+        let record = c.made(later(), false);
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Unverifiable);
+        // The same for a link in the way to it.
+        let linked = c.program.with_file_name("other");
+        std::os::unix::fs::symlink(elsewhere.path(), &linked).unwrap();
+        c.program = linked.join("app");
+        let record = c.made(later(), false);
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Unverifiable);
+    }
+
+    #[test]
+    fn a_stopped_build_leaves_the_projects_programs_in_doubt() {
+        let c = Case::new();
+        let mut records = vec![c.made(later(), false)];
+        stopped(&mut records, "another");
+        assert_eq!(c.check(records.first()).state, ProgramState::Current);
+        stopped(&mut records, "p");
+        assert_eq!(c.check(records.first()).state, ProgramState::Unverifiable);
+    }
+}

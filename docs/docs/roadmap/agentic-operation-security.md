@@ -107,15 +107,15 @@ Each may be revisited only with its own ADR, threat model update and the owner's
 17. Adapter inspection policy: unknown adapter or version refused; a getter fixture is never evaluated by any allowed request on each verified adapter.
 18. Policy versus enablement: before AG-012, no release build can reach agent debugger access (compile-time or test-only switch checked by a test).
 
-## Proposed: builds by an agent {#proposed-builds}
+## Builds by an agent {#proposed-builds}
 
-:::warning[Proposed, not implemented]
+:::warning[Test builds only]
 
-These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md), which the owner has not decided. Agents cannot build today.
+These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md), accepted on 2026-12-26. No product build lets an agent build until the owner turns it on.
 
 :::
 
-| # | Threat | Example | Proposed mitigation | Residual |
+| # | Threat | Example | Mitigation | Residual |
 |---|---|---|---|---|
 | T24 | **Code that runs while building** | A build script or procedural macro reads files or opens a connection | Building is a permission of its own, approved with a list of known scripts; trusted folder; contained process tree | An approved build runs with the person's rights. Containment is not a sandbox |
 | T25 | **The agent plants build-time code through a reviewed change** | A harmless-looking proposal adds a build script or a dependency | A changed build definition withdraws the approval and shows what changed | A changed ordinary source used by a macro or script does not ask again; the dialog says so |
@@ -126,7 +126,7 @@ These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-appr
 | T30 | **Build output steers or leaks** | A `compile_error!` tells the model what to do; a script prints a token | Bounded, typed diagnostics marked as data; redaction; existing sharing consent | Redaction is heuristic, as in T11 |
 | T31 | **Builds without end** | Repeated or hanging builds; the model asks for progress again and again | Count, time and one-at-a-time limits; one call gives one answer | None known |
 
-### Proposed mandatory tests {#proposed-build-tests}
+### Mandatory tests {#proposed-build-tests}
 
 19. `build.run` is refused without a build approval for that very configuration, and for every kind of configuration ADR 0118 excludes; no request field can add arguments, variables or a target.
 20. Each part of the plan digest changed on its own, between approval and call and between check and start, refuses the build and withdraws only that approval.

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::provider::{
-    CancelToken, Invocation, LanguageProvider, OutputParser, OutputStream, ParsedItem,
-    ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TaskPlan, TestOutcome, TestResult,
-    WorkspaceSnapshot,
+    AgentTests, BuildDefinition, BuildVariables, CancelToken, Invocation, LanguageProvider,
+    OutputParser, OutputStream, ParsedItem, ProjectDescriptor, ProviderError, ProviderId,
+    ProviderRole, TaskPlan, TestOutcome, TestResult, WorkspaceSnapshot, definition_plan,
 };
 use ide_core::languages::testing::{
     CoverageSetup, TestFile, TestItem, TestKind, TestRequest, TestSelection, TestSource,
@@ -175,6 +175,30 @@ impl LanguageProvider for Spec {
                 env: Default::default(),
             },
             parser: Box::new(Lines),
+        })
+    }
+
+    /// The definition is the project's file.
+    fn agent_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: Option<&TestRequest>,
+        _: &BuildVariables<'_>,
+    ) -> Result<AgentTests, ProviderError> {
+        let mut definition = BuildDefinition::default();
+        definition
+            .files
+            .insert(project.root.join(format!("{}.proj", self.lang)));
+        definition
+            .programs
+            .insert("runner".into(), self.proc.clone());
+        Ok(AgentTests {
+            plan: match request {
+                Some(request) => self.resolve_tests(project, request)?,
+                None => definition_plan(&self.proc, &project.root, Default::default()),
+            },
+            builds: !project.root.join(".built-before").exists(),
+            definition,
         })
     }
 }

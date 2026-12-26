@@ -926,4 +926,18 @@ Carried: interrupted writes, damaged stores, full disks and turning AI off under
 
 ## AW-015: Design of chosen files in agent runs {#aw-015}
 
-Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-amendment) with six threats and twelve mandatory tests. No code changed: agent runs still get no agent definitions, instructions or skills. It awaits the owner's decision.
+Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-amendment) with six threats and twelve mandatory tests. No code changed: agent runs still get no agent definitions, instructions or skills. The owner accepted it the same day.
+
+### Owner decision on the design (2026-12-26) {#aw-015-owner}
+
+**Accepted**: explicit selection, review of the exact text, a snapshot bound to its revision, and the limits. Files of personal folders stay on this computer. Added:
+
+- No model request before the exact transmitted content is approved.
+- No instruction can widen what an agent may do.
+- Changed instructions need a new review.
+- Taking a file back cancels the requests in flight it affects and removes it from later ones.
+- Context usage counts the instructions at every step of the run.
+- External agents keep their permissions and behaviour.
+- Repeated token use and provider prompt caches are measured in P4H-018. No savings are claimed, and reviewed text is never summarised silently.
+
+It is turned on in product builds by a separate decision.

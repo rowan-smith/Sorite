@@ -542,6 +542,7 @@ impl Binaries {
         self.by_executable
             .insert(name.to_string_lossy().into_owned(), root.clone());
         Some(ParsedItem::Artifact(BuildArtifact {
+            fresh: false,
             target: root,
             kind: "test".into(),
             executable: PathBuf::from(executable),

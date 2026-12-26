@@ -1141,6 +1141,14 @@ impl LanguageProvider for DotnetTasks {
     ) -> Result<TaskPlan, ProviderError> {
         crate::testing::plan(project, request)
     }
+    fn agent_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: Option<&ide_language_api::testing::TestRequest>,
+        variables: &ide_language_api::build_definition::BuildVariables<'_>,
+    ) -> Result<ide_language_api::build_definition::AgentTests, ProviderError> {
+        crate::testing::agent_plan(project, request, variables)
+    }
     fn debug_tests(
         &self,
         project: &ProjectDescriptor,
@@ -1607,6 +1615,7 @@ fn output_line(line: &str) -> Option<BuildArtifact> {
         return None;
     }
     Some(BuildArtifact {
+        fresh: false,
         target: name.to_owned(),
         kind: extension,
         executable: path,

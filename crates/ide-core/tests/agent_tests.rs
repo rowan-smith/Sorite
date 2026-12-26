@@ -418,6 +418,68 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
         "{}",
         o.summary
     );
+
+    // Tests that start programs built earlier say nothing about it.
+    f.write("app/shop/.built-before", "");
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    settle_agent_tests(&mut f.ide, session, run);
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!((report.passed, report.verifies.len()), (1, 0));
+    assert!(
+        report
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("built earlier")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_changed_build_definition_needs_the_persons_approval_before_tests_run() {
+    use ide_core::agent_builds::{BuildApprovalState, BuildSubject};
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    let tests = [id("adds")];
+    let run = f.ide.agent_tests_run(&cx, SHOP, &tests, false).unwrap();
+    settle_agent_tests(&mut f.ide, session, run);
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!((report.passed, report.approval), (1, None), "{report:?}");
+
+    // What decides which code the build runs is another now.
+    f.write("app/shop/spec.proj", "changed");
+    let run = f.ide.agent_tests_run(&cx, SHOP, &tests, false).unwrap();
+    settle_agent_tests(&mut f.ide, session, run);
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!(report.passed, 0, "nothing ran: {report:?}");
+    let asked = report.approval.expect("the person is asked");
+    let view = f.ide.agent_session(session).unwrap();
+    let approval = view.build_approvals.iter().find(|a| a.id == asked).unwrap();
+    assert_eq!(approval.state, BuildApprovalState::Waiting);
+    assert_eq!(
+        approval.subject,
+        BuildSubject::Tests {
+            project: SHOP.into()
+        }
+    );
+    assert!(
+        approval.changed.iter().any(|c| c.contains("spec.proj")),
+        "{approval:?}"
+    );
+    // The person's own runs are not held to it.
+    let own = f.ide.run_tests(SHOP, TestSelection::All).unwrap();
+    finish(&mut f.ide, own);
+    assert_eq!(f.ide.test_run(own).unwrap().passed, 1);
+
+    assert!(f.ide.approve_agent_build(session, asked, 1, 1));
+    let run = f.ide.agent_tests_run(&cx, SHOP, &tests, false).unwrap();
+    settle_agent_tests(&mut f.ide, session, run);
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!((report.passed, report.approval), (1, None), "{report:?}");
 }
 
 #[test]

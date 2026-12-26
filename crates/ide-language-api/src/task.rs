@@ -139,6 +139,8 @@ pub struct BuildArtifact {
     pub executable: PathBuf,
     /// Built as a test harness.
     pub test: bool,
+    /// Nothing had to be built, where the tool says (contract 3.45).
+    pub fresh: bool,
 }
 
 /// Turns a tool's output into structured results. Called with each line

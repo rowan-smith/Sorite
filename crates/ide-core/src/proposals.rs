@@ -190,6 +190,11 @@ impl ProposalStore {
         self.applied.contains(&id)
     }
 
+    /// Every one of them, oldest first.
+    pub(crate) fn applied(&self) -> Vec<u64> {
+        self.applied.iter().map(|id| id.0).collect()
+    }
+
     fn record_applied(&mut self, id: ProposalId) {
         if self.applied.len() >= MAX_APPLIED {
             self.applied.pop_front();

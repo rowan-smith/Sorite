@@ -9,6 +9,9 @@
 use std::collections::BTreeMap;
 
 use ide_core::Ide;
+use ide_core::agent_builds::{
+    AgentBuildReport, BuildApproval, BuildApprovalState, BuildSubject, ShownPlan,
+};
 use ide_core::agent_sessions::{AgentSessionState, AgentSessionView};
 use ide_core::ai::run::RunId;
 use ide_core::ai_references::Provenance;
@@ -69,6 +72,50 @@ pub struct SessionRow {
     pub commits: Vec<CommitRow>,
     /// Saved HTTP requests the agent asked to send (AG-017), newest last.
     pub http: Vec<HttpRow>,
+    /// Builds the agent asked for (AG-020) and changed test builds, newest
+    /// last.
+    pub approvals: Vec<BuildRow>,
+    /// The agent's builds, newest last.
+    pub builds: Vec<BuildRunRow>,
+}
+
+/// A build waiting for, or past, the person's approval: what it would run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildRow {
+    pub id: u64,
+    /// "Build Shop" or "Tests of shop".
+    pub title: String,
+    /// "waiting for you", "approved, 1 of 5 builds used", …
+    pub state: String,
+    /// Waiting for the person: Approve and Decline are offered.
+    pub waiting: bool,
+    /// It is about tests the session may already run, not about a number
+    /// of builds.
+    pub tests: bool,
+    /// The command; not shown for tests, which run by several.
+    pub command: Option<String>,
+    /// The program it makes and where it writes.
+    pub makes: Vec<String>,
+    /// Code the build itself runs, one line each.
+    pub code: Vec<String>,
+    /// The tools it starts, one line each.
+    pub tools: Vec<String>,
+    /// What changed since the last approval.
+    pub changed: Vec<String>,
+    /// Why it cannot be built.
+    pub reason: Option<String>,
+}
+
+/// One build of an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildRunRow {
+    pub build: u64,
+    /// Running: Stop Build is offered.
+    pub running: bool,
+    /// "Build of Shop: built, 0 errors, 2 warnings".
+    pub text: String,
+    /// What is known about the program, or why there is none.
+    pub note: Option<String>,
 }
 
 /// A saved HTTP request waiting for, or past, the person's approval.
@@ -346,6 +393,7 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
                 R::Capture(id) => format!("capture {id}"),
                 R::Listing(id) => format!("compiler listing {id}"),
                 R::TempFolder(p) => format!("temporary folder {}", p.display()),
+                R::Build(id) => format!("build {id}"),
                 R::LanguageServerHold(l) => format!("language server {l}"),
             }
         })
@@ -425,27 +473,167 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
             })
             .collect(),
         http: s.http.iter().map(|a| http_row(ide, a)).collect(),
+        approvals: s
+            .build_approvals
+            .iter()
+            .filter(|a| a.state != BuildApprovalState::Reading)
+            .map(|a| build_row(ide, a))
+            .collect(),
+        builds: ide
+            .agent_builds(s.id)
+            .iter()
+            .map(|r| build_run_row(ide, r))
+            .collect(),
     }
+}
+
+/// `path` relative to its open folder, else in full.
+fn shown(ide: &Ide, path: &std::path::Path) -> String {
+    let Some(inside) = ide
+        .roots()
+        .iter()
+        .find_map(|r| path.strip_prefix(r.root()).ok())
+    else {
+        return path.display().to_string();
+    };
+    let parts: Vec<_> = inside
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    if parts.is_empty() {
+        "the open folder".into()
+    } else {
+        parts.join("/")
+    }
+}
+
+fn build_row(ide: &Ide, a: &BuildApproval) -> BuildRow {
+    let tests = matches!(a.subject, BuildSubject::Tests { .. });
+    let plan = a.plan.as_ref();
+    let mut makes = Vec::new();
+    let mut code = Vec::new();
+    let mut tools = Vec::new();
+    if let Some(plan) = plan {
+        if let Some(program) = &plan.program {
+            makes.push(format!("Makes {}", shown(ide, program)));
+        }
+        if let Some(output) = &plan.output {
+            makes.push(format!("Writes to {}", shown(ide, output)));
+        }
+        code.extend(
+            plan.code
+                .iter()
+                .map(|c| format!("{} of {}: {}", c.kind, c.name, shown(ide, &c.path))),
+        );
+        if plan.more_code > 0 {
+            code.push(format!("{} more", plan.more_code));
+        }
+        match plan.external_packages {
+            Some(0) => {}
+            Some(1) => code.push("whatever 1 downloaded package runs while it is built".into()),
+            Some(n) => code.push(format!(
+                "whatever {n} downloaded packages run while they are built"
+            )),
+            None => code.push("whatever downloaded packages run while they are built".into()),
+        }
+        tools.extend(
+            plan.tools
+                .iter()
+                .map(|(role, path)| format!("{role}: {}", shown(ide, path))),
+        );
+    }
+    BuildRow {
+        id: a.id,
+        title: if tests {
+            format!("Tests of {}", a.name)
+        } else {
+            format!("Build {}", a.name)
+        },
+        state: match a.state {
+            BuildApprovalState::Reading => "being read".into(),
+            BuildApprovalState::Waiting => "waiting for you".into(),
+            BuildApprovalState::Approved if tests => "approved".into(),
+            BuildApprovalState::Approved => format!(
+                "approved, {} of {} builds used, {} min each",
+                a.used, a.builds, a.minutes
+            ),
+            BuildApprovalState::Declined => "declined".into(),
+            BuildApprovalState::Superseded => "changed, asked again".into(),
+            BuildApprovalState::Refused => "not possible".into(),
+        },
+        waiting: a.state == BuildApprovalState::Waiting,
+        tests,
+        command: plan
+            .filter(|_| !tests)
+            .map(|p| format!("{} (in {})", command_words(p), shown(ide, &p.folder))),
+        makes,
+        code,
+        tools,
+        changed: a.changed.clone(),
+        reason: a.reason.clone(),
+    }
+}
+
+/// The command with its program by name: where that is stands with the
+/// tools.
+fn command_words(plan: &ShownPlan) -> String {
+    let mut words = plan.command.clone();
+    if let Some(first) = words.first_mut()
+        && plan
+            .tools
+            .iter()
+            .any(|(_, path)| *path == std::path::Path::new(first.as_str()))
+        && let Some(name) = std::path::Path::new(first.as_str()).file_stem()
+    {
+        *first = name.to_string_lossy().into_owned();
+    }
+    words.join(" ")
+}
+
+fn build_run_row(ide: &Ide, r: &AgentBuildReport) -> BuildRunRow {
+    let name = ide
+        .run_configuration(&r.configuration)
+        .map_or(r.configuration.as_str(), |e| e.config.name.as_str());
+    let running = r.state == "running";
+    BuildRunRow {
+        build: r.build,
+        running,
+        text: if running {
+            format!("Build of {name}: running")
+        } else {
+            let what = match r.state.as_str() {
+                "changed" => "not run, what it would run changed",
+                "other-program" => "built, but not the program",
+                other => other,
+            };
+            format!(
+                "Build of {name}: {what}, {}, {}",
+                counted(r.errors, "error"),
+                counted(r.warnings, "warning")
+            )
+        },
+        note: r.reason.clone().or_else(|| {
+            r.program
+                .as_ref()
+                .filter(|_| !running)
+                .map(|p| format!("The program is {}: {}", p.state.label(), p.reason))
+        }),
+    }
+}
+
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 fn http_row(ide: &Ide, a: &ide_core::agent_http::HttpApproval) -> HttpRow {
     use ide_core::agent_http::HttpApprovalState as S;
-    let file = ide
-        .roots()
-        .iter()
-        .find_map(|r| a.file.strip_prefix(r.root()).ok())
-        .unwrap_or(&a.file)
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
     HttpRow {
         id: a.id,
         title: a
             .name
             .clone()
             .unwrap_or_else(|| format!("request {}", a.index + 1)),
-        file,
+        file: shown(ide, &a.file),
         line: format!("{} {}", a.method, a.url),
         headers: a.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect(),
         body: a.body.clone(),
