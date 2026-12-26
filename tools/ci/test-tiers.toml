@@ -42,12 +42,14 @@ sorite-desktop = ["cli"]
 ide-workbench = ["boundary", "change_marks", "debugger", "design_tokens", "editing", "explorer", "extension_profiles", "extensions_view", "files", "keyboard_reference", "project_views", "run_configurations", "search_problems", "semantics", "structure_vectors", "terminal_tasks", "ui_inventory", "workbench_model", "workspace_boundary"]
 ide-hosting-github = ["github"]
 ide-hosting-gitlab = ["gitlab"]
+ide-services = ["docker"]
 ide-vcs-git = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
-# acceptance_real, generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real, tests_real,
+# docker_real, acceptance_real, generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real, tests_real,
 # coverage_real, dependencies_real, dotnet_baseline, intelligence_real, packages_real, profiling_real, refactoring_real, relations_corpus, run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
+ide-services = ["docker_real"]
 ide-artifacts-native = ["native_real"]
 ide-core = ["acceptance_real", "async_core", "coverage_real", "cpp_real", "debug_real", "dependencies_real", "dotnet_baseline", "dotnet_real", "hardening_acceptance", "intelligence_real", "java_real", "javascript_real", "packages_real", "profiling_real", "python_real", "refactoring_real", "relations_corpus", "run_configs_real", "rust_real", "tests_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]

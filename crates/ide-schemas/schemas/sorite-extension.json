@@ -355,6 +355,153 @@
             }
           }
         },
+        "services": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Format 6: a service shown in the Services window: how it is reached, what it has and what can be done with it. A description only: the code that answers for it is part of Sorite.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "connection_kinds", "resource_kinds"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+              "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
+              "filters_text": {"type": "boolean", "description": "The service narrows its own answers to the filter's text."},
+              "access_note": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What somebody who may use it can do to the computer it runs on."},
+              "connection_kinds": {
+                "type": "array", "minItems": 1, "maxItems": 64, "description": "How a service of this kind is reached.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "remote": {"type": "boolean", "description": "It reaches another computer."},
+                    "fields": {"type": "array", "maxItems": 16, "description": "What the person fills in.", "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/serviceLocalId"}, "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}, "kind": {"enum": ["text", "choice", "secret"]}, "values": {"$ref": "#/definitions/serviceValues"}, "required": {"type": "boolean"}, "hint": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}}}}
+                  }
+                }
+              },
+              "resource_kinds": {
+                "type": "array", "minItems": 1, "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]}
+                  }
+                }
+              },
+              "actions": {
+                "type": "array", "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "kinds", "classes"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
+                    "kinds": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/definitions/serviceLocalId"}, "description": "Resource kinds of this service."},
+                    "classes": {"$ref": "#/definitions/serviceClasses"},
+                    "may_need": {"$ref": "#/definitions/serviceClasses"},
+                    "placement": {"type": "array", "maxItems": 3, "items": {"enum": ["toolbar", "context_menu", "inline"]}},
+                    "confirm": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "terminal": {"type": "boolean", "description": "It opens a terminal in the resource."}
+                  }
+                }
+              },
+              "facets": {
+                "type": "array", "maxItems": 64, "description": "Choices that narrow the tree.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "values"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "values": {"$ref": "#/definitions/serviceValues"}
+                  }
+                }
+              },
+              "streams": {
+                "type": "array", "maxItems": 64, "description": "Text a resource keeps writing.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "kinds"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "kinds": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/definitions/serviceLocalId"}, "description": "Resource kinds of this service."}
+                  }
+                }
+              },
+              "metrics": {
+                "type": "array", "maxItems": 8, "description": "Numbers a resource has over time.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "unit", "kinds"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "unit": {"enum": ["count", "percent", "bytes", "bytes_per_second", "milliseconds"]},
+                    "kinds": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/definitions/serviceLocalId"}, "description": "Resource kinds of this service."}
+                  }
+                }
+              },
+              "run_types": {
+                "type": "array", "maxItems": 64, "description": "What a run configuration can start in it.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "classes"],
+                  "properties": {
+                    "id": {"$ref": "#/definitions/serviceLocalId"},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
+                    "classes": {"$ref": "#/definitions/serviceClasses"},
+                    "fields": {"type": "array", "maxItems": 32, "description": "What a run configuration fills in.", "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/serviceLocalId"}, "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}, "kind": {"enum": ["text", "lines", "choice", "flag", "path"]}, "values": {"$ref": "#/definitions/serviceValues"}, "required": {"type": "boolean"}, "hint": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}}}}
+                  }
+                }
+              },
+              "program": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["tool", "endpoint_args", "commands"],
+                "description": "The program Sorite runs for the service, and what for.",
+                "properties": {
+                  "tool": {"type": "string", "minLength": 1, "maxLength": 64, "description": "A tool Sorite looks for. Never a path."},
+                  "endpoint_args": {"type": "array", "items": {"type": "string"}, "description": "Put before every command; `{endpoint}` becomes the address the person allowed."},
+                  "settings_args": {"type": "array", "items": {"type": "string"}, "description": "Put before the address; `{settings}` becomes an empty folder of Sorite's."},
+                  "refuse_env": {"type": "array", "items": {"type": "string"}, "description": "Variables nobody can set on a run: a name, or a start with `*`."},
+                  "commands": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["id", "classes"],
+                      "properties": {
+                        "id": {"$ref": "#/definitions/serviceLocalId"},
+                        "words": {"type": "array", "items": {"type": "string"}, "description": "The fixed words before the provider's arguments."},
+                        "classes": {"$ref": "#/definitions/serviceClasses"},
+                        "refuse": {"type": "array", "items": {"type": "string"}, "description": "Options it does not take from the provider."},
+                        "local": {"type": "boolean", "description": "It only reads the person's own installation and gets no address."}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "views": {
           "type": "array",
           "maxItems": 64,
@@ -506,7 +653,7 @@
   "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 5}}},
-      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}, "views": {"not": {}}, "tabs": {"not": {}}, "status_items": {"not": {}}, "schemas": {"not": {}}, "run_templates": {"not": {}}, "commands": {"items": {"properties": {"menu_group": {"not": {}}, "action": {"properties": {"open_view": {"not": {}}, "open_tab": {"not": {}}}}}}}}}}}
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}, "views": {"not": {}}, "tabs": {"not": {}}, "status_items": {"not": {}}, "schemas": {"not": {}}, "run_templates": {"not": {}}, "services": {"not": {}}, "commands": {"items": {"properties": {"menu_group": {"not": {}}, "action": {"properties": {"open_view": {"not": {}}, "open_tab": {"not": {}}}}}}}}}}}
     },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},
@@ -602,6 +749,9 @@
     },
     "httpsUrl": {"type": "string", "maxLength": 512, "pattern": "^https://[^/?#@\\s]+([/?#][!-~]*)?$"},
     "extensionId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+$"},
+    "serviceLocalId": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_-]+$"},
+    "serviceClasses": {"type": "array", "maxItems": 4, "description": "What it may do: read, change, remove for good, run code.", "items": {"enum": ["inspect", "operate", "destroy", "execute"]}},
+    "serviceValues": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/serviceLocalId"}, "title": {"type": "string", "minLength": 1, "maxLength": 256}}}},
     "localId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*$"},
     "providerId": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+/[a-z0-9]+([_-][a-z0-9]+)*$"},
     "colour": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"},

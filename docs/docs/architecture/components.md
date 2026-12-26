@@ -22,6 +22,8 @@ The root workspace holds the library crates below, three applications and one be
 | `ide-editor-decorations` (`extensions/editor/rainbow`) | First-party computed editor decoration providers (`sorite.decorations` 2, [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md)): pure line scanners the core drives from checkpoints. Compiled into the core by its `editor-decorations` feature (on by default). | Depend on anything but `ide-contracts`, keep state between calls, draw, or name literal colours. |
 | `ide-vcs` | Version control: the provider contract and capability negotiation, the repository registry and path ownership across providers, the common status, diff, history and merge models, and the ignore rules interface ([version control](./version-control.md)). | Know any one provider, decide trust, cache or schedule (the core does), depend on the UI. |
 | `ide-vcs-git` (`extensions/version-control/git`) | The Git provider: discovery, status, staging, history, conflicts, operations, submodules, worktrees and ignore rules. | Depend on the core or another extension crate, decide trust, run repository code on a read. |
+| `ide-services` | The service providers this build contains, by feature: manifests, toolchain probes and code. | Hold logic of its own. |
+| `ide-svc-docker` (`extensions/services/docker`) | The Docker provider: where a connection leads, which declared Docker commands to run, reading their answers. | Start a process, depend on the core, keep state the host needs. |
 | `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement, the contract table. | Execute extension code (manifests are declarative). |
 | `ide-ai` | AI request/context model, providers, cancellation, and the host trait the core implements. | Read files or documents (it receives explicit context), depend on the core. |
 | `ide-core` | The session: workspace roots and file tree, trust, the logical project model ([projects](./projects.md)), open documents and their files, settings, profiles, themes, decorations, commands, history, tasks, version control, toolchains, and the bridge to language, debug and AI services. | Depend on a UI toolkit or on the WebView. |
@@ -53,6 +55,7 @@ flowchart LR
   core --> decorations[ide-editor-decorations]
   core --> vcs[ide-vcs]
   core --> git[ide-vcs-git]
+  core --> services[ide-services] --> docker[ide-svc-docker]
   git --> vcs
   core --> toolchains[ide-toolchains]
   schemas --> languages

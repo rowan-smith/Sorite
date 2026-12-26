@@ -1076,6 +1076,7 @@ dependencies = [
  "ide-process",
  "ide-profiling",
  "ide-schemas",
+ "ide-services",
  "ide-svg",
  "ide-sys",
  "ide-terminal",
@@ -1396,6 +1397,24 @@ dependencies = [
  "ide-process",
  "log",
  "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-services"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-svc-docker",
+]
+
+[[package]]
+name = "ide-svc-docker"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "ide-contracts",
+ "serde",
  "serde_json",
 ]
 

@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 3);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 4);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -57,6 +57,9 @@ pub const MAX_COMMAND_BYTES: usize = 24 * 1024;
 /// Where the place the person allowed goes in
 /// [`ServiceProgram::endpoint_args`].
 pub const ENDPOINT_PLACE: &str = "{endpoint}";
+/// Where the folder goes that the program reads its own settings from, in
+/// [`ServiceProgram::settings_args`].
+pub const SETTINGS_PLACE: &str = "{settings}";
 /// Most nodes one action may take at once.
 pub const MAX_ACTION_NODES: u32 = 100;
 
@@ -507,6 +510,12 @@ pub struct ServiceProgram {
     /// Put before every command. One of them holds [`ENDPOINT_PLACE`],
     /// which becomes the place the person allowed.
     pub endpoint_args: Vec<String>,
+    /// Put before the place, when the program would otherwise read the
+    /// person's own settings: they can name plugins to run and other
+    /// places to go. One of them holds [`SETTINGS_PLACE`], which becomes
+    /// an empty folder of Sorite's. Since 1.4.
+    #[serde(default)]
+    pub settings_args: Vec<String>,
     /// Environment variables that change where the program goes or what it
     /// loads: nobody can set them on a run. A name, or a start with `*`.
     #[serde(default)]
@@ -528,6 +537,12 @@ pub struct ServiceCommand {
     /// it elsewhere: `--context` also stands for `--context=…`.
     #[serde(default)]
     pub refuse: Vec<String>,
+    /// It only reads what the person's own installation says, to find out
+    /// where a connection leads. It gets neither a place nor the settings
+    /// folder, so it must not reach a service or load anything the
+    /// settings name. Since 1.4.
+    #[serde(default)]
+    pub local: bool,
 }
 
 /// A declared command with a provider's arguments.
@@ -554,12 +569,13 @@ impl ServiceProgram {
         self.commands.iter().find(|c| c.id == id)
     }
 
-    /// The whole argument list for `call`: where the service is, the
-    /// command's own words, then the provider's arguments. Refused when it
-    /// does more than `allowed`, or names a place itself.
+    /// The whole argument list for `call`: the settings folder, where the
+    /// service is, the command's own words, then the provider's arguments.
+    /// Refused when it does more than `allowed`, or names a place itself.
     pub fn arguments(
         &self,
         endpoint: &str,
+        settings: Option<&str>,
         call: &ProgramCall,
         allowed: &[ServiceClass],
     ) -> Result<Vec<String>, ContractError> {
@@ -582,7 +598,7 @@ impl ServiceProgram {
             )));
         }
         // An empty place would leave the choice to the program.
-        if endpoint.trim().is_empty() {
+        if !command.local && endpoint.trim().is_empty() {
             return Err(denied("nobody allowed a place for it yet".into()));
         }
         for arg in &call.args {
@@ -599,10 +615,27 @@ impl ServiceProgram {
                 return Err(denied(format!("`{option}` would lead it elsewhere")));
             }
         }
-        let line: Vec<String> = self
-            .endpoint_args
-            .iter()
-            .map(|a| a.replace(ENDPOINT_PLACE, endpoint))
+        let mut before = Vec::new();
+        if !command.local {
+            if !self.settings_args.is_empty() {
+                // Without the folder the person's settings would count.
+                let folder = settings.ok_or_else(|| ContractError::Unavailable {
+                    reason: "the folder for its settings could not be made".into(),
+                })?;
+                before.extend(
+                    self.settings_args
+                        .iter()
+                        .map(|a| a.replace(SETTINGS_PLACE, folder)),
+                );
+            }
+            before.extend(
+                self.endpoint_args
+                    .iter()
+                    .map(|a| a.replace(ENDPOINT_PLACE, endpoint)),
+            );
+        }
+        let line: Vec<String> = before
+            .into_iter()
             .chain(command.words.iter().cloned())
             .chain(call.args.iter().cloned())
             .collect();
@@ -652,6 +685,20 @@ impl ServiceProgram {
             list.len() <= MAX_KIND_ENTRIES && list.iter().all(|w| one_line(w, MAX_SERVICE_TEXT))
         };
         let wrong = || format!("at most {MAX_KIND_ENTRIES} single lines");
+        if !self.settings_args.is_empty()
+            && !self
+                .settings_args
+                .iter()
+                .any(|a| a.contains(SETTINGS_PLACE))
+        {
+            say(
+                "settings_args",
+                format!("one of them holds `{SETTINGS_PLACE}`"),
+            );
+        }
+        if !words(&self.settings_args) {
+            say("settings_args", wrong());
+        }
         if !words(&self.endpoint_args) {
             say("endpoint_args", wrong());
         }
@@ -674,6 +721,12 @@ impl ServiceProgram {
             }
             if !words(&c.refuse) {
                 say(&format!("commands.{i}.refuse"), wrong());
+            }
+            if c.local && c.classes != [ServiceClass::Inspect] {
+                say(
+                    &format!("commands.{i}.classes"),
+                    "a local command only inspects".into(),
+                );
             }
             if c.classes.is_empty() || c.classes.len() > ServiceClass::ALL.len() {
                 say(

@@ -13,6 +13,7 @@ fn program() -> ServiceProgram {
     ServiceProgram {
         tool: "farm".into(),
         endpoint_args: vec!["--at".into(), "{endpoint}".into()],
+        settings_args: Vec::new(),
         refuse_env: vec!["FARM_*".into(), "AT".into()],
         commands: vec![
             ServiceCommand {
@@ -20,12 +21,14 @@ fn program() -> ServiceProgram {
                 words: vec!["worker".into(), "list".into()],
                 classes: vec![ServiceClass::Inspect],
                 refuse: vec!["--at".into(), "-A".into()],
+                local: false,
             },
             ServiceCommand {
                 id: "replace".into(),
                 words: vec!["replace".into()],
                 classes: vec![ServiceClass::Operate, ServiceClass::Destroy],
                 refuse: Vec::new(),
+                local: false,
             },
         ],
     }
@@ -36,17 +39,48 @@ fn the_allowed_place_comes_first_whatever_it_looks_like() {
     let call = ProgramCall::new("list", ["--all", "a b;c $(d)"]);
     for place in ["farm.example", "--at=evil; rm", "{endpoint}"] {
         assert_eq!(
-            program().arguments(place, &call, &[]).unwrap(),
+            program().arguments(place, None, &call, &[]).unwrap(),
             ["--at", place, "worker", "list", "--all", "a b;c $(d)"],
             "one argument stays one argument"
         );
     }
     for nowhere in ["", "  "] {
         assert!(matches!(
-            program().arguments(nowhere, &call, &ServiceClass::ALL),
+            program().arguments(nowhere, None, &call, &ServiceClass::ALL),
             Err(ContractError::Denied { .. })
         ));
     }
+}
+
+#[test]
+fn a_program_reads_sorites_settings_folder_or_does_not_run() {
+    let mut p = program();
+    p.settings_args = vec!["--settings".into(), "{settings}".into()];
+    let call = ProgramCall::new("list", ["x"]);
+    assert_eq!(
+        p.arguments("here", Some("/own"), &call, &[]).unwrap(),
+        ["--settings", "/own", "--at", "here", "worker", "list", "x"]
+    );
+    assert!(matches!(
+        p.arguments("here", None, &call, &[]),
+        Err(ContractError::Unavailable { .. })
+    ));
+}
+
+#[test]
+fn a_local_command_gets_no_place_and_still_cannot_name_one() {
+    let mut p = program();
+    p.settings_args = vec!["--settings={settings}".into()];
+    p.commands[0].local = true;
+    let call = ProgramCall::new("list", ["x"]);
+    for (place, folder) in [("", None), ("here", Some("/own"))] {
+        assert_eq!(
+            p.arguments(place, folder, &call, &[]).unwrap(),
+            ["worker", "list", "x"]
+        );
+    }
+    let elsewhere = ProgramCall::new("list", ["--at=x"]);
+    assert!(p.arguments("", None, &elsewhere, &[]).is_err());
 }
 
 #[test]
@@ -59,13 +93,18 @@ fn a_command_needs_every_class_it_declares() {
         (vec![ServiceClass::Operate, ServiceClass::Destroy], true),
     ] {
         assert_eq!(
-            program().arguments("here", &call, &allowed).is_ok(),
+            program().arguments("here", None, &call, &allowed).is_ok(),
             ok,
             "{allowed:?}"
         );
     }
     assert_eq!(
-        program().arguments("here", &ProgramCall::new("rm", ["x"]), &ServiceClass::ALL),
+        program().arguments(
+            "here",
+            None,
+            &ProgramCall::new("rm", ["x"]),
+            &ServiceClass::ALL
+        ),
         Err(ContractError::Unsupported)
     );
 }
@@ -74,7 +113,7 @@ fn a_command_needs_every_class_it_declares() {
 fn an_argument_cannot_name_another_place() {
     let refused = |arg: &str| {
         program()
-            .arguments("here", &ProgramCall::new("list", [arg]), &[])
+            .arguments("here", None, &ProgramCall::new("list", [arg]), &[])
             .is_err()
     };
     for arg in ["--at", "--at=x", "-A", "-Ax", "-A=x", "a\0b"] {
@@ -84,9 +123,9 @@ fn an_argument_cannot_name_another_place() {
         assert!(!refused(arg), "{arg}");
     }
     let many = ProgramCall::new("list", vec!["x"; MAX_COMMAND_ARGS]);
-    assert!(program().arguments("here", &many, &[]).is_err());
+    assert!(program().arguments("here", None, &many, &[]).is_err());
     let long = ProgramCall::new("list", ["x".repeat(MAX_COMMAND_BYTES)]);
-    assert!(program().arguments("here", &long, &[]).is_err());
+    assert!(program().arguments("here", None, &long, &[]).is_err());
 }
 
 #[test]

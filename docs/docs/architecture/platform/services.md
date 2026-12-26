@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). DS-005 added the [one way a provider runs a program](#programs), [terminals](#terminals) and [run configurations](#runs). No product extension declares a service yet. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). DS-005 added the [one way a provider runs a program](#programs), [terminals](#terminals) and [run configurations](#runs). DS-007 added the first product extension, [Docker](../../guides/docker.md). The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.3
+## Contract `sorite.services.resources` 1.4
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -173,10 +173,12 @@ flowchart LR
 
 - **The program** is found by the [toolchain service](../toolchains.md), but never through a workspace: a program inside an open folder is passed over, and so is one that a folder's `.sorite/toolchains.toml` names, even when the folder is trusted. The person's own override counts. The program runs beside itself, so no folder of a project can influence it.
 - **The address** the person allowed goes in front, as the declaration's `endpoint_args` say. Arguments that would name another one (`refuse`) are refused in every spelling: apart, with `=`, or attached to a short option.
+- **Its settings** (since 1.4). A program that reads settings of the person declares `settings_args`. Sorite then puts an empty folder of its own there, which only the person can open and which is deleted with the session: settings can name plugins to run and other places to go. If the folder cannot be made, the command is refused.
+- **Local commands** (since 1.4). A command with `local = true` only reads the person's own installation, to find out where a connection leads (a Docker context, for example). It gets neither an address nor the settings folder, may only inspect, and is the only kind that runs before the person has allowed the connection.
 - **Effects.** Each command declares its classes. A call may only use a command whose classes it was made for: reading a list cannot run a command that changes something.
 - **The environment** is a clean one: only what programs need to start. Nothing Sorite was started with is passed on, so a variable cannot redirect the program.
 - **Secrets** go to the program's input. The provider names the field and never puts the value in an argument.
-- **Bounds.** 512 arguments, 24 KiB in all; 8 MiB of kept output, beyond which the call fails rather than answer with half; 4 programs for one call. A program ends with its call: asked first, stopped after 5 seconds.
+- **Bounds.** 512 arguments, 24 KiB in all; 8 MiB of kept output, beyond which the call fails rather than answer with half; 4 programs for one call. Over all connections together, at most 12 programs that read and 8 that change something run at once and further ones wait, within the time of their call; at most 48 follow changes, logs and measurements, and further ones are refused. A program ends with its call: asked first, stopped after 5 seconds. Terminals and runs have limits of their own.
 - **There is no shell**, and a program that ends with an error is an answer for the provider to read.
 
 The same interface can be served by another extension runtime later (ADR 0069).
@@ -246,7 +248,7 @@ The provider declares each operation's possible effects; the host derives the cl
 ### Endpoint integrity
 
 - Before any privileged operation, the host resolves the **effective endpoint** (the context's endpoint, host and TLS material) and compares it with the endpoint recorded in the grant; a difference, for example a Docker context edited outside Sorite, withdraws the grant and asks again.
-- Every command names the endpoint explicitly. The child environment drops `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and similar variables, so neither the IDE's environment nor CLI configuration can redirect an authorised call. The CLI itself, and its Compose and Buildx plugins, are resolved by the toolchain service and never from a workspace.
+- Every command names the endpoint explicitly, and Docker's gets an empty configuration folder (`--config`), because with the person's own even `docker info` starts the plugins in it. The child environment drops `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and similar variables, so neither the IDE's environment nor CLI configuration can redirect an authorised call. The CLI itself, and its Compose and Buildx plugins, are resolved by the toolchain service and never from a workspace.
 - A destructive confirmation records the exact resource ids, the operation and the endpoint; just before execution the host checks they are unchanged and asks again if not.
 
 ### Cancellation, rollback and outcomes
@@ -329,7 +331,7 @@ stateDiagram-v2
   Configured --> [*]: removed
 ```
 
-- **Identity.** A `ConnectionId` assigned by the host, a display name, the service kind, the **connection kind** (declared by the provider: for Docker `socket`, `named-pipe`, `desktop`, `context`, and later `ssh`, `tcp-tls`, `wsl`), the execution target that reaches it, and the provider's non-secret configuration validated against the kind's declared fields.
+- **Identity.** A `ConnectionId` assigned by the host, a display name, the service kind, the **connection kind** (declared by the provider: for Docker `engine`, whose address is a socket or a named pipe, `desktop` and `context`, and later `ssh`, `tcp-tls`, `wsl`), the execution target that reaches it, and the provider's non-secret configuration validated against the kind's declared fields.
 - **Where it is stored.** User configuration, never the workspace. A workspace may *suggest* a connection (for example a Compose file); suggestions are shown, never applied.
 - **Execution target.** Each connection names the target from which the engine is reached. It defaults to `Local`. It is independent of the workspace's target, so a local workspace may use a remote engine and the reverse.
 - **Secrets.** Referenced by name; stored in the platform credential store (Phase 3 036). The provider receives a secret only inside one call's context.
@@ -405,7 +407,7 @@ Two things are missing for it, and are added with their first consumer: an actio
 ## Lifecycle and cost
 
 - Registering the provider is data: no process, thread or connection starts at IDE start-up (budget B-4: 64 KiB per inactive extension).
-- The provider activates on `onView:services`, on one of its commands, or on a workspace containing a file it declares (bounded name check, not a scan), and only then can a connection connect.
+- The provider activates on `onView:sorite.services/services`, on one of its commands, or on a workspace containing a file it declares (bounded name check, not a scan), and only then can a connection connect.
 - With no view shown, no follow open and no operation running, connections go Idle after the grace period and the provider deactivates after the extension idle grace, releasing processes and caches.
 
 ## Deployment modes
@@ -435,4 +437,4 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Compose | project and service kinds | as above | `docker compose --project-name <p> --file <f>… config --format json`, `ps`, `up --detach`, `stop`, `restart`, `build`, `logs --follow` |
 | Build, pull, tag, push | image actions | Execute (build), Operate with network consent (pull, push) | `docker buildx build --progress rawjson …` or `docker build`, `docker image pull`, `tag`, `push` |
 
-Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 records the minimum CLI and engine versions it supports and reports anything older as unsupported rather than guessing.
+Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. Only the engine itself is shown so far; the rest of the table is DS-008 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.

@@ -1,0 +1,82 @@
+# Bundled Docker support (DS-007). Data only: the provider that answers for
+# this service is compiled into the IDE (crate ide-svc-docker) until
+# extensions can bring their own code (ADR 0069). That is hosting, not
+# containment. Disabling the extension ends its connections and everything
+# they were doing.
+manifest_version = 6
+id = "sorite.docker"
+name = "Docker"
+version = "0.1.0"
+publisher = "sorite"
+description = "Docker engines on this computer, in the Services window. Uses the Docker command line tool that is installed. Built into Sorite until extensions can bring code of their own."
+categories = ["services"]
+tags = ["docker", "containers", "compose"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy: nothing runs or is contacted until a person adds and allows a
+# connection.
+activation = [
+  "onView:sorite.services/services",
+  "onWorkspaceContains:compose.yaml",
+  "onWorkspaceContains:compose.yml",
+  "onWorkspaceContains:docker-compose.yaml",
+  "onWorkspaceContains:docker-compose.yml",
+]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.services]]
+id = "docker"
+title = "Docker"
+access_note = "Somebody who can use this engine can read and change every file on the computer it runs on, as its administrator."
+resource_kinds = [{ id = "engine", title = "Engine", icon = "gear" }]
+
+[[contributes.services.connection_kinds]]
+id = "engine"
+title = "The engine on this computer"
+fields = [
+  { id = "address", title = "Address", kind = "text", hint = "Empty for the usual one, or a socket such as /run/user/1000/docker.sock" },
+]
+
+[[contributes.services.connection_kinds]]
+id = "desktop"
+title = "Docker Desktop"
+
+[[contributes.services.connection_kinds]]
+id = "context"
+title = "A Docker context"
+fields = [
+  { id = "context", title = "Context", kind = "text", required = true, hint = "A name that `docker context ls` shows" },
+]
+
+# The person's own Docker settings can name plugins to run, another engine
+# and proxies, so every command gets an empty settings folder and the
+# address the person allowed.
+[contributes.services.program]
+tool = "docker"
+settings_args = ["--config", "{settings}"]
+endpoint_args = ["--host", "{endpoint}"]
+refuse_env = ["DOCKER_*", "BUILDX_*", "BUILDKIT_*", "COMPOSE_*", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"]
+
+[[contributes.services.program.commands]]
+id = "version"
+words = ["version"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+# Where a context leads is only written in the person's own settings.
+# `context inspect` reads them and loads no plugin.
+[[contributes.services.program.commands]]
+id = "context"
+words = ["--context", "default", "context", "inspect"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+local = true

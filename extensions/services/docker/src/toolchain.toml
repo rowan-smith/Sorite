@@ -1,0 +1,107 @@
+# Where Docker's programs live. Read by ide-toolchains (probe format 1).
+# Compose and Buildx are named here, so that the Docker CLI never looks for
+# them itself: it would also run what lies in the person's own folder.
+format = 1
+ecosystem = "docker"
+
+[[tool]]
+id = "docker"
+kind = "service-client"
+executables = ["docker"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr", "/usr/local"]
+os = ["linux"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["/Applications/Docker.app/Contents/Resources"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["${ProgramFiles}/Docker/Docker/resources", "$LOCALAPPDATA/Programs/DockerDesktop/resources"]
+os = ["windows"]
+
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Docker"]
+bin = "."
+os = ["windows"]
+
+[[tool.version]]
+from = "command"
+args = ["--version"]
+pattern = 'Docker version ([0-9][^\s,]*)'
+
+[[tool]]
+id = "docker-compose"
+kind = "service-client"
+executables = ["docker-compose"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/libexec/docker", "/usr/lib/docker", "/usr/local/libexec/docker", "/usr/local/lib/docker"]
+bin = "cli-plugins"
+os = ["linux"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["/Applications/Docker.app/Contents/Resources"]
+bin = "cli-plugins"
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["${ProgramFiles}/Docker", "${ProgramFiles}/Docker/Docker/resources"]
+bin = "cli-plugins"
+os = ["windows"]
+
+[[tool.version]]
+from = "command"
+args = ["version", "--short"]
+pattern = '^v?([0-9][^\s]*)'
+
+[[tool]]
+id = "docker-buildx"
+kind = "service-client"
+executables = ["docker-buildx"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/usr/libexec/docker", "/usr/lib/docker", "/usr/local/libexec/docker", "/usr/local/lib/docker"]
+bin = "cli-plugins"
+os = ["linux"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["/Applications/Docker.app/Contents/Resources"]
+bin = "cli-plugins"
+os = ["macos"]
+
+[[tool.location]]
+origin = { package-manager = "homebrew" }
+roots = ["/opt/homebrew", "/usr/local"]
+os = ["macos"]
+
+[[tool.location]]
+origin = { vendor = "docker-desktop" }
+roots = ["${ProgramFiles}/Docker", "${ProgramFiles}/Docker/Docker/resources"]
+bin = "cli-plugins"
+os = ["windows"]
+
+[[tool.version]]
+from = "command"
+args = ["version"]
+pattern = 'buildx v?([0-9][^\s]*)'

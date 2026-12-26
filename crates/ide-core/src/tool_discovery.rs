@@ -22,7 +22,7 @@ use ide_toolchains::install::store::Layout;
 use ide_toolchains::launch::{self, ImportError, Imported, LaunchEnvironment};
 use ide_toolchains::{
     CachingRunner, Diagnostic, Host, Options, Override, OverrideScope, Probes, Problem, Snapshot,
-    SupervisedRunner, overrides,
+    SupervisedRunner, ToolKind, overrides,
 };
 
 use super::Ide;
@@ -83,7 +83,8 @@ impl Ide {
     }
 }
 
-/// Every probe set the core knows: the bundled languages' and Git's.
+/// Every probe set the core knows: the bundled languages', Git's and those
+/// of the services.
 pub fn all_probes() -> &'static [Probes] {
     static ALL: OnceLock<Vec<Probes>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -91,6 +92,12 @@ pub fn all_probes() -> &'static [Probes] {
         match Probes::parse(ide_vcs_git::TOOLCHAIN_PROBES) {
             Ok(git) => all.push(git),
             Err(e) => log::error!("Git toolchain probes: {e}"),
+        }
+        for text in ide_services::TOOLCHAIN_PROBES {
+            match Probes::parse(text) {
+                Ok(probes) => all.push(probes),
+                Err(e) => log::error!("toolchain probes of a service: {e}"),
+            }
         }
         all.retain(|probes| match admit_probes(probes) {
             Ok(()) => true,
@@ -276,6 +283,14 @@ impl Ide {
         // Git's probes belong to the Git extension (EM-009).
         if probes.ecosystem() == GIT_ECOSYSTEM {
             return self.vcs_admits(GIT_ECOSYSTEM);
+        }
+        // A service's belong to the extension that declares it.
+        let tools = &probes.set.tools;
+        if tools.iter().any(|t| t.kind == ToolKind::ServiceClient) {
+            return self.service_kinds().iter().any(|k| {
+                let program = k.descriptor.program.as_ref();
+                k.off.is_none() && program.is_some_and(|p| tools.iter().any(|t| t.id == p.tool))
+            });
         }
         probes.set.languages.is_empty()
             || probes.set.languages.iter().any(|l| {

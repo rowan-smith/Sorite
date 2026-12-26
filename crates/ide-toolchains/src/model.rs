@@ -21,6 +21,8 @@ pub enum ToolKind {
     FormatterOrLinter,
     Profiler,
     VcsClient,
+    /// Reaches a service, such as an engine or a cluster (DS-007).
+    ServiceClient,
     /// Reads compiled code back into source (Phase 3 022).
     Decompiler,
 }
@@ -38,6 +40,7 @@ impl ToolKind {
             Self::FormatterOrLinter => "formatter or linter",
             Self::Profiler => "profiler",
             Self::VcsClient => "version control client",
+            Self::ServiceClient => "service client",
             Self::Decompiler => "decompiler",
         }
     }

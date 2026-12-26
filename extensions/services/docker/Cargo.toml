@@ -1,0 +1,26 @@
+[package]
+name = "ide-svc-docker"
+description = "The Docker service provider: local connections to a Docker engine through the installed Docker CLI, behind the Services contract. Starts nothing itself. UI-free."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ide-fake-docker"
+path = "src/bin/fake_docker.rs"
+test = false
+
+[dependencies]
+ide-contracts.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

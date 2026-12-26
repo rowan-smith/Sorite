@@ -67,11 +67,11 @@ pub use service::{
     MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID,
     MAX_RUN_FIELDS, MAX_RUN_VALUE, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE,
     MAX_SERVICE_TEXT, MetricUnit, NodeId, OperationEnd, ProgramCall, ResourceNode, RunFieldKind,
-    RunPlan, RunRequest, SERVICES_CONTRACT, SERVICES_VERSION, Sample, ServiceAction, ServiceChange,
-    ServiceClass, ServiceCommand, ServiceConnectionField, ServiceConnectionId,
-    ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter, ServiceKindDescriptor,
-    ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField, ServiceRunType,
-    ServiceStream, Status, TerminalPlan, Tone, bound_nodes, reorders_text, service_line,
-    valid_service_local_id,
+    RunPlan, RunRequest, SERVICES_CONTRACT, SERVICES_VERSION, SETTINGS_PLACE, Sample,
+    ServiceAction, ServiceChange, ServiceClass, ServiceCommand, ServiceConnectionField,
+    ServiceConnectionId, ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter,
+    ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
+    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone, bound_nodes, reorders_text,
+    service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

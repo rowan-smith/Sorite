@@ -64,6 +64,7 @@ pub fn form(ide: &Ide, service: &ServiceRun) -> ServiceForm {
     let mut form = ServiceForm {
         services: kinds
             .iter()
+            .filter(|k| !k.descriptor.run_types.is_empty())
             .map(|k| (k.descriptor.id.to_string(), k.descriptor.title.clone()))
             .collect(),
         ..ServiceForm::default()

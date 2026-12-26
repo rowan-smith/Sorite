@@ -323,6 +323,7 @@ mod tests {
     fn ide() -> (tempfile::TempDir, Ide) {
         let dir = tempfile::tempdir().unwrap();
         let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+        ide.turn_off_bundled_services();
         ide.register_synthetic_service();
         (dir, ide)
     }
@@ -367,6 +368,7 @@ mod tests {
     fn nothing_is_added_when_no_service_can_be_reached() {
         let dir = tempfile::tempdir().unwrap();
         let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+        ide.turn_off_bundled_services();
         assert!(ConnectionForm::add(&ide).is_none());
         ide.register_service_kind(ide_core::services::synthetic::descriptor())
             .unwrap();

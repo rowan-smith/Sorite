@@ -274,7 +274,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     let mut ide = ide(&f);
     ide.open_workspace(&f.work).unwrap();
     let view = ide.extensions_view("@bundled");
-    assert_eq!(view.rows.len(), ide_core::BUNDLED_EXTENSIONS.len());
+    assert_eq!(view.rows.len(), ide_core::bundled_extensions().count());
     assert!(view.rows.iter().all(|r| r.trust == Trust::Bundled));
     let all = ide.extensions_view("");
     assert!(

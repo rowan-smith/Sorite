@@ -586,6 +586,7 @@ pub(crate) struct ServicesState {
     calls: u64,
     tools: exec::Tools,
     supervisor: ide_process::Supervisor,
+    slots: Arc<exec::Slots>,
     /// Terminals the owner of the session opens next.
     opening: Vec<Opening>,
     runs: runs::Runs,
@@ -603,7 +604,10 @@ impl Default for ServicesState {
     fn default() -> Self {
         Self {
             kinds: BTreeMap::new(),
-            providers: BTreeMap::new(),
+            providers: ide_services::providers()
+                .into_iter()
+                .map(|(id, provider)| (id.to_owned(), provider))
+                .collect(),
             connections: BTreeMap::new(),
             pending: VecDeque::new(),
             running: HashMap::new(),
@@ -627,6 +631,7 @@ impl Default for ServicesState {
             calls: 0,
             tools: exec::Tools::default(),
             supervisor: ide_process::Supervisor::new(),
+            slots: Arc::default(),
             opening: Vec::new(),
             runs: runs::Runs::default(),
         }
@@ -882,6 +887,7 @@ struct Reach<'a> {
     kinds: &'a BTreeMap<String, Kind>,
     tools: &'a exec::Tools,
     supervisor: &'a ide_process::Supervisor,
+    slots: &'a Arc<exec::Slots>,
 }
 
 impl Reach<'_> {
@@ -892,6 +898,7 @@ impl Reach<'_> {
         id: ServiceConnectionId,
         c: &Connection,
         classes: Option<&[ServiceClass]>,
+        purpose: exec::Purpose,
         cancel: &CancelToken,
         deadline: Option<Instant>,
     ) -> ConnectionContext {
@@ -920,6 +927,8 @@ impl Reach<'_> {
                 secrets: secrets.clone(),
                 cancel: cancel.clone(),
                 deadline,
+                purpose,
+                slots: Arc::clone(self.slots),
             }
             .into_program(),
             _ => CallProgram::default(),
@@ -1067,11 +1076,19 @@ impl ServicesState {
             kinds: &self.kinds,
             tools: &self.tools,
             supervisor: &self.supervisor,
+            slots: &self.slots,
         }
         .context(
             p.connection,
             connection,
-            p.call.classes(),
+            // Where it leads is found out before anything is allowed: with
+            // no place yet, only the program's local commands run.
+            Some(p.call.classes().unwrap_or(&[ServiceClass::Inspect])),
+            if operation.is_some() {
+                exec::Purpose::Changing
+            } else {
+                exec::Purpose::Reading
+            },
             &cancel,
             deadline,
         );
@@ -1231,8 +1248,16 @@ impl ServicesState {
             kinds: &self.kinds,
             tools: &self.tools,
             supervisor: &self.supervisor,
+            slots: &self.slots,
         }
-        .context(id, c, Some(&[ServiceClass::Inspect]), cancel, None)
+        .context(
+            id,
+            c,
+            Some(&[ServiceClass::Inspect]),
+            exec::Purpose::Following,
+            cancel,
+            None,
+        )
     }
 
     /// Connect what is shown and not connected.

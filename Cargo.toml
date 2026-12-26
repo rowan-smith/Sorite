@@ -41,6 +41,8 @@ members = [
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
+    "extensions/services/docker",
+    "crates/ide-services",
     "crates/ide-schemas",
     "crates/ide-svg",
     "crates/ide-toolchains",
@@ -86,6 +88,8 @@ default-members = [
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
+    "extensions/services/docker",
+    "crates/ide-services",
     "crates/ide-schemas",
     "crates/ide-svg",
     "crates/ide-toolchains",
@@ -115,6 +119,8 @@ ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-lang-sql = { path = "extensions/languages/sql" }
 ide-lang-regex = { path = "extensions/languages/regex" }
+ide-svc-docker = { path = "extensions/services/docker" }
+ide-services = { path = "crates/ide-services" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 # Register entry E-06 (approved 2026-12-16): read-only process figures.

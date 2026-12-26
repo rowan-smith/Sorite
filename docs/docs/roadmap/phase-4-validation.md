@@ -4222,3 +4222,9 @@ Now the repository itself is compared, with its branch, and Git still has to pla
 |---|---|
 | `a_reviewed_plan_survives_finding_the_same_repository_again` | Fails with the old rule, with the message of the CI run |
 | `unsaved_buffers_and_stale_plans_are_protected` | A plan reviewed on another branch is refused. Before, this test used an unrelated new repository, which was the mistaken rule |
+
+### A click in the Agents window that missed {#p4-040-missed-click}
+
+**Harness race.** `a_proposed_change_set_is_used_from_the_agents_window` failed on Windows in run 51869629369, with an empty commit message after **Use in Commit**, and once on Linux in a full local run on 2026-12-26, where the session dialog did not open. The agent's plan arrives in its own time and puts a line above the buttons. A click aimed before that lands where the button no longer is. Two neighbouring tests already waited for the plan; this one did not. That it is the same cause on Windows is an inference: the run printed no message. The test now waits, and prints Sorite's messages if it fails. It passed 25 of 25 times on Linux with the processor busy; Windows is to be confirmed by the next extended run.
+
+**For the product, open in this package:** a person can miss in the same way when a line appears above a button they are about to press. Buttons that approve something should not move under the pointer.

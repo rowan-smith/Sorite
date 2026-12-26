@@ -31,6 +31,7 @@ const EXTENSION_CRATES: &[&str] = &[
     "ide-lang-regex",
     "ide-editor-decorations",
     "ide-vcs-git",
+    "ide-svc-docker",
 ];
 
 /// What an extension crate may depend on in the workspace.
@@ -69,6 +70,8 @@ const HOSTS: &[(&str, &[&str])] = &[
             "ide-hosting-gitlab",
         ],
     ),
+    // Service providers (ADR 0069): the core names no product.
+    ("ide-services", &["ide-svc-docker"]),
 ];
 
 #[derive(Debug, Clone)]
@@ -277,9 +280,12 @@ fn manifests(root: &Path) -> Vec<String> {
     out
 }
 
-/// Manifests the core embeds (`include_str!` in its bundled list).
+/// Manifests that are embedded (`include_str!` in the core's list and in
+/// the one of the services).
 fn embedded(root: &Path) -> Vec<String> {
-    let source = std::fs::read_to_string(root.join("crates/ide-core/src/session.rs")).unwrap();
+    let source = ["ide-core/src/session.rs", "ide-services/src/lib.rs"]
+        .map(|f| std::fs::read_to_string(root.join("crates").join(f)).unwrap())
+        .concat();
     let mut out: Vec<String> = source
         .lines()
         .filter_map(|l| {

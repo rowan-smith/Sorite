@@ -55,10 +55,10 @@ fn the_list_has_rows_chip_counts_and_the_query() {
     let dir = tempfile::tempdir().unwrap();
     let r = registry(dir.path());
     let view = ExtensionsView::build(&r, "");
-    assert_eq!(view.rows.len(), 21);
-    assert_eq!(view.facets.installed, 21);
-    assert_eq!(view.facets.bundled, 19);
-    assert_eq!(view.facets.official, 19);
+    assert_eq!(view.rows.len(), 22);
+    assert_eq!(view.facets.installed, 22);
+    assert_eq!(view.facets.bundled, 20);
+    assert_eq!(view.facets.official, 20);
     assert_eq!(view.facets.third_party, 2);
     assert_eq!(view.facets.verified, 0);
     assert_eq!(view.facets.awaiting_permissions, 1);

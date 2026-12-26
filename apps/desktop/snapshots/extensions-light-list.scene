@@ -27,14 +27,15 @@ Button "Sort and filter by author or publisher"
 Button "Clear filters"
 Button "Extension profiles"
 Button "Install extension from file"
-Button "Filter: Bundled, 19 extensions"
-Button "Filter: Official, 19 extensions"
+Button "Filter: Bundled, 20 extensions"
+Button "Filter: Official, 20 extensions"
 Button "Filter: Third party, 0 extensions"
-Button "Filter: Enabled, 17 extensions"
+Button "Filter: Enabled, 18 extensions"
 Button "Filter: Disabled, 2 extensions"
 Button "Filter: Active, 4 extensions"
-Button "Filter: Inactive, 13 extensions"
+Button "Filter: Inactive, 14 extensions"
 Button "Filter: Languages, 8 extensions"
+Button "Filter: Services, 1 extensions"
 Button "Filter: Version control, 1 extensions"
 Button "Filter: Themes, 1 extensions"
 Button "Filter: Databases, 1 extensions"
@@ -98,7 +99,7 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 4 164 tab 36 #0000000a
 1232 44 48 736 #e8edf3ff
 40 44 260 736 #eef1f5ff
-48 332 244 44 #dce7faff
-60 768 232 24 #d5dbe4ff
+48 356 244 44 #dce7faff
+60 780 232 20 #d5dbe4ff
 300 44 944 736 #f8f9fbff
 308 52 792 40 #dfdad0ff

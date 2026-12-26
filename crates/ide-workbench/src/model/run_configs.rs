@@ -22,6 +22,7 @@ use ide_core::runconfig::{
     self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride,
     ProfileMeasure, Readiness, RunConfiguration, RunKind, Scope, ServiceRun, Severity,
 };
+use ide_core::services::ServiceKindView;
 
 /// A form field; which appear depends on the type ([`fields`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,11 +200,15 @@ pub const NEW_KINDS: [RunKind; 10] = [
     RunKind::Service,
 ];
 
-/// The types offered now: one in a service only when there is a service.
+/// The types offered now: one in a service only when a service can start
+/// something.
 pub fn new_kinds(ide: &Ide) -> Vec<RunKind> {
     NEW_KINDS
         .into_iter()
-        .filter(|k| *k != RunKind::Service || !ide.service_kinds().is_empty())
+        .filter(|k| {
+            let starts = |s: &ServiceKindView| !s.descriptor.run_types.is_empty();
+            *k != RunKind::Service || ide.service_kinds().iter().any(starts)
+        })
         .collect()
 }
 

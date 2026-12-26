@@ -646,6 +646,13 @@ jobs:
       - name: Opt-in tests that need real language servers
         if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test session -- --ignored
+      - name: The Docker service against the runner's own engine (DS-007)
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        env:
+          DOCKER_REAL_REQUIRED: "1"
+        run: |
+          docker version
+          cargo test --locked -p ide-services --test docker_real -- --ignored --nocapture
       - name: Extension manifest fuzzing (long campaign, PF-013)
         if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:

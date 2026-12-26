@@ -3553,7 +3553,6 @@ fn frameworks(theme: &str) {
 
 /// The Services window over the test service: the workers with one chosen,
 /// its details beside the tree; then the question before one is removed.
-/// (No product declares a service yet.)
 fn services(theme: &str) {
     use ide_core::contracts::{ServiceClass, ServiceConnectionId};
     use ide_workbench::model::services::{DetailTab, Pick, SERVICES_VIEW};
@@ -3561,6 +3560,7 @@ fn services(theme: &str) {
     let mut h = launch_trusted(&ws);
     open_file(&mut h, &ws.path("src/lib.rs"));
     let ide = &mut h.state_mut().ide;
+    ide.turn_off_bundled_services();
     let control = ide.register_synthetic_service();
     let id: ServiceConnectionId = ide.connect_synthetic_service("Build farm");
     ide.service_allow_for_test(id, ServiceClass::Operate);
@@ -3624,6 +3624,7 @@ fn service_connections(theme: &str) {
     );
     let mut h = launch_trusted(&ws);
     open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().ide.turn_off_bundled_services();
     let control = h.state_mut().ide.register_synthetic_service();
     h.state_mut().shell.change_layout(|l| l.panel_height = 420);
     h.state_mut().show_view(SERVICES_VIEW);
@@ -3660,6 +3661,47 @@ fn service_connections(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "architecture/services/moved", theme);
+}
+
+/// The service this build contains, over a real engine at its usual
+/// address: adding it, the question, and what answered. Needs an engine.
+fn bundled_service(theme: &str) {
+    use ide_core::services::ConnectionState;
+    use ide_workbench::model::services::{Pick, SERVICES_VIEW};
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().shell.change_layout(|l| l.panel_height = 420);
+    h.state_mut().show_view(SERVICES_VIEW);
+    settle(&mut h);
+    h.get_by_label("Add Service…").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/services/add", theme);
+    h.get_by_label("Save").click();
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/services/allow", theme);
+    h.get_by_label("Allow").click();
+    // The connection itself is the first row.
+    let resource = |app: &SoriteApp| {
+        let rows = app.services.view.built();
+        rows.iter().rposition(|r| r.selectable()).unwrap_or(0)
+    };
+    wait_until(&mut h, "the engine", |app| {
+        matches!(
+            app.ide.service_connections()[0].state,
+            ConnectionState::Connected(_)
+        ) && resource(app) > 0
+    });
+    let at = resource(h.state());
+    h.state_mut().services.view.pick(at, Pick::Only);
+    wait_until(&mut h, "its detail", |app| {
+        app.ide.service_counts().running == 0
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/services/engine", theme);
 }
 
 /// A terminal inside a service, and a run configuration that starts
@@ -4395,6 +4437,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agents", ai_agents, BOTH),
     ("architecture/services/services", services, BOTH),
     ("architecture/services/suggested", service_connections, BOTH),
+    ("guides/services/add", bundled_service, BOTH),
     (
         "architecture/services/terminal-question",
         service_runs,

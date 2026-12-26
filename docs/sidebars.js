@@ -37,6 +37,7 @@ module.exports = {
         'guides/profiling-and-resources',
         'guides/artifacts',
         'guides/http-client',
+        'guides/docker',
         'guides/ai',
         'guides/notifications',
         'guides/indexing',

@@ -89,9 +89,9 @@ mod workspace_fs;
 pub use background::{BackgroundLimits, Busy};
 pub use session::extension_host::{ActivationFact, ActivationFacts, MAX_PROJECT_KINDS};
 pub use session::{
-    Authorization, BUNDLED_EXTENSIONS, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent,
-    IdeOptions, LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState,
-    SemanticStatus,
+    Authorization, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
+    LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
+    bundled_extensions,
 };
 pub use session::{ToolchainReach, ToolchainUse};
 pub use session::{

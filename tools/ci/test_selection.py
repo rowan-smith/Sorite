@@ -10,8 +10,8 @@ import selection as ci
 WS = ci.load_workspace()
 EVERY = sorted(WS)
 # Plans also include the packages whose tests scan every crate.
-TEXT_DEPENDANTS = ["ide-agent-product", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
-AI_DEPENDANTS = ["ide-agent-product", "ide-ai", "ide-core", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
+TEXT_DEPENDANTS = ["ide-agent-product", "ide-core", "ide-languages", "ide-schemas", "ide-services", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
+AI_DEPENDANTS = ["ide-agent-product", "ide-ai", "ide-core", "ide-services", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
 
 
 def plan(event, changed, **kw):
@@ -161,33 +161,33 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
                          ["ide-agent-product", "ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
-                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
+                          "ide-schemas", "ide-services", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
         self.assertEqual(sorted(ci.dependants(WS, {"sorite-perf"})), ["sorite-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["ide-agent-product", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
+                          "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
                           "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["ide-agent-product", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the
         # registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
                          ["ide-agent-product", "ide-artifacts", "ide-artifacts-native", "ide-core",
                           "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
-                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The native inspector sits under the core only.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
-                         ["ide-agent-product", "ide-artifacts-native", "ide-core", "ide-workbench", "sorite-desktop", "sorite-perf"])
+                         ["ide-agent-product", "ide-artifacts-native", "ide-core", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
                          ["ide-agent-product", "ide-core", "ide-lang-rust",
-                          "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
+                          "ide-languages", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The native editor view depends on no core crate (ADR 0044): a change
         # to it tests itself, the toolkit-free workbench model and the egui
         # application that hosts it (NF-003).

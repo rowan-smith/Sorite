@@ -696,11 +696,13 @@ pub fn descriptor() -> ServiceKindDescriptor {
         words: vec![format!("out:{id}")],
         classes: vec![class],
         refuse: vec!["--at".into(), "-A".into()],
+        local: false,
     };
     ServiceKindDescriptor {
         program: Some(ServiceProgram {
             tool: "git".into(),
             endpoint_args: SCRIPT.map(str::to_owned).to_vec(),
+            settings_args: Vec::new(),
             refuse_env: vec!["FARM_*".into()],
             commands: vec![
                 command("look", ServiceClass::Inspect),
@@ -863,6 +865,25 @@ impl crate::Ide {
         self.register_service_kind(descriptor())
             .expect("the descriptor is valid");
         control
+    }
+
+    /// Turn the extensions off whose services this build contains, for
+    /// tests of what is there without any.
+    pub fn turn_off_bundled_services(&mut self) {
+        let bundled: Vec<String> = self
+            .extensions()
+            .records()
+            .iter()
+            .filter(|r| {
+                let declares = |m: &ide_extensions::Manifest| !m.contributes.services.is_empty();
+                r.manifest.as_ref().is_some_and(declares)
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        for id in bundled {
+            self.set_extension_enabled(&id, false)
+                .expect("a bundled extension can be turned off");
+        }
     }
 
     /// Add a connection to the synthetic service that may be read.

@@ -1,0 +1,24 @@
+# A service that uses every part a manifest can declare (DS-007). Read by
+# this crate's tests and by the schema's.
+manifest_version = 6
+id = "acme.farm"
+name = "Farm"
+version = "1.0.0"
+[host]
+api = "^0.1"
+[[contributes.services]]
+id = "farm"
+title = "Farm"
+icon = "list"
+filters_text = true
+connection_kinds = [{ id = "far", title = "Far", remote = true, fields = [{ id = "key", title = "Key", kind = "secret" }, { id = "zone", title = "Zone", kind = "choice", values = [{ id = "a", title = "A" }] }] }]
+resource_kinds = [{ id = "job", title = "Job" }]
+facets = [{ id = "state", title = "State", values = [{ id = "on", title = "On" }] }]
+streams = [{ id = "log", title = "Log", kinds = ["job"] }]
+metrics = [{ id = "cpu", title = "Processor", unit = "percent", kinds = ["job"] }]
+actions = [{ id = "stop", title = "Stop", kinds = ["job"], classes = ["operate"], may_need = ["destroy"], placement = ["toolbar", "inline"], confirm = "Stop it?", max_nodes = 5 }]
+run_types = [{ id = "job", title = "Job", classes = ["operate", "execute"], fields = [{ id = "file", title = "File", kind = "path", required = true }] }]
+[contributes.services.program]
+tool = "farm"
+endpoint_args = ["--at", "{endpoint}"]
+commands = [{ id = "run", words = ["run"], classes = ["execute"] }]

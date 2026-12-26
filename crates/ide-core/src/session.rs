@@ -238,7 +238,7 @@ use semantics::SemanticState;
 
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
-pub const BUNDLED_EXTENSIONS: &[&str] = &[
+const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
     include_str!("../../../extensions/themes/solarized/extension.toml"),
     include_str!("../../../extensions/keymaps/intellij/extension.toml"),
@@ -259,6 +259,15 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/ai/providers/openai-compatible/extension.toml"),
     include_str!("../../../extensions/ai/providers/local/extension.toml"),
 ];
+
+/// The manifests of every extension this build contains, with those of the
+/// services compiled into it.
+pub fn bundled_extensions() -> impl Iterator<Item = &'static str> {
+    BUNDLED_EXTENSIONS
+        .iter()
+        .chain(ide_services::MANIFESTS)
+        .copied()
+}
 
 /// Longest key chord text [`Ide::set_keybinding`] accepts.
 const MAX_CHORD_BYTES: usize = 64;
@@ -894,7 +903,7 @@ impl Ide {
         }
         // No folder is open yet: grants for "no workspace" until one is.
         let mut extensions = ExtensionRegistry::with_identity(installs, grants, "");
-        for manifest in BUNDLED_EXTENSIONS {
+        for manifest in bundled_extensions() {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);
         }
         for manifest in &options.extra_extensions {

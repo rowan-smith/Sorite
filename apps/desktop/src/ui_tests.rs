@@ -6568,6 +6568,9 @@ fn a_proposed_change_set_is_used_from_the_agents_window() {
         .conversation_new_run("Tidy the change", false, true)
         .unwrap();
     wait_until(&mut h, "the run", |app| app.agents.rows.len() == 1);
+    // The plan's row is above everything this test clicks: a plan that
+    // arrives between a click's aim and its press moves the button away.
+    kit::wait_for_label(&mut h, "Review Plan…");
     let root = RootId(h.state().ide.roots()[0].id().0);
     let request = CharterRequest {
         roots: vec![root],
@@ -6611,7 +6614,9 @@ fn a_proposed_change_set_is_used_from_the_agents_window() {
     frames(&mut h, 2);
     assert_eq!(
         h.state().vcs.message,
-        "Rename old to new\n\nOnly the helper."
+        "Rename old to new\n\nOnly the helper.",
+        "{}",
+        kit::notices(h.state())
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     while git_in(&f.root, &["diff", "--cached", "--name-only"]) != "src/util.rs" {

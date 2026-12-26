@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use ide_contracts::runtime::CancelToken;
@@ -28,6 +28,16 @@ use crate::Ide;
 
 /// Programs one call may have running at once.
 const MAX_AT_ONCE: usize = 4;
+/// Programs of all connections together that answer a question. More wait.
+pub(super) const MAX_READING: usize = 12;
+/// Those that change something. Apart, so that long work never keeps the
+/// lists from being read. More wait.
+pub(super) const MAX_CHANGING: usize = 8;
+/// Those that go on while somebody looks: one for each connection's
+/// changes and measurements, and one for each stream. More are refused.
+pub(super) const MAX_FOLLOWING: usize = 48;
+/// How often a waiting program looks whether it is still wanted.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
 /// Between asking a program to stop and stopping it.
 pub(super) const GRACE: Duration = Duration::from_secs(5);
 /// Longest line read from a stream; the rest of it is not read.
@@ -41,6 +51,105 @@ pub(crate) struct Tool {
     pub program: PathBuf,
     /// What its installation needs, besides the clean environment.
     pub env: Vec<(String, String)>,
+    /// The empty folder it reads its settings from, when it takes one.
+    pub settings: Option<Arc<SettingsFolder>>,
+}
+
+/// A folder only the person can open, made for this session and deleted
+/// with it: what a program would read of the person's own settings could
+/// name plugins to run and other places to go.
+#[derive(Debug)]
+pub(crate) struct SettingsFolder(tempfile::TempDir);
+
+impl PartialEq for SettingsFolder {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.path() == other.0.path()
+    }
+}
+
+impl Eq for SettingsFolder {}
+
+impl SettingsFolder {
+    fn new() -> std::io::Result<Self> {
+        let mut folder = tempfile::Builder::new();
+        folder.prefix("sorite-service-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            folder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        folder.tempdir().map(Self)
+    }
+}
+
+/// What a program is run for, for the limits over all connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Reading,
+    Changing,
+    Following,
+}
+
+/// The programs of all connections that are running.
+#[derive(Debug, Default)]
+pub(super) struct Slots {
+    /// By [`Purpose`].
+    taken: Mutex<[usize; 3]>,
+    free: Condvar,
+}
+
+/// One running program's place, given back when dropped.
+struct Slot<'a>(&'a Slots, Purpose);
+
+impl Slots {
+    fn limit(purpose: Purpose) -> usize {
+        match purpose {
+            Purpose::Reading => MAX_READING,
+            Purpose::Changing => MAX_CHANGING,
+            Purpose::Following => MAX_FOLLOWING,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, [usize; 3]> {
+        self.taken.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Wait for a place, as long as the call is wanted.
+    fn take(
+        &self,
+        purpose: Purpose,
+        cancel: &CancelToken,
+        deadline: Option<Instant>,
+    ) -> Result<Slot<'_>, ContractError> {
+        let mut taken = self.lock();
+        loop {
+            if cancel.is_cancelled() {
+                return Err(ContractError::Cancelled);
+            }
+            if taken[purpose as usize] < Self::limit(purpose) {
+                taken[purpose as usize] += 1;
+                return Ok(Slot(self, purpose));
+            }
+            if purpose == Purpose::Following {
+                return Err(ContractError::limit("programs that follow services"));
+            }
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Err(ContractError::TimedOut);
+            }
+            taken = self
+                .free
+                .wait_timeout(taken, LOOK_AGAIN)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.lock()[self.1 as usize] -= 1;
+        self.0.free.notify_all();
+    }
 }
 
 impl Tool {
@@ -59,17 +168,39 @@ impl Tool {
 pub(super) struct Tools {
     /// Which discovery each was found in.
     found: BTreeMap<String, (u64, Result<Arc<Tool>, String>)>,
+    /// Made when the first program that takes one is found.
+    settings: BTreeMap<String, Arc<SettingsFolder>>,
     #[cfg(any(test, feature = "testing"))]
     pub for_test: BTreeMap<String, PathBuf>,
 }
 
 impl Tools {
+    /// The settings folder of a kind, made when it is first needed.
+    fn settings_of(&mut self, kind: &str) -> Option<Arc<SettingsFolder>> {
+        if let Some(folder) = self.settings.get(kind) {
+            return Some(Arc::clone(folder));
+        }
+        match SettingsFolder::new() {
+            Ok(folder) => {
+                let folder = Arc::new(folder);
+                self.settings.insert(kind.to_owned(), Arc::clone(&folder));
+                Some(folder)
+            }
+            // Its commands are refused then.
+            Err(err) => {
+                log::warn!("no settings folder for the service {kind}: {err}");
+                None
+            }
+        }
+    }
+
     pub fn get(&self, kind: &str) -> Result<Arc<Tool>, String> {
         #[cfg(any(test, feature = "testing"))]
         if let Some(program) = self.for_test.get(kind) {
             return Ok(Arc::new(Tool {
                 program: program.clone(),
                 env: Vec::new(),
+                settings: self.settings.get(kind).cloned(),
             }));
         }
         self.found.get(kind).map_or_else(
@@ -91,6 +222,8 @@ pub(super) struct Broker {
     pub secrets: CallSecrets,
     pub cancel: CancelToken,
     pub deadline: Option<Instant>,
+    pub purpose: Purpose,
+    pub slots: Arc<Slots>,
 }
 
 /// A command, ready to start.
@@ -109,10 +242,20 @@ pub(super) fn line(
     classes: &[ServiceClass],
 ) -> Result<Line, ContractError> {
     let declared = kind.program.as_ref().ok_or(ContractError::Unsupported)?;
-    let args = declared.arguments(endpoint, call, classes)?;
-    let tool = tool
-        .clone()
-        .map_err(|reason| ContractError::Unavailable { reason })?;
+    // What is not allowed is said before what is not installed.
+    let settings = tool.as_ref().ok().and_then(|t| t.settings.as_ref());
+    let settings = settings.map(|s| s.0.path().to_string_lossy());
+    let args = declared.arguments(endpoint, settings.as_deref(), call, classes);
+    let tool = match (tool, &args) {
+        (Err(reason), Ok(_) | Err(ContractError::Unavailable { .. })) => {
+            return Err(ContractError::Unavailable {
+                reason: reason.clone(),
+            });
+        }
+        (Err(_), Err(refused)) => return Err(refused.clone()),
+        (Ok(tool), _) => Arc::clone(tool),
+    };
+    let args = args?;
     Ok(Line { tool, args })
 }
 
@@ -177,9 +320,6 @@ impl Broker {
             .iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
-        spec.deadline = self
-            .deadline
-            .map(|d| d.saturating_duration_since(Instant::now()));
         if input.is_some() {
             spec.stdin = Input::Piped;
         }
@@ -196,6 +336,10 @@ impl Broker {
                 Some(sink)
             }
         };
+        let _slot = self.slots.take(self.purpose, &self.cancel, self.deadline)?;
+        spec.deadline = self
+            .deadline
+            .map(|d| d.saturating_duration_since(Instant::now()));
         // The last look before a process exists.
         if self.cancel.is_cancelled() {
             return Err(ContractError::Cancelled);
@@ -311,6 +455,15 @@ impl Ide {
         }
         let now = self.toolchains_version();
         for (kind, tool) in wanted {
+            let takes_settings = self
+                .service_connections
+                .kinds
+                .get(&kind)
+                .and_then(|k| k.descriptor.program.as_ref())
+                .is_some_and(|p| !p.settings_args.is_empty());
+            let settings = takes_settings
+                .then(|| self.service_connections.tools.settings_of(&kind))
+                .flatten();
             let tools = &self.service_connections.tools;
             if tools.found.get(&kind).is_some_and(|(at, _)| *at == now) {
                 continue;
@@ -321,6 +474,7 @@ impl Ide {
                         Arc::new(Tool {
                             program: chosen.executable,
                             env,
+                            settings: settings.clone(),
                         })
                     });
             if let Err(why) = &found {
@@ -346,5 +500,77 @@ impl Ide {
     #[cfg(any(test, feature = "testing"))]
     pub fn service_programs_for_test(&self) -> usize {
         self.service_supervisor().live().len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_beyond_the_limit_wait_and_following_is_refused() {
+        let slots = Arc::new(Slots::default());
+        let never = CancelToken::new();
+        let take = |purpose| slots.take(purpose, &never, Some(Instant::now()));
+        let mut reading: Vec<_> = (0..MAX_READING)
+            .map(|_| take(Purpose::Reading).unwrap())
+            .collect();
+        assert!(matches!(
+            take(Purpose::Reading),
+            Err(ContractError::TimedOut)
+        ));
+        // Changes and streams have places of their own.
+        let _changing = take(Purpose::Changing).unwrap();
+        let following: Vec<_> = (0..MAX_FOLLOWING)
+            .map(|_| take(Purpose::Following).unwrap())
+            .collect();
+        assert!(slots.take(Purpose::Following, &never, None).is_err());
+        drop(following);
+        assert!(take(Purpose::Following).is_ok());
+        // One that waits gets the next free place.
+        let waiting = {
+            let slots = Arc::clone(&slots);
+            std::thread::spawn(move || {
+                slots
+                    .take(Purpose::Reading, &CancelToken::new(), None)
+                    .is_ok()
+            })
+        };
+        reading.pop();
+        assert!(waiting.join().unwrap());
+    }
+
+    #[test]
+    fn a_waiting_program_ends_with_its_call() {
+        let slots = Slots::default();
+        let never = CancelToken::new();
+        let _all: Vec<_> = (0..MAX_CHANGING)
+            .map(|_| slots.take(Purpose::Changing, &never, None).unwrap())
+            .collect();
+        let cancel = CancelToken::new();
+        let stop = cancel.clone();
+        let ended = std::thread::spawn(move || stop.cancel());
+        assert!(matches!(
+            slots.take(Purpose::Changing, &cancel, None),
+            Err(ContractError::Cancelled)
+        ));
+        ended.join().unwrap();
+    }
+
+    #[test]
+    fn a_settings_folder_is_empty_private_and_goes_with_the_session() {
+        let mut tools = Tools::default();
+        let folder = tools.settings_of("example").unwrap();
+        assert_eq!(tools.settings_of("example"), Some(Arc::clone(&folder)));
+        let path = folder.0.path().to_path_buf();
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        drop((folder, tools));
+        assert!(!path.exists());
     }
 }

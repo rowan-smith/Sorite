@@ -83,6 +83,7 @@ fn open_workers(h: &mut Harness<'static, SoriteApp>) {
 fn the_services_window_reads_only_while_it_is_shown() {
     let ws = Workspace::new().file("a.txt", "a\n");
     let mut h = ws.open();
+    h.state_mut().ide.turn_off_bundled_services();
     frames(&mut h, 3);
     assert!(!h.state().ide.services_offered());
     h.state_mut().show_view(SERVICES_VIEW);

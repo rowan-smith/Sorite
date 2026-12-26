@@ -471,3 +471,81 @@ On `dec17106`, see [DS-005](#ds-005-ci). The run on the checkpoint commit `6772b
 - Not verified: a screen reader, and any physical machine.
 
 The language matrices do not change: no language was touched.
+
+## DS-007: the Docker extension and local connections {#ds-007}
+
+Done on 2026-12-26 on Linux, with Docker Engine 29.9.3 (API 1.56), Compose 5.7.1 and Buildx 0.39.0. What people see is in the [Docker guide](../guides/docker.md); the shared rules are in [Services](../architecture/platform/services.md).
+
+![The Services window in the light theme, connected to a Docker engine, whose details are shown.](/img/docs/guides/services/engine-light.png)
+
+### What changed
+
+| Where | What |
+|---|---|
+| `extensions/services/docker` | The extension `sorite.docker` and its provider `ide-svc-docker`: addresses (`place.rs`), versions (`version.rs`), where the Docker programs live (`toolchain.toml`), and a stand-in for the Docker CLI |
+| `crates/ide-services` | New: which service providers this build contains, by feature. The core reads it and names no product |
+| `crates/ide-contracts` | Services contract 1.4: a settings folder for the program, and local commands |
+| `crates/ide-core` | `services/exec.rs`: settings folders and one limit for programs over all connections. Probes of a service run only while its extension is on |
+| `crates/ide-workbench` | A run type in a service is offered only when a service declares one |
+| CI | `docker_real` in the extended tier, against the engine of the Linux runner |
+
+### Decisions
+
+- **Compiled in**, as the owner decided. Extensions says that the code is part of Sorite. It is not described as containment anywhere.
+- **One way for socket and pipe.** The plan had two. The system decides which one it is, so there is one choice with an optional address.
+- **Docker 25 (API 1.44) or later**, for the program and the engine. Docker's current engines accept nothing older by default.
+- **An empty settings folder for every command.** With the person's own, `docker info`, `docker build` and unknown commands start the plugins in `~/.docker/cli-plugins`, even with `--host` and a clean environment. This was measured with a planted plugin.
+- **A context is read once more, outside that folder**, because contexts are only in the person's settings. `docker --context default context inspect` starts no plugin from there and does not depend on the current context.
+- **Compose and Buildx are found by the toolchain service**, not by the CLI. Nothing uses them yet.
+- **No `onCommand` activation**: the extension has no command yet.
+
+### Points from the owner's decision at DS-006
+
+| Point | State | Evidence |
+|---|---|---|
+| Configuration, contexts, plugins, redirecting the program | Done | `the_persons_own_docker_settings_change_nothing`: a session with a hostile home folder (planted `buildx`, `compose` and unknown plugins, a current context that leads to a trap) and `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` set to it. No plugin ran and the trap was not contacted. The test first shows that the CLI alone starts the plugins |
+| Which engine an address is, and a permission bound to it | Done for addresses | The real path of the socket is what the person allows. `a_real_engine_answers_and_its_change_of_place_is_noticed`: a link that leads elsewhere later is asked about again, and the other program is never spoken to. A socket of another user, or in a folder where everybody may replace it, is refused. Not covered: see the limits |
+| Credentials and environment apart | Done | `nothing_runs_before_a_person_allows_it_and_then_only_as_declared` lists the arguments and the environment of every start: no `DOCKER_*`, `BUILDX_*`, `BUILDKIT_*` or `COMPOSE_*`. `HOME` and the proxy variables are passed, as to every program Sorite starts |
+| One limit over all connections | Done | 12 that read, 8 that change, 48 that follow (`programs_beyond_the_limit_wait_and_following_is_refused`). Before: 128 in the worst case |
+| Cancelling, uncertain outcomes, putting things right | Ending is done; the rest needs operations | `taking_it_back_and_turning_docker_off_stop_what_runs`. DS-008 and DS-009 |
+| A real engine, limits checked independently | Done for what exists | `crates/ide-services/tests/docker_real.rs` looks from outside: at a planted plugin's trace and at another engine's socket |
+
+### Requirements
+
+| Id | State | Evidence |
+|---|---|---|
+| R2 (package, provider, no Docker in shared layers) | Done | `source_layout.rs`; `no_shared_layer_names_a_product` |
+| Connections: socket, pipe, Docker Desktop, context | Done; only the first and the last with a real engine | `place.rs` tests, `a_context_is_followed_only_to_this_computer_and_a_change_is_noticed` |
+| Too old, not allowed, not running, not Docker | Done | `version.rs` tests, `an_engine_that_cannot_be_used_says_why` |
+| Off means nothing runs | Done | `taking_it_back_and_turning_docker_off_stop_what_runs`; measurements below |
+
+### Measurements
+
+Optimised build of this change on the Linux VM, as [at the baseline](#ds-001-baseline), five starts each after one to warm up, and three idle runs each, taken in turns.
+
+| | Docker on | Docker off |
+|---|---|---|
+| Usable after start, median | 99.9 ms (99.0 to 101.1) | 98.2 ms (97.8 to 99.5) |
+| Memory after 10 s idle, median | 171.6 MiB (170.9 to 172.4) | 171.1 MiB (170.7 to 171.3) |
+| Processes | 1 | 1 |
+
+On and off differ by 1.7 ms and 0.5 MiB, the second within the spread of single runs. The baseline of `48fa6332` was 111.3 ms and 167.6 MiB. Everything built since then is in between, so those differences are not Docker's.
+
+### Found by the checks before the push
+
+- **The manifest schema did not know `services`.** The editor would have marked every service an extension declares as a mistake, Docker's own included. DS-002 added the table to the host and not to `sorite-extension.json`. The schema now covers all of it, and one file with every part is read by the host's test and by the schema's (`a_service_with_every_part_is_accepted`, `services_validate_from_format_6_on`).
+- **The Services tab is now there for everybody**, in the bottom panel beside Problems, because Sorite brings a service for the first time. It starts nothing. Turning the Docker extension off removes it.
+
+### Used with Sorite itself {#ds-007-dogfooding}
+
+Session 21 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the finished change: 5 calls, none refused, 114 s, of which 105 s for rust-analyzer to load. The question was whether a program for a service can be started without the settings folder. References to the function that builds a command line gave its four callers (calls of a provider, terminals, runs, and the preview of a run) in 0.5 s, and those to the folder one place that uses it, in 8.4 s. So there is one way, and it holds the check.
+
+### Limits
+
+- **A different engine at the same address** is not noticed. `docker version` does not say which engine it is, and `docker info` does but loads plugins.
+- **Contexts only from `~/.docker`**, not from another `DOCKER_CONFIG`.
+- **Windows:** who owns a named pipe is not checked. That needs a system call Sorite does not have.
+- **Not tried:** Docker Desktop, and any engine on macOS or Windows. There the stand-in is used.
+- **Nothing is followed**: the window is refreshed by hand until DS-008.
+- `docker context create` with a socket in a folder everybody may write to is refused by Sorite although Docker accepts it.
+

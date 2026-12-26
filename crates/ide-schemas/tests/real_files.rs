@@ -389,6 +389,39 @@ fn font_profiles_and_bundles_validate_from_format_6_on() {
     }
 }
 
+/// The schema and the host agree on a service: Docker's own manifest, and
+/// one that uses every part it leaves out.
+#[test]
+fn services_validate_from_format_6_on() {
+    let docker =
+        std::fs::read_to_string(repo().join("extensions/services/docker/extension.toml")).unwrap();
+    let full =
+        include_str!("../../ide-extensions/tests/fixtures/service.toml").replace("\r\n", "\n");
+    for text in [&docker, &full] {
+        assert_eq!(
+            problems("sorite-extension", Format::Toml, text),
+            Vec::<String>::new()
+        );
+    }
+    for (from, to) in [
+        ("manifest_version = 6", "manifest_version = 5"),
+        ("\"operate\"", "\"manage\""),
+        ("unit = \"percent\"", "unit = \"speed\""),
+        ("max_nodes = 5", "max_nodes = 500"),
+        ("kinds = [\"job\"]", "kinds = []"),
+        ("icon = \"list\"", "icon = \"whale\""),
+        ("tool = \"farm\"\n", ""),
+        ("filters_text", "filter_text"),
+    ] {
+        let bad = full.replacen(from, to, 1);
+        assert_ne!(bad, full, "{from}");
+        assert!(
+            !problems("sorite-extension", Format::Toml, &bad).is_empty(),
+            "{to}"
+        );
+    }
+}
+
 /// The schema and the host agree on views, tabs and status items.
 #[test]
 fn surfaces_validate_from_format_6_on() {

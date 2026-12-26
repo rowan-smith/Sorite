@@ -47,16 +47,32 @@ fn every_existing_manifest_still_loads() {
 }
 
 #[test]
-fn bundled_manifests_are_format_5_and_clean() {
+fn bundled_manifests_are_of_a_current_format_and_clean() {
     let manifests = common::bundled_manifests();
     assert!(manifests.len() >= 11);
     for path in manifests {
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(ide_extensions::validate(&text), [], "{}", path.display());
         let manifest = Manifest::parse(&text).unwrap();
-        assert_eq!(manifest.manifest_version, 5, "{}", path.display());
+        // Format 6 only where a contribution needs it, so that the others
+        // still load in a Sorite that knows format 5.
+        let format = if manifest.contributes.services.is_empty() {
+            5
+        } else {
+            6
+        };
+        assert_eq!(manifest.manifest_version, format, "{}", path.display());
         assert!(manifest.id.starts_with("sorite."), "{}", path.display());
     }
+}
+
+/// The schema is checked against the same file (`ide-schemas`).
+#[test]
+fn a_service_with_every_part_is_accepted() {
+    let text = include_str!("fixtures/service.toml");
+    assert_eq!(ide_extensions::validate(text), []);
+    let services = Manifest::parse(text).unwrap().contributes.services;
+    assert_eq!(services.len(), 1);
 }
 
 #[test]
