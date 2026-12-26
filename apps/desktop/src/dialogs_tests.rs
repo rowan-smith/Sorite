@@ -288,3 +288,26 @@ fn evaluate_project_model_asks_with_the_consent_text_first() {
         ide_core::project_model::EvaluationStatus::None
     );
 }
+
+/// P4-040: the report opens as a text to read and copy. Nothing is unsaved
+/// by it, so closing it asks nothing.
+#[test]
+fn a_problem_report_opens_to_be_read_and_closes_without_a_question() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("app.createProblemReport", &ctx);
+    frames(&mut h, 3);
+    let id = h.state().active().expect("the report is shown");
+    let text = h.state().ide.document(id).unwrap().text.text();
+    assert!(text.starts_with("# Sorite problem report"), "{text}");
+    assert!(!text.contains(ws.root.to_str().unwrap()), "{text}");
+    h.state_mut()
+        .run_command(ide_core::commands::ids::CLOSE, &ctx);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().ide.document(id).is_none());
+}

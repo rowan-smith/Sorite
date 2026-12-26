@@ -327,6 +327,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "File",
             &[Workspace],
         ),
+        (
+            "app.createProblemReport",
+            "Create Problem Report",
+            "File",
+            &[],
+        ),
         ("app.restart", "Restart Sorite", "File", &[]),
         ("app.exit", "Exit", "File", &[]),
     ]

@@ -538,7 +538,7 @@ On and off differ by 1.7 ms and 0.5 MiB, the second within the spread of single 
 
 ### CI {#ds-007-ci}
 
-Extended run 51882690152 on `98fddec8`: Rust passed on Linux and macOS. On Windows one test of this package failed, `taking_it_back_and_turning_docker_off_stop_what_runs`, a race in the test ([cause](./phase-4-validation.md#p4-040-ci)). Two macOS app builds had no runner and are **not verified**.
+Extended run 51882690152 on `98fddec8`: Rust passed on Linux and macOS. On Windows one test of this package failed, `taking_it_back_and_turning_docker_off_stop_what_runs`, a race in the test ([cause](./phase-4-validation.md#p4-040-ci)); fixed, it passed on Windows in run 51891251635. Two macOS app builds had no runner and are **not verified**.
 
 ### Used with Sorite itself {#ds-007-dogfooding}
 

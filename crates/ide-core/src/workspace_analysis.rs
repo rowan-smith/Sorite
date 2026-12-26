@@ -321,6 +321,14 @@ impl Ide {
                     code: p.diagnostic.code.clone(),
                 })
                 .collect();
+            // A build reports a finding once for each target that holds
+            // the file (a crate's library and its tests).
+            let mut seen = std::collections::HashSet::new();
+            findings.retain(|f| {
+                let place = (f.path.clone(), f.line, f.column);
+                let what = (f.message.clone(), f.source.clone(), f.code.clone());
+                seen.insert((place, what))
+            });
             let mut dropped = view.dropped_items;
             if findings.len() > MAX_FINDINGS_PER_PROJECT {
                 dropped += findings.len() - MAX_FINDINGS_PER_PROJECT;

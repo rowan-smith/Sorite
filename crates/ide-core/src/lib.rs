@@ -63,6 +63,7 @@ pub mod notifications;
 pub mod output;
 pub mod pool;
 pub mod presentation;
+pub mod problem_report;
 pub mod profile;
 pub mod program_history;
 pub mod project_env;

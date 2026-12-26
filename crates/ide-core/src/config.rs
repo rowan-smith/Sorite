@@ -1572,6 +1572,9 @@ impl Settings {
         let mine = self.table(path)?;
         let _lock = crate::file_lock::lock(path, "the settings").map_err(ConfigError::Locked)?;
         Self::keep_unreadable(path)?;
+        if Self::is_older(path) {
+            keep_before_upgrade(path)?;
+        }
         let written = match (self.base.get(), Self::read(path)) {
             (Some(base), Ok(there)) if path.exists() => {
                 let theirs = there.table(path)?;
@@ -1593,6 +1596,19 @@ impl Settings {
         write_config_file(path, &text)?;
         self.base.set(mine);
         Ok(())
+    }
+
+    /// Whether the file has keys that Sorite reads and no longer writes:
+    /// the next write turns it into the form of this version.
+    fn is_older(path: &Path) -> bool {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .is_some_and(|t| {
+                [("ai", "enabled"), ("editor", "rainbow_brackets")]
+                    .iter()
+                    .any(|(part, key)| t.get(*part).and_then(|p| p.get(*key)).is_some())
+            })
     }
 
     /// Copy a settings file that could not be read, for example because of
@@ -1625,6 +1641,20 @@ impl Settings {
              ones beside it; repair or remove it"
         ))))
     }
+}
+
+/// Copy a file of an older format to `<name>.before-upgrade` before this
+/// version writes it in its own. An older Sorite reads the copy once it
+/// has the file's name again. Without the copy nothing is written.
+pub(crate) fn keep_before_upgrade(path: &Path) -> Result<(), ConfigError> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".before-upgrade");
+    fs::read(path)
+        .and_then(|bytes| crate::fsio::replace_owned_file(Path::new(&name), &bytes))
+        .map_err(|source| ConfigError::Write {
+            path: PathBuf::from(&name),
+            source,
+        })
 }
 
 /// Most copies of settings files that could not be read.

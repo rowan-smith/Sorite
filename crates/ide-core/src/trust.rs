@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ConfigError, write_config_file};
+use crate::config::{ConfigError, keep_before_upgrade, write_config_file};
 
 /// Version written by this build.
 const FORMAT_VERSION: u32 = 2;
@@ -404,7 +404,7 @@ impl TrustStore {
             });
         }
         let _lock = self.lock()?;
-        let mut next = Self::load(&self.path)?.decisions;
+        let mut next = self.load_to_change()?;
         // Denials in effect here (even unsaved ones) are never undone by
         // granting something else.
         self.keep_denials(&mut next);
@@ -430,7 +430,7 @@ impl TrustStore {
         }
         let _lock = self.lock()?;
         // An unreadable file is left untouched for the user to inspect.
-        let mut next = Self::load(&self.path)?.decisions;
+        let mut next = self.load_to_change()?;
         next.entry(root.to_path_buf())
             .or_default()
             .set(permission, Decision::Denied);
@@ -460,6 +460,16 @@ impl TrustStore {
             }
             Err(err) => *self = Self::unavailable(&self.path, err.to_string()),
         }
+    }
+
+    /// The decisions in the file, about to be changed. A file of the older
+    /// format is copied first.
+    fn load_to_change(&self) -> Result<BTreeMap<PathBuf, Entry>, ConfigError> {
+        let there = Self::load(&self.path)?;
+        if there.migrated {
+            keep_before_upgrade(&self.path)?;
+        }
+        Ok(there.decisions)
     }
 
     /// Copy every denial in effect in this instance into `next`.
@@ -597,17 +607,36 @@ mod tests {
         })
         .unwrap();
         assert!(v1.starts_with("trusted = ["), "{v1}");
-        fs::write(&path, v1).unwrap();
+        fs::write(&path, &v1).unwrap();
+        let kept = dir.path().join("trust.toml.before-upgrade");
         let mut store = TrustStore::load(&path).unwrap();
-        assert!(store.is_migrated());
+        assert!(store.is_migrated() && !kept.exists());
         assert_eq!(store.state(&sub), TrustState::Trusted);
         store.deny(&sub, EXEC).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("version = 2"), "{text}");
+        // P4-040: an older Sorite can be given its file back.
+        assert_eq!(fs::read_to_string(&kept).unwrap(), v1);
         let store = TrustStore::load(&path).unwrap();
         assert!(!store.is_migrated());
         assert_eq!(store.state(&old), TrustState::Trusted);
         assert_eq!(store.state(&sub), TrustState::Restricted);
+    }
+
+    /// P4-040: without the copy of the older file nothing is written; a
+    /// denial still counts in this session.
+    #[test]
+    fn a_file_that_cannot_be_copied_is_not_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.toml");
+        fs::write(&path, "trusted = []\n").unwrap();
+        // A folder in the way of the copy.
+        fs::create_dir_all(dir.path().join("trust.toml.before-upgrade/x")).unwrap();
+        let mut store = TrustStore::load(&path).unwrap();
+        assert!(store.grant(dir.path(), EXEC).is_err());
+        assert!(store.deny(dir.path(), EXEC).is_err());
+        assert_eq!(store.state(dir.path()), TrustState::Restricted);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "trusted = []\n");
     }
 
     #[test]

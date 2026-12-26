@@ -428,3 +428,43 @@ fn an_approval_that_just_moved_takes_no_click() {
     steps(&mut h, 3);
     assert_eq!(h.state().given, 3);
 }
+
+/// P4-040: a long finding ends in an ellipsis inside its panel, keeps the
+/// place it is at, and shows the whole text when it is pointed at. A short
+/// one shows nothing more.
+#[test]
+fn a_long_finding_stays_in_its_panel_and_is_shown_whole_when_pointed_at() {
+    const LONG: &str = "this expression creates a reference which is immediately dereferenced by the compiler: change this to";
+    let all = format!("{LONG}\nfor further information visit the rule");
+    for (width, message, all, cut) in [
+        (420.0, LONG, all.as_str(), true),
+        (420.0, "unused", "unused", false),
+        (2000.0, LONG, all.as_str(), true),
+        (2000.0, LONG, LONG, false),
+    ] {
+        let (message, all) = (message.to_owned(), all.to_owned());
+        let whole = format!("{all}\nclippy needless_borrow main.rs:12");
+        let name = format!("{message} clippy needless_borrow main.rs:12");
+        let mut labels = crate::labels::Labels::default();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(width, 200.0))
+            .build_ui(move |ui| {
+                labels.begin_frame(ui.ctx());
+                crate::problems_ui::finding_row(
+                    ui,
+                    &mut labels,
+                    &message,
+                    "clippy needless_borrow main.rs:12",
+                    &all,
+                );
+            });
+        h.run();
+        let row = h.get_by_role_and_label(Role::Button, &name).rect();
+        assert!(row.right() <= width, "{row:?} in {width}");
+        h.event(egui::Event::PointerMoved(row.center()));
+        for _ in 0..8 {
+            h.step();
+        }
+        assert_eq!(h.query_by_label(&whole).is_some(), cut, "{width} {name}");
+    }
+}

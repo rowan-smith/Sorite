@@ -734,7 +734,7 @@ jobs:
           TESTS_REAL_REQUIRED: "1"
         run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
       - name: One mixed multi-root workspace end to end (Phase 3 039)
-        # Cargo, VSTest, pytest, Maven and CTest tests, language-service
+        # Cargo, VSTest, pytest, Maven, CTest and Jest tests, language-service
         # diagnostics, nested Git repository, submodule and worktree,
         # offline schema, local history, resource monitor and a clean
         # shutdown, all in one workspace and one core.

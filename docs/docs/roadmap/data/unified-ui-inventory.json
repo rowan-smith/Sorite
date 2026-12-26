@@ -183,6 +183,13 @@
    "package": "UI-005",
    "note": "Closes the window through the unsaved-changes check"
   },
+  "app.createProblemReport": {
+   "native": "working",
+   "native_entry": "application menu, palette",
+   "place": "Application menu",
+   "package": "P4-040",
+   "note": "Opens an untitled text about Sorite itself, with folder names and credentials removed; nothing is stored or sent"
+  },
   "app.invalidateCaches": {
    "native": "working",
    "native_entry": "application menu, palette",

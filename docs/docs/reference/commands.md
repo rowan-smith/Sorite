@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-312 commands.
+313 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -121,6 +121,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Copy Path |  |  | always | `file.copyPath` |
 | Copy Path |  |  | always | `recent.copyPath` |
 | Copy Relative Path |  |  | always | `file.copyRelativePath` |
+| Create Problem Report |  |  | always | `app.createProblemReport` |
 | Delete File… |  |  | a folder is open | `file.delete` |
 | Duplicate |  |  | a folder is open; a file is selected in the Project view | `file.duplicate` |
 | Evaluate Project Model |  |  | a folder is open; the folder is trusted | `project.evaluateModel` |

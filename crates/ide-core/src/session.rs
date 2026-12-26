@@ -1803,6 +1803,18 @@ impl Ide {
         id
     }
 
+    /// An untitled document that starts with `text`. It counts as unchanged
+    /// until the person edits it.
+    pub(crate) fn new_untitled_with(&mut self, text: &str) -> DocumentId {
+        self.next_untitled += 1;
+        let name = PathBuf::from(format!("Untitled-{}", self.next_untitled));
+        let id = self.insert_document(name, ide_text::Document::from_text(text), None);
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.untitled = true;
+        }
+        id
+    }
+
     /// Hand a document to the syntax worker (or stop if it has no grammar).
     fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
         self.start_structured(id);

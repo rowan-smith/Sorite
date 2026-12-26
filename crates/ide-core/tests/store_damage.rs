@@ -114,6 +114,9 @@ fn work(base: &Path, turn: u32) -> Vec<String> {
     });
     settle(&mut ide, &mut said);
     said.extend(ide.take_notices().iter().map(|n| format!("{n:?}")));
+    // As the application does: a write under way finishes before the
+    // folder is looked at.
+    ide.shutdown();
     said
 }
 

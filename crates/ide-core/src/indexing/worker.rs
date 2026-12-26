@@ -970,8 +970,9 @@ impl Coordinator {
                 Priority::Background,
             );
         }
-        let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
-        if is_dir {
+        let meta = std::fs::symlink_metadata(&path);
+        let gone = matches!(&meta, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        if meta.is_ok_and(|m| m.is_dir()) {
             self.sched.push(
                 Work::Reconcile {
                     folder: path,
@@ -981,9 +982,14 @@ impl Coordinator {
             );
         } else {
             // A file, or something gone: the file path decides (a deleted
-            // folder is found by its parent's reconciliation).
-            self.sched
-                .push(Work::File(path.clone()), Priority::Background);
+            // folder is found by its parent's reconciliation). A file that
+            // came and went unseen, as every save's temporary file does,
+            // leaves nothing to forget: queued, such names would pile up
+            // for as long as background work is held back.
+            if !gone || self.recorded(&path) {
+                self.sched
+                    .push(Work::File(path.clone()), Priority::Background);
+            }
             if let Some(parent) = path.parent()
                 && !parent.exists()
             {
@@ -999,6 +1005,18 @@ impl Coordinator {
                 }
             }
         }
+    }
+
+    /// Whether the index holds something about the file. True when that
+    /// cannot be told, so nothing stale is kept.
+    fn recorded(&self, path: &Path) -> bool {
+        let Some((ri, rel)) = self.locate(path) else {
+            return false;
+        };
+        let fkey = file_key(&self.roots[ri], &rel);
+        (self.store.read(&FILES_FAMILY))
+            .and_then(|s| s.get(&fkey))
+            .map_or(true, |v| v.is_some())
     }
 
     fn locate(&self, path: &Path) -> Option<(usize, String)> {

@@ -136,6 +136,15 @@ Every file Sorite keeps for a person is replaced by one atomic rename, so an int
 
 On a full disk every write that fails is reported with the system's reason. The text stays in the editor as unsaved, a conversation stays open and is tried again with the next message, and what was stored before is not touched.
 
+## Files of another version {#other-versions}
+
+Every store carries a format number, or, like `settings.toml`, is read key by key.
+
+- **Older.** Reading changes nothing. Before the first change writes the file in the form of this version, the old one is copied to `<name>.before-upgrade` (`trust.toml` of format 1; `settings.toml` with keys that are no longer written). If the copy fails, nothing is written. All other stores are still at their first format; copies of unsaved text in the older two-file form are read and never rewritten.
+- **Newer.** A file of a newer Sorite is never written by an older one: trust is restricted, run configurations and recent projects are read-only, breakpoints are not saved, and editors are not restored. The message names the file.
+
+To go back to the older Sorite: close every window, then give the `.before-upgrade` file its old name again. What was decided since then is lost with it. For `trust.toml` that includes folders you restricted later, so check them.
+
 ## Creating, renaming and deleting files
 
 The explorer's context menu and header offer **New File…**, **New Folder…**, **Rename…** and **Delete…**; **File → New File** (Ctrl+N) creates an *untitled* buffer that is saved with **Save As**.

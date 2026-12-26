@@ -76,3 +76,27 @@ fn changes_at_the_same_moment_are_all_kept() {
     });
     assert_eq!(Settings::load(&path).unwrap().keybindings.len(), 40);
 }
+
+/// Settings of an older Sorite are read, and copied before the first
+/// change writes them in the form of this one.
+#[test]
+fn older_settings_are_kept_before_they_are_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let kept = dir.path().join("settings.toml.before-upgrade");
+    let ai = AI.replacen("[ai]\n", "[ai]\nenabled = false\n", 1);
+    let old = format!("font_size = 15.0\n\n{ai}");
+    fs::write(&path, &old).unwrap();
+    let mut ide = window(dir.path());
+    assert!(!kept.exists(), "reading changes nothing");
+    ide.set_theme("builtin.light").unwrap();
+    assert_eq!(fs::read_to_string(&kept).unwrap(), old);
+    let now = Settings::load(&path).unwrap();
+    assert!(now.disabled_extensions.contains("sorite.ai"));
+    assert_eq!(now.ai.as_ref().unwrap().providers.len(), 1);
+
+    // The next change is an ordinary one.
+    fs::remove_file(&kept).unwrap();
+    ide.set_theme("builtin.dark").unwrap();
+    assert!(!kept.exists());
+}

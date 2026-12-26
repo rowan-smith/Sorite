@@ -243,6 +243,14 @@
   },
   {
     "category": "File",
+    "id": "app.createProblemReport",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Create Problem Report",
+    "when": []
+  },
+  {
+    "category": "File",
     "id": "app.exit",
     "shortcut": {},
     "source": "frontend native",

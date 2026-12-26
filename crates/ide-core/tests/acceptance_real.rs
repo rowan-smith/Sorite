@@ -4,7 +4,8 @@
 //! Roots:
 //! - `mono`, trusted: one Git repository holding a Cargo workspace, a .NET
 //!   solution with a library and an xunit project, a Python project with
-//!   its own virtual environment, a Maven project, a TypeScript package, a
+//!   its own virtual environment, a Maven project, a TypeScript package with
+//!   Jest tests, a
 //!   CMake C++ project that is a nested Git repository of its own, a Git
 //!   submodule cloned from a local bare repository, and supporting files
 //!   (YAML, TOML, JSON with a local schema, JSONC, Markdown, nested ignore
@@ -231,11 +232,28 @@ fn build(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
         "package shop;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass CartTest {\n    @Test\n    void adds() {\n        assertEquals(4, Cart.total(2, 2));\n    }\n\n    @Test\n    void zero() {\n        assertEquals(0, Cart.total(0, 0));\n    }\n\n    @Test\n    void wrong() {\n        assertEquals(5, Cart.total(2, 2));\n    }\n}\n",
     );
 
-    // JavaScript and TypeScript: a package with a script and a TS source.
+    // JavaScript and TypeScript: a package with a script, a TS source and
+    // Jest tests. Every package is pinned with its hash by the lock file.
     write(
         &mono,
         "web/package.json",
-        "{\n  \"name\": \"web\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"check\": \"node --version\" },\n  \"devDependencies\": { \"typescript\": \"5.9.3\" }\n}\n",
+        include_str!("fixtures/acceptance-web/package.json"),
+    );
+    write(
+        &mono,
+        "web/package-lock.json",
+        include_str!("fixtures/acceptance-web/package-lock.json"),
+    );
+    write(&mono, "web/.gitignore", "node_modules/\n");
+    write(
+        &mono,
+        "web/test/cart.test.cjs",
+        "const { total } = require(\"./cart.cjs\");\n\ntest(\"adds\", () => {\n  expect(total([2, 2])).toBe(4);\n});\n\ntest(\"zero\", () => {\n  expect(total([])).toBe(0);\n});\n\ntest(\"wrong\", () => {\n  expect(total([2, 2])).toBe(5);\n});\n",
+    );
+    write(
+        &mono,
+        "web/test/cart.cjs",
+        "exports.total = (prices) => prices.reduce((a, b) => a + b, 0);\n",
     );
     write(
         &mono,
@@ -406,6 +424,27 @@ fn task(ide: &mut Ide, suffix: &str) {
     );
 }
 
+/// The packages of `web`, as its lock file pins them and from npm's cache
+/// when they are there (`npm ci` refuses anything else). None of their
+/// scripts runs.
+fn install_web(mono: &Path) {
+    if mono.join("web/node_modules/typescript").is_dir() {
+        return;
+    }
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let mut args = vec!["ci", "--no-audit", "--no-fund", "--ignore-scripts"];
+    args.push(match std::env::var_os("ACCEPTANCE_REAL_OFFLINE") {
+        Some(_) => "--offline",
+        None => "--prefer-offline",
+    });
+    let status = Command::new(npm)
+        .current_dir(mono.join("web"))
+        .args(args)
+        .status()
+        .expect("npm runs");
+    assert!(status.success(), "npm ci of the pinned packages");
+}
+
 /// Runs every test of the test project rooted at `folder`; returns
 /// (passed, failed).
 fn run_tests(ide: &mut Ide, folder: &Path, seconds: u64) -> (usize, usize) {
@@ -423,6 +462,8 @@ fn run_tests(ide: &mut Ide, folder: &Path, seconds: u64) -> (usize, usize) {
     let run = ide.run_tests(&project, TestSelection::All).unwrap();
     let done = finish(ide, run, seconds);
     assert_eq!(done.state, TestRunState::Finished, "{done:?}");
+    // A test file that could not be loaded is not "no test failed".
+    assert_eq!(done.errored, 0, "{done:?}");
     (done.passed, done.failed)
 }
 
@@ -556,7 +597,7 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
     );
 
     // ---- tests through the shared explorer, per ecosystem ---------------
-    let tests: [(&str, &str, &str, PathBuf, u64); 5] = [
+    let tests: [(&str, &str, &str, PathBuf, u64); 6] = [
         (
             "rust tests (cargo)",
             "cargo",
@@ -592,6 +633,13 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
             mono.join("native"),
             600,
         ),
+        (
+            "javascript tests (Jest)",
+            "npm",
+            "--version",
+            mono.join("web"),
+            300,
+        ),
     ];
     for (what, tool, arg, folder, seconds) in tests {
         if !have(tool, arg) || (tool == python && !pytest) {
@@ -601,6 +649,9 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
         if tool == "cmake" {
             task(&mut ide, "cmake:configure:Debug");
             task(&mut ide, "cmake:build:Debug");
+        }
+        if tool == "npm" {
+            install_web(&mono);
         }
         let t = Instant::now();
         let outcome = run_tests(&mut ide, &folder, seconds);
@@ -647,13 +698,7 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
         }
         if tool == "typescript-language-server" {
             // The workspace's own TypeScript, as the server prefers it.
-            let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
-            let status = Command::new(npm)
-                .current_dir(mono.join("web"))
-                .args(["install", "--no-audit", "--no-fund", "--ignore-scripts"])
-                .status()
-                .expect("npm runs");
-            assert!(status.success(), "npm install of the pinned TypeScript");
+            install_web(&mono);
         }
         if tool == "rust-analyzer" {
             // A module with a type error, on disk before it is opened (the

@@ -241,6 +241,7 @@ pub fn structure() -> Vec<Node> {
         S,
         C("app.togglePowerSave"),
         C("app.invalidateCaches"),
+        C("app.createProblemReport"),
         C("app.restart"),
         C("app.exit"),
     ]

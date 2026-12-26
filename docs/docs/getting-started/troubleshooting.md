@@ -44,6 +44,16 @@ To start over anyway, open the application menu and choose **Invalidate Cachesâ€
 - It is refused while another Sorite window has the same workspace open: close that window and try again.
 - Deleting the `index` folder by hand while Sorite is closed is also safe.
 
+## Something else is wrong: Create Problem Report {#problem-report}
+
+Open the application menu and choose **Create Problem Report**. Sorite opens a text about itself: its version and your system, which language servers run, the extensions, which settings you changed (names only) and the latest warnings and errors. Write what happened at the top, read it, then copy it into an issue or save it.
+
+![A problem report, opened as a text to read before it is passed on.](/img/docs/getting-started/troubleshooting/problem-report-dark.png)
+
+- Nothing is sent or stored. Closing the tab drops the text.
+- The names of your folders, your home folder and values that look like passwords are replaced. This works by patterns, and a message can still name a file or a branch, so read the text first.
+- File contents, program output, setting values and conversations are never in it.
+
 ## The window repaints when nothing changes
 
 Set `SORITE_DEBUG_REPAINT=1` to print each frame's repaint causes to stderr. An idle window should draw no frames after the first ~0.5 s.

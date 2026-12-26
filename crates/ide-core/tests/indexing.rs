@@ -434,6 +434,46 @@ fn power_save_mode_pauses_background_indexing_and_says_why() {
     assert_eq!(f.indexer.count(), 20);
 }
 
+/// Found by the soak run (P4-040): every save makes and renames a
+/// temporary file, and each of those names waited in the queue for as long
+/// as background work was held back.
+#[test]
+fn names_that_came_and_went_do_not_pile_up_while_work_is_held() {
+    let mut f = fixture(5);
+    let notes = f.root.join("notes.md");
+    let gone = f.root.join("gone.txt");
+    write(&f.root, "gone.txt", &lines(3));
+    f.ide.open_workspace(&f.root).unwrap();
+    let doc = f.ide.open_file(&notes).unwrap();
+    until(&mut f.ide, "initial indexing", idle);
+    assert!(lines_of(&f.ide, &gone).is_some());
+    f.ide.set_power_save(true);
+    for i in 0..60 {
+        f.ide.edit(doc, EditCommand::Type(format!("{i} ")));
+        f.ide.save(doc).unwrap();
+        // Each save's names arrive in a batch of their own.
+        for _ in 0..4 {
+            f.ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fs::remove_file(&gone).unwrap();
+    // The removed file is known to the index, so it waits its turn.
+    until(&mut f.ide, "the changes to be queued", |ide| {
+        status(ide).is_some_and(|s| s.queued >= 2)
+    });
+    let queued = status(&f.ide).unwrap().queued;
+    assert!(
+        queued <= 6,
+        "{queued} paths wait after 60 saves of one file"
+    );
+    f.ide.set_power_save(false);
+    until(&mut f.ide, "the held work", |ide| {
+        idle(ide) && lines_of(ide, &gone).is_none()
+    });
+    assert_eq!(indexed_files(&f), expected(&f.root));
+}
+
 #[test]
 fn typing_slows_background_indexing_at_once() {
     let mut f = fixture(150);

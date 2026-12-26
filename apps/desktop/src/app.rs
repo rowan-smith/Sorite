@@ -1787,6 +1787,11 @@ impl SoriteApp {
                     filter: String::new(),
                 })
             }
+            "app.createProblemReport" => {
+                let host = [("Drawn with", self.perf.renderer.clone())];
+                let id = self.ide.open_problem_report(&host);
+                self.show_document(id);
+            }
             "app.invalidateCaches" => self.dialog = Some(Dialog::ConfirmInvalidateCaches),
             ids::PROJECT_EVALUATE_MODEL => {
                 let path = self

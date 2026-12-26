@@ -624,3 +624,93 @@ fn a_session_answers_separate_command_lines_and_closes() {
     #[cfg(target_os = "linux")]
     assert!(!std::path::Path::new(&format!("/proc/{first}")).exists());
 }
+
+/// The processes `parent` started that still run, zombies left out.
+#[cfg(target_os = "linux")]
+fn children_of(parent: u32) -> Vec<u32> {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let mut rest = stat.rsplit(") ").next().unwrap_or_default().split(' ');
+            rest.next() != Some("Z") && rest.next() == Some(parent.to_string().as_str())
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn kill(pid: u32) {
+    let done = Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
+#[cfg(target_os = "linux")]
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| !s.rsplit(") ").next().unwrap_or_default().starts_with('Z'))
+}
+
+/// P4-040: either side can die without a word. A client whose Sorite is
+/// killed is answered instead of left waiting, and the copy is removed; a
+/// Sorite whose adapter is killed ends itself.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs Sorite built with dev-agent-bridge and a display"]
+fn either_side_killed_ends_the_other_and_nothing_waits() {
+    let sorite = sorite().expect("SORITE_DEV_MCP_SORITE");
+    let fixture = fixture();
+    let started = |c: &mut Client| {
+        let init = json!({"protocolVersion": "2025-11-25", "capabilities": {},
+                          "clientInfo": {"name": "protocol-test", "version": "1"}});
+        c.request(1, "initialize", init);
+        c.request(3, "tools/list", json!({}));
+        let (ok, text) = c.call(4, "list_files", json!({}));
+        assert!(ok, "{text}");
+        let sorite = children_of(c.child.id());
+        assert_eq!(sorite.len(), 1, "one Sorite");
+        sorite[0]
+    };
+
+    let mut c = Client::start(&sorite, fixture.path(), true);
+    let ide = started(&mut c);
+    kill(ide);
+    let at = Instant::now();
+    let answer = c.request(
+        2,
+        "tools/call",
+        json!({"name": "sorite__list_files__v1", "arguments": {}}),
+    );
+    assert!(
+        answer.get("error").is_some() || answer["result"]["isError"] == true,
+        "{answer}"
+    );
+    assert!(at.elapsed() < Duration::from_secs(20), "answered at once");
+    let log = c.finish();
+    let folder = log
+        .iter()
+        .find_map(|l| Some(l.split_once("started on a copy in ")?.1.to_owned()))
+        .expect("the adapter names its folder");
+    assert!(!std::path::Path::new(&folder).exists(), "{folder} removed");
+
+    let mut c = Client::start(&sorite, fixture.path(), true);
+    let ide = started(&mut c);
+    kill(c.child.id());
+    c.child.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while runs(ide) {
+        assert!(Instant::now() < deadline, "Sorite ends without its adapter");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A killed adapter cannot tidy up: this test does.
+    let folder = c
+        .stderr
+        .iter()
+        .find_map(|l| Some(l.split_once("started on a copy in ")?.1.to_owned()))
+        .unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+}

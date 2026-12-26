@@ -255,17 +255,25 @@ pub fn show(
                         if model.grouping == Grouping::Project {
                             detail = format!("{} {detail}", view.info[item.file].shown);
                         }
+                        let mut whole = p.message.trim_end() == message;
                         for (text, color) in
                             [(message.as_str(), c.text), (detail.as_str(), c.muted)]
                         {
                             let room = r.rect.right() - x - t.spacing.s;
                             if room < t.spacing.m {
+                                whole = false;
                                 break;
                             }
                             let l = labels.lay(ui.ctx(), text, color, room);
+                            whole &= !l.truncated;
                             let s = Labels::size(ui.ctx(), &l);
                             labels.paint(ui.painter(), egui::pos2(x, mid - s.y / 2.0), &l);
                             x += s.x + t.spacing.m;
+                        }
+                        if !whole {
+                            r.response
+                                .clone()
+                                .on_hover_text(full_text(&p.message, &detail));
                         }
                         let open = Open {
                             path: file.path.clone(),
@@ -355,6 +363,59 @@ pub fn show(
         }
     }
     action
+}
+
+/// What a row that does not fit says when it is pointed at.
+fn full_text(message: &str, detail: &str) -> String {
+    format!("{}\n{detail}", message.trim_end())
+}
+
+/// A finding on one line that can be opened. A long one ends in an
+/// ellipsis; its name for screen readers is whole.
+pub(super) fn finding_row(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    message: &str,
+    detail: &str,
+    all: &str,
+) -> egui::Response {
+    let row = finding_text_line(ui, labels, message, detail, all, egui::Sense::click());
+    row.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{message} {detail}")));
+    row
+}
+
+/// `message` and `detail` in the room there is. The detail says where the
+/// finding is, so it keeps up to two fifths of the line. What was cut, and
+/// the further lines of `all`, show when it is pointed at.
+fn finding_text_line(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    message: &str,
+    detail: &str,
+    all: &str,
+    sense: egui::Sense,
+) -> egui::Response {
+    let c = crate::style::colors(ui.ctx());
+    let gap = crate::style::tokens(ui.ctx()).spacing.m;
+    let room = (ui.available_width() - gap).max(0.0);
+    let one = labels.lay(ui.ctx(), message, c.text, room);
+    let wanted = Labels::size(ui.ctx(), &one).x;
+    // not a size: a share of the line
+    let place = labels.lay(ui.ctx(), detail, c.muted, (room - wanted).max(room * 0.4));
+    let place_size = Labels::size(ui.ctx(), &place);
+    let one = labels.lay(ui.ctx(), message, c.text, room - place_size.x);
+    let size = Labels::size(ui.ctx(), &one);
+    let (at, row) = ui.allocate_exact_size(
+        egui::vec2(size.x + gap + place_size.x, size.y.max(place_size.y)),
+        sense,
+    );
+    labels.paint(ui.painter(), at.min, &one);
+    labels.paint(ui.painter(), at.min + egui::vec2(size.x + gap, 0.0), &place);
+    if one.truncated || place.truncated || all.trim_end() != message {
+        row.on_hover_text(full_text(all, detail))
+    } else {
+        row
+    }
 }
 
 /// The Inspections tab (P4-016, U14): the explicit workspace analysis and
@@ -455,24 +516,17 @@ fn inspections(
                 for f in &view.findings.findings {
                     let (glyph, color) = look(ui.ctx(), f.severity);
                     let (message, detail) = model::finding_text(f);
-                    let r = ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(t.sizes.icon, t.sizes.icon),
-                            egui::Sense::hover(),
-                        );
-                        icons::paint(ui.painter(), rect, glyph, color);
-                        let room = ui.available_width();
-                        let l = labels.lay(ui.ctx(), &message, c.text, room * 0.6);
-                        let size = Labels::size(ui.ctx(), &l);
-                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        labels.paint(ui.painter(), at.min, &l);
-                        ui.weak(&detail);
-                    });
                     let open = model::finding_open(f);
-                    let row = r.response.interact(egui::Sense::click());
-                    row.widget_info(|| {
-                        WidgetInfo::labeled(Role::Button, true, format!("{message} {detail}"))
-                    });
+                    let row = ui
+                        .horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(t.sizes.icon, t.sizes.icon),
+                                egui::Sense::hover(),
+                            );
+                            icons::paint(ui.painter(), rect, glyph, color);
+                            finding_row(ui, labels, &message, &detail, &f.message)
+                        })
+                        .inner;
                     if row.clicked()
                         && let Some(open) = open
                     {
@@ -506,15 +560,7 @@ fn inspections(
                     .widget_info(|| WidgetInfo::labeled(Role::Status, true, &summary));
                 for d in scan.findings.iter().take(model::INSPECTIONS_SHOWN) {
                     let (message, detail, open) = model::unused_declaration_row(d);
-                    let r = ui.horizontal(|ui| {
-                        ui.label(&message);
-                        ui.weak(&detail);
-                    });
-                    let row = r.response.interact(egui::Sense::click());
-                    row.widget_info(|| {
-                        WidgetInfo::labeled(Role::Button, true, format!("{message} {detail}"))
-                    });
-                    if row.clicked() {
+                    if finding_row(ui, labels, &message, &detail, &message).clicked() {
                         action = Some(ProblemsAction::Open(open));
                     }
                 }
@@ -534,21 +580,28 @@ fn inspections(
                 }
                 for f in report.report.findings.iter().take(model::INSPECTIONS_SHOWN) {
                     let (message, detail) = model::dependency_row(&report.project, f);
-                    ui.horizontal(|ui| {
-                        ui.label(&message);
-                        ui.weak(&detail);
-                        if f.issue == ide_core::languages::packages::DependencyIssue::Unused
-                            && ui
-                                .button("Plan Removal")
-                                .on_hover_text("Plans the package manager's removal; review and run it in Dependencies")
-                                .clicked()
-                        {
-                            action = Some(ProblemsAction::PlanRemoval(
-                                report.project.clone(),
-                                Box::new(f.clone()),
-                            ));
-                        }
-                    });
+                    // The button keeps its room; the text takes the rest.
+                    let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    ui.allocate_ui_with_layout(
+                        line,
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if f.issue == ide_core::languages::packages::DependencyIssue::Unused
+                                && ui
+                                    .button("Plan Removal")
+                                    .on_hover_text("Plans the package manager's removal; review and run it in Dependencies")
+                                    .clicked()
+                            {
+                                action = Some(ProblemsAction::PlanRemoval(
+                                    report.project.clone(),
+                                    Box::new(f.clone()),
+                                ));
+                            }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                finding_text_line(ui, labels, &message, &detail, &message, egui::Sense::hover());
+                            });
+                        },
+                    );
                 }
                 for limit in &report.report.limits {
                     ui.weak(format!("Limit: {limit}"));

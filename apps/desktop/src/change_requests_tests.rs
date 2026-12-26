@@ -223,9 +223,17 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
     assert!(h.state().change_requests.token.is_empty());
 
     // A comment: written, reviewed exactly as it would be sent, sent once.
+    // Signing in reads everything again. All of it, because what arrives
+    // after the request moves "Comment…" away from under a press.
     wait_until(&mut h, "the details again", |app| {
-        app.change_requests.read(&app.ide).request.is_some()
+        let v = app.change_requests.read(&app.ide);
+        v.request.is_some()
+            && v.list.items.len() == 2
+            && v.files.items.len() == 3
+            && !v.comments.items.is_empty()
+            && v.checks.items.len() == 4
     });
+    frames(&mut h, 2);
     let posts = || {
         seen.lock()
             .unwrap()

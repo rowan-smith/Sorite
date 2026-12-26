@@ -4287,7 +4287,7 @@ A window does not take over another's changes while it runs. AI history is still
 
 ### Findings listed twice {#p4-040-repeated-findings}
 
-Carried from the P4-027 checkpoint. rustc reports a finding once for a library and once for its tests, and Problems and Inspections listed both. Findings that agree in place, rule, source and text are now listed once. Test: `a_finding_reported_for_two_targets_is_listed_once`, with a server that repeats itself.
+Carried from the P4-027 checkpoint. rustc reports a finding once for a library and once for its tests, and Problems and Inspections listed both. Findings that agree in place, rule, source and text are now listed once. There are two ways in: the language server (`a_finding_reported_for_two_targets_is_listed_once`, with a server that repeats itself) and **Analyze Workspace**, which runs a build. Commit `faa65ba7` fixed only the first; the new picture of the guide still showed each finding twice. The tests in `workspace_analysis.rs` now report everything twice.
 
 ### A question while the language server loads {#p4-040-loading-question}
 
@@ -4296,6 +4296,34 @@ A question of an agent that ran out of time while the server read the project sa
 ### Tabs of a narrow bottom panel {#p4-040-panel-tabs}
 
 Carried from the P4-027 checkpoint. The tabs took the room they wanted, which made the panel wider than its place: the right side covered its buttons and also **Apply Changes** and **Cancel** of the Refactoring Preview. The tabs now scroll in the room the buttons leave, and the shown one is brought into view when it or the room changes. Test: `the_panels_tabs_never_run_under_its_buttons`, from 160 to 1200 points and back; it fails with the old layout. In a very narrow window the kind of change beside the preview's title is still covered by its buttons, and the right panel's title is cut.
+
+### Long rows in Problems and Inspections {#p4-040-long-rows}
+
+Carried from the P4-027 checkpoint. A finding wider than its panel ran out of it. Rows now end in an ellipsis, the place keeps up to two fifths of the line, and pointing at a row that was cut shows all of it, further lines included. Screen readers get the whole text. Test: `a_long_finding_stays_in_its_panel_and_is_shown_whole_when_pointed_at`.
+
+### A problem report on request {#p4-040-problem-report}
+
+**Create Problem Report** (application menu, palette) opens an untitled text about Sorite itself ([guide](../getting-started/troubleshooting.md#problem-report), `crates/ide-core/src/problem_report.rs`). Nothing is stored, copied or sent. Folder names, the home folder and values that look like credentials are replaced; settings are listed by name only. `a_report_names_no_folder_and_no_secret_and_stores_nothing` checks each of these, and that messages below a warning are left out. The replacement works by patterns: a message can still name a file or a branch, and the text says so at its top.
+
+### Files of an older version {#p4-040-upgrades}
+
+`trust.toml` of format 1 was replaced without a copy at the next change, and `settings.toml` lost keys that are no longer written. Both are now copied first ([Files of another version](../architecture/lifecycle.md#other-versions)). Tests: `version_one_files_are_migrated`, `a_file_that_cannot_be_copied_is_not_upgraded`, `older_settings_are_kept_before_they_are_upgraded`. No other store has had a second format that is written over the first. Going back is done by hand; there is no command for it.
+
+### JavaScript tests in the mixed workspace {#p4-040-acceptance-js}
+
+Decision D1 of the acceptance review. `acceptance_real.rs` runs Jest in the mixed workspace, beside cargo, pytest, VSTest, Maven and CTest: 2 pass and 1 fails, as written. The packages are pinned with their hashes by `tests/fixtures/acceptance-web/package-lock.json` and installed with `npm ci --ignore-scripts`; `ACCEPTANCE_REAL_OFFLINE=1` takes them from npm's cache only, which passed here. The licences of the 320 packages are MIT, ISC, BSD, Apache-2.0, BlueOak-1.0.0, CC-BY-4.0 and CC0; none is shipped with Sorite. The test also checks now that no test file failed to load, which the counts of passed and failed do not show.
+
+### The development MCP adapter when a side dies {#p4-040-mcp}
+
+`either_side_killed_ends_the_other_and_nothing_waits`: with Sorite killed, the client's next call is answered with an error and the copy of the workspace is removed; with the adapter killed, Sorite ends by itself. A killed adapter leaves its temporary folder behind, because nobody is left to remove it. Same-dispatch parity, malformed frames, an unknown protocol version, refused second calls, limits and disconnecting were covered already (`tools/dev-mcp/tests/protocol.rs`, `agent_bridge.rs`). These tests run on demand and not in CI.
+
+### Hours of work in one session {#p4-040-soak}
+
+`crates/ide-core/tests/soak.rs` works without pause: files are opened, edited, undone, saved and closed, the folder is searched, a task and a terminal run, Git looks again, conversations grow and are deleted, settings change and the language server (a stand-in) is stopped and started. Open files, threads and processes must not grow. Memory is written down and not judged.
+
+**What it found.** Private memory grew by about 1 KiB a round without levelling off: 11 MiB at the start, 38 MiB after 20,881 rounds. A heap profile (Massif) named the indexer's queue. Each save writes a temporary file and renames it; the watcher reports that name, and each one waited in the queue for as long as background indexing was held back for typing. The queue is bounded at 100,000 entries, so this was waste and not an endless leak. A path that is gone and that the index never recorded is not queued any more. `names_that_came_and_went_do_not_pile_up_while_work_is_held` leaves 62 paths waiting after 60 saves of one file without the fix, and at most 6 with it.
+
+With the fix, private memory was 25,528 KiB after 20,145 rounds (20 minutes), and open files, threads and processes were level. A run of three hours was still going when this was written; its result is added here when it ends.
 
 ### Services that stop or crash {#p4-040-services}
 
@@ -4306,13 +4334,37 @@ Traced, not changed:
 | Language server | Started again with growing pauses and a limit on attempts, which a stable run renews; then it stays down, says so and can be restarted by hand | `lsp_lifecycle` and `declared_lsp` in `ide-languages`, `language_services_restart_and_unload_through_their_owner` |
 | Debug adapter | The session ends and leaves nothing of an agent behind. It is not started again by itself: that would run the person's program a second time | `an_adapter_crash_leaves_nothing_owned` |
 
+### Failure cases of the amendments {#p4-040-amendments}
+
+Most cases asked for by the amendments were tested when their feature was built. This is where:
+
+| Asked for | Evidence |
+|---|---|
+| Interrupted mixed proposals recover (ADR 0058) | `an_interrupted_change_is_offered_at_the_next_start` and its neighbours in `proposals.rs` |
+| Agent session ends by crash, expiry, revocation or shutdown; takeover; results in flight | `agent_cleanup.rs`, 100 cycles included |
+| Run identity and exit races, detach leaves an attached target running, a stale target is refused | `program_history.rs`, `attach_joins_a_running_process_and_detaching_leaves_it_running` (which also attaches to a program that has ended, and is refused) |
+| Several views, one sampler; none while nothing shows it; bounded history | New: `two_views_share_one_sampler_until_both_are_hidden`. `a_hidden_monitor_takes_no_samples`, `histories_are_bounded_and_say_what_they_left_out` |
+| Recordings cancelled or revoked leave nothing | `a_cancelled_recording_is_ended_in_the_program_and_its_file_deleted`, `profiling_needs_trust_and_a_cancelled_profile_leaves_nothing` |
+| Tool installs: two windows, interrupted, moved | `two_windows_installing_the_same_tool_install_it_once`, `an_interrupted_repair_rolls_back_to_the_old_installation`, `tools_move_out_of_the_settings_folder_and_choices_follow` |
+| Network loss | `a_truncated_transfer_resumes`, `a_failed_connection_is_tried_again_more_and_more_slowly` |
+| Agents, skills and capabilities: edits, removal, late results, switch of workspace | `guidance.rs`, `ai_management_tests.rs` |
+| External agents: queue pressure, late results, AI turned off, a tool that goes away during a run | `a_flooding_agent_gets_a_bounded_share_of_each_turn`, `an_external_agent_cancels_its_own_call_and_gets_no_late_result`, `turning_ai_off_ends_external_runs_and_none_starts_while_off`, `a_tool_unregistered_mid_run_is_refused_per_call` |
+| A newer language server turned off again | `an_experimental_server_is_opt_in_and_never_runs_beside_the_one_it_replaces` |
+| Native and server answers compared | `differential.rs` |
+
 ### Intermittent tests and CI {#p4-040-ci}
 
 | Test | Class | State |
 |---|---|---|
-| `taking_it_back_and_turning_docker_off_stop_what_runs` (Windows, run 51882690152) | Harness race: the test took the permission back before the stand-in program had written down its call | Waits for that record now; the assertions are unchanged. Windows is to be confirmed by the next extended run |
+| `taking_it_back_and_turning_docker_off_stop_what_runs` (Windows, run 51882690152) | Harness race: the test took the permission back before the stand-in program had written down its call | Waits for that record now; the assertions are unchanged. Passed on Windows in run 51891251635 |
 | `results_follow_edits_and_file_changes` (Linux, run 51521567528) | Product defect | Fixed earlier, in `9f306117`, with a test of the cause |
 | `the_branch_selector_follows_the_repository` (Windows) | Unresolved | Did not fail in run 51882690152. Prints Git's message if it does. Sorite's own Git commands take no optional locks, so the usual cause, a held `index.lock`, is ruled out |
 | The WebView window check on Linux ended with status 1 at the close step (run 51578092584) | Unresolved, but not a failure to close | The app left no process behind. The step runs the app's compatibility checks, and the app exits with 1 when one of them fails; the script threw away which one. `cleanup_check.py` now prints it |
+
+| `no_damaged_store_stops_the_work_or_is_written_over` (Windows, run 51891251635) | Harness fault: the test dropped its session without closing it, which the application never does, and listed the settings folder during a write | It closes the session as the application does (`Ide::shutdown` waits for the writer) |
+| `damaged_mapping_files_for_a_long_time` (fuzz, seed 51891251635) | Product defect, minor: the message about a wrong name in an icon pack repeated a control character from the pack's own file | Control characters are spelled out. Test: `a_control_character_in_a_name_is_spelled_out`. The same seed passes a million inputs |
+| `merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown` (local, full desktop run) | Harness race: after signing in the test waited for the request only, and the files and checks that arrive later moved the button under the press | It waits for everything it waited for the first time. Under load (96 runs, 24 at once) 6 failed before and none after |
+
+Extended run 51891251635 on `faa65ba7`: 30 jobs passed. Rust on Windows and the fuzz slice failed with the two tests above. Rust on macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).
 
 Extended run 51882690152 on `98fddec8`: everything that ran passed except the first test above. The native build for Intel macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).

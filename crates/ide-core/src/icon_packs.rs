@@ -689,10 +689,24 @@ fn parse(
     }
 }
 
+/// The problems as they may be shown: they quote names out of the file,
+/// so control characters are spelled out.
 fn bounded(mut problems: Vec<String>) -> Vec<String> {
     let more = problems.len().saturating_sub(MAX_PROBLEMS);
     problems.truncate(MAX_PROBLEMS);
     for problem in &mut problems {
+        let control = |c: char| c.is_control() && c != '\n';
+        if problem.contains(control) {
+            let mut shown = String::with_capacity(problem.len() + 8);
+            for c in problem.chars() {
+                if control(c) {
+                    shown.extend(c.escape_unicode());
+                } else {
+                    shown.push(c);
+                }
+            }
+            *problem = shown;
+        }
         if problem.chars().count() > MAX_PROBLEM {
             *problem = problem.chars().take(MAX_PROBLEM).chain(['…']).collect();
         }
@@ -880,6 +894,22 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(2), "input {input}");
         }
         assert!(read > inputs / 100, "only {read} of {inputs} were packs");
+    }
+
+    /// Found by the long campaign (seed 51891251635).
+    #[test]
+    fn a_control_character_in_a_name_is_spelled_out() {
+        let text = SEED.replace("\"role.lockfile\"", "\"role.lockfi\\u001b[2J\"");
+        assert_ne!(text, SEED);
+        let listed: BTreeMap<String, String> = SEED
+            .split('"')
+            .filter(|t| t.ends_with(".svg"))
+            .map(|t| (t.to_owned(), "0".repeat(64)))
+            .collect();
+        let problems = parse("icons/files.toml", text.as_bytes(), 0, &listed).unwrap_err();
+        let said = problems.join("\n");
+        assert!(said.contains("role.lockfi\\u{1b}[2J"), "{said}");
+        assert!(!said.contains('\u{1b}'), "{said:?}");
     }
 
     #[test]

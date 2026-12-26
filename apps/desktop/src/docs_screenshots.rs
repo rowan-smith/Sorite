@@ -3135,6 +3135,21 @@ fn invalidate_caches(theme: &str) {
     );
 }
 
+/// The text Create Problem Report opens (P4-040).
+fn problem_report(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    command(&mut h, "app.createProblemReport");
+    settle(&mut h);
+    shoot(
+        &mut h,
+        "getting-started/troubleshooting/problem-report",
+        theme,
+    );
+}
+
 /// Find in Files with the text index on (P4-005): the note under the
 /// result count says how many files the index ruled out.
 fn text_index(theme: &str) {
@@ -4428,6 +4443,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "getting-started/troubleshooting/invalidate-caches",
         invalidate_caches,
+        BOTH,
+    ),
+    (
+        "getting-started/troubleshooting/problem-report",
+        problem_report,
         BOTH,
     ),
     ("guides/indexing/power-save", power_save, BOTH),

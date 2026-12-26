@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 382 working, 0 partial, 0 missing.
+Totals: 383 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -105,6 +105,7 @@ Totals: 382 working, 0 partial, 0 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Create Problem Report | `app.createProblemReport` | application menu, palette | none (native shell only) | working | Application menu | P4-040 |
 | Exit | `app.exit` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Invalidate Caches… | `app.invalidateCaches` | application menu, palette | none (native shell only) | working | Application menu (U5) | P4-003 |
 | Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |

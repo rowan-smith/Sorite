@@ -188,6 +188,33 @@ fn a_hidden_monitor_takes_no_samples() {
     assert!(!ide.resource_sampler_running());
 }
 
+/// P4-040: two views read the same sampler. Hiding one never takes the
+/// samples from the other, and hiding both ends them.
+#[test]
+fn two_views_share_one_sampler_until_both_are_hidden() {
+    let f = fixture();
+    let mut ide = trusted(&f);
+    ide.set_resource_monitor_visible(true);
+    ide.set_extension_resources_visible(true);
+    assert_eq!(ide.resource_samplers_started(), 1);
+    wait(&mut ide, "a first sample", |ide| {
+        ide.resource_view().sample.is_some()
+    });
+    for shown in [false, true, false] {
+        ide.set_resource_monitor_visible(shown);
+        assert!(ide.resource_sampler_running(), "the other view shows it");
+    }
+    let seen = ide.resource_view().sample.unwrap().cost.samples;
+    wait(&mut ide, "samples for the view that is left", |ide| {
+        ide.resource_view()
+            .sample
+            .is_some_and(|s| s.cost.samples > seen)
+    });
+    assert_eq!(ide.resource_samplers_started(), 1, "one for both");
+    ide.set_extension_resources_visible(false);
+    assert!(!ide.resource_sampler_running());
+}
+
 /// Windows: a task's job reports its whole tree (CPU once, on the first
 /// process), memory is named working set and private commit (never PSS)
 /// and is not summed over processes it was not read for, terminals are

@@ -95,7 +95,9 @@ impl LanguageProvider for Checker {
             .map(|d| d.flatten().map(|e| e.file_name()).collect())
             .unwrap_or_else(|_| Vec::new());
         files.sort();
-        for (i, file) in files.iter().enumerate() {
+        // Everything twice, as a build does that checks a file for two
+        // targets: each is listed once (P4-040).
+        for (i, file) in files.iter().enumerate().chain(files.iter().enumerate()) {
             let file = file.to_string_lossy();
             args.push(format!(
                 "out:W src/{file}:1:1 fakelint|R{i} finding in {file}"

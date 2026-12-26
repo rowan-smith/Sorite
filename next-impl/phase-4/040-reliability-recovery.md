@@ -168,4 +168,4 @@ Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/d
 
 ## Progress
 
-Done, with evidence in /docs/docs/roadmap/phase-4-validation.md#p4-040: interrupted saves, damaged stores, full disk, AI turned off under load, agent HTTP cancel, SI-1 to SI-7, settings of several windows, repeated findings, the question during loading, the narrow panel's tabs, buttons that grant something. Open: everything else in this file.
+Done, with evidence in /docs/docs/roadmap/phase-4-validation.md#p4-040: interrupted saves, damaged stores, full disk, AI turned off under load, agent HTTP cancel, SI-1 to SI-7, settings of several windows, repeated findings, the question during loading, the narrow panel's tabs, buttons that grant something, long rows, problem report, copies before an upgrade, Jest in the mixed workspace, a killed MCP side, soak. Open: everything else in this file.
