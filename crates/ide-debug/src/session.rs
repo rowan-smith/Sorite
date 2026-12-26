@@ -2976,6 +2976,11 @@ impl Session {
         }
         if self.capabilities.configuration_done {
             let _ = self.send("configurationDone", Value::Null, Pending::ConfigurationDone);
+            // The threads the program starts with, asked before the first
+            // stop can be: since LLVM 21, lldb-dap answers its first
+            // `threads` with the list from before the program ran, whenever
+            // that is asked. An adapter that cannot say yet refuses.
+            let _ = self.send("threads", Value::Null, Pending::Threads);
         } else {
             self.configured = true;
         }

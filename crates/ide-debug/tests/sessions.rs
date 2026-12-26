@@ -581,6 +581,19 @@ fn an_adapter_that_ignores_disconnect_is_killed_with_its_children() {
     assert!(f.supervisor.live().is_empty());
 }
 
+/// lldb-dap answers its first `threads` with the list from before the
+/// program ran: that one must not be the answer to the first stop.
+#[test]
+fn the_first_stop_shows_the_threads_there_are_now() {
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .start(&["--threads", "--first-threads"], Limits::default(), &[2])
+        .unwrap();
+    pump(&mut session, "the threads", |s| {
+        stopped_at(s, 2) && s.threads().len() == 2
+    });
+}
+
 #[test]
 fn another_thread_can_be_inspected_and_async_boundaries_are_not_frames() {
     let f = fixture(PROGRAM);

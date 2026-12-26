@@ -4027,6 +4027,7 @@ The **Threads** tab says where every thread is and what blocked ones wait for, a
 - **With real debuggers, on Linux:** `lldb_dap_call_stacks_say_what_blocked_threads_wait_for` (C++), `…_blocked_rust_threads_wait_for` and `debugpy_lists_the_asyncio_tasks_when_asked`. The names were also read from GDB by hand.
 - **Found by the screenshot:** Rust's locks do not enter the C library, so its threads had no wait at first. The Rust names and test were added.
 - **Not verified:** the macOS and Windows function names, which come from the systems' documentation.
+- **A defect found on macOS and Windows** (run 51921431044, 2026-12-26): both tests waited for threads that never appeared. Since LLVM 21, lldb-dap answers its first `threads` request with the list from before the program ran, so the first stop showed one thread. Linux has LLVM 18 and did not show it. Sorite now asks once right behind `configurationDone`; `the_first_stop_shows_the_threads_there_are_now` failed before. The function names on the two systems are still to be confirmed by the next run.
 
 ### Part 6: debugging a web page {#p4-037-page}
 

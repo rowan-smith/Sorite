@@ -51,6 +51,8 @@
 //! `worker` (the program, line 1), an async boundary (`presentationHint`
 //! `label`) and `spawn` in `gen.js` (served by reference 7, line 2); with
 //! `--blocked`, `worker(int)` waits for a mutex instead.
+//! `--first-threads` answers the first `threads` with thread 1 only, the
+//! list from before the program ran (as lldb-dap does since LLVM 21).
 //! `evaluate` with context `repl` answers like a watch, and `obj` has
 //! children (reference 101). `loadedSources` lists the program and
 //! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
@@ -111,6 +113,8 @@ struct Adapter {
     extra_frames: usize,
     children: usize,
     threads: bool,
+    /// The next `threads` is answered as before the program ran.
+    first_threads: bool,
     native: bool,
 }
 
@@ -411,6 +415,7 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
             .and_then(|n| n.parse().ok())
             .unwrap_or(3),
         threads: flag("--threads"),
+        first_threads: flag("--first-threads"),
         native: flag("--native"),
     };
     let mut reader = BufReader::new(input);
@@ -674,6 +679,14 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 } else {
                     adapter.run();
                 }
+            }
+            "threads" if adapter.first_threads => {
+                adapter.first_threads = false;
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "threads": [{ "id": 1, "name": "main" }] })),
+                );
             }
             "threads" => {
                 adapter.respond(
