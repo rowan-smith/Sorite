@@ -522,9 +522,13 @@ fn scripted(
 }
 
 fn why_lost(ide: &mut Ide, remote: &mut Remote) -> String {
+    why_lost_at(ide, remote, Instant::now)
+}
+
+fn why_lost_at(ide: &mut Ide, remote: &mut Remote, now: impl Fn() -> Instant) -> String {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        remote.poll(ide, Instant::now());
+        remote.poll(ide, now());
         if let State::Lost { why } = remote.state() {
             return why.clone();
         }
@@ -674,7 +678,10 @@ fn a_host_that_floods_is_cut_off() {
         let text = "x".repeat(100);
         while send(&mut said, &FromHost::Output { text: text.clone() }).is_ok() {}
     });
-    let why = why_lost(&mut ide, &mut remote);
+    // At one instant: a slow reader makes the host wait instead, which
+    // keeps it below the limit however long this takes.
+    let now = Instant::now();
+    let why = why_lost_at(&mut ide, &mut remote, || now);
     assert!(why.contains("too much"), "{why}");
 }
 

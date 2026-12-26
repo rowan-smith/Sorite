@@ -4245,10 +4245,15 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 | | Linux VM | Windows | macOS |
 |---|---|---|---|
-| Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | **Not verified yet** | **Not verified yet** |
+| Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | 11 failed in run 51990998517, fixed, **not run again yet** | 20 passed and 1 failed in run 51990998517, fixed, **not run again yet** |
 | The window | Passed | Not verified | Not verified |
 | The steps of the WSL test, against the host in an environment as empty as WSL gives it | Passed | | |
 | A real distribution (`wsl_real`) | | Passed in run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) on `82c3de19`: Ubuntu 24.04, WSL 3.0.5, kernel 6.18 | |
+
+What run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) found in the loopback tests:
+
+- **Windows, a defect of the host:** no file opened ("it is not there"). The host follows links before it checks that a file is inside the folder, and Windows gives the result in another form (`\\?\C:\…`) than the folder has. It now uses the form that Sorite uses everywhere. The host is meant for Linux, so WSL was not affected.
+- **macOS, a fault of the test:** `a_host_that_floods_is_cut_off` waited in vain. A window reads at most four messages ahead, so a slow one makes the host wait, and what arrives then stays within the allowance of 400 a second. The test now reads everything at one instant, which does not depend on the machine's speed. The limits are unchanged.
 
 ### Measurements {#p4-039a-measurements}
 

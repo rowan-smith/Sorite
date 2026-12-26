@@ -270,8 +270,8 @@ impl Host {
                 }
                 // A link is followed before the check, so it leads nowhere
                 // the folder does not.
-                let path =
-                    std::fs::canonicalize(below(&folder, &path)).map_err(|_| Refusal::NotFound)?;
+                let path = ide_core::workspace::canonicalize(&below(&folder, &path))
+                    .map_err(|_| Refusal::NotFound)?;
                 if !path.starts_with(&folder) {
                     return Err(Refusal::NotFound);
                 }
