@@ -127,7 +127,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0112](./0112-external-agent-mcp-dogfooding.md) | Optional development MCP adapter through existing external-agent seam, one registry and charter; no production host approval | Proposed |
 | [0113](./0113-local-extension-packages.md) | Local extension packages: listed and hashed ZIP, person-confirmed install and removal after the disable contract, crash-safe files, no permissions inherited by name; versioning policy for manifest, API and package formats | Proposed |
 | [0114](./0114-extension-profiles.md) | Extension profiles: a bounded data catalogue matched against project facts, suggestions a person applies as ordinary preferences, repository advice that only names extensions | Proposed |
-| [0115](./0115-agent-skill-capability-management.md) | Agent, skill and capability management: scoped data catalogue, reviewed selection and truthful capability/connection projections; no new authority | Proposed |
+| [0115](./0115-agent-skill-capability-management.md) | Agent, skill and capability management: scoped data catalogue, reviewed selection and truthful capability/connection projections; no new authority | Accepted |
 | [0116](./0116-executable-extension-runtime.md) | Executable extension runtime: WebAssembly components in a process of their own for third-party code, Wasmtime preferred; exceptions and adoption still to be approved | Accepted as the direction |
 | [0117](./0117-remote-development.md) | Remote development: the workspace runs where its files are, reached through the person's own `wsl` or `ssh`; an experimental WSL slice is approved | Accepted |
 

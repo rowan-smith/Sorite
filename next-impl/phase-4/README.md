@@ -66,6 +66,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 039A: Experimental workspace host in WSL (`039A-wsl-workspace-host-prototype.md`; after DS-010, while a checkpoint is open; moves behind P4-043 if unfinished when P4-040 can start)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
 - AG-018 (only if database tooling is approved and P4-029 is complete; otherwise deferred explicitly), then AG-019 final agentic checkpoint. Gated or optional AG packages unfinished here move behind P4-043 with the owner's agreement and never block P4-040 to P4-043
+- AG-020 and AW-015: two designs for the owner (`../agentic/`, `../agentic-workbench/`; after DS-007; they block nothing)
 - AW-013 (performance and resource validation; needs EM-011's `sorite.ai` packaging) and AW-014 final agentic workbench checkpoint, before P4-040
 - 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
 - 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)

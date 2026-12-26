@@ -134,3 +134,10 @@ Review P4-034B analysis leases and the optional shared disposable trial root: ca
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Review P4-035A instruction and configuration trust: hostile metadata, scope/alias/secret exclusion, bounded parsing, context preview and sharing, source revision and revocation, no script/hook/import execution or tool/grant widening. Effective capability projections must use host policy without invocation or fabricated caller. Inspect MCP direction/state and redacted config/error metadata; no network/process launch on inspection, no production/inbound/runtime approval.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Review who holds the converter of a recording and what limits it has, also when it starts or goes on after the session ended (`profiling.rs` `conversion`, ledger #ag-019-fix).
+- On Windows the audit and the stored conversations have the permissions of their folder and no list of their own.

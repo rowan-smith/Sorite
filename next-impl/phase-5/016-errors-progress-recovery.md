@@ -88,3 +88,9 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#own
 ## Amendment 2026-12-18: defects carried from Phase 3 (P4-001 triage)
 
 The Version Control window's "Refreshing the status…" note moves the change list under the pointer; progress must not shift content.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Agent runs report step by step; show answers as they are written.

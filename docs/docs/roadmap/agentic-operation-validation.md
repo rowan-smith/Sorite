@@ -5,7 +5,7 @@ sidebar_label: Agentic operation validation
 
 # Agentic operation validation
 
-:::info[Final checkpoint reported]
+:::info[Accepted 2026-12-26]
 
 Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/agentic/`, AG-001 to AG-019). A package is marked done only with the evidence in its section below; the older sections say what was true when they were written. Performance figures are advisory and never a CI, merge or release gate (AGENTS.md). Agentic debugging has been available in normal sessions on verified Linux and Windows configurations since 2026-12-22; macOS refuses every agent operation. The whole queue is traced in [AG-019](#ag-019).
 
@@ -33,7 +33,8 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-016 | Docker Services orchestration | **Not built**: waits for DS-016 ([deferral](#ag-019-deferred)) |
 | AG-017 | HTTP client | Done ([below](#ag-017)) |
 | AG-018 | Database tooling | **Not built**: database tooling is not approved ([deferral](#ag-019-deferred)) |
-| AG-019 | Final checkpoint (STOP) | Reported, waiting for the owner ([below](#ag-019)) |
+| AG-019 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#ag-019-owner)) |
+| AG-020 | Design: agents rebuild an approved program | Approved to design only ([decision](#ag-019-owner)) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -1242,7 +1243,7 @@ The test waited for evidence by calling `agent_test_results` in a loop. Each cal
 
 ## AG-019: Final checkpoint {#ag-019}
 
-Date: 2026-12-26. Every package that could be built is built. Two wait for work outside this queue. **The queue stops here for the owner's review.**
+Date: 2026-12-26. Every package that could be built is built. Two wait for work outside this queue. The owner accepted it on 2026-12-26 ([decision](#ag-019-owner)).
 
 ### The plan, requirement by requirement {#ag-019-plan}
 
@@ -1336,3 +1337,16 @@ Physical machines, Wayland and other distributions: not exercised (FINAL-000, AD
 - A build step for agents (limit 1).
 - Expression evaluation, attach, sensitive memory and database queries: nothing is proposed. Each needs its own record.
 - Removing the queue folder: it stays until AG-016 and AG-018 are placed or dropped.
+
+### Owner decision (2026-12-26) {#ag-019-owner}
+
+**Accepted, with the findings above outstanding.**
+
+| Decision | Recorded in |
+|---|---|
+| AG-016 (Docker) and AG-018 (databases) wait until after P4-043 and their own prerequisites and approvals | Their packages |
+| **A design** for a narrow build permission, so that an agent can rebuild an approved program before it debugs it again. It is presented with its security amendments and enabled only after separate approval | AG-020 |
+| No general shell, no arbitrary tasks, no automatic installation of dependencies, no standing permission to build | AG-020 |
+| Adapters stay restricted until each is verified operation by operation. macOS stays off until containment is shown | Unchanged |
+
+Carried: requests in flight when a session ends (P4-040); the converters of recordings, also after a session ended, and the permissions of the audit file on Windows (P4-041); memory and processor time per agent over the whole process tree (P4H-010); comparisons of agents with and without Sorite (P4H-018).

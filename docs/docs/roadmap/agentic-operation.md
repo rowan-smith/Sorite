@@ -5,7 +5,7 @@ sidebar_label: Agentic operation plan
 
 # Agentic IDE operation and debugging: plan
 
-:::info[Status: implemented, final checkpoint reported]
+:::info[Status: implemented, accepted 2026-12-26]
 
 Requested by the owner on 2026-12-11 and **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). ADRs 0076 and 0077 were accepted at AG-006 on 2026-12-18. Agentic debugging has been available in normal sessions on verified Linux and Windows configurations since 2026-12-22, and stays off on macOS. Everything but Docker Services (AG-016) and databases (AG-018) is built; the plan is traced in [AG-019](./agentic-operation-validation.md#ag-019). The text below is the plan as approved.
 

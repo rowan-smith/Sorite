@@ -45,3 +45,9 @@ Complete the canonical benchmark specification's readiness requirements before l
 ## Amendment 2026-12-25: size of answers
 
 Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)): `sorite.project_info` returned over 30 KiB and cannot be narrowed to a project or a summary. Add that before comparative runs, since answer size is one of the measures. Report results of CLI use and MCP use apart.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- The independent comparisons of agents with and without Sorite belong here. The approvals for consent, authentication and cost stay as they are.

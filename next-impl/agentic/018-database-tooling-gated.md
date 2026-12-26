@@ -2,7 +2,7 @@
 
 **Task identifier:** AG-018. **Queue:** agentic operation, Stage C. **Priority:** P3.
 
-**Blocked:** database tooling (P4-028, P4-029) is not approved. AG-019 asks the owner to move it behind P4-043.
+**Blocked:** database tooling (P4-028, P4-029) is not approved. **Deferred by the owner on 2026-12-26 until after P4-043**, its prerequisites and its approvals.
 
 ## Objective
 

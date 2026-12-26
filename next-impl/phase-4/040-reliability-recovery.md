@@ -158,3 +158,10 @@ A reference or definition question sent while the language server still loads th
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Exercise P4-035A catalogue/source identity, edit/rename/delete, overlapping roots, stale selection, worker cancellation, late results, extension removal, workspace switch, AI disable and restore. Test registry and outward catalogue projection invalidations and conditional states; opening/closing views must not start or stop runs or adapters. Preserve the existing timing/failure classification and regression requirements.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- An HTTP request of an agent that is in flight when its session ends goes on today, and only its answer is withheld. Cancel it.
+- Conversations and other stores: interrupted writes, damaged files, a full disk, and turning AI off while runs, saving and searching are busy.

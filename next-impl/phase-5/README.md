@@ -43,6 +43,7 @@ Canonical requirements: /docs/docs/roadmap/phase-5.md. Evidence ledger: /docs/do
 - 016: Errors, progress, cancellation and recovery workflows (`016-errors-progress-recovery.md`; depends: P5-002)
 - 017: Accessibility, input, scaling and platform conventions (`017-accessibility-platform-conventions.md`; depends: P5-004 to P5-016)
   - **Checkpoint: stop for owner review.** Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
+- 021: Delegated agent runs, deferred requirement; design and approval first (`021-delegated-agent-runs.md`; depends: P5-005, taken before P5-018)
 - 018: UI performance verification against Phase 4H budgets (`018-ui-performance-verification.md`; depends: P5-017)
 - 019: Daily-driver dogfooding and experimental artefacts (`019-dogfooding-artifacts.md`; depends: P5-018)
 - 020: Independent Phase 5 acceptance (`020-acceptance.md`; depends: All Phase 5 packages complete, blocked with a recorded dependency, or deferred by the owner)

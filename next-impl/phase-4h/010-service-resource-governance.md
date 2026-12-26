@@ -142,3 +142,9 @@ Build the per-provider feature optimisation matrix and measure one control at a 
 ## Amendment 2026-12-23: optional tooling and launched application monitor
 
 Measure launched application monitor and optional collector overhead alongside IDE resource governance: same workload with sampler hidden/shown, multiple visible consumers, compound runs, attached profiling/counters and target exit. Separate app and profiler/adapter overhead, use correct OS metrics and observed peaks, verify no hidden sampling unless explicitly enabled, no unrequested tool install/activation, no collector leak. Tune only existing sampler/owner leases and bounded history; no extra polling subsystem. Compare startup/discovery costs with external/managed/offline/missing tools and language-version fallback. Advisory measurements, required deterministic correctness/cleanup.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Processor time and memory for each agent, over the whole process tree. Today the Agents window says "unavailable".

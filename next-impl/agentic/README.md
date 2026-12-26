@@ -1,4 +1,4 @@
-# Agentic operation queue (AG-001 to AG-019) — approved; done except AG-016 and AG-018, which wait for work outside this queue. AG-019 reported 2026-12-26, waiting for the owner
+# Agentic operation queue (AG-001 to AG-019) — approved; done except AG-016 and AG-018, which wait for work outside this queue. AG-019 accepted 2026-12-26
 
 Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 and security amendments 1 to 7 (/docs/docs/roadmap/agentic-operation.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (see `../phase-4/README.md`, points marked "AG"). AI control of the debugger stays excluded until the AG-006 access-policy decision, and agentic debugging is not available in normal sessions until AG-011 validation and the owner's acceptance at AG-012; before then, agent debugger access exists only in controlled implementation and test paths that release builds cannot enable.
 
@@ -21,8 +21,9 @@ Stage B — agentic debugging
 - 012 Checkpoint B (STOP) — closed 2026-12-22: containment (ADR 0102), E-07 and normal sessions on Linux and Windows accepted; Stage C authorised at its scheduled positions
 
 Stage C — broader orchestration (each after its subsystem exists)
-- 016 Docker Services (after DS checkpoint C)
-- 018 Database tooling (gated on the database approval)
+- 016 Docker Services (after DS checkpoint C and P4-043)
+- 018 Database tooling (gated on the database approval; after P4-043)
+- 020 Design: an agent rebuilds an approved program (STOP; after DS-007)
 
 ## Placement (approved, D1)
 

@@ -1,6 +1,6 @@
 # 0115: Agent, skill and capability management
 
-- Status: Proposed (2026-12-25). Owner requested the specification and placement; no design acceptance claimed. Implemented as P4-035A on 2026-12-25 ([evidence](../roadmap/phase-4-validation.md#p4-035a)); the decision stays with the owner.
+- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Agent runs get no chosen files until the design of AW-015 is approved.
 - Date: 2026-12-25
 - Specification: [Agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md).
 - Builds on ADRs 0051/0053/0054/0055/0056, 0072, 0076/0077, 0080–0082, 0092/0098 and 0112. Preserves open ADR 0093 decision.
@@ -9,7 +9,7 @@
 
 At f83eef6e, Sorite has agent runs, conversations, capability registry, dev-only outward adapter and repository skills, but no unified inspection of definitions, applicable instructions, available tools and connections. Agent definitions, authority, provider and transport are distinct.
 
-## Proposed decision
+## Decision
 
 1. Register AI menu and shared management surface, retaining Agent Runs and Sessions. Definitions and instructions are data with provenance/revision, not authority.
 2. Discover existing Markdown formats with bounded metadata-first reads, opt-in user sources and explicit reviewed selection through the context pipeline. Tool restrictions cannot widen charter. No hooks/scripts/imports or unverified compatibility claims.

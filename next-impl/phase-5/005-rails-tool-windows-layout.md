@@ -96,3 +96,9 @@ Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Optional layout presets (traditional, conversation-first, hybrid) that only rearrange existing views, docks and editor groups; a preset never changes behaviour, enablement or authority (decision D11). Conversation tab and Agents window layout behaviour is refined here.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- References to symbols, diagnostics, tests and changes in a prompt, and attachments kept for each conversation tab.

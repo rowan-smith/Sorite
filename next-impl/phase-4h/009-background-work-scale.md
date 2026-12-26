@@ -161,3 +161,9 @@ For the EM-015 duplicate parse (900 KB Rust file, about 35 MiB editor tree, core
 ## Amendment 2026-12-25: agent text search on a large folder
 
 Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)): `sorite.search_text` walks files and stops after 32 MiB, before it reached the end of this repository, although the text index knows which files can match. Answer from the index where it is current, keep the bounds, and let the caller limit the search to a folder.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Opening **Agents & Skills** at its limit hands 512 folders to the file watcher in one turn of 18 ms on the owner thread. Register them in batches.

@@ -3640,7 +3640,7 @@ In session 8 rust-analyzer was ready after 101 s. The reference questions then t
 
 ## P4-035A: agents, skills and capabilities {#p4-035a}
 
-Agent files, the real capabilities and the known connections, shown in three native tabs: [guide](../guides/ai.md#agents--skills), [specification](../architecture/platform/agent-skill-capability-management.md). ADR 0115 stays **proposed**: the owner has not decided on it. No new runtime, listener, network access, model use or authority was added.
+Agent files, the real capabilities and the known connections, shown in three native tabs: [guide](../guides/ai.md#agents--skills), [specification](../architecture/platform/agent-skill-capability-management.md). ADR 0115 was accepted by the owner on 2026-12-26. No new runtime, listener, network access, model use or authority was added.
 
 ### What was built
 

@@ -112,3 +112,9 @@ Approved by the owner on 2026-12-17 after the independent follow-up review of `1
 ## Amendment 2026-12-25: EM-016 follow-up
 
 EM-015 found matched idle resident Sorite program mappings rising 29.0 to 48.8 MiB (+19.8 MiB), distinct from heap and on-disk binary size. Profile touched code/read-only data, shared generic code, linker/codegen layout and optional dependency reachability. Compare justified release build variants, code size and resident pages under identical cold/warm workloads; report file-backed/reclaimable memory separately. Stripping debug symbols or shrinking the archive alone is not a demonstrated runtime-memory improvement. Preserve supported features, diagnostics/symbolication and correctness; avoid architecture churn without evidence.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Investigate a build without any AI code: what depends on it, what it saves, and what it costs to maintain. An assessment, not a decision to ship one.

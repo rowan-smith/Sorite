@@ -2,7 +2,7 @@
 
 **Task identifier:** AG-016. **Queue:** agentic operation, Stage C. **Priority:** P3.
 
-**Blocked:** needs the Docker provider (DS-016), which waits for the runtime decision (ADR 0116). AG-019 asks the owner to move it behind P4-043.
+**Blocked:** needs the Docker provider (DS-016), which waits for the runtime decision (ADR 0116). **Deferred by the owner on 2026-12-26 until after P4-043**, its prerequisites and its approvals.
 
 ## Objective
 

@@ -113,3 +113,9 @@ Rules for every package named below:
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Include P4-035A manager pages in view lifecycle experiments: bounded read models and active-consumer leases, cancellation/reclamation on last close/disable, no startup scan or hidden polling, active run lifecycle independent of view state. Preserve context provenance and normal layout/selection behaviour.
+
+## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
+
+Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
+
+- Memory that stays after long conversations and many open tabs.

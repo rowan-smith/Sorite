@@ -5,7 +5,7 @@ sidebar_label: Agentic workbench validation
 
 # Agentic workbench validation
 
-:::info[Final checkpoint reported]
+:::info[Accepted 2026-12-26]
 
 Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/next-impl/agentic-workbench/`, AW-001 to AW-014), which runs in Phase 4 beside the [agentic operation queue](./agentic-operation-validation.md). Performance figures are advisory and never a gate (AGENTS.md). AW-004 to AW-009 followed the owner's acceptance of ADRs 0076 and 0077 (2026-12-18). The owner accepted AW-010 and ADRs 0080 to 0082 on 2026-12-19. The whole queue is traced in [AW-014](#aw-014); older sections say what was true when they were written.
 
@@ -23,7 +23,8 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-011 | Engineering integration and provenance | Done ([below](#aw-011)) |
 | AW-012 | Concurrency, conflicts, worktree evaluation | Done; owner decision 2026-12-24 ([below](#aw-012-owner)) |
 | AW-013 | Performance and resources | Done ([below](#aw-013)) |
-| AW-014 | Final checkpoint (STOP) | Reported, waiting for the owner ([below](#aw-014)) |
+| AW-014 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#aw-014-owner)) |
+| AW-015 | Design: chosen instructions and skills in agent runs | Approved to design only ([decision](#aw-014-owner)) |
 
 ## AW-001: Reconcile the baseline {#aw-001}
 
@@ -826,7 +827,7 @@ Linux VM: the CI lint, feature and product build steps; 66 core test programs; t
 
 ## AW-014: Final checkpoint {#aw-014}
 
-Date: 2026-12-26. No product code changed. **The queue stops here for the owner's review.**
+Date: 2026-12-26. No product code changed. The owner accepted it on 2026-12-26 ([decision](#aw-014-owner)).
 
 ### What was delivered {#aw-014-delivered}
 
@@ -897,7 +898,7 @@ Extended run 51855299547 on `8e62eea4` (CI runners), the core tests of this queu
 | Store recovery after a crash or a full disk, AI turned off under load | P4-040 (already in its scope) |
 | Privacy of kept conversations, permissions on Windows | P4-041 (already in its scope) |
 | Keyboard and screen-reader paths on real systems | Phase 5, P5-017 (already in its scope) |
-| Delegated child runs | Nowhere: built only if the owner asks |
+| Delegated child runs | Phase 5, P5-021 (owner, 2026-12-26) |
 | Whether any of this makes work better or faster | Not known. Needs model runs, which need the owner's consent and a cost limit (P4H-018) |
 
 ### Decisions left to the owner {#aw-014-open}
@@ -908,3 +909,15 @@ Extended run 51855299547 on `8e62eea4` (CI runners), the core tests of this queu
 4. Files of **personal folders** are shown and never sent. Allowing it would let private notes leave the machine after a review of each file.
 
 Recommended: accept, accept ADR 0115, and keep 3 and 4 as they are.
+
+### Owner decision (2026-12-26) {#aw-014-owner}
+
+**Accepted, with [ADR 0115](../adr/0115-agent-skill-capability-management.md).**
+
+| Decision | Recorded in |
+|---|---|
+| **A design** for sending explicitly chosen project instructions and skills to agent runs. Today's restriction stays until the design is approved separately | AW-015 |
+| Files of personal folders stay on this computer: they can be read here and are never sent. Sharing them would need a design and an approval of its own | Unchanged |
+| Delegated child runs, approved in 2026 as D6 and D8 and never built, are a deferred requirement. No recursive starting of agents is approved | P5-021 |
+
+Carried: interrupted writes, damaged stores, full disks and turning AI off under load (P4-040); permissions of stored conversations on Windows (P4-041); memory of long conversations and many tabs (P4H-007); watching the folders of agent files in batches, for the turn of 18 ms (P4H-009); figures per agent (P4H-010); what a build without any AI code would need and save (P4H-012).
