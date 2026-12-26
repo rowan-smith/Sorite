@@ -1759,7 +1759,8 @@ fn first_line(lines: &[String]) -> String {
         return "no message".into();
     };
     let cause = lines
-        .take_while(|l| gradle.is_some() && !l.is_empty())
+        // Up to `* Try:`. Lines without text may have been left out.
+        .take_while(|l| gradle.is_some() && !l.starts_with("* "))
         .filter_map(|l| l.strip_prefix("> "))
         .last();
     match cause {
@@ -1834,8 +1835,9 @@ mod tests {
             first_line(&gradle),
             "Directory '/w' does not contain a Gradle build."
         );
-        let nested = "* What went wrong:\nGradle could not start your build.\n> Cannot create service A.\n   > Access is denied\n\n* Try:\n> Run with --info";
-        let nested: Vec<String> = nested.lines().map(String::from).collect();
+        let nested = "* What went wrong:\nGradle could not start your build.\n> Cannot create service A.\n   > Access is denied\n\n* Try:\n> Run with --info\n> Get more help at https://help.gradle.org.";
+        let nested = nested.lines().filter(|l| !l.is_empty());
+        let nested: Vec<String> = nested.map(String::from).collect();
         assert_eq!(
             first_line(&nested),
             "Gradle could not start your build (Access is denied)"

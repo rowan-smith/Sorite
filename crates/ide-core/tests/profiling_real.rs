@@ -687,12 +687,14 @@ fn a_cancelled_py_spy_profile_leaves_nothing() {
 
 // ---- TypeScript through Node's type stripping (033) ------------------------------
 
+/// Runs for much longer than Node takes to load TypeScript: more than a
+/// second on a busy Windows runner, which is in the profile too.
 const HOT_TS: &str = "function spin(n: number): number {
   let x: number = 0;
   for (let i = 0; i < n; i++) { x = (x * 31 + i) % 1000003; }
   return x;
 }
-const end: number = Date.now() + 600;
+const end: number = Date.now() + 4000;
 let total: number = 0;
 while (Date.now() < end) { total += spin(200000); }
 console.log('done', total > 0);
@@ -1111,14 +1113,16 @@ fn a_node_heap_profile_finds_the_known_allocations_at_their_line() {
     assert!(!folder.exists());
 }
 
-/// `allocateBuffers` allocates about 1 GB in 1 KiB arrays; two threads
+/// `allocateBuffers` allocates about 20 GB in 1 KiB arrays, for some
+/// seconds: the recorder takes its samples early in each short window, so
+/// of 1 GB, allocated in less than one, it saw between 64 and 737 MB. Two threads
 /// take turns on one lock.
 const ALLOC_JAVA: &str = "import java.util.*;
 public class Alloc {
     static final Object lock = new Object();
     static List<byte[]> keep = new ArrayList<>();
     static void allocateBuffers() {
-        for (int i = 0; i < 1_000_000; i++) { keep.add(new byte[1024]); if (keep.size() > 2000) keep.clear(); }
+        for (int i = 0; i < 20_000_000; i++) { keep.add(new byte[1024]); if (keep.size() > 2000) keep.clear(); }
     }
     static void contend() throws Exception {
         Thread t = new Thread(() -> { for (int i = 0; i < 100; i++) synchronized (lock) { try { Thread.sleep(2); } catch (Exception e) {} } }, \"worker\");
@@ -1158,7 +1162,7 @@ fn flight_recorder_allocations_name_the_allocating_method_and_keep_gc_pauses() {
     assert_eq!(path, f.root.join("Alloc.java"));
     assert_eq!(line, Some(6));
     assert!(profile.threads.iter().any(|t| t.name == "main"));
-    // A gigabyte of short-lived arrays makes the collector run.
+    // Gigabytes of short-lived arrays makes the collector run.
     assert!(
         profile
             .timeline
