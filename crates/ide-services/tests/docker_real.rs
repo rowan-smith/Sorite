@@ -445,6 +445,104 @@ fn what_happens_outside_sorite_appears_in_the_tree() {
 
 /// A restart of the engine, where the machine lets the test do that:
 /// `SORITE_TEST_DOCKER_RESTART` is a program that restarts it.
+/// Processes this one started: id, arguments, processor time in hundredths
+/// of a second, and memory in KiB with its part of what is shared.
+#[cfg(target_os = "linux")]
+fn started_here() -> Vec<(u32, String, u64, u64)> {
+    let mut out = Vec::new();
+    for thread in std::fs::read_dir("/proc/self/task").unwrap().flatten() {
+        let ids = std::fs::read_to_string(thread.path().join("children")).unwrap_or_default();
+        for id in ids.split_whitespace().map(|id| id.parse::<u32>().unwrap()) {
+            let read = |file: &str| {
+                std::fs::read_to_string(format!("/proc/{id}/{file}")).unwrap_or_default()
+            };
+            let stat = read("stat");
+            // After the name, which may hold anything.
+            let numbers: Vec<&str> = stat
+                .rsplit(')')
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            let ticks = [11, 12]
+                .iter()
+                .filter_map(|i| numbers.get(*i)?.parse::<u64>().ok())
+                .sum();
+            let memory = read("smaps_rollup")
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix("Pss:")?
+                        .split_whitespace()
+                        .next()?
+                        .parse()
+                        .ok()
+                })
+                .unwrap_or(0);
+            out.push((id, read("cmdline").replace('\0', " "), ticks, memory));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A connection on screen while nothing happens is one program that waits:
+/// nothing is asked again and again.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs a Docker engine"]
+fn an_idle_connection_is_one_program_that_waits() {
+    if !engine() {
+        return;
+    }
+    // In a process of its own: programs of other tests would be counted.
+    const ALONE: &str = "SORITE_TEST_DOCKER_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["an_idle_connection_is_one_program_that_waits", "--exact"])
+            .args(["--ignored", "--nocapture"])
+            .env(ALONE, "1")
+            .status()
+            .unwrap();
+        assert!(ended.success());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let mut ide = session(&base);
+    let address = format!("unix://{}", socket().display());
+    let (c, _) = connect(&mut ide, "engine", "address", &address);
+    // What a person sees first is read before it is counted.
+    let containers = NodeId::parse("containers").unwrap();
+    wait(&mut ide, "the first lists", |ide| {
+        ide.service_expand(c, None);
+        ide.service_expand(c, Some(&containers));
+        [None, Some(&containers)]
+            .into_iter()
+            .all(|p| ide.service_children(c, p).is_some_and(|l| !l.loading))
+    });
+    wait(
+        &mut ide,
+        "only the watch",
+        |_| matches!(started_here().as_slice(), [(_, line, ..)] if line.contains(" events ")),
+    );
+    let before = started_here();
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_secs(10) {
+        ide.poll(Instant::now());
+        // On screen all the time.
+        ide.service_expand(c, None);
+        let now: Vec<u32> = started_here().iter().map(|p| p.0).collect();
+        assert_eq!(now, [before[0].0], "{:?}", started_here());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after = started_here();
+    println!(
+        "idle for 10 s: one program, {} ms of processor time, {:.1} MiB",
+        (after[0].2 - before[0].2) * 10,
+        after[0].3 as f64 / 1024.0
+    );
+}
+
 #[test]
 #[ignore = "needs a Docker engine it may restart"]
 fn a_restarted_engine_is_followed_again() {

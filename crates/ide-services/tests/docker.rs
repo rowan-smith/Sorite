@@ -953,6 +953,43 @@ fn an_interrupted_action_is_uncertain_and_read_again() {
     );
 }
 
+/// The engine goes on with what it was asked, so nobody is told that it
+/// did not happen, and what it became is read once that is allowed again.
+#[test]
+fn taking_the_permission_back_leaves_a_running_action_uncertain() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    f.says("container-stop.then", &container("a1", "api", "exited", ""));
+    f.says("container-stop.hold", "");
+    f.ide.service_invoke(c, "stop", &[node("c:a1")]).unwrap();
+    let then = f.bin.join("container-stop.then");
+    f.wait("what it does", |_| !then.exists());
+    f.ide.service_withdraw_access(c);
+    f.wait("the end of it", |ide| {
+        let all = ide.service_operations(c);
+        ide.service_programs_for_test() == 0 && all.iter().all(|o| !o.state.is_live())
+    });
+    let all = f.ide.service_operations(c);
+    // Nobody may look at what it became yet.
+    assert!(
+        matches!(all.as_slice(), [o] if matches!(o.state, OperationState::Uncertain(_)) && !o.reconciled),
+        "{all:?}"
+    );
+    let parent = node("containers");
+    assert!(f.ide.service_children(c, Some(&parent)).is_none());
+    assert_eq!(f.did("stop").len(), 1);
+
+    std::fs::remove_file(f.bin.join("container-stop.hold")).unwrap();
+    f.allow(c);
+    f.connected(c);
+    // All that was read is forgotten, so the tree is opened from its top.
+    f.wait("the container as it is now", |ide| {
+        ide.service_expand(c, None);
+        rows(ide, c, "containers") == ["api Exited"]
+    });
+    assert_eq!(f.did("stop").len(), 1, "nothing is done twice");
+}
+
 /// Starting a container that reaches outside itself runs code with those
 /// rights.
 #[test]

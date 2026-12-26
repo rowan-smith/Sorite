@@ -29,8 +29,7 @@
 
 ## Order
 
-- 010 — Checkpoint B: Docker management MVP (`010-checkpoint-b.md`)
-  - **Checkpoint: stop for owner review.**
+- DS-010, checkpoint B, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-010). **Stop: 011 and later wait for the owner's approval.**
 - 011 — Compose projects and services (`011-compose.md`)
 - 012 — Images, builds and registries (`012-images-builds-registries.md`)
 - 013 — Volumes and networks (`013-volumes-networks.md`)

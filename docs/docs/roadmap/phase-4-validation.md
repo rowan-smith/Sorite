@@ -4590,7 +4590,7 @@ The threads view failed because newer LLDB answers its first question about thre
 | `flight_recorder_allocations…` (macOS, the same run) | Harness fault, and a property of Java's recorder: it takes samples and writes them down about once a second, so of 1 GB allocated in less than a second it saw between 64 and 737 MB when repeated on Linux | The program allocates 20 GB. The [guide](../guides/profiling-and-resources.md) says that a short program shows less than it allocates |
 | Flask and Django through a run configuration | Harness fault: the test put all of the runner's `PATH` into the configuration, which holds 4096 bytes per value | The test names the folders it needs |
 
-**With all fixes, on `0b3d883a`:** every one of these jobs passed on Windows (runs 51958099272 and 51958096907), Gradle and both profiling tests among them. On macOS all 11 dependency and 18 package tests passed. The macOS job for coverage and profiling was cancelled without a machine in both runs, so the repair of `flight_recorder_allocations…` is **not verified there**.
+**With all fixes, on `0b3d883a`:** every one of these jobs passed on Windows (runs 51958099272 and 51958096907), Gradle and both profiling tests among them. On macOS all 11 dependency and 18 package tests passed. The macOS job for coverage and profiling was cancelled without a machine in both runs, so the repair of `flight_recorder_allocations…` was not verified there. It was later: all 11 profiling and 7 coverage tests passed on macOS in run [51969283672](https://github.com/rowan-smith/Sorite/actions/runs/51969283672) on `5d46caf0`.
 
 Everything else in these jobs passed on Windows: 10 of 11 dependency tests, 14 of 18 package tests, all 6 coverage tests and 11 of 12 profiling tests, a running Java program's recording among them. On macOS the dependency, package, coverage and profiling tests passed, and so did Java, JavaScript and C++; the job for the other languages was cancelled without a runner (**not verified** in this run).
 
@@ -4763,6 +4763,15 @@ Since that request on 2026-12-24, 46 extended runs ran the Rust tests. In 7 of t
 **Still unresolved**, each seen once in these runs: `the_branch_selector_follows_the_repository` (Windows), the end status of the WebView window check on Linux, and `an_agents_build_is_approved_from_the_agents_window` (Windows). All three print more now if they fail again. They are open, not explained by the passes since.
 
 **The Windows preview timeout** of P4-010, which had to be settled before this acceptance, has a [cause and a fix](#p4-022-corrections): the workbench asked a host that was still starting whether it is alive, and ended it. The test that reproduces it is `a_host_still_starting_is_not_taken_for_a_hung_one`. No timeout was raised. The Windows build job, which runs that workload, has passed 47 times since the fix. It failed once, because that commit did not compile, and was cancelled 4 times.
+
+**After this report was written**, on 2026-12-26:
+
+| Run | Commit | Linux | Windows | macOS |
+|---|---|---|---|---|
+| [51969283672](https://github.com/rowan-smith/Sorite/actions/runs/51969283672), extended | `5d46caf0`, this report | All jobs passed | All jobs passed | Coverage and profiling, C++, Java, packages, window workflows and two Intel builds passed. Eight jobs were cancelled without a machine, the Rust tests among them |
+| [51958373547](https://github.com/rowan-smith/Sorite/actions/runs/51958373547), C# providers, extension runtime, corpus | `0b3d883a` | All passed | All passed | C# providers and corpus passed; the extension runtime, the preview host and the Rust job were cancelled |
+
+No test failed in either. The cancelled jobs are **not verified** by these runs.
 
 ### Measurements {#p4-043-measurements}
 

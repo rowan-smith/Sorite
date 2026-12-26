@@ -688,3 +688,86 @@ Session 28 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 - **A secret with an ordinary name can show** in a command, a label or a log line. Logs get the host's general hiding only.
 - `docker exec` leaves a program running in the container when its terminal is closed. Sorite does not look for it.
 - Actions on a whole Compose project come with DS-011.
+
+## DS-010: checkpoint B, managing containers {#ds-010}
+
+Done on 2026-12-26. This is the review of DS-007 to DS-009 before Compose, images and volumes can be changed. It adds no feature. The review changed one part of the security, below.
+
+### Result {#ds-010-result}
+
+A person can connect to a Docker engine on their computer, see what it has, operate and inspect containers, read their logs and open a terminal. Nothing Docker-specific is in the shared crates, and the Services contract needed no change since DS-007. All of it was used with a real engine **on Linux only**. On Windows and macOS a stand-in for the Docker program is used, so there the engine is **not verified**.
+
+### Security review {#ds-010-security}
+
+The question was what gets past Sorite, tried with a real engine rather than read from the code.
+
+**Found and closed: rights nobody was asked about.** Starting a container that reaches outside itself needs **Run code** and a question. The list of what counts was a list of known dangers, and it had gaps. These started without a question:
+
+| Option | What it does | How it was missed |
+|---|---|---|
+| `systempaths=unconfined` | Opens the parts of `/proc` and `/sys` that Docker hides | Docker does not keep it as an option, only as two empty lists |
+| `seccomp=<file>` | Its own rules for system calls, which may allow all | Only the word `unconfined` was looked for |
+| `apparmor=<name>`, `label=type:…` | Another profile, for example the unrestricted `spc_t` | The same |
+| `writable-cgroups=true` | May change the limits of processes | The same |
+| `--network container:…`, also processes and shared memory | What the other container has, which may be the computer's own | Only `host` was looked for |
+
+Now every choice about protection counts except those known to add some, so an option Docker adds later asks instead of passing. The share of another container is followed to its end. Tests: `every_choice_about_protection_counts_unless_it_adds_some`, `the_share_of_another_container_counts_as_its_own`, and `a_container_is_operated_and_the_engine_agrees` with real containers for each row except AppArmor, which this engine does not have. A [volume that is a folder in disguise](#ds-009-found) was found the same way, just before.
+
+No downloadable build was made with these actions and without the fix.
+
+**The points of the owner's decision at [DS-006](#ds-006-owner):**
+
+| Point | State | Evidence |
+|---|---|---|
+| Configuration, contexts, plugins, redirecting | Held | [DS-007](#ds-007): a hostile home folder changes nothing. The commands added since refuse the same options, `exec` also `--privileged` |
+| Which engine, and a permission bound to it | Held for addresses | A link that leads elsewhere is asked about again. Another engine at the same address is not noticed (below) |
+| Credentials and environment apart | Held | Arguments and environment of every start are listed in a test. Planted secrets were in no message, channel or file |
+| One limit for programs | Held | 12 that read, 8 that change, 48 that follow, over all connections |
+| Cancelling, uncertain outcomes | Held | A cancelled action says "outcome unknown" and the engine is read again |
+| Putting things right after a withdrawn permission | Held | New test `taking_the_permission_back_leaves_a_running_action_uncertain`: the program ends, the action is not called done or undone, nothing is repeated, and what became of it shows once looking is allowed again |
+| Putting things right after a crash | Partly | Nothing about the engine is remembered, so a new start shows what is there. That an action was running when Sorite ended is not told |
+| No contracts ahead of their use | Held | The contract is still 1.4 |
+
+**The amendments to ADR 0068:** Destroy and Execute always ask; the question is bound to the resources, their state and the rights, which are looked up again just before the start; third parties and AI get no engine; remote kinds are refused. All as at [DS-006](#ds-006-security), now with a real service.
+
+### Measurements {#ds-010-measurements}
+
+Linux VM (4 cores), Docker Engine 29.9.3, optimised build of `bbe08105`. Start and idle: Docker on and off in turns, medians and ranges of five starts after one to warm up, and three idle runs.
+
+| | Docker on, not connected | Docker off |
+|---|---|---|
+| Usable after start | 107.1 ms (104.9 to 108.3) | 106.2 ms (101.7 to 115.8) |
+| Memory after 10 s idle | 167.8 MiB (167.6 to 170.7) | 170.0 MiB (169.1 to 170.2) |
+| Processes | 1 | 1 |
+
+The differences are smaller than the spread. No cost is measurable, and none is ruled out below that.
+
+| With a connection | Time |
+|---|---|
+| **On screen while nothing happens**, 10 s | One waiting program (`docker events`), 29.5 MiB, less than 10 ms of processor time. No other program started (`an_idle_connection_is_one_program_that_waits`) |
+| First list of 60 containers | 80 to 84 ms, session busy for at most 0.25 ms at once |
+| 5,000 containers | [DS-008](#ds-008-measurements), not repeated |
+| A change made in a terminal until it is on screen | 16 to 210 ms |
+| Start, stop, restart, pause, remove | 151 to 170, 98 to 111, 224 to 298, 59 to 63, 67 to 96 ms |
+| Terminal until it is open | 157 to 179 ms |
+| 300,000 log lines | 0.83 to 0.93 s, session busy for at most 2.2 ms at once, 2,000 lines kept |
+
+Ranges are of two or three runs. Most of each action's time is the engine and the Docker program itself.
+
+### Sorite used for this work {#ds-010-dogfooding}
+
+Session 29 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the finished change: 8 calls, none refused, 109 s, of which 107 s while rust-analyzer loaded. The question was whether anything can start a container without the check of its rights. The references of three names (1.7, 0.3 and 0.2 s) gave every place: the provider's action has one caller, the call that leads there is made in one place, and it is checked again before it is carried out. So there is one way, and it asks. The gaps above were not found with Sorite but by trying options against the engine. No saving of time or tokens is claimed.
+
+### CI {#ds-010-ci}
+
+Extended run [51975747328](https://github.com/rowan-smith/Sorite/actions/runs/51975747328) with experimental builds is on `bbe08105`, which has all product code of this checkpoint; the commits after it change tests and documents. Its results are added here when it ends.
+
+### Open findings {#ds-010-open}
+
+- **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried. This needs a machine with them.
+- **A different engine at the same address** is not noticed, because asking who it is would load plugins. The owner of a Windows named pipe is not checked, which needs one more system call.
+- **Volumes of other drivers and other runtimes** are not judged: what they can reach is up to a plugin the person installed in the engine.
+- **A secret with an ordinary name** can show in a command, a label or a log line.
+- **An action that ran when Sorite crashed** is not mentioned afterwards. The list shows its result.
+- A program started by a terminal can go on in the container after the terminal is closed.
+- Not verified: a screen reader, and any physical machine.
