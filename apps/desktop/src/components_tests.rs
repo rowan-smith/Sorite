@@ -370,3 +370,61 @@ fn a_second_tool_window_replaces_its_frame_and_goes_back_by_breadcrumb() {
     steps(&mut h, 2);
     assert_eq!(h.state().shown, ["Run"]);
 }
+
+/// P4-040: a line that arrives above an approval, or a dialog that opens
+/// under the pointer, never turns a click into the approval. The keyboard
+/// and assistive technology are not affected.
+#[test]
+fn an_approval_that_just_moved_takes_no_click() {
+    #[derive(Default)]
+    struct State {
+        lines: usize,
+        hidden: bool,
+        given: usize,
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_step_dt(0.05)
+        .build_ui_state(
+            |ui, s: &mut State| {
+                for n in 0..s.lines {
+                    ui.label(format!("line {n}"));
+                }
+                if !s.hidden && crate::components::granting_button(ui, "Approve", true).1 {
+                    s.given += 1;
+                }
+            },
+            State::default(),
+        );
+    let steps = |h: &mut egui_kittest::Harness<'_, State>, n: usize| (0..n).for_each(|_| h.step());
+    steps(&mut h, 10);
+    h.get_by_label("Approve").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().given, 1, "in its place for half a second");
+
+    // A line arrives above it, and the click comes at once.
+    h.state_mut().lines = 1;
+    h.step();
+    h.get_by_label("Approve").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().given, 1, "it had just moved");
+    steps(&mut h, 10);
+    h.get_by_label("Approve").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().given, 2);
+
+    // Gone and back in the same place, as a dialog that opens again.
+    h.state_mut().hidden = true;
+    steps(&mut h, 10);
+    h.state_mut().hidden = false;
+    h.step();
+    h.get_by_label("Approve").click();
+    steps(&mut h, 3);
+    assert_eq!(h.state().given, 2, "it had just appeared");
+
+    // By name, it does not matter where it is.
+    h.state_mut().lines = 3;
+    h.step();
+    h.get_by_label("Approve").click_accesskit();
+    steps(&mut h, 3);
+    assert_eq!(h.state().given, 3);
+}

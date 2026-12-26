@@ -107,10 +107,14 @@ pub(crate) fn lock(of: &Path, what: &str) -> Result<Lock, String> {
         {
             Ok(mut file) => {
                 use std::io::Write;
-                let lock = Lock { path, token };
-                file.write_all(lock.token.as_bytes())
-                    .map_err(|e| format!("could not lock {what}: {e}"))?;
-                return Ok(lock);
+                if let Err(e) = file.write_all(token.as_bytes()) {
+                    // A full disk: without its token nobody owns the lock,
+                    // and everybody would wait until it is stale.
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("could not lock {what}: {e}"));
+                }
+                return Ok(Lock { path, token });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if take_over_stale(&path, &token) {

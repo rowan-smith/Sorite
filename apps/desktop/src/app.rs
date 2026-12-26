@@ -3804,7 +3804,7 @@ impl SoriteApp {
                         if cancel.clicked() {
                             keep_open = false;
                         }
-                        if ui.button(accept).clicked() {
+                        if crate::components::granting_button(ui, accept, true).1 {
                             keep_open = false;
                             // The folders may have changed while asking.
                             if self.ide.root(root).map(|w| w.root()) == Some(folder.as_path()) {

@@ -360,7 +360,7 @@ fn a_full_disk_loses_nothing_that_was_stored() {
         // Small files may still fit where a long text does not.
         let nothing_fits = *limit == "0";
         if nothing_fits {
-            told.extend(["@run: ", "@breakpoint: ", "settings.toml: "]);
+            told.extend(["@run: ", "@breakpoint: ", "the settings: "]);
         }
         for what in told {
             assert!(said.contains(what), "no word of {what}: {at}");

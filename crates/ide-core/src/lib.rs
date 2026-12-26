@@ -73,6 +73,7 @@ pub mod run_sessions;
 pub mod runconfig;
 mod save_notes;
 mod session;
+mod settings_merge;
 mod shared_ids;
 pub mod startup;
 pub mod subjects;

@@ -25,6 +25,33 @@ pub enum ConfigError {
     Write { path: PathBuf, source: io::Error },
     #[error("{path} is invalid: {message}")]
     Parse { path: PathBuf, message: String },
+    #[error("{0}")]
+    Locked(String),
+}
+
+/// The settings as this window last read or wrote them, shared by all
+/// copies of its [`Settings`]: what a change is measured against when
+/// another window wrote the file meanwhile. Never compared or stored.
+#[derive(Debug, Clone, Default)]
+pub struct Base(std::sync::Arc<std::sync::Mutex<Option<toml::Table>>>);
+
+impl PartialEq for Base {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Base {
+    fn get(&self) -> Option<toml::Table> {
+        let base = self.0.lock();
+        base.unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, table: toml::Table) {
+        let base = self.0.lock();
+        *base.unwrap_or_else(std::sync::PoisonError::into_inner) = Some(table);
+    }
 }
 
 /// Locations of user configuration files.
@@ -462,6 +489,25 @@ impl WorkbenchState {
             message: err.to_string(),
         })?;
         write_config_file(path, &text)
+    }
+
+    /// Make one change to the file as it is now, so that what other
+    /// windows stored meanwhile stays (P4-040). Without a file that can be
+    /// read, the change is made to what this window knows.
+    pub fn change(
+        &mut self,
+        path: &Path,
+        change: impl FnOnce(&mut Self),
+    ) -> Result<(), ConfigError> {
+        let _lock =
+            crate::file_lock::lock(path, "the window layout").map_err(ConfigError::Locked)?;
+        if path.exists()
+            && let (there, None) = Self::load_checked(path)
+        {
+            *self = there;
+        }
+        change(self);
+        self.save(path)
     }
 
     /// Put `folder` first in the recent list.
@@ -976,6 +1022,8 @@ impl AiSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
+    #[serde(skip)]
+    pub base: Base,
     /// Active profile id.
     pub profile: String,
     /// Theme id chosen before `[appearance]` existed: read, and moved to
@@ -1364,6 +1412,7 @@ impl EditorSettings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            base: Base::default(),
             profile: "generic".into(),
             theme: None,
             font_size: 14.0,
@@ -1489,6 +1538,20 @@ impl Settings {
 
     /// Load settings; a missing file yields defaults.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let settings = Self::read(path)?;
+        settings.base.set(settings.table(path)?);
+        Ok(settings)
+    }
+
+    /// As they are written.
+    fn table(&self, path: &Path) -> Result<toml::Table, ConfigError> {
+        toml::Table::try_from(self).map_err(|err| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        })
+    }
+
+    fn read(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(|err| ConfigError::Parse {
                 path: path.to_path_buf(),
@@ -1502,20 +1565,41 @@ impl Settings {
         }
     }
 
+    /// Write what this window changed since it last read or wrote the
+    /// file. What another window, or the person in an editor, changed
+    /// there meanwhile stays, and counts here from the next start.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let text = toml::to_string_pretty(self).map_err(|err| ConfigError::Parse {
+        let mine = self.table(path)?;
+        let _lock = crate::file_lock::lock(path, "the settings").map_err(ConfigError::Locked)?;
+        Self::keep_unreadable(path)?;
+        let written = match (self.base.get(), Self::read(path)) {
+            (Some(base), Ok(there)) if path.exists() => {
+                let theirs = there.table(path)?;
+                let merged = crate::settings_merge::merge(&base, &mine, &theirs);
+                // Both halves were valid; if together they are not, the
+                // change the person makes now counts.
+                if merged.clone().try_into::<Self>().is_ok() {
+                    merged
+                } else {
+                    mine.clone()
+                }
+            }
+            _ => mine.clone(),
+        };
+        let text = toml::to_string_pretty(&written).map_err(|err| ConfigError::Parse {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?;
-        Self::keep_unreadable(path)?;
-        write_config_file(path, &text)
+        write_config_file(path, &text)?;
+        self.base.set(mine);
+        Ok(())
     }
 
     /// Copy a settings file that could not be read, for example because of
     /// one mistyped line, before the settings in use replace it. Without
     /// the copy nothing is replaced.
     fn keep_unreadable(path: &Path) -> Result<(), ConfigError> {
-        if Self::load(path).is_ok() {
+        if Self::read(path).is_ok() {
             return Ok(());
         }
         let failed = |source| ConfigError::Write {

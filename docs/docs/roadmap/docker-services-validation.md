@@ -536,6 +536,10 @@ On and off differ by 1.7 ms and 0.5 MiB, the second within the spread of single 
 - **The manifest schema did not know `services`.** The editor would have marked every service an extension declares as a mistake, Docker's own included. DS-002 added the table to the host and not to `sorite-extension.json`. The schema now covers all of it, and one file with every part is read by the host's test and by the schema's (`a_service_with_every_part_is_accepted`, `services_validate_from_format_6_on`).
 - **The Services tab is now there for everybody**, in the bottom panel beside Problems, because Sorite brings a service for the first time. It starts nothing. Turning the Docker extension off removes it.
 
+### CI {#ds-007-ci}
+
+Extended run 51882690152 on `98fddec8`: Rust passed on Linux and macOS. On Windows one test of this package failed, `taking_it_back_and_turning_docker_off_stop_what_runs`, a race in the test ([cause](./phase-4-validation.md#p4-040-ci)). Two macOS app builds had no runner and are **not verified**.
+
 ### Used with Sorite itself {#ds-007-dogfooding}
 
 Session 21 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the finished change: 5 calls, none refused, 114 s, of which 105 s for rust-analyzer to load. The question was whether a program for a service can be started without the settings folder. References to the function that builds a command line gave its four callers (calls of a provider, terminals, runs, and the preview of a run) in 0.5 s, and those to the folder one place that uses it, in 8.4 s. So there is one way, and it holds the check.

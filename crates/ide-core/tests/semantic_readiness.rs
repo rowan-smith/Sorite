@@ -313,3 +313,90 @@ fn a_restarted_server_must_report_readiness_again() {
     });
     assert!(rename(&mut f, main).is_err());
 }
+
+/// P4-040: a question that finds no answer in time says that the server is
+/// still reading the project and how to wait for it. Before, it said only
+/// that the time ran out, which reads as a failure of the question.
+#[test]
+fn a_question_that_runs_out_of_time_while_the_server_loads_says_so() {
+    use ide_contracts::{CapabilityDescriptor, ContractId, ExtensionId, Origin};
+    use ide_core::access::{AccessClass, CallContext, Caller, CancelToken, Deadline, Sensitivity};
+    use ide_core::ai::tools::{ToolErrorKind, ToolStart, validate};
+    use ide_core::capabilities::{
+        Capability, CapabilityHandler, CostHints, NativeCapability, budget,
+    };
+    let mut f = fixture(&["--semantic", "--loading", "status"], status());
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    f.ide.set_workspace_sharing(true).unwrap();
+    // A question no server answers.
+    f.ide
+        .register_capability(Capability {
+            descriptor: CapabilityDescriptor {
+                id: "acme.unanswered".into(),
+                version: 1,
+                contract: ContractId::parse("sorite.capability.query").unwrap(),
+                description: "A question without an answer.".into(),
+                output: "text.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "additionalProperties": false
+                }),
+                class: AccessClass::Query(Sensitivity::Structure),
+                cost: CostHints {
+                    may_block: true,
+                    expected_bytes: 16,
+                },
+                limits: budget(1024, 1024, 10, Duration::from_millis(20)),
+                origin: Origin::Extension {
+                    id: ExtensionId::parse("acme.tool").unwrap(),
+                },
+                tool: false,
+                context: None,
+            },
+            handler: CapabilityHandler::Native(NativeCapability::Query {
+                owner: "tests",
+                validate: validate::optional_path,
+                start: |s, call, _, _, _| {
+                    s.pend(call, |_, _| None);
+                    Ok(ToolStart::Pending)
+                },
+            }),
+        })
+        .unwrap();
+    let ask = |f: &mut Fixture| {
+        let cx = CallContext::new(Caller::User, CancelToken::new(), Deadline::NONE);
+        let ticket = f
+            .ide
+            .call_capability(
+                &cx,
+                "acme.unanswered",
+                serde_json::json!({"path": "src/main.rs"}),
+            )
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(answer) = f.ide.poll_capability(ticket) {
+                return answer.unwrap_err();
+            }
+            assert!(Instant::now() < end, "the limit never passed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert!(matches!(
+        readiness(&f.ide, main),
+        Some(Readiness::Loading(_))
+    ));
+    let why = ask(&mut f);
+    assert_eq!(why.kind, ToolErrorKind::Limit);
+    assert!(
+        why.message.contains("still reading the project")
+            && why.message.contains("sorite.open_for_analysis")
+            && why.message.contains("`wait`"),
+        "{why:?}"
+    );
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    let why = ask(&mut f);
+    assert_eq!(why.message, "the call ran past its time limit");
+}

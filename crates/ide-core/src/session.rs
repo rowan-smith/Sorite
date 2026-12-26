@@ -3513,6 +3513,7 @@ impl Ide {
                     version,
                     diagnostics,
                 } => {
+                    let diagnostics = crate::semantics::without_repeats(diagnostics);
                     let open = self
                         .documents
                         .values()

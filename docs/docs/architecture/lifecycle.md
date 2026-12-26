@@ -162,7 +162,11 @@ While a document has unsaved changes, a copy is written to the user config direc
 
 Each running instance owns its records (keyed by its session) and holds `recovery/<session>.lock` while it runs. Another instance never offers, prunes or removes a running instance's records; when that instance exits or crashes the operating system releases the lock and its records become recoverable. Two windows editing the same file therefore keep separate copies, and the user chooses which to recover.
 
-Trust decisions are re-read under a lock (`trust.lock`) and merged before every change, and re-read when a folder opens, so one window never silently restores a permission another revoked. A denial made in a running window stays in effect there until that folder is explicitly allowed again in that window, even if another window allows it; revocation does not reach a window that is already open on that folder until its next trust change or folder open. Settings and AI history are last-writer-wins between windows.
+Trust decisions are re-read under a lock (`trust.lock`) and merged before every change, and re-read when a folder opens, so one window never silently restores a permission another revoked. A denial made in a running window stays in effect there until that folder is explicitly allowed again in that window, even if another window allows it; revocation does not reach a window that is already open on that folder until its next trust change or folder open.
+
+**Settings** are merged. A window writes only what it changed itself: it takes `settings.lock`, reads the file as it is, and puts its own changes in. Entries of a list with ids (keybindings, model providers, extensions) are merged one by one. Where two windows changed the same value, the later one counts. The same holds for edits made to the file by hand while Sorite runs. A window shows what another one changed after it is started again. If the lock cannot be taken, the change is refused with a message and nothing is written.
+
+**The window layout** (`workbench.toml`) is written the same way, under `workbench.lock`: a window replaces only the layout of its own folder and the layout new folders start with. Of two windows on the same folder, the later one counts. AI history is last-writer-wins between windows.
 
 ### Saves in flight
 

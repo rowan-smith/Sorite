@@ -789,6 +789,10 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
             "message": "lint warning",
         }));
     }
+    // `REPEATED`: every finding once more, as from a second target.
+    if text.contains("REPEATED") {
+        diagnostics.extend(diagnostics.clone());
+    }
     // `DIAG[source|code]`: a warning from that tool with that code at the
     // marker (inspection registry and suppression tests).
     for (byte, _) in text.match_indices("DIAG[") {

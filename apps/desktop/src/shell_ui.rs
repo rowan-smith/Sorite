@@ -251,7 +251,7 @@ pub(super) enum TabAction {
 }
 
 /// What a view header or rail asks for.
-enum ViewAction {
+pub(super) enum ViewAction {
     Toggle(&'static str),
     Show(&'static str),
     Move(&'static str, Dock),
@@ -2241,7 +2241,11 @@ fn view_header(
     action
 }
 
-fn panel_tabs(ui: &mut egui::Ui, listed: &[views::ViewDef], shown: &str) -> Option<ViewAction> {
+pub(super) fn panel_tabs(
+    ui: &mut egui::Ui,
+    listed: &[views::ViewDef],
+    shown: &str,
+) -> Option<ViewAction> {
     let mut action = None;
     // The dock's tabs are its tool window header: the header's height.
     let height = style::sizes(ui.ctx()).panel_header;
@@ -2250,18 +2254,46 @@ fn panel_tabs(ui: &mut egui::Ui, listed: &[views::ViewDef], shown: &str) -> Opti
         row,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            for v in listed {
-                let selected = v.id == shown;
-                let r = tab_widget(ui, None, v.title, v.title, selected, Sense::click());
-                if r.clicked() {
-                    action = Some(ViewAction::Show(v.id));
-                }
-                components::context_menu(ui, &r, |ui| {
-                    if let Some(a) = view_menu(ui, v.id) {
-                        action = Some(a);
+            // The tabs have the room the two buttons leave, and scroll in
+            // it when the dock is narrow. The shown one is brought into
+            // view when it or the room changes, not while the person
+            // scrolls.
+            let (button, gap) = {
+                let t = style::tokens(ui.ctx());
+                (t.sizes.icon_button, ui.spacing().item_spacing.x)
+            };
+            let room = (ui.available_width() - 2.0 * (button + gap)).max(0.0);
+            let seen = ui.scope_id().with("sorite-shown-panel-tab");
+            let new = (views::view_def(shown).map(|v| v.id), room);
+            let reveal = ui.data_mut(|d| {
+                let before = d.get_temp::<(Option<&'static str>, f32)>(seen);
+                d.insert_temp(seen, new);
+                before != Some(new)
+            });
+            egui::ScrollArea::horizontal()
+                .id_salt("panel-tabs")
+                .content_margin(0.0)
+                .max_width(room)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    for v in listed {
+                        let selected = v.id == shown;
+                        let r = tab_widget(ui, None, v.title, v.title, selected, Sense::click());
+                        if selected && reveal || r.gained_focus() {
+                            // egui adds the gap between items around it,
+                            // which would push the first tab inwards.
+                            ui.scroll_to_rect(r.rect.shrink2(egui::vec2(gap, 0.0)), None);
+                        }
+                        if r.clicked() {
+                            action = Some(ViewAction::Show(v.id));
+                        }
+                        components::context_menu(ui, &r, |ui| {
+                            if let Some(a) = view_menu(ui, v.id) {
+                                action = Some(a);
+                            }
+                        });
                     }
                 });
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icons::button(ui, Icon::Close, "Close panel").clicked() {
                     action = Some(ViewAction::CloseDock(Dock::Bottom));

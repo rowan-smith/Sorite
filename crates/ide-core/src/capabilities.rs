@@ -873,6 +873,23 @@ impl Ide {
         }
     }
 
+    /// Why a call about `doc` found no answer in time. A language server
+    /// that still reads the project is worth waiting for, not asking again.
+    fn past_time_limit(&self, doc: Option<crate::documents::DocumentId>) -> String {
+        use ide_languages::lsp::Readiness;
+        let limit = "the call ran past its time limit";
+        match doc
+            .and_then(|d| self.document_readiness(d))
+            .map(|r| r.state)
+        {
+            Some(Readiness::Loading(doing)) => format!(
+                "{limit}: the language server is still reading the project ({doing}). Call \
+                 sorite.open_for_analysis for the file with `wait` set to true, then ask again"
+            ),
+            _ => limit.to_owned(),
+        }
+    }
+
     /// The open document a call names, with its revision now.
     fn call_basis(&self, input: &ToolInput) -> Option<(crate::documents::DocumentId, u64)> {
         let root = self.workspace()?.root().to_path_buf();
@@ -897,11 +914,9 @@ impl Ide {
             )));
         }
         if call.deadline.is_some_and(|d| Instant::now() >= d) {
+            let why = self.past_time_limit(call.basis.map(|(doc, _)| doc));
             self.cancel_capability(ticket);
-            return Some(Err(ToolError::new(
-                ToolErrorKind::Limit,
-                "the call ran past its time limit",
-            )));
+            return Some(Err(ToolError::new(ToolErrorKind::Limit, why)));
         }
         let key = call.caller.clone();
         let mut tools = self.capabilities.sessions.remove(&key)?;

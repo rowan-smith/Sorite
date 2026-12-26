@@ -174,11 +174,7 @@ pub(super) fn charter_dialog(
     ui.add_space(t.spacing.s);
     let mut decided = None;
     ui.horizontal(|ui| {
-        let approve = ui.add_enabled(
-            !draft.classes.is_empty(),
-            egui::Button::new("Approve Session"),
-        );
-        if approve.clicked() {
+        if crate::components::granting_button(ui, "Approve Session", !draft.classes.is_empty()).1 {
             decided = Some(true);
         }
         if ui.button("Decline").clicked() {
@@ -341,13 +337,12 @@ pub(super) fn session_card(
                 }
                 if request.waiting {
                     ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button("Approve Request")
-                            .on_hover_text(
-                                "Let the agent send exactly this request. Any change asks again.",
-                            )
-                            .clicked()
-                        {
+                        let (r, chosen) =
+                            crate::components::granting_button(ui, "Approve Request", true);
+                        r.on_hover_text(
+                            "Let the agent send exactly this request. Any change asks again.",
+                        );
+                        if chosen {
                             acts.push(SessionAct::ApproveHttp(session.id, request.id));
                         }
                         if ui.button("Decline").clicked() {

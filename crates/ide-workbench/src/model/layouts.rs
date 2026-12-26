@@ -58,11 +58,11 @@ impl Layouts {
             self.layout = layout;
             return Ok(false);
         }
-        self.state.set_layout(self.root.as_deref(), layout.clone());
         self.layout = layout.clone();
-        self.stored = layout;
+        self.stored = layout.clone();
+        let root = self.root.as_deref();
         self.state
-            .save(&self.file)
+            .change(&self.file, |state| state.set_layout(root, layout))
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         self.saves += 1;
         Ok(true)
@@ -78,9 +78,8 @@ impl Layouts {
         if let Some(root) = root
             && self.state.recent.first().map(PathBuf::as_path) != Some(root)
         {
-            self.state.remember_folder(root);
             self.state
-                .save(&self.file)
+                .change(&self.file, |state| state.remember_folder(root))
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         Ok(())
@@ -140,6 +139,32 @@ mod tests {
             std::slice::from_ref(&b),
             "the opened folder is recent"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P4-040: a window that started earlier wrote its whole copy of the
+    /// file, without what another window had stored since.
+    #[test]
+    fn two_windows_keep_each_others_layouts() {
+        let dir = temp("windows");
+        let file = dir.join("workbench.toml");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let mut first = Layouts::load(&file, Some(&a));
+        let mut second = Layouts::load(&file, Some(&b));
+        second.layout.sidebar_width = 400;
+        assert!(second.save().unwrap());
+        first.layout.sidebar_width = 300;
+        assert!(first.save().unwrap());
+
+        let width = |root: &Path| Layouts::load(&file, Some(root)).layout.sidebar_width;
+        assert_eq!((width(&a), width(&b)), (300, 400));
+        assert!(!file.with_extension("lock").exists());
+
+        // The recent folders of both are kept as well.
+        first.switch(Some(&dir.join("c"))).unwrap();
+        second.switch(Some(&dir.join("d"))).unwrap();
+        let recent = Layouts::load(&file, None);
+        assert_eq!(recent.recent(), [dir.join("d"), dir.join("c")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1261,6 +1261,27 @@ fn refactorings_and_imports_are_the_servers_code_actions_filtered_by_scope() {
     assert!(f.ide.code_actions().is_none());
 }
 
+/// P4-040: rust-analyzer reports a finding once for a crate's library and
+/// once for its tests. The editor and the problems list show it once.
+#[test]
+fn a_finding_reported_for_two_targets_is_listed_once() {
+    let mut f = fixture(
+        &["--semantic"],
+        &[(
+            "src/main.rs",
+            "fn main() {}\n// ERROR LINT REPEATED\n// LINT\n",
+        )],
+    );
+    let main = open(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "diagnostics", |ide, _| {
+        !ide.document(main).unwrap().diagnostics.is_empty()
+    });
+    // One error, and one warning at each of its two places.
+    assert_eq!(f.ide.document(main).unwrap().diagnostics.len(), 3);
+    let listed: usize = f.ide.problems().iter().map(|p| p.problems.len()).sum();
+    assert_eq!(listed, 3);
+}
+
 #[test]
 fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
     use ide_core::inspections::Level;

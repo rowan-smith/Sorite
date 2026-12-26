@@ -558,6 +558,25 @@ pub(crate) struct DiagnosticStore {
     pub(crate) dropped_files: usize,
 }
 
+/// `diagnostics` without those that say the same about the same place. A
+/// server that checks a file once per target (a crate's library and its
+/// tests) reports each finding of the shared code for both.
+pub(crate) fn without_repeats(
+    mut diagnostics: Vec<lsp_types::Diagnostic>,
+) -> Vec<lsp_types::Diagnostic> {
+    let mut seen = std::collections::HashSet::new();
+    diagnostics.retain(|d| {
+        let (start, end) = (d.range.start, d.range.end);
+        seen.insert((
+            (start.line, start.character, end.line, end.character),
+            d.source.clone(),
+            d.code.as_ref().map(super::code_text),
+            d.message.clone(),
+        ))
+    });
+    diagnostics
+}
+
 impl DiagnosticStore {
     /// Whether any file has stored problems.
     pub(crate) fn has_files(&self) -> bool {

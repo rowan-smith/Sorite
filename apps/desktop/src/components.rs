@@ -766,6 +766,54 @@ pub fn safe_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     r
 }
 
+/// How long a button that gives a permission must have been in its place
+/// before a press of the mouse counts, in seconds.
+const STEADY: f64 = 0.3; // not a size: seconds
+
+/// A button that gives a permission (approve, allow, trust). It takes a
+/// press of the mouse only when it already was where it is now: a line
+/// that arrives above it, or a dialog that opens under the pointer, must
+/// not turn a click meant for something else into an approval. The
+/// keyboard and assistive technology name the button and always count.
+/// The flag is `true` when it was chosen; use it, not the response's click.
+pub fn granting_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> (egui::Response, bool) {
+    #[derive(Clone, Copy)]
+    struct Place {
+        at: egui::Pos2,
+        /// In that place since then.
+        since: f64,
+        /// The last frame that drew it.
+        frame: u64,
+        /// Whether the press that is held, or was let go now, counts.
+        counts: bool,
+    }
+    let r = ui.add_enabled(enabled, egui::Button::new(text));
+    let (now, pressed) = ui.input(|i| (i.time, i.pointer.primary_pressed()));
+    let frame = ui.ctx().cumulative_frame_nr();
+    let id = r.id.with("sorite-steady");
+    let counts = ui.data_mut(|d| {
+        // One that the last frame did not draw has just appeared.
+        let mut place = d
+            .get_temp::<Place>(id)
+            .filter(|p| p.at.distance(r.rect.min) < 1.0 && p.frame + 1 >= frame)
+            .unwrap_or(Place {
+                at: r.rect.min,
+                since: now,
+                frame,
+                counts: false,
+            });
+        place.frame = frame;
+        if pressed {
+            place.counts = now - place.since >= STEADY;
+        }
+        d.insert_temp(id, place);
+        place.counts
+    });
+    let by_pointer = ui.input(|i| i.pointer.primary_released());
+    let chosen = r.clicked() && (counts || !by_pointer);
+    (r, chosen)
+}
+
 /// What a dialog's frame reports.
 pub struct DialogResponse<R> {
     pub inner: R,

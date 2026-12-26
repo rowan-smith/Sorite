@@ -368,8 +368,15 @@ fn taking_it_back_and_turning_docker_off_stop_what_runs() {
         ConnectionState::NeedsAccess(_)
     ));
 
+    let before = f.calls().len();
     f.allow(c);
     f.wait("a program", running);
+    // It runs before it has written down that it was called.
+    let end = Instant::now() + Duration::from_secs(20);
+    while f.calls().len() == before {
+        assert!(Instant::now() < end, "the program never said it was called");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let before = f.calls().len();
     f.ide.set_extension_enabled("sorite.docker", false).unwrap();
     f.wait("the end of it", |ide| ide.service_programs_for_test() == 0);

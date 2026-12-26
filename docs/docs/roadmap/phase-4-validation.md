@@ -4225,9 +4225,9 @@ Now the repository itself is compared, with its branch, and Git still has to pla
 
 ### A click in the Agents window that missed {#p4-040-missed-click}
 
-**Harness race.** `a_proposed_change_set_is_used_from_the_agents_window` failed on Windows in run 51869629369, with an empty commit message after **Use in Commit**, and once on Linux in a full local run on 2026-12-26, where the session dialog did not open. The agent's plan arrives in its own time and puts a line above the buttons. A click aimed before that lands where the button no longer is. Two neighbouring tests already waited for the plan; this one did not. That it is the same cause on Windows is an inference: the run printed no message. The test now waits, and prints Sorite's messages if it fails. It passed 25 of 25 times on Linux with the processor busy; Windows is to be confirmed by the next extended run.
+**Harness race.** `a_proposed_change_set_is_used_from_the_agents_window` failed on Windows in run 51869629369, with an empty commit message after **Use in Commit**, and once on Linux in a full local run on 2026-12-26, where the session dialog did not open. The agent's plan arrives in its own time and puts a line above the buttons. A click aimed before that lands where the button no longer is. Two neighbouring tests already waited for the plan; this one did not. That it is the same cause on Windows is an inference: the run printed no message. The test now waits, and prints Sorite's messages if it fails. It passed 25 of 25 times on Linux with the processor busy, and on Windows in run 51882690152 (`98fddec8`).
 
-**For the product, open in this package:** a person can miss in the same way when a line appears above a button they are about to press. Buttons that approve something should not move under the pointer.
+**The same in the product.** A person can miss in the same way: a line appears above, and the press lands on a button that was not there. Buttons that grant something (**Approve Session**, **Approve Request**, **Allow** for a service, **Trust Folder**, **Allow Sharing**, and the confirmations of AI) now ignore a press of the pointer unless they have been in their place for 0.3 s. Keyboard and screen readers name the button and always count. Test: `an_approval_that_just_moved_takes_no_click`.
 
 ### A save cut short by a crash {#p4-040-interrupted-saves}
 
@@ -4271,3 +4271,48 @@ A request in flight when its session ends is now cancelled. The cleanup report s
 
 SI-1 to SI-7 and three later ones are resolved. Ids that several subsystems name are in `shared_ids.rs`; a task to run and what came of it are values in `task_requests.rs`. Neither holds state. `ALLOWED` in `crates/ide-core/tests/subsystems.rs` is empty, and public paths are unchanged. No behaviour changed.
 
+
+### Settings and layouts of two windows {#p4-040-settings-windows}
+
+**Product defect, all systems.** A window wrote its whole settings with every change, as it had read them at its start. A theme chosen in one window was undone by a font size chosen in another, and so was an edit of `settings.toml` by hand. Now a window writes only its own changes (`crates/ide-core/src/settings_merge.rs`, [Several windows](../architecture/lifecycle.md#several-windows)).
+
+| Evidence | Shows |
+|---|---|
+| `each_window_writes_only_what_it_changed` (`tests/settings_windows.rs`) | Two sessions and an edit by hand: everything is kept |
+| `changes_at_the_same_moment_are_all_kept` | 40 keybindings written at once from several threads are all there |
+| Unit tests of the merge | Removed keys, nested tables, lists with and without ids |
+| `two_windows_keep_each_others_layouts` (`ide-workbench`) | The same for the layouts of two folders and the list of recent ones |
+
+A window does not take over another's changes while it runs. AI history is still written by the last one. The frozen WebView workbench still replaces the whole layout file.
+
+### Findings listed twice {#p4-040-repeated-findings}
+
+Carried from the P4-027 checkpoint. rustc reports a finding once for a library and once for its tests, and Problems and Inspections listed both. Findings that agree in place, rule, source and text are now listed once. Test: `a_finding_reported_for_two_targets_is_listed_once`, with a server that repeats itself.
+
+### A question while the language server loads {#p4-040-loading-question}
+
+A question of an agent that ran out of time while the server read the project said only that. It now names what the server is doing, and `sorite.open_for_analysis` with `wait`. The limit is unchanged. Test: `a_question_that_runs_out_of_time_while_the_server_loads_says_so`.
+
+### Tabs of a narrow bottom panel {#p4-040-panel-tabs}
+
+Carried from the P4-027 checkpoint. The tabs took the room they wanted, which made the panel wider than its place: the right side covered its buttons and also **Apply Changes** and **Cancel** of the Refactoring Preview. The tabs now scroll in the room the buttons leave, and the shown one is brought into view when it or the room changes. Test: `the_panels_tabs_never_run_under_its_buttons`, from 160 to 1200 points and back; it fails with the old layout. In a very narrow window the kind of change beside the preview's title is still covered by its buttons, and the right panel's title is cut.
+
+### Services that stop or crash {#p4-040-services}
+
+Traced, not changed:
+
+| Service | After a crash | Evidence |
+|---|---|---|
+| Language server | Started again with growing pauses and a limit on attempts, which a stable run renews; then it stays down, says so and can be restarted by hand | `lsp_lifecycle` and `declared_lsp` in `ide-languages`, `language_services_restart_and_unload_through_their_owner` |
+| Debug adapter | The session ends and leaves nothing of an agent behind. It is not started again by itself: that would run the person's program a second time | `an_adapter_crash_leaves_nothing_owned` |
+
+### Intermittent tests and CI {#p4-040-ci}
+
+| Test | Class | State |
+|---|---|---|
+| `taking_it_back_and_turning_docker_off_stop_what_runs` (Windows, run 51882690152) | Harness race: the test took the permission back before the stand-in program had written down its call | Waits for that record now; the assertions are unchanged. Windows is to be confirmed by the next extended run |
+| `results_follow_edits_and_file_changes` (Linux, run 51521567528) | Product defect | Fixed earlier, in `9f306117`, with a test of the cause |
+| `the_branch_selector_follows_the_repository` (Windows) | Unresolved | Did not fail in run 51882690152. Prints Git's message if it does. Sorite's own Git commands take no optional locks, so the usual cause, a held `index.lock`, is ruled out |
+| The WebView window check on Linux ended with status 1 at the close step (run 51578092584) | Unresolved, but not a failure to close | The app left no process behind. The step runs the app's compatibility checks, and the app exits with 1 when one of them fails; the script threw away which one. `cleanup_check.py` now prints it |
+
+Extended run 51882690152 on `98fddec8`: everything that ran passed except the first test above. The native build for Intel macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).

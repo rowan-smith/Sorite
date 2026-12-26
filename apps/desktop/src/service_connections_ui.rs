@@ -463,7 +463,7 @@ impl SoriteApp {
                 ui.weak("You are asked again when it leads somewhere else.");
             },
             |ui| {
-                if ui.button("Allow").clicked() {
+                if components::granting_button(ui, "Allow", true).1 {
                     answer = Some(true);
                 }
                 if components::safe_button(ui, "Cancel").clicked() {

@@ -142,7 +142,7 @@ Source: ledger extension-management-validation.md#em-016-owner. Resolve, or reco
 
 - `the_version_control_tool_window_stages_and_commits` timed out once on Windows (run 51578090424). **Explained and fixed 2026-12-26** (ledger /docs/docs/roadmap/phase-4-validation.md#p4-040-reviewed-plans): a product defect.
 - `the_branch_selector_follows_the_repository` failed once on Windows (run 51850957076): the test's own `git checkout -b` was refused while Sorite may have been reading the repository. Git's message was not kept, so the cause is not known. A product cause is possible: someone's own Git command being refused because Sorite reads at that moment. The test now prints the message.
-- `search_targets::results_follow_edits_and_file_changes` failed once on Linux (run 51521567528): folders reported again when watching starts count as changed files.
+- `search_targets::results_follow_edits_and_file_changes` failed once on Linux (run 51521567528): folders reported again when watching starts count as changed files. **Fixed in 9f306117**: a product defect.
 - The Linux WebView window check ended with status 1 at the close step once (push run on `bcf9c15`). Not investigated.
 
 For every new failure: class it as product defect, harness race, environmental or unresolved; add a regression test that reproduces it; wait on observable readiness or completion, not sleeps; run the relevant concurrency tests under load with delayed and reordered events. Never weaken an assertion, raise a budget or extend a timeout to pass. Review the timing-dependent tests as a group.
@@ -165,3 +165,7 @@ Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/d
 
 - An HTTP request of an agent that is in flight when its session ends goes on today, and only its answer is withheld. Cancel it.
 - Conversations and other stores: interrupted writes, damaged files, a full disk, and turning AI off while runs, saving and searching are busy.
+
+## Progress
+
+Done, with evidence in /docs/docs/roadmap/phase-4-validation.md#p4-040: interrupted saves, damaged stores, full disk, AI turned off under load, agent HTTP cancel, SI-1 to SI-7, settings of several windows, repeated findings, the question during loading, the narrow panel's tabs, buttons that grant something. Open: everything else in this file.

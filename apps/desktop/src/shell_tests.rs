@@ -2952,3 +2952,47 @@ fn the_toolbar_takes_the_persons_commands_and_reset_restores_it() {
         "a notice says so"
     );
 }
+
+/// P4-040: in a dock too narrow for its tabs, they scroll in the room the
+/// dock's buttons leave. None runs under a button, and the shown one is in
+/// view at every width.
+#[test]
+fn the_panels_tabs_never_run_under_its_buttons() {
+    let listed: Vec<_> = ["refactoring", "problems", "output", "terminal", "tests"]
+        .into_iter()
+        .filter_map(ide_workbench::model::views::view_def)
+        .collect();
+    assert!(listed.len() >= 4, "{}", listed.len());
+    for shown in [listed[0], listed[listed.len() - 1]] {
+        let tabs = listed.clone();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(160.0, 60.0))
+            .build_ui(move |ui| {
+                crate::app::shell_ui::panel_tabs(ui, &tabs, shown.id);
+            });
+        // The same dock made wider and then narrower again.
+        for width in [
+            160.0, 240.0, 320.0, 480.0, 1200.0, 480.0, 320.0, 240.0, 160.0,
+        ] {
+            h.set_size(egui::vec2(width, 60.0));
+            for _ in 0..6 {
+                h.step();
+            }
+            let close = h.get_by_label("Close panel").rect();
+            let menu = format!("{} view actions", shown.title);
+            let more = h.get_by_label(&menu).rect();
+            assert!(
+                close.right() <= width && more.right() <= close.left(),
+                "{width}: {more:?} {close:?}"
+            );
+            // Where a click on the middle of what is left of the tab goes.
+            let tab = h.get_by_label(shown.title).rect();
+            assert!(
+                tab.left() >= 0.0 && tab.left() < more.left() && tab.right() <= more.left() + 1.0
+                    || tab.width() > more.left(),
+                "{width}: {} at {tab:?}, buttons from {more:?}",
+                shown.title
+            );
+        }
+    }
+}

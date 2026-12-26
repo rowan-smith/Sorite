@@ -6,6 +6,8 @@ Usage: cleanup_check.py BINARY
 Runs the app's --compat mode (it shuts itself down when the checks finish),
 records every descendant process seen while it runs, and fails if the app
 exits non-zero or any recorded descendant is still alive shortly after exit.
+A failed compatibility check makes the app exit with 1, so what it printed
+is shown when this check fails.
 Standard library only; Linux and macOS use ps, Windows uses PowerShell CIM.
 
 macOS: WKWebView's WebContent/Networking processes are XPC services owned
@@ -77,6 +79,12 @@ def webkit_services(table: dict[int, tuple[int, str, int]]) -> dict[int, str]:
     return {p: n for p, (_, n, _) in table.items() if "com.apple.WebKit." in n}
 
 
+def show(output: Path) -> None:
+    """The end of what the app printed: which check failed, and why."""
+    text = output.read_bytes()[-64 * 1024:].decode("utf-8", errors="replace")
+    print(f"--- output of the app ---\n{text}\n--- end of output ---", file=sys.stderr)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -88,10 +96,12 @@ def main() -> int:
         ws.mkdir()
         (ws / "a.txt").write_text("a\n")
         before = set(webkit_services(process_table()))
-        proc = subprocess.Popen(
-            [binary, "--config", str(Path(tmp) / "config"), "--compat", str(ws)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        output = Path(tmp) / "output.txt"
+        with output.open("wb") as out:
+            proc = subprocess.Popen(
+                [binary, "--config", str(Path(tmp) / "config"), "--compat", str(ws)],
+                stdout=out, stderr=subprocess.STDOUT,
+            )
         deadline = time.monotonic() + 180
         saw_app = False
         while proc.poll() is None and time.monotonic() < deadline:
@@ -103,6 +113,7 @@ def main() -> int:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+            show(output)
             print(json.dumps({"metric": "cleanup", "ok": False, "error": "timed out"}))
             return 1
         status = proc.returncode
@@ -115,6 +126,8 @@ def main() -> int:
             if not left:
                 break
             time.sleep(0.5)
+        if status != 0:
+            show(output)
     # The process listing must at least have shown the app itself, or the
     # check proves nothing.
     ok = status == 0 and not left and saw_app

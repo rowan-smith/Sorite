@@ -796,10 +796,8 @@ impl SoriteApp {
             },
             |ui| {
                 // Right to left: the confirming button, then Cancel.
-                let button = ui.button(confirm);
-                if button.clicked() {
-                    yes = true;
-                }
+                let (button, chosen) = components::granting_button(ui, confirm, true);
+                yes = chosen;
                 send_at = Some(button.rect.center() * ui.ctx().pixels_per_point());
                 let cancel = ui.button("Cancel");
                 if fresh {
