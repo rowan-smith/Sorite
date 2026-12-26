@@ -158,9 +158,16 @@ pub fn task_table(tasks: &Tasks, own: impl Fn(&Path) -> bool) -> TaskTable {
 }
 
 /// What the call stacks of all threads do not say.
-pub fn notes(rules: &[WaitRule], threads: usize, waits: &[Option<Wait>]) -> Vec<String> {
+pub fn notes(
+    rules: &[WaitRule],
+    threads: usize,
+    waits: &[Option<Wait>],
+    on_request: Option<&str>,
+) -> Vec<String> {
     let mut notes = Vec::new();
-    if threads > MAX_STACKS {
+    if let Some(why) = on_request {
+        notes.push(why.to_owned());
+    } else if threads > MAX_STACKS {
         notes.push(format!(
             "Only the first {MAX_STACKS} threads' call stacks are read."
         ));
@@ -181,8 +188,12 @@ pub fn notes(rules: &[WaitRule], threads: usize, waits: &[Option<Wait>]) -> Vec<
 }
 
 /// The threads to read next: a few at a time, so that a program with many
-/// threads leaves room for the person's own requests.
-pub fn next_unread(session: &DebugSession) -> Vec<i64> {
+/// threads leaves room for the person's own requests. None when the
+/// debugger can end at one (`on_request` says why).
+pub fn next_unread(session: &DebugSession, on_request: Option<&str>) -> Vec<i64> {
+    if on_request.is_some() {
+        return Vec::new();
+    }
     let threads = || session.threads().iter().take(MAX_STACKS).map(|t| t.id);
     if threads().any(|t| session.thread_stack(t) == Some(&StackState::Loading)) {
         return Vec::new();
@@ -330,8 +341,8 @@ mod tests {
     #[test]
     fn what_is_not_known_is_said() {
         let lock = Some(Wait::Lock);
-        assert!(notes(&[], 1, &[None])[0].contains("not shown"));
-        assert!(notes(NATIVE_WAITS, 2, &[None, None]).is_empty());
-        assert_eq!(notes(NATIVE_WAITS, 2, &[lock, lock]).len(), 2);
+        assert!(notes(&[], 1, &[None], None)[0].contains("not shown"));
+        assert!(notes(NATIVE_WAITS, 2, &[None, None], None).is_empty());
+        assert_eq!(notes(NATIVE_WAITS, 2, &[lock, lock], None).len(), 2);
     }
 }

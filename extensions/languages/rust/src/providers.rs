@@ -1397,6 +1397,14 @@ impl LanguageProvider for RustDebug {
         ide_language_api::concurrency::NATIVE_WAITS
     }
 
+    /// LLDB 22.1.8 ends with an access violation at some blocked threads of
+    /// a program built for MSVC, also without Sorite (CI run 51943415086).
+    fn stacks_on_request(&self) -> Option<&'static str> {
+        cfg!(windows).then_some(
+            "Call stacks are not read automatically: on Windows, LLDB can crash on a blocked Rust thread, which ends debugging. Selecting a thread reads its call stack.",
+        )
+    }
+
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         let adapter = config
             .tools

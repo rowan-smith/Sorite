@@ -702,7 +702,8 @@ fn a_list_of_objects_is_a_table_whose_rows_are_read_when_asked() {
 /// stacks alone; nothing is evaluated and no thread is selected for it.
 #[test]
 fn the_threads_tab_says_where_every_thread_is() {
-    use ide_workbench::model::debug_threads::TaskSection;
+    use ide_core::languages::concurrency::NATIVE_WAITS;
+    use ide_workbench::model::debug_threads::{TaskSection, next_unread, notes};
     let mut r = rig();
     let p = r.program.clone();
     r.ide.toggle_breakpoint(&p, 2).unwrap();
@@ -718,6 +719,10 @@ fn the_threads_tab_says_where_every_thread_is() {
         .unwrap();
     let wanted = wanted_now(&mut dock, &r);
     assert_eq!(wanted, Some(Intent::ReadStacks(vec![1, 2])));
+    // A debugger that can end at a call stack is not asked for them all.
+    let session = r.ide.debug_session().unwrap();
+    assert!(next_unread(session, Some("why")).is_empty());
+    assert_eq!(notes(NATIVE_WAITS, 2, &[None, None], Some("why")), ["why"]);
     dock.apply(&mut r.ide, wanted.unwrap()).unwrap();
     assert_eq!(wanted_now(&mut dock, &r), None, "asked once");
     wait(&mut r, "the call stacks", |ide| {

@@ -122,7 +122,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`LanguageProvider::build_inputs`]), AG-020. 3.46 added the files that
 /// would count if they were there and the folders of the packages compiled
 /// ([`crate::build_definition::BuildDefinition::absent`]), after the
-/// independent review of AG-020.
+/// independent review of AG-020. 3.47 added why a debugger is not asked for
+/// every thread's call stack ([`LanguageProvider::stacks_on_request`]),
+/// P4-042.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -131,7 +133,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 46);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 47);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -843,6 +845,13 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// for is not known, and the host says so.
     fn thread_waits(&self) -> &[crate::concurrency::WaitRule] {
         &[]
+    }
+
+    /// Why the host must not read the call stacks of all threads by itself,
+    /// for the person (contract 3.47): a debugger that can end when asked.
+    /// A thread the person selects is still read.
+    fn stacks_on_request(&self) -> Option<&'static str> {
+        None
     }
 
     /// How a paused program lists its own tasks (contract 3.42). Evaluating

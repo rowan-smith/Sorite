@@ -566,19 +566,20 @@ fn refusal<T: std::fmt::Debug>(result: Result<T, ContractError>) -> String {
 }
 
 /// What the compiler says about a file of a personal folder quotes it, so
-/// only the count reaches the agent.
+/// only the count reaches the agent. Errors, because whether a warning
+/// fails a build depends on the RUSTFLAGS of whoever runs this.
 #[test]
 fn a_problem_in_a_personal_folder_is_counted_and_not_told() {
     let mut f = Fixture::new(|root| {
         fs::create_dir_all(root.join("app/src/kept")).unwrap();
         fs::write(
             root.join("app/src/kept/mod.rs"),
-            "pub fn kept() {\n    let hidden_word = 1;\n}\n",
+            "pub fn kept() {\n    hidden_word();\n}\n",
         )
         .unwrap();
         fs::write(
             root.join("app/src/main.rs"),
-            "mod kept;\nfn main() {\n    let shared_word = 1;\n    kept::kept();\n}\n",
+            "mod kept;\nfn main() {\n    shared_word();\n    kept::kept();\n}\n",
         )
         .unwrap();
     });
@@ -587,8 +588,8 @@ fn a_problem_in_a_personal_folder_is_counted_and_not_told() {
     f.approve();
     let report = f.build();
     assert_eq!(
-        (report.state.as_str(), report.warnings),
-        ("built", 2),
+        (report.state.as_str(), report.errors),
+        ("failed", 2),
         "{report:?}"
     );
     let told = format!("{report:?}");

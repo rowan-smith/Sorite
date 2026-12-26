@@ -1163,9 +1163,10 @@ impl Debugger {
             })
             .collect();
         if shown {
+            let on_request = ide.debug_stacks_on_request();
             view.concurrency = Concurrency {
-                unread: debug_threads::next_unread(session),
-                notes: debug_threads::notes(&rules, view.threads.len(), &waits),
+                unread: debug_threads::next_unread(session, on_request),
+                notes: debug_threads::notes(&rules, view.threads.len(), &waits, on_request),
                 tasks: match (ide.debug_tasks(), ide.debug_task_query()) {
                     (_, None) => TaskSection::Unavailable,
                     (None, Some(runs)) => TaskSection::Ask(runs.to_owned()),

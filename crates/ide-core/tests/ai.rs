@@ -595,7 +595,8 @@ fn an_edit_plan_reaches_the_right_lines_of_a_closed_windows_file() {
         ide.preflight(&proposal).unwrap();
         let tx = ide.apply_proposal(&proposal, &|_, _| true).unwrap();
         let text = |ide: &Ide| {
-            let doc = ide.documents().find(|d| d.path == lib).unwrap().id;
+            let doc = ide.documents().find(|d| d.path.ends_with("src/lib.rs"));
+            let doc = doc.unwrap().id;
             ide.document(doc).unwrap().text.text()
         };
         assert_eq!(text(&ide), "pub fn a() {}\npub fn d() {}\npub fn c() {}\n");

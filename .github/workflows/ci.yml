@@ -1355,7 +1355,31 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then skip="--skip netcoredbg"; echo "::notice::netcoredbg: unsupported on arm64 macOS, not run"; fi
           # lldb-dap's own protocol log, read by the diagnosis step below.
           if [ "$RUNNER_OS" = Windows ]; then export LLDBDAP_LOG="$RUNNER_TEMP/lldb-dap.log"; fi
+          # lldb-dap 22.1.8, the newest, ends with an access violation when
+          # asked for the call stack of a blocked Rust thread, also without
+          # Sorite (run 51943415086). The next step asks it again.
+          if [ "$RUNNER_OS" = Windows ]; then skip="--skip blocked_rust_threads"; echo "::notice::call stacks of blocked Rust threads: lldb-dap ends on Windows, not run"; fi
           cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1 $skip
+      - name: Whether lldb-dap still ends at a blocked Rust thread, without Sorite (Windows)
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          # The program of the test that is left out above, read from it.
+          waits="$RUNNER_TEMP/lldb-waits"; mkdir -p "$waits/src"
+          printf '[package]\nname = "waits"\nversion = "0.1.0"\nedition = "2024"\n' > "$waits/Cargo.toml"
+          python -I -c "
+          import re, sys
+          text = open('crates/ide-core/tests/debug_real.rs', encoding='utf-8').read()
+          body = re.search(r'const RUST_WAITS: &str = \"\\\\\n(.*?)\n\";', text, re.S).group(1)
+          open(sys.argv[1], 'w', encoding='utf-8').write(body.replace('\\\\\"', '\"') + '\n')
+          " "$waits/src/main.rs"
+          (cd "$waits" && cargo build -q)
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "$(cygpath -m "$(command -v lldb-dap)")" "$(cygpath -m "$waits/target/debug/waits.exe")" "$(cygpath -m "$waits/src/main.rs")" 23 threads || code=$?
+          if [ "$code" = 0 ]; then
+            echo "::warning::lldb-dap reads the call stacks of blocked Rust threads now: run the test again and change the limitation"
+          else
+            echo "::notice::lldb-dap still ends (exit $code) at the call stacks of blocked Rust threads, without Sorite"
+          fi
       - name: Agentic debugging in a product build with a real lldb-dap (Windows)
         # ide-core without `testing`: the verified lldb-dap 22 drives an
         # agent session in an E-02 job object. macOS is refused (checked in
@@ -1399,19 +1423,6 @@ jobs:
           echo "== image LLVM: $("/c/Program Files/LLVM/bin/lldb.exe" --version | head -1)"
           code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "C:/Program Files/LLVM/bin/lldb-dap.exe" "$exe" "$src" 3 || code=$?
           echo "image lldb-dap without Sorite: exit $code"
-          # The call stacks of blocked threads end the pinned 22.1.8 too
-          # (run 51934386120): the program of the failing test, read from it.
-          waits="$d/waits"; mkdir -p "$waits/src"
-          printf '[package]\nname = "waits"\nversion = "0.1.0"\nedition = "2024"\n' > "$waits/Cargo.toml"
-          python -I -c "
-          import re, sys
-          text = open('crates/ide-core/tests/debug_real.rs', encoding='utf-8').read()
-          body = re.search(r'const RUST_WAITS: &str = \"\\\\\n(.*?)\n\";', text, re.S).group(1)
-          open(sys.argv[1], 'w', encoding='utf-8').write(body.replace('\\\\\"', '\"') + '\n')
-          " "$waits/src/main.rs"
-          (cd "$waits" && cargo build -q)
-          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "$(cygpath -m "$(command -v lldb-dap)")" "$(cygpath -m "$waits/target/debug/waits.exe")" "$(cygpath -m "$waits/src/main.rs")" 23 threads || code=$?
-          echo "pinned lldb-dap, call stacks of blocked threads, without Sorite: exit $code"
           # The newest stable LLVM release (diagnosis only; pinned in the
           # real-tools action if it is used for verification).
           # The newest stable release that has a Windows x64 installer (the

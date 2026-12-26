@@ -1748,17 +1748,24 @@ impl ResolveJob {
 const MAX_REASON: usize = 500;
 
 fn first_line(lines: &[String]) -> String {
-    // Gradle says that it failed first, and why below its own heading.
-    let start = lines
-        .iter()
-        .position(|l| l.trim() == "* What went wrong:")
-        .map_or(0, |i| i + 1);
-    lines[start..]
+    // Gradle says that it failed first, and why below its own heading: what
+    // could not be done, then the causes, each behind a `>`.
+    let gradle = lines.iter().position(|l| l.trim() == "* What went wrong:");
+    let mut lines = lines[gradle.map_or(0, |i| i + 1)..]
         .iter()
         .map(|l| l.trim())
-        .find(|l| !l.is_empty())
-        .unwrap_or("no message")
-        .to_owned()
+        .skip_while(|l| l.is_empty());
+    let Some(first) = lines.next() else {
+        return "no message".into();
+    };
+    let cause = lines
+        .take_while(|l| gradle.is_some() && !l.is_empty())
+        .filter_map(|l| l.strip_prefix("> "))
+        .last();
+    match cause {
+        Some(cause) => format!("{} ({})", first.trim_end_matches('.'), cause.trim()),
+        None => first.to_owned(),
+    }
 }
 
 /// Why a tool that answers with a file wrote none. Some, Maven among
@@ -1826,6 +1833,12 @@ mod tests {
         assert_eq!(
             first_line(&gradle),
             "Directory '/w' does not contain a Gradle build."
+        );
+        let nested = "* What went wrong:\nGradle could not start your build.\n> Cannot create service A.\n   > Access is denied\n\n* Try:\n> Run with --info";
+        let nested: Vec<String> = nested.lines().map(String::from).collect();
+        assert_eq!(
+            first_line(&nested),
+            "Gradle could not start your build (Access is denied)"
         );
         assert_eq!(reason(&[], b"[INFO] nothing wrong\n"), "no message");
         let long = format!("Error: {}", "x".repeat(5000));

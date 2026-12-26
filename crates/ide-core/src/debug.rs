@@ -1687,6 +1687,12 @@ impl Ide {
             .unwrap_or_default()
     }
 
+    /// Why the call stacks of all threads are not read unasked, when the
+    /// focused program's debugger can end at one.
+    pub fn debug_stacks_on_request(&self) -> Option<&'static str> {
+        self.debug_focused_provider()?.stacks_on_request()
+    }
+
     /// What reading the focused program's tasks runs in it, when its
     /// language can list them.
     pub fn debug_task_query(&self) -> Option<&'static str> {

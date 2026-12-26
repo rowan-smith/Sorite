@@ -94,6 +94,8 @@ The **Threads** tab shows the function and line each thread is in. Click a threa
 
 For C, C++ and Rust it also says what a blocked thread waits for: a lock, a condition, a message, another thread, time or input. Sorite works this out from the functions on the call stack. It cannot say which thread holds a lock, because debuggers don't report it.
 
+For Rust on Windows, Sorite reads a thread's call stack only when you click the thread, because LLDB can crash on a blocked Rust thread there. If that happens, debugging ends and you need to start it again.
+
 ![A paused Rust program with the Threads tab open: "reprice" and "restock" wait for a lock, "orders" waits for a message and "cleanup" waits for time to pass.](/img/docs/guides/debugging/threads-dark.png)
 
 For Python programs that use asyncio, press **Read Tasks** to list the unfinished tasks: where each one is suspended and which task it waits for. This runs asyncio's own functions in the paused program, so it happens only when you press the button. Click a task to go to its line. If tasks wait for each other in a circle, the tab says so.

@@ -177,6 +177,9 @@ impl LanguageProvider for FakeLang {
     fn thread_waits(&self) -> &[ide_core::languages::concurrency::WaitRule] {
         ide_core::languages::concurrency::NATIVE_WAITS
     }
+    fn stacks_on_request(&self) -> Option<&'static str> {
+        Some("It can end.")
+    }
     fn task_query(&self) -> Option<ide_core::languages::concurrency::TaskQuery> {
         Some(ide_core::languages::concurrency::TaskQuery {
             expression: "tasks()".into(),
@@ -1400,6 +1403,7 @@ fn a_provider_says_what_threads_wait_for_and_reads_the_tasks() {
     };
     assert_eq!(wait_of(&rules, &frames[1].name), Some(Wait::Lock));
 
+    assert_eq!(f.ide.debug_stacks_on_request(), Some("It can end."));
     assert_eq!(f.ide.debug_task_query(), Some("Runs tasks()."));
     assert_eq!(f.ide.debug_tasks(), None, "nobody asked yet");
     f.ide.debug_request_tasks().unwrap();
