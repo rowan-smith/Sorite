@@ -4245,12 +4245,12 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 | | Linux VM | Windows | macOS |
 |---|---|---|---|
-| Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | 11 failed in run 51990998517, fixed, **not run again yet** | 20 passed and 1 failed in run 51990998517, fixed, **not run again yet** |
+| Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | All 20 it has there passed in run [52004847510](https://github.com/rowan-smith/Sorite/actions/runs/52004847510) on `8166e2ba` | All 21 passed in run 52004847510 |
 | The window | Passed | Not verified | Not verified |
 | The steps of the WSL test, against the host in an environment as empty as WSL gives it | Passed | | |
-| A real distribution (`wsl_real`) | | Passed in run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) on `82c3de19`: Ubuntu 24.04, WSL 3.0.5, kernel 6.18 | |
+| A real distribution (`wsl_real`) | | Passed in run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) on `82c3de19`: Ubuntu 24.04, WSL 3.0.5, kernel 6.18. Passed again in run 52004847510 | |
 
-What run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) found in the loopback tests:
+What run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) found in the loopback tests, both fixed:
 
 - **Windows, a defect of the host:** no file opened ("it is not there"). The host follows links before it checks that a file is inside the folder, and Windows gives the result in another form (`\\?\C:\…`) than the folder has. It now uses the form that Sorite uses everywhere. The host is meant for Linux, so WSL was not affected.
 - **macOS, a fault of the test:** `a_host_that_floods_is_cut_off` waited in vain. A window reads at most four messages ahead, so a slow one makes the host wait, and what arrives then stays within the allowance of 400 a second. The test now reads everything at one instant, which does not depend on the machine's speed. The limits are unchanged.
@@ -4500,6 +4500,7 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `ordinary_flags_and_folders_are_not_refused`, `a_tool_that_is_not_there_yet_is_refused` (Windows, run 51934386120, their first) | Harness fault: they asked for `target/debug/app`, and a program is called `app.exe` there, so the build was refused for that | They ask for the program by its name on each system. So does the test of what is refused, `folders_of_programs_and_libraries_in_the_project_are_refused`, which would have passed on Windows for the wrong reason. Confirmed on Windows in run 51949852946 |
 | `a_problem_in_a_personal_folder_is_counted_and_not_told` (Windows, runs 51934386120 and 51943415086, its first two) | Harness fault, explained by the report the second run printed: the job for Windows and macOS sets `RUSTFLAGS: -D warnings`, the build inherits it as it would for the person, and the two warnings the test planted became errors. Sorite's report was right. Reproduced on Linux with the same flag | The test plants two errors, which no flag changes, and passes with and without it |
 | `an_edit_plan_reaches_the_right_lines_of_a_closed_windows_file` (Windows, run 51943415086, its first) | Harness fault: it looked for the opened file by the short form of the temporary folder's path (`RUNNER~1`), and the open file has the full one. The edit itself had been applied | It finds the file by its place in the project |
+| `tests_can_be_approved_while_the_projects_are_found_again` (macOS, run [52004847510](https://github.com/rowan-smith/Sorite/actions/runs/52004847510)) | Product defect on macOS, most likely from the code: a program of an agent that ended at once was reported as "failed to start: Invalid argument", although it ran. Its supervisor had already ended too, and macOS refuses to set a time limit on a connection whose other end is closed. Only the answer to a failed start allowed for that. Agent operation is off in product builds on macOS, so only test builds were affected | The refusal is ignored there, since a closed connection never makes a read wait. Test: `a_supervisor_that_has_already_ended_is_still_heard`, which builds that state on every system. It passes on Linux, where the defect never was; **not run on macOS yet** |
 
 **Extended run 51949852946 on `556c6be4`: Rust passed on Linux, Windows (3,959 tests) and macOS (4,049 tests), none failed.** It is the first run in which all three did for this state of the code. Its real tools found three more points ([findings](#p4-042-tools)): Gradle and two profiling tests.
 

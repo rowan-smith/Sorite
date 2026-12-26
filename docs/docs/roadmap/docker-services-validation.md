@@ -774,6 +774,8 @@ Extended run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51
 - **Real tools (javascript), Linux: failed; a product defect that gives this failure is fixed.** `js_debug_stops_in_a_page_of_a_real_browser` ended after 10.7 s with "Could not attach to main target". js-debug gives a browser 10 seconds to show its page, while Sorite allows a launch 60. A browser made to start 12 seconds late gives the same message every time; one 5 seconds late passes. Sorite now tells js-debug its own limit (`js_debug_waits_for_a_browser_that_starts_slowly`). That Chrome was slow on that machine is likely from the time it took, but the log does not show it. 60 runs of the unchanged test on the VM, and 3 with all processors busy, did not fail. The macOS failure above had another message and stays unresolved.
 - **C++ tools and the preview host, macOS: cancelled again, not verified.**
 
+Extended run [52004847510](https://github.com/rowan-smith/Sorite/actions/runs/52004847510) on `8166e2ba`, with both fixes: everything passed on Linux and Windows. All Docker tests against the real engine passed, the idle test side by side with the others, and so did both browser tests on Linux. All experimental builds, native and WebView, were made on the three systems. On macOS one test outside Docker failed ([the list](phase-4-validation.md#p4-040-ci)); JavaScript and C++ tools, the native workflows and the preview host were cancelled (**not verified** by this run).
+
 ### Open findings {#ds-010-open}
 
 - **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried. This needs a machine with them.

@@ -249,23 +249,29 @@ fn send(socket: &UnixStream, command: &Command, fds: &[BorrowedFd<'_>]) -> io::R
     wire::send(socket, &frame, fds)
 }
 
+/// Set how long a read waits. macOS refuses this (EINVAL) once the peer has
+/// closed, as a supervisor does after a failed start and after a program
+/// that ended at once. What it said is still there to read, and a read then
+/// never waits, so nothing is lost without the limit.
+fn read_within(socket: &UnixStream, within: Option<Duration>) -> io::Result<()> {
+    match socket.set_read_timeout(within) {
+        Err(err) if cfg!(target_os = "macos") && err.kind() == io::ErrorKind::InvalidInput => {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
 fn recv_within(socket: &UnixStream, within: Duration) -> io::Result<Reply> {
-    socket.set_read_timeout(Some(within))?;
+    read_within(socket, Some(within))?;
     let result = wire::recv(socket);
-    // macOS refuses socket options (EINVAL) once the peer has closed, as a
-    // supervisor does right after reporting a failed start: the reply
-    // read decides, and a failed reset matters only for a live supervisor.
-    let reset = socket.set_read_timeout(None);
+    read_within(socket, None)?;
     match result {
         Ok(Some((body, fds))) => {
             if !fds.is_empty() {
                 return Err(io::Error::other("unexpected descriptors"));
             }
-            let reply = Reply::decode(&body).map_err(io::Error::other)?;
-            if !matches!(reply, Reply::StartFailed { .. }) {
-                reset?;
-            }
-            Ok(reply)
+            Reply::decode(&body).map_err(io::Error::other)
         }
         Ok(None) => Err(io::Error::other("the supervisor closed the connection")),
         Err(err)
@@ -1022,5 +1028,33 @@ pub(crate) fn raw_status(code: Option<i32>, signal: Option<i32>) -> Option<i32> 
         (Some(code), _) => Some((code & 0xff) << 8),
         (None, Some(signal)) => Some(signal & 0x7f),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that ended at once was reported as "failed to start:
+    /// Invalid argument" on macOS, when the supervisor had already closed.
+    #[test]
+    fn a_supervisor_that_has_already_ended_is_still_heard() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let said = [
+            Reply::Started { pid: 7, start: 9 },
+            Reply::RootExited {
+                code: Some(0),
+                signal: None,
+            },
+        ];
+        for reply in &said {
+            wire::send(&theirs, &reply.encode().unwrap(), &[]).unwrap();
+        }
+        drop(theirs);
+        for reply in said {
+            assert_eq!(recv_within(&ours, ACK_WITHIN).unwrap(), reply);
+        }
+        let ended = recv_within(&ours, ACK_WITHIN).unwrap_err();
+        assert!(ended.to_string().contains("closed the connection"));
     }
 }
