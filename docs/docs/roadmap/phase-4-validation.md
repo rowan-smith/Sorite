@@ -4418,6 +4418,11 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `what_a_build_script_leaves_running_ends_with_the_build` (Windows, run 51920928082, its first) | Harness fault: the process the script left behind had inherited the pipe Cargo reads, and Cargo waits as long as anything holds it. The build could not end by itself; its time limit would have ended it | The shell starts the process, which passes no pipe on. **To be confirmed by the next Windows run** |
 | `the_scheduler_queues_bounds_and_enforces_the_total_deadline` (Linux, run 51920928082) | Harness race: a request that the test before had cancelled still held its place for a moment, so the first request waited and the second found the queue full | Every test of the file waits until no request of another one runs |
 | `a_hidden_monitor_takes_no_samples` (Linux, run 51921431044) | Harness race: while a process of another test ends, its memory cannot be read, and the monitor then gives no total, as it should | The test waits for a sample with a total |
+| `names_that_came_and_went…` a fourth time (Windows, run 51927798393) | Mostly the test, and a small part of the product. "7 paths wait" every time, after 60 saves: not a pile. The folder has five subfolders and two files, and Windows reports changed folders too, so exactly these seven are the likely content; the test could not say. One real gap: the names of the very last save were looked at again only with a next change | The status names the first waiting paths. The test now asks for the property itself: nothing waits that is not there, except the removed file the index knows. New files are looked at once more half a second after the last change. **To be confirmed by the next Windows run** |
+| `a_package_s_own_file_is_compared_and_not_followed`, `projects_and_imports_elsewhere_are_followed` (Windows, run 51927798393, their first) | Product defect on Windows for folders whose path has the long form `\\?\`: `..` in an import was not worked out, so an agent's .NET test run was refused. Nothing unsafe followed | Such paths are worked out by name. Test on every system: `a_verbatim_path_is_worked_out_by_name` |
+| `installed_tools_are_repaired_and_their_downloads_deleted` (macOS, run 51927798393) | Harness race: the tools found on the computer are listed above the button, and they arrived between looking for the button and pressing it | The test waits until the search for tools ended |
+
+Extended run 51927798393 on `62cd8a9a` (the first fixes of the independent review): the tests failed on Windows and macOS with the last three rows above and nothing else, and passed on Linux. The Intel macOS build was cancelled without a runner (**not verified**). Everything else passed. `an_agents_build_is_approved_from_the_agents_window` and `what_a_build_script_leaves_running_ends_with_the_build` passed on Windows.
 
 Run 51921431044 on `5a874494`, with real tools on Windows and macOS: C# providers and the corpus passed on all three systems. Rust on Linux failed with the last test above. Extended run 51920928082 on the same commit: Rust failed on Linux and Windows with the three tests before it. It passed on macOS. The push run 51920905977 passed on Linux; on Windows it [only compiled and checked](#p4-042-tiers).
 
@@ -4523,6 +4528,23 @@ CI on `5a874494` (this package) and on `bbb2ded6` (the independent review's firs
 
 Begun on 2026-12-26. All results are from hosted CI runners unless a line says otherwise. Physical machines stay with FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
 
+### Requirements {#p4-042-requirements}
+
+| Requirement | State and evidence |
+|---|---|
+| Corpus workflows and real-tool suites on each system | [Done](#p4-042-tools) on Linux x64, Windows x64 and macOS arm64 runners. Dependencies, packages, coverage and profiling on Windows and macOS: **result pending**, their jobs are new. Intel macOS: builds and starts under Rosetta, no suite |
+| Paths, letter case, process lifecycle, SDK discovery, WebView, international text, accessibility tree | The extended test suite on each system; findings in [the list](#p4-040-ci). Screen readers, input methods, scaling and GPU need physical machines (FINAL-000) |
+| Results labelled by kind of machine | Done; nothing here comes from a physical machine |
+| Defects fixed or recorded | [Findings](#p4-040-ci), [threads of LLDB](#p4-037-threads), [csharp-ls](#p4-042-csharp-ls) |
+| Every cell of the tables checked against evidence | [Done](#p4-042-tables) |
+| C# provider comparison on each system ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md)) | Passed on all three, with Roslyn's refactorings across three projects on macOS for the first time. Differences are listed by the test per provider, not hidden |
+| Security of attaching and of debug listeners on Windows and macOS (from P4-026) | Passed in extended runs on both: `attach_joins_a_running_process_and_detaching_leaves_it_running`, `this_process_and_process_0_are_never_attached`, `endpoints_name_this_computer_only`, `windows_owner_from_tasklist`. With real adapters, detaching from Python and Node.js leaves the program running. Who owns a listener can be told on Linux only and is reported as unknown elsewhere |
+| Monitoring of started programs (P4-037A) | `a_programs_history_comes_from_the_monitors_own_samples` and the measures of each system passed on Windows and macOS. Recording a running Java program there: **pending**, in the new jobs |
+| Leases on analysed files and waiting of agents (P4-034B) | All 20 tests of `analysis_leases` passed on Windows and macOS |
+| Agents, skills and capabilities (P4-035A) | Format, scope, hostile text and window tests passed on Windows and macOS |
+| The development MCP adapter (P4-034A) | **Linux only, by hand.** The protocol tests need the built application with a display and are ignored in CI, so nothing is claimed for Windows and macOS |
+| Web pages: Edge, Brave and a bundler's page; .NET workloads, MSVC libraries and the Windows SDK in the health checks | **Not verified** on any system. The first browser Sorite finds passed on all three; it looks for Chrome first, and the log does not say which it took |
+
 ### Real tools on Windows and macOS {#p4-042-tools}
 
 Run 51921431044 on `5a874494`, on hosted runners (Windows x64, macOS arm64):
@@ -4544,7 +4566,7 @@ The threads view failed because newer LLDB answers its first question about thre
 
 ### Language tables {#p4-042-tables}
 
-All 120 cells were compared with the logs of runs 51897257932, 51915383901, 51920928082 and 51921431044 (nine evidence tests that had [never run in CI](#p4-042-unrun) wait for the next one). A cell now names each system on which **all** of its evidence tests passed there. 88 of them gained at least one system, 233 entries in all. No cell claimed a system without evidence. A name of a system says where the tests ran, not that everything in the cell's status is complete; "partial" stays partial.
+All 120 cells were compared with the logs of runs 51897257932, 51915383901, 51920928082, 51921431044 and 51927798393. A cell now names each system on which **all** of its evidence tests passed there. 97 of them gained at least one system, 242 entries in all. The nine evidence tests that had [never run in CI](#p4-042-unrun) have passed there on Linux. No cell claimed a system without evidence. A name of a system says where the tests ran, not that everything in the cell's status is complete; "partial" stays partial.
 
 ### Why csharp-ls found fewer references on Windows {#p4-042-csharp-ls}
 

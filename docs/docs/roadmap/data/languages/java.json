@@ -280,7 +280,8 @@
         "doc:docs/docs/guides/frameworks.md#java"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-021"
     },

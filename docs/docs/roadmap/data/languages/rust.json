@@ -141,7 +141,8 @@
       "detail": "Per operation: Rename: verified; Move or rename files: verified; Move symbol: partial; Extract variable: verified; Extract constant: verified; Extract function: verified; Extract type: partial; Introduce parameter: unsupported; Inline: verified; Change signature: unsupported; Safe delete: unsupported; Organize imports: unsupported; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
       "package": "P4-014",
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ]
     },
     "cross-language": {
@@ -285,7 +286,8 @@
         "doc:docs/docs/guides/frameworks.md#rust"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-022"
     },
