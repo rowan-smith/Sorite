@@ -88,6 +88,13 @@ impl Format {
             Format::Massif => "Valgrind Massif",
         }
     }
+
+    /// Whether a frame's line is the one that was running, so one function
+    /// has a frame for each of its lines. V8 gives the line a function
+    /// starts at, which tells two functions of the same name apart.
+    fn lines_are_places(self) -> bool {
+        matches!(self, Format::JfrJson | Format::PerfScript | Format::Massif)
+    }
 }
 
 /// What the weights count.
@@ -496,28 +503,44 @@ impl Profile {
     }
 
     /// Functions by self weight (then total), heaviest first, at most
-    /// `limit`.
+    /// `limit`. A function that ran at several lines is one entry, whose
+    /// frame is its heaviest line.
     pub fn hotspots(&self, limit: usize) -> Vec<Hotspot> {
+        let functions = self.functions();
         let mut self_w: HashMap<u32, u64> = HashMap::new();
         let mut total_w: HashMap<u32, u64> = HashMap::new();
-        // Depth-first, counting how often each frame is on the current
-        // path, so a recursive frame's total is counted once per path.
+        // Each frame's own (total, self), to name a function's heaviest.
+        let mut places: HashMap<u32, (u64, u64)> = HashMap::new();
+        // Depth-first, counting how often each function is on the current
+        // path, so a recursive one's total is counted once per path.
         let mut on_path: HashMap<u32, u32> = HashMap::new();
+        let mut place_on_path: HashMap<u32, u32> = HashMap::new();
         // (node, entering): leave events undo the path count.
         let mut stack: Vec<(u32, bool)> = vec![(0, true)];
         while let Some((id, entering)) = stack.pop() {
             let node = &self.nodes[id as usize];
+            let function = functions[node.frame as usize];
             if !entering {
-                if let Some(c) = on_path.get_mut(&node.frame) {
+                if let Some(c) = on_path.get_mut(&function) {
+                    *c -= 1;
+                }
+                if let Some(c) = place_on_path.get_mut(&node.frame) {
                     *c -= 1;
                 }
                 continue;
             }
             if id != 0 {
-                *self_w.entry(node.frame).or_default() += node.self_weight;
-                let count = on_path.entry(node.frame).or_default();
+                *self_w.entry(function).or_default() += node.self_weight;
+                let place = places.entry(node.frame).or_default();
+                place.1 += node.self_weight;
+                let count = place_on_path.entry(node.frame).or_default();
                 if *count == 0 {
-                    *total_w.entry(node.frame).or_default() += node.total_weight;
+                    place.0 += node.total_weight;
+                }
+                *count += 1;
+                let count = on_path.entry(function).or_default();
+                if *count == 0 {
+                    *total_w.entry(function).or_default() += node.total_weight;
                 }
                 *count += 1;
                 stack.push((id, false));
@@ -526,11 +549,20 @@ impl Profile {
                 stack.push((*child, true));
             }
         }
+        let mut heaviest: HashMap<u32, ((u64, u64), u32)> = HashMap::new();
+        for (frame, weight) in places {
+            let best = heaviest
+                .entry(functions[frame as usize])
+                .or_insert((weight, frame));
+            if weight > best.0 || (weight == best.0 && frame < best.1) {
+                *best = (weight, frame);
+            }
+        }
         let mut out: Vec<Hotspot> = total_w
             .into_iter()
-            .map(|(frame, total_weight)| Hotspot {
-                frame,
-                self_weight: self_w.get(&frame).copied().unwrap_or(0),
+            .map(|(function, total_weight)| Hotspot {
+                frame: heaviest.get(&function).map_or(function, |(_, f)| *f),
+                self_weight: self_w.get(&function).copied().unwrap_or(0),
                 total_weight,
             })
             .collect();
@@ -542,6 +574,22 @@ impl Profile {
         });
         out.truncate(limit);
         out
+    }
+
+    /// For each frame, the first frame of the same function.
+    fn functions(&self) -> Vec<u32> {
+        let places = self.format.lines_are_places();
+        let mut first: HashMap<(&str, Option<&str>), u32> = HashMap::new();
+        (0u32..)
+            .zip(&self.frames)
+            .map(|(id, f)| {
+                if places {
+                    *first.entry((&f.name, f.file.as_deref())).or_insert(id)
+                } else {
+                    id
+                }
+            })
+            .collect()
     }
 
     /// The flame graph: one rectangle per node at least `min_fraction` of

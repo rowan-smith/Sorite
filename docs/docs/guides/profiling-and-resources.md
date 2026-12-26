@@ -13,7 +13,7 @@ Find where your program spends CPU time or allocates memory with each language's
 
 1. Create a run configuration of type **Profile** for the target (**Edit Run Configurations…**), or pick an existing one on the [toolbar](./toolbar.md).
 2. Choose **Profile**. The program runs under the profiler of its language as an ordinary task, in a [trusted folder](../architecture/security.md).
-3. When it ends, the profile opens with **hotspots** (self and total time per function), a **call tree** and a **flame graph**. Select a function to open its source line.
+3. When it ends, the profile opens with **hotspots** (self and total time per function), a **call tree** and a **flame graph**. Select a function to open its source line. A function that ran at several lines is listed once and opens at its heaviest line; the call tree and the flame graph keep the lines apart.
 
 | Language | Profiler (you install it unless noted) |
 |---|---|

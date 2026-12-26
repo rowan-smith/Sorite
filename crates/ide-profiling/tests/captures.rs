@@ -619,3 +619,50 @@ fn a_huge_timeline_is_bounded_and_counted() {
     assert_eq!(p.timeline.len(), ide_profiling::MAX_EVENTS);
     assert_eq!(p.timeline_dropped, 5);
 }
+
+/// One sample at a second line of `main` once hid the line that calls the
+/// work, and the function was listed twice.
+#[test]
+fn a_function_that_ran_at_several_lines_is_one_hotspot() {
+    let sample = |frames: &str| {
+        format!(
+            "jdk.ExecutionSample {{\n  state = \"STATE_RUNNABLE\"\n  stackTrace = [\n{frames}  ]\n}}\n\n"
+        )
+    };
+    let work = "    Deep.down(int) line: 6\n    Deep.down(int) line: 4\n    Deep.main(String[]) line: 12\n";
+    let mut text = sample(work).repeat(9);
+    text.push_str(&sample("    Deep.main(String[]) line: 13\n"));
+    let p = read(text.as_bytes(), "deep.txt").unwrap();
+    let listed: Vec<_> = (p.hotspots(usize::MAX).iter())
+        .map(|h| {
+            let f = p.frame(h.frame);
+            (f.name.as_str(), f.line, h.self_weight, h.total_weight)
+        })
+        .collect();
+    // `main` is on all ten stacks and `down` once on each of its nine,
+    // though it called itself from another line.
+    assert_eq!(
+        listed,
+        [("Deep.down", Some(6), 9, 9), ("Deep.main", Some(12), 1, 10),]
+    );
+}
+
+/// V8's line is where a function starts: two of the same name stay two.
+#[test]
+fn functions_of_the_same_name_in_a_v8_profile_stay_apart() {
+    let node = |id: u32, line: u32, children: &str| {
+        format!(
+            r#"{{"id":{id},"callFrame":{{"functionName":"run","scriptId":"1","url":"file:///a.js","lineNumber":{line},"columnNumber":0}},"children":[{children}]}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"nodes":[{{"id":1,"callFrame":{{"functionName":"(root)","scriptId":"0","url":"","lineNumber":-1,"columnNumber":-1}},"children":[2,3]}},{},{}],"startTime":0,"endTime":30,"samples":[2,3,3],"timeDeltas":[10,10,10]}}"#,
+        node(2, 4, ""),
+        node(3, 9, "")
+    );
+    let p = read(text.as_bytes(), "a.cpuprofile").unwrap();
+    let runs = (p.hotspots(usize::MAX).iter())
+        .filter(|h| p.frame(h.frame).name == "run")
+        .count();
+    assert_eq!(runs, 2);
+}

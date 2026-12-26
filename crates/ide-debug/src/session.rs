@@ -3289,24 +3289,30 @@ impl Drop for Session {
 /// runtime prints its error first and then a trace, the error's fields or
 /// its own version, so the last line alone often says nothing.
 fn failure_line(tail: &[String]) -> Option<&str> {
-    let named = |l: &&String| {
-        let l = l.trim_start();
-        // `TypeError: x`, `Error [ERR_X]: y`, `java.io.IOException: z`,
-        // `error: w`, but no `at …` line of a trace.
-        !l.starts_with("at ")
-            && l.split_once(':').is_some_and(|(kind, rest)| {
-                let kind = kind.split(" [").next().unwrap_or(kind);
-                let last = kind.rsplit(['.', ' ']).next().unwrap_or(kind);
-                !rest.trim().is_empty()
-                    && (last.ends_with("Error")
-                        || last.ends_with("Exception")
-                        || last.eq_ignore_ascii_case("error"))
-            })
-    };
+    fn is_error(kind: &str) -> bool {
+        let last = kind.rsplit(['.', ' ']).next().unwrap_or(kind);
+        last.ends_with("Error") || last.ends_with("Exception") || last.eq_ignore_ascii_case("error")
+    }
+    // `TypeError: x`, `Error [ERR_X]: y`, `java.io.IOException: z`,
+    // `error: w`, but no `at …` line of a trace.
+    fn named(l: &str) -> Option<&str> {
+        let l = l.trim();
+        let (kind, rest) = l.split_once(':')?;
+        let rest = rest.trim();
+        if l.starts_with("at ") || rest.is_empty() {
+            return None;
+        }
+        match kind.split_once(" [") {
+            // Node.js names the class first: `O [Error]: x`, where a
+            // minified program's class says nothing.
+            Some((class, "Error]")) if !is_error(class) => Some(rest),
+            Some((class, _)) => is_error(class).then_some(l),
+            None => is_error(kind).then_some(l),
+        }
+    }
     let words = |l: &&String| l.chars().any(char::is_alphanumeric);
-    (tail.iter().rfind(named))
-        .or_else(|| tail.iter().rfind(words))
-        .map(|l| l.trim())
+    (tail.iter().rev().find_map(|l| named(l)))
+        .or_else(|| tail.iter().rfind(words).map(|l| l.trim()))
 }
 
 #[cfg(test)]
@@ -3375,6 +3381,20 @@ mod failure_tests {
             "}",
         ];
         assert_eq!(of(&node).as_deref(), Some("Error: write EPIPE"));
+        // js-debug, whose classes are minified.
+        let class = [
+            "O [Error]: Unable to launch browser: \"Unable to attach to browser\"",
+            "    at a (/x/js-debug/src/dapDebugServer.js:93:8576)",
+            "  _cause: {",
+            "    id: 9240,",
+            "    showUser: true",
+            "  }",
+            "}",
+        ];
+        assert_eq!(
+            of(&class).as_deref(),
+            Some("Unable to launch browser: \"Unable to attach to browser\"")
+        );
         let python = ["Traceback (most recent call last):", "ValueError: no port"];
         assert_eq!(of(&python).as_deref(), Some("ValueError: no port"));
         assert_eq!(of(&["cannot start", "}"]).as_deref(), Some("cannot start"));
