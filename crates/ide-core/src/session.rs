@@ -227,6 +227,9 @@ mod toolchains;
 
 #[path = "debug.rs"]
 pub mod debug;
+#[cfg(feature = "remote-experiment")]
+#[path = "elsewhere.rs"]
+mod elsewhere;
 #[path = "prediction.rs"]
 pub mod prediction;
 #[path = "prediction_insight.rs"]

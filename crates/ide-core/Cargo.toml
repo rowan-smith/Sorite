@@ -64,6 +64,9 @@ editor-decorations = ["dep:ide-editor-decorations"]
 # The synthetic execution target for tests (PF-006A): injected latency,
 # lost and failed replies, forced disconnection. Never in a product build.
 testing = []
+# Documents whose file is in another place (P4-039A, experimental). Only
+# `ide-remote` turns it on; never in a product build.
+remote-experiment = []
 
 [dev-dependencies]
 # The crate's own integration tests use the test target.

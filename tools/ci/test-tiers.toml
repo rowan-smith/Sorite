@@ -31,6 +31,7 @@ ide-lang-javascript = ["dependencies", "generated"]
 ide-languages = ["declarations", "embedded_regions", "lsp_semantic", "markdown_injections", "structural_patterns", "toolchain_probes"]
 ide-preview-channel = ["channel_fuzz"]
 ide-agent-product = ["product"]
+sorite-workspace-host = ["elsewhere"]
 ide-process = ["console", "contained", "kernel_cgroup", "outbound", "supervisor"]
 ide-sys = ["process_metrics"]
 ide-schemas = ["real_files"]
@@ -50,6 +51,8 @@ ide-vcs-git = ["conflicts", "git", "history", "modules", "operations", "staging"
 # coverage_real, dependencies_real, dotnet_baseline, intelligence_real, packages_real, profiling_real, refactoring_real, relations_corpus, run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
 ide-services = ["docker_real"]
+# wsl_real: opt-in (#[ignore]); the manual job wsl-experiment runs it.
+sorite-workspace-host = ["wsl_real"]
 ide-artifacts-native = ["native_real"]
 ide-core = ["acceptance_real", "async_core", "coverage_real", "cpp_real", "crash_recovery", "soak", "debug_real", "dependencies_real", "dotnet_baseline", "dotnet_real", "hardening_acceptance", "intelligence_real", "java_real", "javascript_real", "packages_real", "profiling_real", "python_real", "refactoring_real", "relations_corpus", "run_configs_real", "rust_real", "tests_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]

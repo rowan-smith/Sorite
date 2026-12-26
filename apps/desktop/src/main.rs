@@ -72,6 +72,10 @@ pub struct Args {
     /// (P4-034A development bridge; only in builds with the feature).
     #[cfg(feature = "dev-agent-bridge")]
     pub agent_bridge: Option<app::agent_bridge::Options>,
+    /// Offer a folder in WSL (P4-039A experiment; only in builds with the
+    /// feature).
+    #[cfg(feature = "remote-experiment")]
+    pub remote: bool,
     /// What was chosen before the window, and why (diagnostics).
     pub renderer_note: String,
     /// Language servers to use instead of the configured ones (UI tests).
@@ -214,6 +218,8 @@ fn parse_args() -> Result<Args, String> {
                     bridge.minutes = Some(number);
                 }
             }
+            #[cfg(feature = "remote-experiment")]
+            Some("--remote") => args.remote = true,
             Some("--perf-startup") => args.perf_startup = true,
             Some("--splash") => args.splash = Some(true),
             Some("--no-splash") => args.splash = Some(false),

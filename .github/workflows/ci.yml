@@ -42,6 +42,10 @@ on:
         description: Also test the extension runtime prototypes on Linux, macOS and Windows (P4-036, advisory)
         type: boolean
         default: false
+      wsl_experiment:
+        description: Also test the WSL experiment in a real distribution on Windows (P4-039A, advisory)
+        type: boolean
+        default: false
       corpus:
         description: Also run the dogfooding corpus (restricted) on Linux, macOS and Windows (advisory)
         type: boolean
@@ -225,6 +229,11 @@ jobs:
         # Reports even when the suite above failed.
         if: ${{ !cancelled() && contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ') }}
         run: python3 tools/ci/agent_product.py
+      - name: The window of the WSL experiment (P4-039A, in no product build)
+        if: ${{ !cancelled() && needs.plan.outputs.tier == 'extended' && contains(format(' {0} ', env.PACKAGES), ' sorite-workspace-host ') }}
+        run: |
+          cargo clippy --locked -p sorite-desktop --features remote-experiment --all-targets -- -D warnings
+          cargo test --locked -p sorite-desktop --features remote-experiment --bin sorite elsewhere
       - name: Install runtime libraries for a headless launch
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
@@ -1102,6 +1111,69 @@ jobs:
         run: |
           ./build.sh --release
           NODE=$(which node) ./target/release/bench | tee "$GITHUB_STEP_SUMMARY"
+
+  wsl-host:
+    # Manual only (input wsl_experiment), never part of CI result: the
+    # workspace host of the WSL experiment (P4-039A), for the job below.
+    name: WSL experiment, host (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.wsl_experiment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p sorite-workspace-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sorite-workspace-host
+          path: target/debug/sorite-workspace-host
+          retention-days: 3
+
+  wsl-experiment:
+    # The same connection the window uses, to a real distribution: a task,
+    # a language server, a stopped distribution and a new connection.
+    name: WSL experiment (windows-latest, manual)
+    needs: wsl-host
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      SORITE_TEST_WSL: Ubuntu-24.04
+      WSL_UTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: sorite-workspace-host
+          path: wsl-host
+      - name: Install the distribution
+        shell: pwsh
+        run: |
+          wsl --version
+          wsl --install --distribution $env:SORITE_TEST_WSL --no-launch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl --list --verbose
+      - name: The host, Rust and a project inside it
+        shell: pwsh
+        run: |
+          @'
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -q && apt-get install -y -q gcc libc6-dev curl ca-certificates
+          mkdir -p ~/.local/share/sorite ~/sorite-wsl-test/src
+          cp wsl-host/sorite-workspace-host ~/.local/share/sorite/
+          chmod +x ~/.local/share/sorite/sorite-workspace-host
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rust-analyzer --component rust-src
+          printf '[package]\nname = "sorite-wsl-test"\nversion = "0.1.0"\nedition = "2021"\n' > ~/sorite-wsl-test/Cargo.toml
+          printf 'fn main() {\n    println!("said on {}", std::env::consts::OS);\n}\n' > ~/sorite-wsl-test/src/main.rs
+          uname -a
+          '@.Replace("`r", "") | Out-File -Encoding ascii -NoNewline prepare.sh
+          # Root, until somebody answers the questions of its first start.
+          wsl --distribution $env:SORITE_TEST_WSL --exec bash prepare.sh
+          exit $LASTEXITCODE
+      - name: A folder in a real distribution
+        shell: bash
+        run: cargo test --locked -p sorite-workspace-host --test wsl_real -- --ignored --nocapture
 
   corpus:
     # Manual only (input corpus), never part of CI result: the dogfooding

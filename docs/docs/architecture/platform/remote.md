@@ -7,7 +7,7 @@ sidebar_label: Remote development
 
 :::info[Status]
 
-Accepted in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). **Existing**: the execution-target foundation (PF-006A: target states, epochs, the synthetic test target) and execution targets on process specifications and services (PF-011); every launch follows its folder's target (P4-039); only the local target launches anything. **Nothing remote is implemented or approved**: the transport and the architecture decision belong to P4-039 (remote, SSH and WSL) and P4-038 (containers).
+Accepted in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). **Existing**: the execution-target foundation (PF-006A: target states, epochs, the synthetic test target) and execution targets on process specifications and services (PF-011); every launch follows its folder's target (P4-039); only the local target launches anything. **No product build can work on another machine.** The architecture is decided in [ADR 0117](../../adr/0117-remote-development.md); a [WSL experiment](../../development/wsl-experiment.md) exists outside product builds.
 
 :::
 

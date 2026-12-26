@@ -15,6 +15,7 @@ members = [
     "crates/ide-sys-job",
     "crates/ide-sys-fd",
     "crates/ide-agent-product",
+    "crates/ide-remote",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -50,6 +51,7 @@ members = [
     "crates/ide-editor-view",
     "crates/ide-workbench",
     "apps/desktop",
+    "apps/workspace-host",
     "tools/dev-mcp",
     "tools/perf",
 ]
@@ -136,6 +138,7 @@ ide-editor-view = { path = "crates/ide-editor-view" }
 ide-workbench = { path = "crates/ide-workbench" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-preview-channel = { path = "crates/ide-preview-channel" }
+ide-remote = { path = "crates/ide-remote" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-vcs-git = { path = "extensions/version-control/git" }

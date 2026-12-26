@@ -1,0 +1,29 @@
+[package]
+name = "sorite-workspace-host"
+description = "Experimental (P4-039A, ADR 0117): Sorite's core without a window, for a folder in another place such as a WSL distribution. In no product build."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "workspace_host"
+path = "src/host.rs"
+
+[[bin]]
+name = "sorite-workspace-host"
+path = "src/main.rs"
+
+[dependencies]
+ide-core.workspace = true
+ide-remote.workspace = true
+
+[dev-dependencies]
+# The person's side, to test both over one connection.
+ide-workbench = { workspace = true, features = ["remote-experiment"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

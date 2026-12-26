@@ -10,5 +10,7 @@ pub mod doc;
 pub mod keys;
 pub mod lint;
 pub mod model;
+#[cfg(feature = "remote-experiment")]
+pub mod remote;
 pub mod scopes;
 pub mod term;

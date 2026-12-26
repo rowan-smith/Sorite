@@ -21,12 +21,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 # (manifest, package) for every shipped binary.
 PRODUCTS = [
     ("Cargo.toml", "sorite-desktop"),
-    ("Cargo.toml", "sorite-preview-host"),
+    ("apps/preview-host/Cargo.toml", "sorite-preview-host"),
     ("apps/desktop-web/src-tauri/Cargo.toml", "sorite-desktop-web"),
 ]
 
 # crate -> features a product build must never enable.
-FORBIDDEN = {"ide-core": {"testing"}}
+# `remote-experiment` is the WSL experiment (P4-039A, ADR 0117).
+FORBIDDEN = {
+    "ide-core": {"testing", "remote-experiment"},
+    "ide-workbench": {"remote-experiment"},
+    "sorite-desktop": {"remote-experiment"},
+}
+# crates no product build may contain at all.
+ABSENT = {"ide-remote", "sorite-workspace-host"}
 
 FEATURE_LINE = re.compile(r'([A-Za-z0-9_-]+) feature "([^"]+)"')
 
@@ -68,8 +75,11 @@ def main() -> int:
             bad = violations(tree(manifest, package, crate))
             if bad:
                 failed.append(f"{package} enables {', '.join(bad)}")
+        for crate in ABSENT:
+            if tree(manifest, package, crate).strip():
+                failed.append(f"{package} contains {crate}")
     if failed:
-        print("A product build enables a test-only feature:", *failed, sep="\n  ")
+        print("A product build enables a test-only feature or experiment:", *failed, sep="\n  ")
         return 1
     print(f"release features: ok ({len(PRODUCTS)} products)")
     return 0

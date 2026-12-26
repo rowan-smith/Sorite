@@ -4211,7 +4211,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 | A contract so that work can run on a named target | [One rule](./remote-development-assessment.md#contract) for every process: it goes to the target of its folder, or is refused |
 | Contract tests with a loopback target | `nothing_of_a_folder_elsewhere_starts_here` (a task, a terminal and Git, none of which names a target; closing the folder ends it), `a_folder_on_another_target_starts_nothing_here` (`ide-process`); the synthetic target's older tests pass unchanged |
 | Local behaviour unchanged | The regression suites below |
-| A slice on WSL or SSH | Not started. WSL approved on 2026-12-26 as P4-039A |
+| A slice on WSL or SSH | WSL: approved on 2026-12-26, built as the experiment [P4-039A](#p4-039a). SSH: not started |
 | Attaching a debugger to another computer | Assessed: keep refusing it. The adapter attaches on the other machine once there is a workspace host |
 
 **The gap that was closed.** Only the language server client and the debug adapter connection named a target ([found with Sorite](#p4-038)). Everything else would have started on this machine for a folder that belongs elsewhere. The rule sits in `Supervisor::spawn`, with a check for terminals, which start another way. Its cost for a local folder is one lock on an empty list for each started process.
@@ -4219,6 +4219,61 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 **Interface.** None: nothing a person can choose exists yet.
 
 **Not verified.** No WSL, SSH or container was used. The comparison rests on this code, the synthetic target and the documentation of other editors.
+
+## P4-039A: experimental workspace host in WSL {#p4-039a}
+
+**State: built as an experiment on 2026-12-26. Not production-ready, in no product build, and not yet tried in WSL itself.** How to try it: [WSL experiment](../development/wsl-experiment.md).
+
+| Requirement | Result |
+|---|---|
+| A separate program that holds the existing core | `sorite-workspace-host` (`apps/workspace-host`). It calls `ide-core`; no part of the core is written twice |
+| One protocol that knows nothing of WSL | Over the input and output of a started program. `crates/ide-remote`, below the core like every library ([ADR 0050](../adr/0050-platform-contracts-crate.md)). Only its `wsl.rs` knows how WSL starts one. SSH and containers are not implemented |
+| Version negotiation | Both sides name their version; a different one is refused with both numbers (`another_version_is_refused_with_both_numbers`) |
+| Unsaved text stays here; edits and saves name a revision | `a_file_is_edited_here_and_saved_there`, `the_host_refuses_what_is_not_the_text_it_has` |
+| A file that changed there asks | `a_file_that_changed_there_is_never_overwritten_unasked`: also when it changes again between the question and the answer |
+| Cancellation | `a_cancelled_question_is_answered_once`. A save is not taken back; its answer says what became of it. A task is stopped (`a_task_runs_there_and_can_be_stopped`) |
+| A lost connection loses no text | `a_lost_connection_loses_no_text`, `after_a_lost_connection_two_changed_texts_ask` |
+| Trust for each target, target added by the person | Asked before anything is started, held for the session only, never stored. No file of a folder can name a target |
+| One task and one language server there | Cargo and rust-analyzer, [measured below](#p4-039a-measurements) |
+| Everything else is refused and never runs here | The document has no file here, so no local feature applies to it. The protocol has no message for anything else |
+| Settings, consent, credentials and AI calls stay here | The protocol has no message for them. The host starts with an empty settings folder and a credential store in memory |
+| The host is not trusted | `what_is_not_a_message_ends_the_connection` (seven kinds), `an_answer_to_nothing_or_to_something_else_ends_the_connection`, `a_name_that_leads_elsewhere_ends_the_connection`, `a_host_that_floods_is_cut_off`, `a_silent_host_is_given_up`, `a_host_cannot_change_a_text_that_was_edited_here` |
+| No listener, no debugger attach, no remote Docker | None exists |
+| Not in release packages | `release_features.py`. Its entry for the preview host named the wrong workspace and therefore checked nothing of it; this is corrected |
+
+### Checks {#p4-039a-checks}
+
+| | Linux VM | Windows | macOS |
+|---|---|---|---|
+| Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | **Not verified yet** | **Not verified yet** |
+| The window | Passed | Not verified | Not verified |
+| The steps of the WSL test, against the host in an environment as empty as WSL gives it | Passed | | |
+| A real distribution | | **Not verified yet**: manual job `wsl_experiment` | |
+
+### Measurements {#p4-039a-measurements}
+
+One run on the Linux VM with an unoptimised build, host and window on the same machine. They say nothing about WSL.
+
+| | |
+|---|---|
+| Connected, folder open | 32 ms |
+| Tasks found; `cargo run` ended | 16 ms; 117 ms |
+| First problem from rust-analyzer, in text that is not saved | 2.7 s after typing, with the server's start |
+| Connected again after the host was killed | 32 ms |
+
+### Limits {#p4-039a-limits}
+
+- The host is not installed for the person. Both sides are built from one commit.
+- `wsl.exe` starts the host without the person's shell profile. A tool that only the profile puts on `PATH` is found when [discovery](../architecture/toolchains.md) knows its place, as it does for rustup.
+- Problems are the only language feature. There is no completion, navigation or formatting.
+- Of a task whose output exceeds 4 MiB the rest is not shown.
+- A task that reads input or needs a terminal is not offered.
+- A chat in Sorite can be given such a document like any text without a file. That stays the person's choice, under the existing consent.
+- Not verified: a screen reader, a slow or lossy connection beyond the tests' cuts, and any physical machine (ADR 0098).
+
+### Sorite used for this work {#p4-039a-dogfooding}
+
+Session 30 of the [persistent CLI](#persistent-cli), by the development agent, on the finished change: 5 calls, 1 refused, 117 s waiting, of which 114 s while rust-analyzer loaded. The question was where a document without a file is treated in a way that is wrong for one whose file is elsewhere. The references of one field (2.6 s) gave all its uses in 25 files. **It found a defect:** closing such a file with **Save** answered "it has no location yet; use Save As" instead of saving it there. It is fixed and in the window's test. The refused call named a file that was not opened first; the message said so. No saving of time or tokens is claimed.
 
 ## P4-040: reliability and recovery {#p4-040}
 
@@ -4720,7 +4775,7 @@ Delivered means that the requirement is in the product and that its tests passed
 | [P4-037](#p4-037) | 5 of 5 |  |
 | [P4-037A](#p4-037a) | 5 of 6 | Partial: Live recording for Java only; on Windows not for a program Maven or Gradle started. |
 | [P4-038](#p4-038) | 1 of 4 | Partial: Development containers are recognised; building and starting one waits for the Docker packages. Not delivered: Services started together from a Compose file: DS-011. Not delivered: Execution profiles for each environment: assessed, not built. |
-| [P4-039](#p4-039) | 2 of 3 | Deferred: The slice on WSL is P4-039A, approved on 2026-12-26 as an experiment, not started. |
+| [P4-039](#p4-039) | 2 of 3 | Deferred: The slice on WSL is P4-039A, approved on 2026-12-26 and built as an [experiment](#p4-039a), not verified in WSL. |
 | [P4-040](#p4-040) | 6 of 6 |  |
 | [P4-041](#p4-041) | 6 of 6 |  |
 | [P4-042](#p4-042) | 5 of 5 |  |

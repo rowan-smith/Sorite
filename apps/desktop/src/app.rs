@@ -308,6 +308,9 @@ pub struct SoriteApp {
     /// The development agent bridge (P4-034A), when started with it.
     #[cfg(feature = "dev-agent-bridge")]
     bridge: Option<agent_bridge::Bridge>,
+    /// A folder in WSL (P4-039A experiment), when started with `--remote`.
+    #[cfg(feature = "remote-experiment")]
+    elsewhere: Option<elsewhere_ui::Elsewhere>,
     /// Whose names shortcut hints outside menus use: this platform's, or
     /// one fixed by UI tests so recorded scenes read the same on every OS.
     pub(crate) key_labels: Platform,
@@ -539,6 +542,10 @@ impl SoriteApp {
             ide,
             #[cfg(feature = "dev-agent-bridge")]
             bridge: args.agent_bridge.map(agent_bridge::Bridge::Pending),
+            #[cfg(feature = "remote-experiment")]
+            elsewhere: args
+                .remote
+                .then(|| elsewhere_ui::Elsewhere::new(&cc.egui_ctx)),
             key_labels,
             shell: Shell::new(layouts),
             labels: crate::labels::Labels::default(),
@@ -794,6 +801,10 @@ impl SoriteApp {
     /// format on save on for the language and a server that formats, the
     /// file is formatted first (the save happens whatever it answers).
     fn save_in_background(&mut self, id: DocumentId) {
+        #[cfg(feature = "remote-experiment")]
+        if self.save_elsewhere(id) {
+            return;
+        }
         if self.ide.document(id).is_some_and(|d| d.untitled) {
             self.open_save_as(id);
             return;
@@ -884,6 +895,14 @@ impl SoriteApp {
     }
 
     fn save(&mut self, id: DocumentId) -> bool {
+        #[cfg(feature = "remote-experiment")]
+        if self.save_elsewhere(id) {
+            // The answer comes from another computer: not closed before it.
+            self.notify(Notice::Info(
+                "The file is being saved where it is. Close it once it is saved.".into(),
+            ));
+            return false;
+        }
         match self.ide.save(id) {
             Ok(()) => true,
             Err(SaveError::Conflict { external, .. }) => {
@@ -3095,11 +3114,20 @@ impl SoriteApp {
             ui.label(egui::RichText::new(ide_workbench::model::icons::TAGLINE).weak());
         }
 
-        let Some(workspace) = self.ide.workspace() else {
-            self.welcome_page(ui);
-            return;
+        // A file elsewhere needs no folder here.
+        #[cfg(feature = "remote-experiment")]
+        let elsewhere = self.active().is_some_and(|id| self.ide.is_elsewhere(id));
+        #[cfg(not(feature = "remote-experiment"))]
+        let elsewhere = false;
+        let trusted = match self.ide.workspace() {
+            Some(workspace) => workspace.trust().is_trusted(),
+            None if elsewhere => true,
+            None => {
+                self.welcome_page(ui);
+                return;
+            }
         };
-        if !workspace.trust().is_trusted() {
+        if !trusted {
             let trust = crate::components::banner(
                 ui,
                 "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off.",
@@ -5090,6 +5118,8 @@ impl eframe::App for SoriteApp {
         }
         self.follow_previews(&ctx);
         self.shell_frame(ui);
+        #[cfg(feature = "remote-experiment")]
+        self.elsewhere_frame(&ctx);
 
         // Before the dialog draws: it may move focus into itself.
         self.dialog_focus.track(&ctx, self.dialog.is_some());
@@ -5165,6 +5195,9 @@ mod toolbar_ui;
 #[path = "run_configs_ui.rs"]
 mod run_configs_ui;
 
+#[cfg(feature = "remote-experiment")]
+#[path = "elsewhere_ui.rs"]
+pub(crate) mod elsewhere_ui;
 #[path = "extension_profiles_ui.rs"]
 mod extension_profiles_ui;
 #[path = "extensions_ui.rs"]

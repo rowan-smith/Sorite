@@ -68,4 +68,5 @@ Conditions:
 - The slice includes document changes checked against a revision, cancellation, recovery after a lost connection, version negotiation, and trust for each target.
 - An operation that is not available remotely is refused. It never runs here instead.
 - The slice is placed so that it does not hold up the reliability and acceptance work of Phase 4.
+- The slice is built as an experiment outside every product build ([P4-039A](../roadmap/phase-4-validation.md#p4-039a)).
 - Checks on physical machines stay outstanding under [ADR 0098](./0098-verification-policy-and-frontend-roles.md) and FINAL-000.

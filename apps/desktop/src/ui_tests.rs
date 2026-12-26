@@ -4568,6 +4568,10 @@ mod dependencies;
 #[path = "profiler_tests.rs"]
 mod profiler;
 
+#[cfg(feature = "remote-experiment")]
+#[path = "elsewhere_tests.rs"]
+mod elsewhere;
+
 #[path = "http_tests.rs"]
 mod http;
 
@@ -4622,6 +4626,7 @@ fn views_reach_files_only_through_the_core() {
         "test_explorer_tests.rs",
         "dependencies_tests.rs",
         "profiler_tests.rs",
+        "elsewhere_tests.rs",
         "http_tests.rs",
         "services_tests.rs",
         "change_requests_tests.rs",

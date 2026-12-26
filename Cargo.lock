@@ -2596,6 +2596,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-remote"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-schemas"
 version = "0.1.0"
 dependencies = [
@@ -2735,6 +2745,7 @@ dependencies = [
  "ide-language-api",
  "ide-preview-channel",
  "ide-profiling",
+ "ide-remote",
  "ide-terminal",
  "ide-vcs",
  "serde_json",
@@ -4966,6 +4977,7 @@ dependencies = [
  "ide-editor-view",
  "ide-preview-channel",
  "ide-process",
+ "ide-remote",
  "ide-vcs",
  "ide-workbench",
  "log",
@@ -4973,6 +4985,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "serde_json",
+ "sorite-workspace-host",
  "tempfile",
 ]
 
@@ -4989,6 +5002,16 @@ version = "0.1.0"
 dependencies = [
  "ide-core",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "sorite-workspace-host"
+version = "0.1.0"
+dependencies = [
+ "ide-core",
+ "ide-remote",
+ "ide-workbench",
  "tempfile",
 ]
 
