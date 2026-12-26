@@ -418,6 +418,12 @@ fn installed_tools_are_repaired_and_their_downloads_deleted() {
     let mut h = ws.open();
     h.state_mut()
         .open_settings(Some(ide_workbench::model::settings::Category::Languages));
+    // The installations found are listed above the buttons: when they arrive
+    // between looking for a button and pressing it, the press hits another
+    // place (macOS, run 51927798393).
+    wait_until(&mut h, "the tools to be listed", |app| {
+        app.ide.toolchains().is_some() && !app.ide.toolchains_discovering()
+    });
     frames(&mut h, 3);
     let press = |h: &mut Harness<'static, SoriteApp>, label: &str| {
         into_view(h, egui_kittest::kittest::by().label(label));

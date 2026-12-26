@@ -462,25 +462,33 @@ fn names_that_came_and_went_do_not_pile_up_while_work_is_held() {
     until(&mut f.ide, "the changes to be queued", |ide| {
         status(ide).is_some_and(|s| s.queued >= 2)
     });
-    // The last save's names may still be on their way: a file that is there
-    // when the first report is read goes with the report that it went. All
-    // work is held, so what piles up stays, however long this waits.
+    // Only what is there may wait, and the removed file the index knows.
+    // How many that are depends on the system: Windows also reports the
+    // folders. A name that came and went waits for nothing. The last save's
+    // may still be on their way. All work is held, so what piles up stays,
+    // however long this waits.
     let settled = Instant::now() + Duration::from_secs(10);
-    let mut queued = usize::MAX;
-    while queued > 6 && Instant::now() < settled {
+    let waiting = loop {
         f.ide.poll(Instant::now());
+        let waiting = status(&f.ide).unwrap().waiting;
+        let went: Vec<_> = waiting
+            .iter()
+            .filter(|p| **p != gone && !p.exists())
+            .collect();
+        if went.is_empty() {
+            break waiting;
+        }
+        assert!(
+            Instant::now() < settled,
+            "after 60 saves of one file these wait and are not there: {went:?}"
+        );
         std::thread::sleep(Duration::from_millis(5));
-        queued = status(&f.ide).unwrap().queued;
-    }
-    let there: Vec<_> = fs::read_dir(&f.root)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name())
-        .collect();
-    assert!(
-        queued <= 6,
-        "{queued} paths wait after 60 saves of one file; the folder has {there:?}"
-    );
+    };
+    let queued = status(&f.ide).unwrap().queued;
+    let entries = fs::read_dir(&f.root).unwrap().count();
+    assert_eq!(waiting.len(), queued, "each is waiting once: {waiting:?}");
+    // The folder itself, what is in it, and the removed file.
+    assert!(queued <= entries + 2, "{waiting:?}");
     f.ide.set_power_save(false);
     until(&mut f.ide, "the held work", |ide| {
         idle(ide) && lines_of(ide, &gone).is_none()

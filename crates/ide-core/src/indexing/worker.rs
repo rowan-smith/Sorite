@@ -184,6 +184,9 @@ pub enum Phase {
     Stopped,
 }
 
+/// Paths of waiting work that the status names.
+pub const MAX_WAITING: usize = 32;
+
 /// The coordinator's status, read by the owner thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexingStatus {
@@ -191,6 +194,8 @@ pub struct IndexingStatus {
     pub mode: Mode,
     pub reason: Reason,
     pub queued: usize,
+    /// The first of them, at most [`MAX_WAITING`], while work waits.
+    pub waiting: Vec<PathBuf>,
     /// Files indexed this session.
     pub indexed: u64,
     /// Files found unchanged since their checkpoint.
@@ -216,6 +221,7 @@ impl IndexingStatus {
             mode: Mode::Normal,
             reason: Reason::None,
             queued: 0,
+            waiting: Vec::new(),
             indexed: 0,
             unchanged: 0,
             folders: 0,
@@ -605,9 +611,12 @@ enum Outcome {
 /// temporary file can be one of them. The report that it went can be missing
 /// (Windows keeps a name for a moment while its file is being removed), and
 /// then it would wait in the queue for nothing. So they are looked at again
-/// with the next change.
+/// with the next change, and once after the last one.
 #[derive(Default)]
 struct Passing(std::collections::VecDeque<PathBuf>);
+
+/// How long after the last change its new files are looked at again.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 impl Passing {
     /// Few, because each costs a look per change.
@@ -658,6 +667,8 @@ pub(crate) struct Coordinator {
     /// Racy files to confirm after [`RACY`], and when the last was noted.
     racy_files: Vec<PathBuf>,
     passing: Passing,
+    /// New files wait that were not looked at again since.
+    look_again: bool,
     racy_since: Option<Instant>,
     /// The coordinator this one replaces: waited for on this thread
     /// before anything is written.
@@ -708,6 +719,7 @@ impl Coordinator {
             gaps: false,
             racy_files: Vec::new(),
             passing: Passing::default(),
+            look_again: false,
             racy_since: None,
             previous: Vec::new(),
             reset: Vec::new(),
@@ -822,13 +834,22 @@ impl Coordinator {
                     (Mode::Paused, _) => Some(SAMPLE_EVERY),
                     _ => Some(Duration::from_millis(250)),
                 };
+                // One timed wake after a change, then no polling.
+                let wait = if self.look_again {
+                    Some(wait.map_or(LOOK_AGAIN, |w| w.min(LOOK_AGAIN)))
+                } else {
+                    wait
+                };
                 let got = match wait {
                     None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(d) => self.rx.recv_timeout(d),
                 };
                 match got {
                     Ok(cmd) => self.apply(cmd),
-                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.look_again = false;
+                        self.forget_passed();
+                    }
                     Err(RecvTimeoutError::Disconnected) => return self.stop(),
                 }
                 continue;
@@ -950,13 +971,17 @@ impl Coordinator {
         }
     }
 
+    fn forget_passed(&mut self) {
+        for path in self.passing.went() {
+            self.sched.forget_file(&path);
+        }
+    }
+
     fn apply(&mut self, cmd: Command) {
         self.status.commands += 1;
         match cmd {
             Command::Changed(paths) => {
-                for path in self.passing.went() {
-                    self.sched.forget_file(&path);
-                }
+                self.forget_passed();
                 for path in paths {
                     self.changed(path);
                 }
@@ -1033,6 +1058,7 @@ impl Coordinator {
             if !gone || recorded {
                 if !recorded {
                     self.passing.add(path.clone());
+                    self.look_again = true;
                 }
                 self.sched
                     .push(Work::File(path.clone()), Priority::Background);
@@ -1745,6 +1771,11 @@ impl Coordinator {
         let stats = self.sched.stats();
         self.status.phase = phase;
         self.status.queued = stats.queued;
+        self.status.waiting = if phase == Phase::Waiting {
+            self.sched.first(MAX_WAITING)
+        } else {
+            Vec::new()
+        };
         self.status.coarsened = stats.coarsened;
         self.status.limits = self
             .limit_hits

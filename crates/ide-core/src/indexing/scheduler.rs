@@ -141,6 +141,19 @@ impl Scheduler {
         }
     }
 
+    /// The paths of the first `most` items, in no promised order.
+    pub fn first(&self, most: usize) -> Vec<PathBuf> {
+        self.classes
+            .iter()
+            .flatten()
+            .take(most)
+            .map(|w| match w {
+                Work::File(path) => path.clone(),
+                Work::Reconcile { folder, .. } => folder.clone(),
+            })
+            .collect()
+    }
+
     /// Queue `work` at `priority`. Already queued: moved up if `priority`
     /// is higher, and a reconciliation's forced indexers are merged.
     pub fn push(&mut self, work: Work, priority: Priority) {
