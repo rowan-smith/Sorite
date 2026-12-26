@@ -127,7 +127,53 @@ pub(crate) fn lock(of: &Path, what: &str) -> Result<Lock, String> {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
+            // Windows refuses the name of a file that is just being deleted:
+            // the last holder is letting go.
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && start.elapsed() <= LOCK_WAIT =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             Err(e) => return Err(format!("could not lock {what}: {e}")),
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// A lock file that is deleted while somebody still has it open keeps
+    /// its name, refused to everybody, until that one closes it.
+    #[test]
+    fn a_lock_that_is_being_deleted_is_waited_for() {
+        const DELETE_AND_READ: u32 = 0x0001_0000 | 0x8000_0000;
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        let path = file.with_extension("lock");
+        std::fs::write(&path, "somebody").unwrap();
+        let reader = std::fs::File::open(&path).unwrap();
+        let deleting = std::fs::OpenOptions::new()
+            .access_mode(DELETE_AND_READ)
+            .custom_flags(DELETE_ON_CLOSE)
+            .open(&path)
+            .unwrap();
+        drop(deleting);
+        let refused = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| lock(&file, "the settings").map(|l| l.held()));
+            std::thread::sleep(Duration::from_millis(100));
+            drop(reader);
+            assert_eq!(waiting.join().unwrap(), Ok(true));
+        });
     }
 }
