@@ -390,7 +390,6 @@ impl Ide {
         }
         self.agent_call(cx, request, "build.run")?;
         let target = self.agent_build_target(session, configuration)?;
-        self.agent_build_room(&target)?;
         let subject = BuildSubject::Build {
             configuration: configuration.to_owned(),
         };
@@ -409,6 +408,13 @@ impl Ide {
                 })
                 .cloned()
         });
+        // Local packages can lie outside the project's folder.
+        let folders = found
+            .as_ref()
+            .and_then(|a| self.session_builds(session)?.plans.get(&a.id)?.now()?.ok())
+            .map(|plan| plan.definition.folders.clone())
+            .unwrap_or_default();
+        self.agent_build_room(&target, &folders)?;
         let start = match found {
             Some(a) if a.state == BuildApprovalState::Reading => {
                 AgentBuildStart::Reading { approval: a.id }
@@ -503,11 +509,20 @@ impl Ide {
     }
 
     /// Refuse a build that would disturb the person's work, or whose result
-    /// would not match what they see.
-    fn agent_build_room(&self, target: &Target) -> Result<(), ContractError> {
+    /// would not match what they see. `folders`: where the packages it
+    /// compiles lie, once they are known.
+    fn agent_build_room(
+        &self,
+        target: &Target,
+        folders: &std::collections::BTreeSet<PathBuf>,
+    ) -> Result<(), ContractError> {
         let unsaved: Vec<String> = self
             .documents()
-            .filter(|d| d.is_dirty() && d.path.starts_with(&target.root))
+            .filter(|d| {
+                d.is_dirty()
+                    && (d.path.starts_with(&target.root)
+                        || folders.iter().any(|f| d.path.starts_with(f)))
+            })
             .map(|d| {
                 self.relative_in_root(&d.path)
                     .unwrap_or_else(|| d.path.display().to_string())
@@ -555,10 +570,19 @@ impl Ide {
 
     /// The person starts something in `root`: refused, with a notice, while
     /// an agent builds there. Their view of it has the button to stop it.
-    pub(crate) fn agent_build_in_the_way(&mut self, root: &Path) -> Result<(), String> {
+    pub(crate) fn agent_build_in_the_way(
+        &mut self,
+        root: &Path,
+        holder: Holder,
+    ) -> Result<(), String> {
         let Some((_, run, _)) = self.agent_live_builds().find(|(_, _, r)| r == root) else {
             return Ok(());
         };
+        if holder != Holder::Person {
+            return Err(
+                "an agent's build is replacing programs of this folder; wait until it ended".into(),
+            );
+        }
         let mut spec = crate::notifications::NotificationSpec::new(
             crate::notifications::NotificationLevel::Warning,
             crate::notifications::NotificationSource::Subsystem("tasks"),

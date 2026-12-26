@@ -601,6 +601,40 @@ enum Outcome {
     Gone,
 }
 
+/// The newest files that were queued without being known: a save's
+/// temporary file can be one of them. The report that it went can be missing
+/// (Windows keeps a name for a moment while its file is being removed), and
+/// then it would wait in the queue for nothing. So they are looked at again
+/// with the next change.
+#[derive(Default)]
+struct Passing(std::collections::VecDeque<PathBuf>);
+
+impl Passing {
+    /// Few, because each costs a look per change.
+    const MAX: usize = 8;
+
+    fn add(&mut self, path: PathBuf) {
+        self.0.retain(|p| *p != path);
+        if self.0.len() == Self::MAX {
+            self.0.pop_front();
+        }
+        self.0.push_back(path);
+    }
+
+    /// Those that are gone now.
+    fn went(&mut self) -> Vec<PathBuf> {
+        let mut went = Vec::new();
+        self.0.retain(|path| {
+            let there = std::fs::symlink_metadata(path).is_ok();
+            if !there {
+                went.push(path.clone());
+            }
+            there
+        });
+        went
+    }
+}
+
 pub(crate) struct Coordinator {
     roots: Vec<Root>,
     indexers: Vec<Arc<dyn Indexer>>,
@@ -623,6 +657,7 @@ pub(crate) struct Coordinator {
     gaps: bool,
     /// Racy files to confirm after [`RACY`], and when the last was noted.
     racy_files: Vec<PathBuf>,
+    passing: Passing,
     racy_since: Option<Instant>,
     /// The coordinator this one replaces: waited for on this thread
     /// before anything is written.
@@ -672,6 +707,7 @@ impl Coordinator {
             listed: false,
             gaps: false,
             racy_files: Vec::new(),
+            passing: Passing::default(),
             racy_since: None,
             previous: Vec::new(),
             reset: Vec::new(),
@@ -918,6 +954,9 @@ impl Coordinator {
         self.status.commands += 1;
         match cmd {
             Command::Changed(paths) => {
+                for path in self.passing.went() {
+                    self.sched.forget_file(&path);
+                }
                 for path in paths {
                     self.changed(path);
                 }
@@ -971,7 +1010,9 @@ impl Coordinator {
             );
         }
         let meta = std::fs::symlink_metadata(&path);
-        let gone = matches!(&meta, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        // Windows denies access to a name whose file is being removed, and
+        // reports nothing more about it.
+        let gone = meta.is_err();
         if meta.is_ok_and(|m| m.is_dir()) {
             self.sched.push(
                 Work::Reconcile {
@@ -988,7 +1029,11 @@ impl Coordinator {
             // for as long as background work is held back. One that was
             // still there when its first report was read is queued, and
             // forgotten with the report that it went.
-            if !gone || self.recorded(&path) {
+            let recorded = self.recorded(&path);
+            if !gone || recorded {
+                if !recorded {
+                    self.passing.add(path.clone());
+                }
                 self.sched
                     .push(Work::File(path.clone()), Priority::Background);
             } else {
@@ -1845,6 +1890,26 @@ mod tests {
         ));
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["a.rs", "b c.txt"]);
         assert_eq!(dirs.into_iter().collect::<Vec<_>>(), ["src"]);
+    }
+
+    #[test]
+    fn a_new_file_that_went_without_a_report_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut passing = Passing::default();
+        let name = |i: usize| dir.path().join(format!("{i}.tmp"));
+        for i in 0..Passing::MAX + 2 {
+            std::fs::write(name(i), "").unwrap();
+            passing.add(name(i));
+            passing.add(name(i));
+        }
+        assert!(passing.went().is_empty());
+        for i in [0, 4, 9] {
+            std::fs::remove_file(name(i)).unwrap();
+        }
+        // The oldest two are no longer looked at.
+        assert_eq!(passing.went(), [name(4), name(9)]);
+        assert!(passing.went().is_empty());
+        assert_eq!(passing.0.len(), Passing::MAX - 2);
     }
 
     #[test]

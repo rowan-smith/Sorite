@@ -128,6 +128,12 @@ Differences from the text above, 2026-12-26:
 - Section 6: a person who starts a build while an agent's runs is refused with a notification that leads to **Stop Build**, instead of a question. A proposal applied during a build gives no notice of its own; the result says that the program is out of date.
 - Amendments 10 and 11 hold for the test runs of all six languages, not only Cargo's.
 
+After the [independent review](../roadmap/agentic-operation-validation.md#ag-020-review):
+
+- Section 3: programs named in compiler flags and in `[env]`, vendored packages and every file a build script is compiled from are part of the plan. Source text that includes code from a place Sorite cannot tell refuses the build.
+- Section 5: a build that had nothing to do vouches only for a program Sorite saw being made.
+- Section 6: debugging a program while an agent's build replaces it is refused like a build.
+
 ## Alternatives considered
 
 | Alternative | For | Against |

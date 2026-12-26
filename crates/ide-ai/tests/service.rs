@@ -18,6 +18,7 @@ use ide_ai::service::{AiJobId, AiService, Answer, Instruction, JobKind, Schedule
 use ide_ai::{
     AiAction, AiError, AiEvent, AiProvider, CancelToken, ChatMessage, Endpoint, ProviderDescription,
 };
+use ide_ai::{AiJob, AiLimits};
 
 /// Tests share the process-wide job cap.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -164,6 +165,20 @@ fn setup(script: Script, limits: SchedulerLimits) -> Setup {
 }
 
 fn setup_for(script: Script, limits: SchedulerLimits, purposes: &[Purpose]) -> Setup {
+    // Every test holds `SERIAL`, but a request that the test before it
+    // cancelled keeps its place until its thread has ended.
+    let alone = AiLimits {
+        max_concurrent_jobs: 1,
+        ..AiLimits::default()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !AiJob::slot_free(&alone) {
+        assert!(
+            Instant::now() < deadline,
+            "a request of another test goes on"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let created = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
     let (c, k) = (Arc::clone(&created), Arc::clone(&calls));

@@ -172,6 +172,14 @@ impl RunGuidance {
         out
     }
 
+    /// The files, by name and digest, for the record of a request.
+    pub fn names(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .map(|f| format!("{} ({})", f.name, f.short_digest()))
+            .collect()
+    }
+
     /// Tokens the block takes in one request (an estimate).
     pub fn tokens(&self) -> u64 {
         if self.files.is_empty() {

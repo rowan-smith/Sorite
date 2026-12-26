@@ -380,21 +380,23 @@ External clients are drivers of the same run/session and capability dispatch, no
 
 | Part | Where |
 |---|---|
-| What a build runs, from files only | `LanguageProvider::agent_build` and `agent_tests` (contract 3.45, `ide-language-api/src/build_definition.rs`); Cargo in `extensions/languages/rust/src/agent_build.rs` |
+| What a build runs, from files only | `LanguageProvider::agent_build` and `agent_tests` (contract 3.46, `ide-language-api/src/build_definition.rs`); Cargo in `extensions/languages/rust/src/` (`agent_build.rs`; what a script is compiled from: `script_sources.rs`; programs named in flags and variables: `cargo_programs.rs`; `vendored.rs`), MSBuild in `extensions/languages/dotnet/src/msbuild_files.rs` |
 | What the approval is bound to | `ide-core/src/build_fingerprint.rs`: command, folder, variables (keyed digests), content of the definition's files, identity of the programs |
 | Approvals, limits, results | `ide-core/src/agent_builds.rs` |
 | Whether a program is what its sources say | `ide-core/src/build_records.rs` |
 | Start and end | The task runner (`ide-core/src/tasks.rs`) with the existing supervisor |
 
-**Between the check and the start.** The plan is made again and compared right before the process starts. Another program can still change a file in the moment that follows. So the files are looked at once more right after the start, and the process tree is stopped if one moved; and again when the build ended, which leaves the program *not known to be up to date*. No change goes unnoticed on Unix, where the system keeps the time of the last change. On Windows a program can set that time.
+**Between the check and the start.** The plan is made again and compared right before the process starts. Another program can still change a file in the moment that follows. So right after the start Sorite looks again, first at the files it compared and at those that were not there, then by making the whole plan once more, and stops the process tree if anything differs. It does the same when the build ended, which leaves the program *not known to be up to date*. No change goes unnoticed on Unix, where the system keeps the time of the last change. On Windows a program can set that time.
 
 **Offline is not cut off.** `--frozen` keeps Cargo itself from the network and from the lock file. A build script or procedural macro is an ordinary program with the person's rights and can open connections. Sorite says so in the approval and never calls it isolation.
 
-**Three states of a program.** *Up to date*: Sorite saw it built, and neither it nor anything it was built from changed since that build started. *Out of date*: something did, manifests and settings included. *Not known*: no record, the tool did not name its inputs, a build was stopped, or the program is behind a link. Only the first lets a result name the applied proposals it includes. A program the agent built and something else wrote since is not started.
+**Three states of a program.** *Up to date*: Sorite saw it built, and neither it nor anything it was built from changed since that build started. *Out of date*: something did, manifests and settings included. *Not known*: no record, the tool did not name its inputs, a build was stopped, or the program is behind a link. Only the first lets a result name the applied proposals it includes, and only those whose text was on disk, as it was applied, from the start to the end: an unsaved, undone or changed one is not named. When the build tool had nothing to do, it says nothing about who made the program; Sorite vouches for it only if it is the one Sorite saw being made. A program the agent built and something else wrote since is not started.
 
-**Agent test runs** are held to the same rules in every language: a form that installs nothing (`--frozen`, `--no-restore`, `--offline`, `-o`; a Gradle or Maven wrapper only when its tool is already there), and the build definition as it was when the session was approved. A change to it asks the person again. A CTest run starts programs built earlier, so it verifies no proposal.
+**Agent test runs** are held to the same rules in every language: a form that installs nothing (`--frozen`, `--no-restore`, `--offline`, `-o`; a Gradle or Maven wrapper only when its tool is already there), and the build definition as it was when the session was approved. A change to it asks the person again. Projects and build files outside the project's folder that it imports, includes or refers to count too (MSBuild, Maven, Gradle), and one that Sorite cannot work out refuses the run. A CTest run starts programs built earlier, so it verifies no proposal.
 
 What remains:
 
+- A file that a .NET project imports from a restored package is compared; what that file imports in turn is not. NuGet checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
+- What an MSBuild `Exec` task starts is compared where the command names a file; a program found by name is not.
 - Files a build script finds by itself, and the sources of downloaded packages in Cargo's cache, are not in the fingerprint. Cargo checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
 - Programs a script starts by name are found on the `PATH` it gets. The path is part of the approval, the programs behind it are not.

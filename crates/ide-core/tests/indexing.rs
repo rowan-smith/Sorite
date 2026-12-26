@@ -472,9 +472,14 @@ fn names_that_came_and_went_do_not_pile_up_while_work_is_held() {
         std::thread::sleep(Duration::from_millis(5));
         queued = status(&f.ide).unwrap().queued;
     }
+    let there: Vec<_> = fs::read_dir(&f.root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
     assert!(
         queued <= 6,
-        "{queued} paths wait after 60 saves of one file"
+        "{queued} paths wait after 60 saves of one file; the folder has {there:?}"
     );
     f.ide.set_power_save(false);
     until(&mut f.ide, "the held work", |ide| {

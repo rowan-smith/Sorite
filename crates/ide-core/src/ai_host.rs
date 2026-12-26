@@ -465,6 +465,8 @@ impl Ide {
             .ok_or(HostError::NoWorkspace)?
             .allows_path(path)
             .map_err(HostError::Denied)?;
+        // Also where an open folder holds one of the personal folders.
+        self.not_personal(path)?;
         let Some(relative) = self.relative_in_root(path) else {
             return Ok(());
         };

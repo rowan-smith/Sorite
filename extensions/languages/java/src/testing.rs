@@ -24,6 +24,7 @@ use ide_language_api::prelude::*;
 use ide_language_api::support::read_small_file;
 use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
+use crate::dependencies::parse_pom;
 use crate::providers::BuildKind;
 use crate::tasks::{
     JavaParser, MAX_REPORT, MAX_REPORTS, gradle_args, gradle_path, maven_args, parse_junit, program,
@@ -567,6 +568,9 @@ pub(crate) fn plan(
     })
 }
 
+/// The largest build file read.
+const MAX_BUILD_FILE: u64 = 4 * 1024 * 1024;
+
 /// The tests as an agent may run them (ADR 0118): offline.
 /// Build files, plugins of the build (`buildSrc`, `.mvn`) and the person's
 /// own init scripts all run while it builds.
@@ -599,25 +603,7 @@ pub(crate) fn agent_plan(
         wrapper_installed(root, kind, variables)?;
     }
     if kind == BuildKind::Gradle {
-        definition.add_below(root, &|name| {
-            name.ends_with(".gradle")
-                || name.ends_with(".gradle.kts")
-                || name.ends_with(".versions.toml")
-                || name.ends_with(".lockfile")
-                || matches!(
-                    name,
-                    "gradle.properties"
-                        | "gradle-wrapper.properties"
-                        | "gradle-wrapper.jar"
-                        | "gradlew"
-                        | "gradlew.bat"
-                )
-        })?;
-        for own in ["buildSrc", "build-logic"] {
-            if root.join(own).is_dir() {
-                definition.add_below(&root.join(own), &|_| true)?;
-            }
-        }
+        gradle_files(root, &mut definition)?;
         let gradle = variables
             .get("GRADLE_USER_HOME")
             .map(PathBuf::from)
@@ -628,16 +614,13 @@ pub(crate) fn agent_plan(
                 &["gradle.properties", "init.gradle", "init.gradle.kts"],
             )?;
             if gradle.join("init.d").is_dir() {
-                definition.add_below(&gradle.join("init.d"), &|_| true)?;
+                definition.add_below(&gradle.join("init.d"), &|_, _| false, &|_| true)?;
             }
         }
     } else {
-        definition.add_below(root, &|name| {
-            name == "pom.xml" || name.ends_with(".pom") || name == "mvnw" || name == "mvnw.cmd"
-        })?;
-        definition.add_above(root, &["pom.xml"])?;
+        maven_files(root, &mut definition)?;
         if root.join(".mvn").is_dir() {
-            definition.add_below(&root.join(".mvn"), &|_| true)?;
+            definition.add_below(&root.join(".mvn"), &|_, _| false, &|_| true)?;
         }
         if let Some(home) = &home {
             definition.add_existing(
@@ -656,6 +639,177 @@ pub(crate) fn agent_plan(
         builds: true,
         definition,
     })
+}
+
+fn is_gradle_file(name: &str) -> bool {
+    name.ends_with(".gradle")
+        || name.ends_with(".gradle.kts")
+        || name.ends_with(".versions.toml")
+        || name.ends_with(".lockfile")
+        || matches!(
+            name,
+            "gradle.properties"
+                | "gradle-wrapper.properties"
+                | "gradle-wrapper.jar"
+                | "gradlew"
+                | "gradlew.bat"
+        )
+}
+
+/// The build files of `root`, builds whose plugins it uses with their
+/// sources, and what a build file names outside `root`.
+fn gradle_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), ProviderError> {
+    definition.add_below(root, &|_, _| false, &is_gradle_file)?;
+    // Their sources are compiled into the build.
+    let output = |above: &Path, name: &str| {
+        name == "build"
+            && (above.ends_with("buildSrc")
+                || ["build.gradle", "build.gradle.kts"]
+                    .iter()
+                    .any(|f| above.join(f).is_file()))
+    };
+    for own in ["buildSrc", "build-logic"] {
+        if root.join(own).is_dir() {
+            definition.add_below(&root.join(own), &output, &|_| true)?;
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut folders = BTreeSet::new();
+    loop {
+        let new: Vec<PathBuf> = definition
+            .files
+            .iter()
+            .filter(|f| {
+                f.extension().is_some_and(|e| e == "gradle" || e == "kts") && !seen.contains(*f)
+            })
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        for file in new {
+            let text = read_small_file(&file, MAX_BUILD_FILE).ok_or_else(|| unreadable(&file))?;
+            let above = file.parent().unwrap_or(root).to_path_buf();
+            let included = file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("settings.gradle"));
+            seen.insert(file);
+            for path in text
+                .lines()
+                .flat_map(|line| line.split(['"', '\'']).skip(1).step_by(2))
+            {
+                // `$rootDir/../shared.gradle`
+                let path = [
+                    "$rootDir/",
+                    "${rootDir}/",
+                    "$projectDir/",
+                    "${projectDir}/",
+                    "$rootProject.projectDir/",
+                    "${rootProject.projectDir}/",
+                ]
+                .iter()
+                .find_map(|p| path.strip_prefix(p))
+                .unwrap_or(path);
+                if path.is_empty() || path.contains(['$', '*', '\0']) || path.starts_with("http") {
+                    continue;
+                }
+                for base in [&above, &root.to_path_buf()] {
+                    let path = tidy(&base.join(path));
+                    if path.is_file() && !path.starts_with(root) {
+                        definition.add(path)?;
+                    } else if path.is_dir()
+                        && !path.starts_with(root)
+                        && !root.starts_with(&path)
+                        && folders.insert(path.clone())
+                    {
+                        // An included build's sources can be plugins.
+                        definition
+                            .add_below(&path, &output, &|name| included || is_gradle_file(name))?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The models of `root`, their parents and the modules outside it.
+fn maven_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), ProviderError> {
+    definition.add_below(root, &|_, _| false, &|name| {
+        name == "pom.xml" || name.ends_with(".pom") || name == "mvnw" || name == "mvnw.cmd"
+    })?;
+    definition.add_above(root, &["pom.xml"])?;
+    let mut seen = BTreeSet::new();
+    loop {
+        let new: Vec<PathBuf> = definition
+            .files
+            .iter()
+            .filter(|f| {
+                f.extension().is_some_and(|e| e == "xml" || e == "pom") && !seen.contains(*f)
+            })
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        for file in new {
+            let text = read_small_file(&file, MAX_BUILD_FILE).ok_or_else(|| unreadable(&file))?;
+            let doc = parse_pom(&text).map_err(|_| unreadable(&file))?;
+            let above = file.parent().unwrap_or(root).to_path_buf();
+            for node in doc.descendants().filter(|n| n.is_element()) {
+                let text = || node.text().unwrap_or_default().trim();
+                let path = match node.tag_name().name() {
+                    // Without a path it is the folder above; an empty one
+                    // means that it comes from a repository.
+                    "parent" => match node
+                        .children()
+                        .find(|n| n.tag_name().name() == "relativePath")
+                    {
+                        None => "../pom.xml".to_owned(),
+                        Some(path) => path.text().unwrap_or_default().trim().to_owned(),
+                    },
+                    "module" | "subproject" => text().to_owned(),
+                    _ => continue,
+                };
+                if path.is_empty() || path.contains("${") {
+                    continue;
+                }
+                let path = tidy(&above.join(path.replace('\\', "/")));
+                let path = if path.is_dir() {
+                    path.join("pom.xml")
+                } else {
+                    path
+                };
+                if path.is_file() {
+                    definition.add(path)?;
+                } else if !path.exists() {
+                    definition.absent.insert(path);
+                }
+            }
+            seen.insert(file);
+        }
+    }
+}
+
+fn unreadable(file: &Path) -> ProviderError {
+    ProviderError::Invalid(format!(
+        "{} decides how the project is built and cannot be read",
+        file.display()
+    ))
+}
+
+/// `path` with `..` worked out by name.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// A wrapper downloads its build tool when it is missing, whatever it is
@@ -913,5 +1067,93 @@ class MainTest {
         assert!(split_id("app::a B").is_none());
         assert!(split_id("app,core::a").is_none());
         assert_eq!(split_id("app::a.B.m"), Some(("app", "a.B.m")));
+    }
+
+    /// The files below the outer folder that decide a build of `w`.
+    fn build_files(
+        files: &[(&str, &str)],
+        find: impl Fn(&Path, &mut BuildDefinition) -> Result<(), ProviderError>,
+    ) -> BTreeSet<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        for (rel, text) in files {
+            let path = base.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut definition = BuildDefinition::default();
+        find(&base.join("w"), &mut definition).unwrap();
+        definition
+            .files
+            .iter()
+            .filter_map(|f| f.strip_prefix(&base).ok())
+            .map(|f| f.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    #[test]
+    fn build_files_elsewhere_and_in_folders_called_build_count() {
+        let found = build_files(
+            &[
+                (
+                    "w/settings.gradle.kts",
+                    "includeBuild(\"../plugins\")\ninclude(\"app\")\n",
+                ),
+                (
+                    "w/build.gradle",
+                    "apply from: \"$rootDir/../shared.gradle\"\napply from: 'build/own.gradle'\n",
+                ),
+                ("w/build/own.gradle", ""),
+                ("w/buildSrc/src/main/java/P.java", ""),
+                ("w/buildSrc/build/classes/P.class", ""),
+                ("shared.gradle", "apply from: '../more.gradle'"),
+                ("plugins/build.gradle.kts", ""),
+                ("plugins/src/main/kotlin/Q.kt", ""),
+                ("plugins/build/libs/q.jar", ""),
+                ("other/build.gradle", ""),
+            ],
+            gradle_files,
+        );
+        for file in [
+            "w/build/own.gradle",
+            "w/buildSrc/src/main/java/P.java",
+            "shared.gradle",
+            "plugins/build.gradle.kts",
+            "plugins/src/main/kotlin/Q.kt",
+        ] {
+            assert!(found.contains(file), "{file}: {found:?}");
+        }
+        for file in [
+            "w/buildSrc/build/classes/P.class",
+            "plugins/build/libs/q.jar",
+            "other/build.gradle",
+        ] {
+            assert!(!found.contains(file), "{file}: {found:?}");
+        }
+
+        let found = build_files(
+            &[
+                (
+                    "w/pom.xml",
+                    "<project><parent><relativePath>../parent</relativePath></parent><modules><module>build</module><module>../side</module></modules></project>",
+                ),
+                ("w/build/pom.xml", "<project><parent/></project>"),
+                (
+                    "parent/pom.xml",
+                    "<project><parent><relativePath>../root/base.xml</relativePath></parent></project>",
+                ),
+                ("root/base.xml", "<project/>"),
+                ("side/pom.xml", "<project/>"),
+            ],
+            maven_files,
+        );
+        for file in [
+            "w/build/pom.xml",
+            "parent/pom.xml",
+            "root/base.xml",
+            "side/pom.xml",
+        ] {
+            assert!(found.contains(file), "{file}: {found:?}");
+        }
     }
 }

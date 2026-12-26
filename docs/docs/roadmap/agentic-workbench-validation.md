@@ -954,7 +954,7 @@ It is turned on in product builds by a separate decision.
 | Taking back cancels affected requests | Removing cancels and sends again without the file; loss by deletion, exclusion or sharing pauses | `removing_a_file_cancels_the_request_in_flight`, `a_deleted_file_pauses_the_run_and_lost_permission_ends_it` |
 | Usage counts the repeated cost | Shown as an estimate for the whole run in the review, and counted per request in the run | `the_numbers_are_those_of_what_is_sent_and_hidden_text_is_shown` |
 | External agents unchanged | They get no files through Sorite, and no tool or schema changed | The tool-spec snapshots are unchanged |
-| Personal files stay here | Refused by the host by their folder, also inside an open folder and through a link | `personal_files_are_refused_whatever_names_them` |
+| Personal files stay here | Refused by the host by their folder, also inside an open folder and through a link, on either side since [G3](#aw-015-review); no other way to share a file reads them either | `personal_files_are_refused_whatever_names_them`, `an_agent_reads_no_file_of_a_personal_folder` |
 | Token use and prompt caches | Not measured: that needs model runs (P4H-018). No saving is claimed | |
 
 The tests are in `crates/ide-core/tests/agent_guidance.rs`, against a local stand-in for a provider that records what it receives. Eight more in `crates/ide-ai/tests/agent.rs` cover the run by itself.
@@ -966,13 +966,26 @@ The tests are in `crates/ide-core/tests/agent_guidance.rs`, against a local stan
 | 3 | Approved texts in every request | Passes for an edited and a deleted file. A renamed one leaves the run: `a_file_that_may_not_be_sent_any_more_leaves_the_run` |
 | 4 | Changed text needs a review | Passes for an unsaved edit and for a later run. Also for a proposal of the agent itself: `an_applied_proposal_of_the_agent_does_not_change_its_own_instructions` |
 | 5 | Removing, exclusion, deletion, loss of sharing, trust, AI off, folder closed | Passes. An exclusion added during a run has a test of its own |
-| 6 | Personal files refused | Passes for the folder, a path around the project, a personal folder in an open one and a link. **The link is tested on Linux and macOS only** |
+| 6 | Personal files refused | Passes for the folder, a path around the project, a personal folder in an open one, a link, and since the review a folder that the settings name through a link. **The link is tested on Linux and macOS only** |
 | 7 | Hostile files | Passes with three files that try to forge the frame, claim tools and name a script. Extended in [P4-041](./phase-4-validation.md#p4-041-findings): a file read by the agent cannot pose as a reviewed one, with 200,000 random mixtures of the marks |
 | 8 | Secrets, exclusions, unshared folders | Passes at the review and for a run |
 | 9 | Limits | Passes: refused whole |
-| 10 | Numbers and hidden characters | Passes |
+| 10 | Numbers and hidden characters | Passes since the review for every character Unicode calls ignorable or a format character; the first version had a shorter list made by hand |
 | 11 | Record without text, memory freed | Passes. **Freed is shown by the run being gone, not by measuring memory** |
 | 12 | AI off, unopened page, keyboard and names | Passes in the window test. **No screen reader was used** |
+
+### Independent review {#aw-015-review}
+
+By the same session as [that of agent builds](./agentic-operation-validation.md#ag-020-review), on `5a874494`. **Verdict: no P1; three P2 findings to fix before it is turned on.** No path was found by which an instruction widens what an agent may do.
+
+| # | Weight | Finding | Fix and test |
+|---|---|---|---|
+| G1 | P2 | The plan, the objective and the excerpt of the conversation could contain the mark of a reviewed file | They are made harmless like files and tool output. `neither_the_objective_nor_the_plan_can_pose_as_a_reviewed_file`; characters nobody sees inside a mark no longer help either |
+| G2 | P2 | Some invisible characters were not shown in the review | Unicode's list of ignorable and format characters. `hidden_characters_are_written_out_and_named` |
+| G3 | P2 | A personal folder that the settings name through a link was not recognised | Real paths are compared. `personal_files_are_refused_whatever_names_them` |
+| G4 | P3 | The record of what was sent did not name the files | Each request's record names them with their digest. `the_record_of_every_request_names_the_files` |
+
+Found while fixing G3: a personal folder that lies in an open folder was closed to instructions, but an agent could still read its files like any other. Now nothing shares them.
 
 What the window test found: the review was taller than the window, long lines ran out of sight, and the text of the files stood below the request's fixed part, so that a hurried reader saw Sorite's own instructions first. Now every file's text stands right under its name, long lines wrap, and the buttons stay in view.
 

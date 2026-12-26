@@ -84,6 +84,8 @@ fn hidden(c: char) -> Option<&'static str> {
         '\n' | '\t' => return None,
         '\u{2028}' | '\u{2029}' => "breaks the line",
         c if c.is_control() => "is a control character",
+        c if ide_contracts::invisible(c) => "is invisible or changes how others are shown",
+        '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}' => "has no agreed meaning",
         _ => return None,
     })
 }
@@ -171,11 +173,7 @@ impl Ide {
                 "project files in agent runs are not available in this build".into(),
             ));
         }
-        if self.guidance_folders().iter().any(|f| path.starts_with(f)) {
-            return Err(HostError::Unavailable(
-                "a file of a personal folder stays on this computer".into(),
-            ));
-        }
+        self.not_personal(path)?;
         let relative = self
             .relative_in_root(path)
             .ok_or_else(|| HostError::Unavailable("outside the open folders".into()))?;
@@ -373,6 +371,22 @@ mod tests {
 
     #[test]
     fn hidden_characters_are_written_out_and_named() {
+        for c in [
+            '\u{34f}',
+            '\u{17b4}',
+            '\u{180b}',
+            '\u{2065}',
+            '\u{206a}',
+            '\u{fff9}',
+            '\u{1d173}',
+            '\u{e0101}',
+            '\u{e0fff}',
+            '\u{e000}',
+        ] {
+            let (shown, found) = reveal(&format!("a{c}b"));
+            assert_eq!(shown, format!("a[U+{:04X}]b", c as u32));
+            assert_eq!(found.len(), 1, "{found:?}");
+        }
         let (shown, found) = reveal("a\u{202e}b\u{200b}c\r\nplain\n\u{e0041}\u{7}");
         assert_eq!(shown, "a[U+202E]b[U+200B]c\nplain\n[U+E0041][U+0007]");
         assert_eq!(found.len(), 2, "{found:?}");

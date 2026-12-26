@@ -474,6 +474,19 @@ pub(crate) fn plan(
     })
 }
 
+/// Files that are read, or run, whatever tests are selected.
+const DECIDES: [&str; 9] = [
+    "conftest.py",
+    "pyproject.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    "setup.cfg",
+    "tox.ini",
+    "sitecustomize.py",
+    "usercustomize.py",
+];
+
 /// The tests as an agent may run them (ADR 0118): pytest
 /// and unittest run the sources and install nothing.
 pub(crate) fn agent_plan(
@@ -486,20 +499,12 @@ pub(crate) fn agent_plan(
         None => definition_plan(interpreter(project), &project.root, python_env(project)),
     };
     let mut definition = BuildDefinition::default();
-    definition.add_below(&project.root, &|name| {
-        matches!(
-            name,
-            "conftest.py"
-                | "pyproject.toml"
-                | "pytest.ini"
-                | ".pytest.ini"
-                | "pytest.toml"
-                | "setup.cfg"
-                | "tox.ini"
-                | "sitecustomize.py"
-                | "usercustomize.py"
-        )
+    definition.add_below(&project.root, &|_, _| false, &|name| {
+        DECIDES.contains(&name)
     })?;
+    // pytest takes its settings from the nearest folder above that has
+    // some, and starts at that folder.
+    definition.add_above(&project.root, &DECIDES)?;
     definition.add_program("python", &plan.invocation.program, &project.root, variables);
     Ok(AgentTests {
         plan,

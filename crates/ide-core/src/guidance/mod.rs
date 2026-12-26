@@ -702,6 +702,28 @@ impl Ide {
             .map_or(&[], |ai| ai.guidance.user_folders.as_slice())
     }
 
+    /// Refuse a path in one of the personal folders, however either is
+    /// spelled: a folder in the settings can lead here through a link.
+    pub(crate) fn not_personal(&self, path: &Path) -> Result<(), HostError> {
+        let folders = self.guidance_folders();
+        if folders.is_empty() {
+            return Ok(());
+        }
+        let real = crate::workspace::canonicalize(path);
+        let inside = folders.iter().any(|folder| {
+            path.starts_with(folder)
+                || real.as_ref().is_ok_and(|real| {
+                    crate::workspace::canonicalize(folder).is_ok_and(|f| real.starts_with(f))
+                })
+        });
+        if inside {
+            return Err(HostError::Unavailable(
+                "a file of a personal folder stays on this computer".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Context source `sorite.context.guidance`: a file the person chose,
     /// only while its text is the one they reviewed.
     pub(crate) fn guidance_source(
@@ -722,6 +744,7 @@ impl Ide {
         if formats::recognise(&parts).is_none() {
             return Err(HostError::Unavailable("not a guidance file".into()));
         }
+        self.not_personal(path)?;
         let mut item = self.file_context(path)?;
         if item.text.len() > MAX_BODY_BYTES {
             return Err(HostError::Unavailable(too_large()));

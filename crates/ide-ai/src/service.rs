@@ -148,6 +148,9 @@ pub struct Prepared {
     /// Locally estimated input size, labelled as an estimate.
     pub estimated_input: Count,
     pub answer: Answer,
+    /// Files the person reviewed that go with the request, by name and
+    /// digest. For the record; their text is part of the body.
+    carried: Vec<String>,
     /// What the user approves, captured when the preview was built. The
     /// public fields are for display; send refuses a request whose body,
     /// destination, scope, operations or files no longer match this.
@@ -186,6 +189,12 @@ impl Prepared {
     /// Capture what the preview shows; called once the request is built.
     fn sealed(mut self) -> Self {
         self.seal = Some(Seal::of(&self));
+        self
+    }
+
+    /// Name files that go with the request, for its record.
+    pub(crate) fn carrying(mut self, files: Vec<String>) -> Self {
+        self.carried = files;
         self
     }
 
@@ -257,6 +266,9 @@ pub struct AuditRecord {
     pub route: String,
     pub endpoint: String,
     pub bytes_sent: usize,
+    /// The files whose text it held: the paths shared with it, and the
+    /// reviewed files that go with every request of a run, with a digest.
+    pub files: Vec<String>,
     pub grant: Option<GrantId>,
     pub outcome: String,
 }
@@ -573,6 +585,7 @@ impl AiService {
             },
             estimated_input,
             answer,
+            carried: Vec::new(),
             seal: None,
         }
         .sealed())
@@ -800,6 +813,7 @@ impl AiService {
             kind: JobKind::Interactive,
             estimated_input,
             answer: Answer::Prose,
+            carried: Vec::new(),
             seal: None,
         }
         .sealed())
@@ -873,6 +887,12 @@ impl AiService {
             route: prepared.route.route.to_string(),
             endpoint,
             bytes_sent,
+            files: prepared
+                .paths
+                .iter()
+                .map(|p| p.display().to_string())
+                .chain(prepared.carried.iter().cloned())
+                .collect(),
             grant,
             outcome: if start_now {
                 "sent".into()

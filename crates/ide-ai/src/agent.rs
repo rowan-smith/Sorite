@@ -36,6 +36,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::context::{UNTRUSTED_NOTE, estimate_tokens};
+use crate::framing::unframed;
 use crate::host::ContextRequest;
 use crate::model::{Count, Exchange, ModelRequest, Pricing, ToolCall, ToolResult, Usage};
 use crate::permission::{GrantId, Operation, PathScope, WorkspaceScope};
@@ -344,7 +345,8 @@ impl AgentStartRequest {
 /// before each request.
 const GUIDANCE_CHECK: Duration = Duration::from_secs(2);
 
-/// The planning request.
+/// The planning request. The objective can hold an excerpt of the
+/// conversation, and that what a hostile file said.
 fn plan_request(
     objective: &str,
     listing: &str,
@@ -356,7 +358,8 @@ fn plan_request(
         messages: vec![crate::ChatMessage {
             role: "user",
             content: format!(
-                "Objective:\n{objective}\n\nTools available after the plan is approved:\n{listing}{}",
+                "Objective:\n{}\n\nTools available after the plan is approved:\n{listing}{}",
+                unframed(objective),
                 guidance.block()
             ),
         }],
@@ -525,6 +528,7 @@ impl AgentRun {
             Operation::ShareSelection,
             Vec::new(),
         )?;
+        let prepared = prepared.carrying(guidance.names());
         // Only a run with files can be too large before its first request.
         if !guidance.is_empty() {
             if prepared.body.len() > limits.max_context_bytes {
@@ -1223,6 +1227,7 @@ impl AgentRun {
                 Vec::new(),
             )
             .and_then(|prepared| {
+                let prepared = prepared.carrying(self.guidance.names());
                 if prepared.route.route != self.route.route
                     || prepared.route.endpoint.as_str() != self.route.endpoint.as_str()
                 {
@@ -1444,8 +1449,9 @@ impl AgentRun {
             messages: vec![crate::ChatMessage {
                 role: "user",
                 content: format!(
-                    "Objective:\n{}\n\nApproved plan:\n{plan}{}",
-                    self.objective,
+                    "Objective:\n{}\n\nApproved plan:\n{}{}",
+                    unframed(&self.objective),
+                    unframed(&plan),
                     self.guidance.block()
                 ),
             }],
@@ -1464,7 +1470,7 @@ impl AgentRun {
             Operation::AgentRun,
             paths,
         ) {
-            Ok(prepared) => prepared,
+            Ok(prepared) => prepared.carrying(self.guidance.names()),
             Err(err) => {
                 self.halt(
                     service,

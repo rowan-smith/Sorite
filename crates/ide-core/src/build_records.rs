@@ -103,6 +103,10 @@ pub(crate) struct BuildRecord {
     pub(crate) holder: Holder,
     pub(crate) program: PathBuf,
     file: FileMark,
+    /// The content of the program as the last build made it that Sorite saw
+    /// to its end and that had nothing doubtful about it. A build with
+    /// nothing to do makes no program, so it says nothing about who did.
+    seen: Option<[u8; 32]>,
     /// `None`: the tool did not name them.
     inputs: Option<Vec<(PathBuf, FileMark)>>,
     /// What decides how it is built; a file that did not exist has no
@@ -124,6 +128,12 @@ pub(crate) struct Ended<'a> {
     pub(crate) started: SystemTime,
     pub(crate) plan: Option<String>,
     pub(crate) applied: &'a [u64],
+    /// Why nothing can be said about what it made.
+    pub(crate) doubt: Option<String>,
+    /// What decided how it was built, as the approval of an agent's build
+    /// names it: more than the build tool's own list, such as the files a
+    /// build script is made of.
+    pub(crate) definition: Vec<PathBuf>,
 }
 
 fn same(was: &FileMark, path: &Path) -> bool {
@@ -146,21 +156,32 @@ fn same(was: &FileMark, path: &Path) -> bool {
 
 impl BuildRecord {
     /// Of `program`, which the build `ended` just reported. `fresh`: the
-    /// tool said that there was nothing to do.
+    /// tool said that there was nothing to do. `seen`: what the record
+    /// before it knew of the program ([`seen`]).
     pub(crate) fn make(
         ended: &Ended<'_>,
         program: &Path,
         fresh: bool,
+        seen: Option<[u8; 32]>,
         provider: &dyn LanguageProvider,
     ) -> Self {
         let file = FileMark::read(program, MAX_PROGRAM_BYTES);
         // What a build script writes into the output folder changes during
         // the build, as it should.
         let output = program.parent();
-        let mut doubt = file
-            .stamp
-            .is_none()
-            .then(|| "the program changed while Sorite looked at it".to_owned());
+        let mut doubt = ended.doubt.clone().or_else(|| {
+            file.stamp
+                .is_none()
+                .then(|| "the program changed while Sorite looked at it".to_owned())
+        });
+        // The build tool compares times. It takes a program that something
+        // else wrote for its own.
+        if fresh && doubt.is_none() && (seen.is_none() || seen != file.content) {
+            doubt = Some(
+                "the build tool had nothing to do, and Sorite did not see it make the program that is there; the person has to clean the project, so that the program is built again"
+                    .into(),
+            );
+        }
         // What is reached through a link can be exchanged without a trace in
         // the folder the person approved.
         if doubt.is_none()
@@ -181,6 +202,10 @@ impl BuildRecord {
             None => (None, Vec::new()),
         };
         let mut touched = None;
+        let definition: std::collections::BTreeSet<PathBuf> = definition
+            .into_iter()
+            .chain(ended.definition.iter().cloned())
+            .collect();
         let definition = definition
             .into_iter()
             .take(MAX_INPUTS)
@@ -217,7 +242,14 @@ impl BuildRecord {
                 })
                 .collect()
         });
+        let seen = if fresh {
+            seen
+        } else {
+            file.content
+                .filter(|_| doubt.is_none() && changed.is_none() && touched.is_none())
+        };
         Self {
+            seen,
             run: ended.run,
             project: ended.project.to_owned(),
             holder: ended.holder,
@@ -350,6 +382,11 @@ pub(crate) fn keep(records: &mut Vec<BuildRecord>, made: Vec<BuildRecord>) {
     records.drain(..extra);
 }
 
+/// What the record of `program` knows of its content.
+pub(crate) fn seen(records: &[BuildRecord], program: &Path) -> Option<[u8; 32]> {
+    records.iter().find(|r| r.program == program)?.seen
+}
+
 /// A build of `project` was stopped: what it left behind is anyone's guess.
 pub(crate) fn stopped(records: &mut [BuildRecord], project: &str) {
     for record in records.iter_mut().filter(|r| r.project == project) {
@@ -433,9 +470,14 @@ mod tests {
                     started,
                     plan: None,
                     applied: &[],
+                    doubt: None,
+                    definition: Vec::new(),
                 },
                 &self.program,
                 fresh,
+                fresh
+                    .then(|| FileMark::read(&self.program, 1024).content)
+                    .flatten(),
                 &self.tool,
             )
         }
@@ -489,6 +531,87 @@ mod tests {
         assert!(found.replaced);
         fs::remove_file(&c.program).unwrap();
         assert_eq!(c.check(Some(&record)).state, ProgramState::Outdated);
+    }
+
+    /// A build that had nothing to do, after what `before` knew.
+    fn nothing_to_do(c: &Case, before: Option<&BuildRecord>) -> BuildRecord {
+        let ended = Ended {
+            run: 4,
+            project: "p",
+            holder: Holder::AgentSession(1),
+            started: later(),
+            plan: None,
+            applied: &[],
+            doubt: None,
+            definition: Vec::new(),
+        };
+        let seen = before.and_then(|b| seen(std::slice::from_ref(b), &c.program));
+        BuildRecord::make(&ended, &c.program, true, seen, &c.tool)
+    }
+
+    #[test]
+    fn a_build_with_nothing_to_do_vouches_only_for_a_program_seen_before() {
+        let c = Case::new();
+        let state = |r: &BuildRecord| c.check(Some(r)).state;
+        // Nobody saw it made.
+        let unknown = nothing_to_do(&c, None);
+        assert_eq!(state(&unknown), ProgramState::Unverifiable);
+        assert!(c.check(Some(&unknown)).reason.contains("clean"));
+        assert_eq!(
+            state(&nothing_to_do(&c, Some(&unknown))),
+            ProgramState::Unverifiable,
+            "asking twice does not help"
+        );
+        let built = c.made(later(), false);
+        let again = nothing_to_do(&c, Some(&built));
+        assert_eq!(state(&again), ProgramState::Current);
+        // Something else writes the program: never again, however often the
+        // build tool finds nothing to do.
+        fs::write(&c.program, "tampered").unwrap();
+        let once = nothing_to_do(&c, Some(&again));
+        let twice = nothing_to_do(&c, Some(&once));
+        for record in [&once, &twice] {
+            assert_eq!(state(record), ProgramState::Unverifiable);
+        }
+        // Back as it was made.
+        fs::write(&c.program, "program one").unwrap();
+        assert_eq!(
+            state(&nothing_to_do(&c, Some(&twice))),
+            ProgramState::Current
+        );
+    }
+
+    #[test]
+    fn what_the_approval_named_counts_later_too() {
+        let c = Case::new();
+        let helper = c.program.with_file_name("script_helper");
+        fs::write(&helper, "one").unwrap();
+        let ended = Ended {
+            run: 3,
+            project: "p",
+            holder: Holder::AgentSession(1),
+            started: later(),
+            plan: None,
+            applied: &[],
+            doubt: None,
+            definition: vec![helper.clone()],
+        };
+        let record = BuildRecord::make(&ended, &c.program, false, None, &c.tool);
+        assert_eq!(c.check(Some(&record)).state, ProgramState::Current);
+        fs::write(&helper, "two").unwrap();
+        let check = c.check(Some(&record));
+        assert_eq!(check.state, ProgramState::Outdated);
+        assert!(check.reason.contains("script_helper"), "{check:?}");
+    }
+
+    #[test]
+    fn a_program_made_under_doubt_is_not_vouched_for_later() {
+        let c = Case::new();
+        // A source changed while it was built.
+        let doubtful = c.made(SystemTime::UNIX_EPOCH, false);
+        assert!(seen(std::slice::from_ref(&doubtful), &c.program).is_none());
+        let next = nothing_to_do(&c, Some(&doubtful));
+        assert_eq!(c.check(Some(&next)).state, ProgramState::Unverifiable);
     }
 
     #[test]

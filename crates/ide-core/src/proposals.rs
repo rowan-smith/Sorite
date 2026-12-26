@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Ide;
 use crate::access::{AccessClass, AuditOutcome, CallContext, Caller, Request};
+use crate::applied_changes::{AppliedChange, version_of};
 use crate::resources::{Done, ResourceOp, ResourcePreview, ResourceTxnId};
 use crate::transaction::{
     ChangeRange, ChangeTarget, Conflict, EditProposal, FileChange, FilePreview, ProposalSource,
@@ -167,7 +168,7 @@ pub(crate) struct ProposalStore {
     /// Proposals the person applied this session, newest last, at most
     /// [`MAX_APPLIED`]: an agent's test run after one is its verification
     /// (AG-013).
-    applied: std::collections::VecDeque<ProposalId>,
+    applied: std::collections::VecDeque<AppliedChange>,
 }
 
 /// Applied proposal ids kept for verification links.
@@ -187,19 +188,24 @@ impl ProposalStore {
     /// Whether the person applied proposal `id` this session (among the
     /// last [`MAX_APPLIED`]).
     pub(crate) fn was_applied(&self, id: ProposalId) -> bool {
-        self.applied.contains(&id)
+        self.applied.iter().any(|a| a.id == id.0)
     }
 
     /// Every one of them, oldest first.
     pub(crate) fn applied(&self) -> Vec<u64> {
-        self.applied.iter().map(|id| id.0).collect()
+        self.applied.iter().map(|a| a.id).collect()
     }
 
-    fn record_applied(&mut self, id: ProposalId) {
+    /// The same with what each did to its files.
+    pub(crate) fn applied_changes(&self) -> Vec<AppliedChange> {
+        self.applied.iter().cloned().collect()
+    }
+
+    fn record_applied(&mut self, change: AppliedChange) {
         if self.applied.len() >= MAX_APPLIED {
             self.applied.pop_front();
         }
-        self.applied.push_back(id);
+        self.applied.push_back(change);
     }
 
     /// Drop proposals whose review time ran out; true if any did.
@@ -940,6 +946,13 @@ impl Ide {
             );
             return Err(refusal);
         }
+        let ops = commit_order(&pending.proposal.resources);
+        let mut before = self.text_versions(&pending.proposal);
+        for path in crate::applied_changes::sources_of(&ops) {
+            before
+                .entry(path.to_path_buf())
+                .or_insert_with(|| file_version(path));
+        }
         let result = self.commit_proposal(
             approver,
             &pending.proposal,
@@ -949,7 +962,9 @@ impl Ide {
         match result {
             Ok(done) => {
                 self.proposals.pending.retain(|p| p.id != id);
-                self.proposals.record_applied(id);
+                let after = self.text_versions(&pending.proposal);
+                self.proposals
+                    .record_applied(AppliedChange::new(id.0, before, &after, &ops));
                 self.audit_proposal(
                     approver,
                     &pending,
@@ -971,6 +986,33 @@ impl Ide {
                 Err(refusal)
             }
         }
+    }
+
+    /// The files whose text `proposal` changes, as a save would write them
+    /// now: an open document's text, else what is on disk.
+    fn text_versions(
+        &self,
+        proposal: &EditProposal,
+    ) -> std::collections::BTreeMap<PathBuf, Option<FileVersion>> {
+        proposal
+            .changes
+            .iter()
+            .filter_map(|change| match &change.target {
+                ChangeTarget::Document { id, .. } => {
+                    self.document(*id).map(|d| d.path.to_path_buf())
+                }
+                ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                    Some(path.clone())
+                }
+            })
+            .map(|path| {
+                let version = match self.documents().find(|d| d.path == path) {
+                    Some(doc) => Some(version_of(&doc.text.to_bytes())),
+                    None => file_version(&path),
+                };
+                (path, version)
+            })
+            .collect()
     }
 
     /// The person rejects a proposal; nothing is applied.

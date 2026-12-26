@@ -23,25 +23,26 @@ use ide_language_api::prelude::{
 use ide_language_api::support::read_small_file;
 
 use crate::providers::{CargoParser, cargo_env};
-use crate::read_small_toml;
+use crate::script_sources::{self, Included};
+use crate::{cargo_programs, read_small_toml, vendored};
 
 /// Largest file scanned for the files it names.
 const MAX_SCANNED: u64 = 1024 * 1024;
 /// Largest lock file read.
-const MAX_LOCK: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_LOCK: u64 = 16 * 1024 * 1024;
 /// Folders looked through for the sources of build-time packages.
 const MAX_FOLDERS: usize = 2_000;
 /// Configuration files that include one another.
 const MAX_CONFIGS: usize = 64;
 
-fn refuse(why: impl Into<String>) -> ProviderError {
+pub(crate) fn refuse(why: impl Into<String>) -> ProviderError {
     ProviderError::Invalid(why.into())
 }
 
 // ---- paths -------------------------------------------------------------
 
 /// `path` with `.` and `..` taken out by name.
-fn plain(path: &Path) -> PathBuf {
+pub(crate) fn plain(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -55,7 +56,7 @@ fn plain(path: &Path) -> PathBuf {
     out
 }
 
-fn on_path(program: &str, path: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn on_path(program: &str, path: Option<&str>) -> Option<PathBuf> {
     let name = if program.ends_with(std::env::consts::EXE_SUFFIX) {
         program.to_owned()
     } else {
@@ -69,7 +70,7 @@ fn on_path(program: &str, path: Option<&str>) -> Option<PathBuf> {
 
 /// A program as a setting names it: with a separator it is relative to
 /// `base`, otherwise it is looked up on `PATH`.
-fn program(value: &str, base: &Path, path: Option<&str>) -> Option<PathBuf> {
+pub(crate) fn program(value: &str, base: &Path, path: Option<&str>) -> Option<PathBuf> {
     if value.contains(['/', '\\']) {
         Some(plain(&base.join(value))).filter(|p| p.is_file())
     } else {
@@ -87,6 +88,8 @@ struct Tools {
     rustc: PathBuf,
     /// Settings that chose them.
     files: Vec<PathBuf>,
+    /// Settings that would choose others if they were there.
+    absent: Vec<PathBuf>,
 }
 
 fn sibling(tool: &Path, name: &str) -> Option<PathBuf> {
@@ -113,6 +116,7 @@ fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools
             cargo,
             rustc: chosen.to_path_buf(),
             files: Vec::new(),
+            absent: Vec::new(),
         });
     }
     let path = vars.get("PATH");
@@ -126,6 +130,7 @@ fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools
             cargo,
             rustc,
             files: Vec::new(),
+            absent: Vec::new(),
         });
     }
     let home = vars
@@ -135,6 +140,12 @@ fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools
         .ok_or_else(|| refuse("rustup's folder was not found"))?;
     let mut files = Vec::new();
     let folder = rustup_toolchain(&project.root, &home, vars, &mut files)?;
+    let absent = project
+        .root
+        .ancestors()
+        .flat_map(|dir| ["rust-toolchain", "rust-toolchain.toml"].map(|n| dir.join(n)))
+        .filter(|f| !f.exists())
+        .collect();
     let bin = folder.join("bin");
     let tool = |name: &str| {
         let path = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -149,6 +160,7 @@ fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools
         cargo: tool("cargo")?,
         rustc: tool("rustc")?,
         files,
+        absent,
     })
 }
 
@@ -280,9 +292,11 @@ fn rustup_toolchain(
 
 /// Cargo's configuration files, the one that wins first.
 #[derive(Debug, Default)]
-struct Config {
+pub(crate) struct Config {
     /// The file, the folder its relative paths start from, its content.
-    files: Vec<(PathBuf, PathBuf, toml::Table)>,
+    pub(crate) files: Vec<(PathBuf, PathBuf, toml::Table)>,
+    /// Files it would read if they were there.
+    absent: Vec<PathBuf>,
 }
 
 impl Config {
@@ -296,12 +310,13 @@ impl Config {
         }
         for folder in folders {
             // Without the extension wins when both exist, as in Cargo.
-            if let Some(file) = ["config", "config.toml"]
-                .iter()
-                .map(|n| folder.join(n))
-                .find(|f| f.is_file())
-            {
-                config.add(&file)?;
+            let files = ["config", "config.toml"].map(|n| folder.join(n));
+            let found = files.iter().find(|f| f.is_file());
+            config
+                .absent
+                .extend(files.iter().filter(|f| !f.exists()).cloned());
+            if let Some(file) = found {
+                config.add(file)?;
             }
         }
         Ok(config)
@@ -345,6 +360,7 @@ impl Config {
         for (path, optional) in includes {
             let path = plain(&folder.join(path));
             if optional && !path.exists() {
+                self.absent.push(path);
                 continue;
             }
             self.add(&path)?;
@@ -402,7 +418,7 @@ fn setting<'a>(
 // ---- packages ------------------------------------------------------------
 
 #[derive(Debug, Default)]
-struct Package {
+pub(crate) struct Package {
     name: String,
     /// Folders of the local packages it needs to run or to be built.
     needs: Vec<PathBuf>,
@@ -691,13 +707,18 @@ impl Packages {
 
 // ---- files of build-time code ------------------------------------------------
 
-struct Sources {
+#[derive(Default)]
+pub(crate) struct Sources {
     files: BTreeSet<PathBuf>,
     folders: BTreeSet<PathBuf>,
+    /// Sources whose own text was looked through.
+    scanned: BTreeSet<PathBuf>,
+    /// Files that would count if they were there.
+    absent: BTreeSet<PathBuf>,
 }
 
 impl Sources {
-    fn add(&mut self, file: PathBuf) -> Result<bool, ProviderError> {
+    pub(crate) fn add(&mut self, file: PathBuf) -> Result<bool, ProviderError> {
         let new = self.files.insert(file);
         if self.files.len() > MAX_DEFINITION_FILES {
             return Err(refuse(format!(
@@ -730,89 +751,104 @@ impl Sources {
                     if !made && name != ".git" && !path.join("Cargo.toml").is_file() {
                         queue.push(path);
                     }
-                } else if self.add(path.clone())? && path.extension().is_some_and(|e| e == "rs") {
-                    self.named(&path, folder)?;
+                } else {
+                    self.add(path.clone())?;
+                    if path.extension().is_some_and(|e| e == "rs")
+                        && self.scanned.insert(path.clone())
+                    {
+                        self.named(&path, folder)?;
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// The files the source `file` names: modules, and paths in string
-    /// literals that exist beside it or in its package.
+    /// The files the source `file` names: modules, included files, and text
+    /// that is the path of a file beside it or in its package.
     fn named(&mut self, file: &Path, package: &Path) -> Result<(), ProviderError> {
         let mut queue = vec![file.to_path_buf()];
         while let Some(file) = queue.pop() {
             let Some(text) = read_small_file(&file, MAX_SCANNED) else {
                 return Err(refuse(format!("{} cannot be read", file.display())));
             };
+            let names = script_sources::named(&text);
+            if names.unknown {
+                return Err(refuse(format!(
+                    "{} includes code from a place Sorite cannot tell",
+                    file.display()
+                )));
+            }
             let dir = file.parent().unwrap_or(package);
-            let stem = file.file_stem().unwrap_or_default();
-            let below = dir.join(stem);
-            let mut found: Vec<PathBuf> = modules(&text)
-                .flat_map(|m| {
-                    [dir, below.as_path()]
-                        .map(|d| [d.join(format!("{m}.rs")), d.join(m).join("mod.rs")])
-                })
-                .flatten()
-                .collect();
-            found.extend(
-                literals(&text)
-                    .iter()
-                    .flat_map(|l| [dir.join(l), package.join(l)]),
-            );
-            for path in found {
-                if path.is_file() {
-                    let path = plain(&path);
-                    if self.add(path.clone())? && path.extension().is_some_and(|e| e == "rs") {
-                        queue.push(path);
+            let below = dir.join(file.file_stem().unwrap_or_default());
+            let bases = [dir, below.as_path()];
+            // Code, whatever its name ends with.
+            let mut code: Vec<PathBuf> = Vec::new();
+            for (around, name) in &names.modules {
+                let candidates = bases.iter().flat_map(|base| {
+                    let base = around.iter().fold(base.to_path_buf(), |b, m| b.join(m));
+                    [
+                        base.join(format!("{name}.rs")),
+                        base.join(name).join("mod.rs"),
+                    ]
+                });
+                for path in candidates {
+                    if path.is_file() {
+                        code.push(path);
+                    } else {
+                        self.absent.insert(plain(&path));
                     }
                 }
+            }
+            for place in &names.included {
+                let path = match place {
+                    Included::Beside(path) => dir.join(path),
+                    Included::InPackage(path) => package.join(path),
+                };
+                if path.is_file() {
+                    code.push(path);
+                } else {
+                    self.absent.insert(plain(&path));
+                }
+            }
+            if names.texts.len() * names.inside.len() > MAX_DEFINITION_FILES * 10 {
+                return Err(refuse(format!("{} names too many files", file.display())));
+            }
+            let mut other = Vec::new();
+            for text in &names.texts {
+                other.push(package.join(text));
+                for around in &names.inside {
+                    other.extend(bases.iter().map(|base| {
+                        around
+                            .iter()
+                            .fold(base.to_path_buf(), |b, m| b.join(m))
+                            .join(text)
+                    }));
+                }
+            }
+            for path in other.into_iter().filter(|p| p.is_file()) {
+                if path.extension().is_some_and(|e| e == "rs") {
+                    code.push(path);
+                } else {
+                    self.add(plain(&path))?;
+                }
+            }
+            for path in code {
+                let path = plain(&path);
+                self.add(path.clone())?;
+                // A file of data that is included can be no text at all.
+                let text = path.extension().is_some_and(|e| e == "rs")
+                    || read_small_file(&path, MAX_SCANNED).is_some();
+                if self.scanned.insert(path.clone()) && text {
+                    queue.push(path);
+                }
+            }
+            if names.any_of_package {
+                self.package(package)?;
             }
         }
         Ok(())
     }
-}
-
-/// Names of `mod name;` in a source.
-fn modules(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter_map(|line| {
-        let (before, rest) = line.split_once("mod ")?;
-        let name = rest.trim().strip_suffix(';')?.trim();
-        let plain = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-        (plain && !before.contains("//")).then_some(name)
-    })
-}
-
-/// String literals short enough to be a path.
-fn literals(text: &str) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    for line in text.lines() {
-        let mut rest = line;
-        while let Some(start) = rest.find('"') {
-            let inner = &rest[start + 1..];
-            let mut end = None;
-            let mut escaped = false;
-            for (at, c) in inner.char_indices() {
-                match c {
-                    _ if escaped => escaped = false,
-                    '\\' => escaped = true,
-                    '"' => {
-                        end = Some(at);
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            let Some(end) = end else { break };
-            let value = inner[..end].replace("\\\\", "\\");
-            if !value.is_empty() && value.len() <= 260 && !value.contains(['{', '\0']) {
-                found.insert(value);
-            }
-            rest = &inner[end + 1..];
-        }
-    }
-    found
 }
 
 // ---- the definition --------------------------------------------------------
@@ -858,7 +894,8 @@ struct Resolved {
 }
 
 /// Settings that put a program around the compiler.
-const WRAPPERS: [(&str, &[&str]); 2] = [
+const WRAPPERS: [(&str, &[&str]); 3] = [
+    ("rustdoc", &["RUSTDOC", "CARGO_BUILD_RUSTDOC"]),
     (
         "rustc-wrapper",
         &["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"],
@@ -893,12 +930,18 @@ fn resolve(
     };
     let mut sources = Sources {
         files: packages.manifests.clone(),
-        folders: BTreeSet::new(),
+        absent: config.absent.iter().chain(&tools.absent).cloned().collect(),
+        ..Sources::default()
     };
     for (folder, package) in &packages.by_folder {
+        if package.script.is_none() {
+            sources.absent.insert(folder.join("build.rs"));
+        }
         if let Some(script) = &package.script {
             sources.add(script.clone())?;
-            sources.named(script, folder)?;
+            if sources.scanned.insert(script.clone()) {
+                sources.named(script, folder)?;
+            }
             definition.code.insert(BuildCode {
                 kind: BuildCodeKind::Script,
                 name: package.name.clone(),
@@ -925,7 +968,23 @@ fn resolve(
     }
     definition.external_packages = read_small_file(&lock, MAX_LOCK)
         .map(|text| text.lines().filter(|l| l.starts_with("source = ")).count());
+    let external = vendored::add(
+        &config,
+        &packages.by_folder,
+        &lock,
+        &mut sources,
+        &mut definition,
+    )?;
+    if let Some(count) = &mut definition.external_packages {
+        *count = count.saturating_sub(external);
+    }
     definition.files = sources.files;
+    definition.absent = sources
+        .absent
+        .into_iter()
+        .filter(|p| !definition.files.contains(p))
+        .collect();
+    definition.folders = packages.by_folder.keys().cloned().collect();
 
     let mut add = |role: String, value: &str, base: &Path, chosen: bool| {
         let found = program(value, base, path.as_deref())
@@ -957,12 +1016,11 @@ fn resolve(
         }
     }
     for (_, base, table) in &config.files {
-        for (target, spec) in table
-            .get("target")
-            .and_then(toml::Value::as_table)
+        let targets = ["target", "host"]
             .into_iter()
-            .flatten()
-        {
+            .filter_map(|key| table.get(key).and_then(toml::Value::as_table))
+            .flatten();
+        for (target, spec) in targets {
             for key in ["linker", "runner"] {
                 let Some(value) = spec.get(key) else {
                     continue;
@@ -989,34 +1047,34 @@ fn resolve(
             }
         }
     }
-    let triple = std::env::consts::ARCH.to_uppercase();
-    let system = std::env::consts::OS.to_uppercase();
-    for vendor in ["UNKNOWN", "PC", "APPLE"] {
-        for abi in ["_GNU", "_MUSL", "_MSVC", ""] {
-            let system = if vendor == "APPLE" { "DARWIN" } else { &system };
-            for key in ["LINKER", "RUNNER"] {
-                let name = format!("CARGO_TARGET_{triple}_{vendor}_{system}{abi}_{key}");
-                if let Some(value) = vars.get(&name) {
-                    let value = if key == "RUNNER" {
-                        value
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned()
-                    } else {
-                        value
-                    };
-                    add(name, &value, root, true)?;
-                }
+    for triple in cargo_programs::triples() {
+        let triple = triple.to_uppercase().replace('-', "_");
+        for key in ["LINKER", "RUNNER"] {
+            let name = format!("CARGO_TARGET_{triple}_{key}");
+            if let Some(value) = vars.get(&name) {
+                let value = if key == "RUNNER" {
+                    value
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    value
+                };
+                add(name, &value, root, true)?;
             }
         }
     }
-    for name in ["CC", "CXX"] {
-        if let Some(value) = vars.get(name)
-            && program(&value, root, path.as_deref()).is_some()
-        {
-            add(name.to_owned(), &value, root, true)?;
-        }
+    let manifest = read_small_toml(&root.join("Cargo.toml"));
+    let named = cargo_programs::find(root, &config, manifest.as_ref(), vars)?;
+    definition.files.extend(named.files);
+    for (role, path) in named.programs {
+        definition.code.insert(BuildCode {
+            kind: BuildCodeKind::Wrapper,
+            name: role.clone(),
+            path: path.clone(),
+        });
+        definition.programs.insert(role, path);
     }
     // What the compiler links with when nothing says otherwise.
     if cfg!(unix)
@@ -1208,7 +1266,13 @@ pub(crate) fn test_run(
         Some(request) => crate::testing::args(project, request)?,
         None => vec!["test".to_owned()],
     };
-    let resolved = resolve(project, vars)?;
+    let mut resolved = resolve(project, vars)?;
+    // Also when no coverage is asked for: the person approves test runs,
+    // not one with it and one without.
+    resolved
+        .definition
+        .programs
+        .extend(coverage_programs(&resolved.tools, vars));
     // After the subcommand; `cargo llvm-cov` passes it on.
     args.insert(1, "--frozen".to_owned());
     let env = environment(&resolved, vars)?;
@@ -1229,6 +1293,56 @@ pub(crate) fn test_run(
         },
         definition: resolved.definition,
     })
+}
+
+/// `cargo llvm-cov` and what it starts, as far as they are installed. Cargo
+/// looks for its additions in its own folder and on the `PATH`.
+fn coverage_programs(tools: &Tools, vars: &BuildVariables<'_>) -> Vec<(String, PathBuf)> {
+    let name = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let mut found = Vec::new();
+    let home = vars
+        .get("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| user_home(vars).map(|h| h.join(".cargo")));
+    let own = home.map(|h| h.join("bin").join(name("cargo-llvm-cov")));
+    let other = on_path("cargo-llvm-cov", vars.get("PATH").as_deref());
+    let own = own.filter(|p| p.is_file());
+    for (role, path) in [
+        ("cargo-llvm-cov", own),
+        ("cargo-llvm-cov on PATH", other),
+        ("LLVM_COV", vars.get("LLVM_COV").map(PathBuf::from)),
+        (
+            "LLVM_PROFDATA",
+            vars.get("LLVM_PROFDATA").map(PathBuf::from),
+        ),
+    ] {
+        if let Some(path) = path.filter(|p| p.is_file()) {
+            found.push((role.to_owned(), path));
+        }
+    }
+    let library = tools
+        .rustc
+        .parent()
+        .and_then(Path::parent)
+        .map(|sysroot| sysroot.join("lib").join("rustlib"));
+    for host in library
+        .and_then(|l| std::fs::read_dir(l).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(100)
+    {
+        for tool in ["llvm-cov", "llvm-profdata"] {
+            let path = host.path().join("bin").join(name(tool));
+            if path.is_file() {
+                found.push((
+                    format!("{tool} ({})", host.file_name().to_string_lossy()),
+                    path,
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// The inputs Cargo wrote beside `program` (`<name>.d`): make's form, one

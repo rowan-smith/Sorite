@@ -24,6 +24,7 @@ use ide_language_api::build_definition::{
 use ide_language_api::prelude::*;
 use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
+use crate::msbuild_files;
 use crate::providers::{
     MAX_TRX, MAX_TRX_FILES, dotnet_env, msbuild_diagnostic, mtp_test_runner, parse_xml,
     project_file, read_small, results_dir, stack_location,
@@ -669,7 +670,22 @@ pub(crate) fn agent_plan(
     }
     let mut definition = BuildDefinition::default();
     let root = &project.root;
-    definition.add_below(root, &|name| {
+    build_files(root, variables, &mut definition)?;
+    definition.add_program("dotnet", &plan.invocation.program, root, variables);
+    Ok(AgentTests {
+        plan,
+        builds: true,
+        definition,
+    })
+}
+
+/// The files that decide what a build of the projects in `root` runs.
+pub(crate) fn build_files(
+    root: &Path,
+    variables: &BuildVariables<'_>,
+    definition: &mut BuildDefinition,
+) -> Result<(), ProviderError> {
+    definition.add_below(root, &msbuild_files::is_output, &|name| {
         let name = name.to_ascii_lowercase();
         [
             "proj",
@@ -687,45 +703,8 @@ pub(crate) fn agent_plan(
                 "nuget.config" | "global.json" | "packages.lock.json" | "dotnet-tools.json"
             )
     })?;
-    definition.add_above(
-        root,
-        &[
-            "Directory.Build.props",
-            "Directory.Build.targets",
-            "Directory.Build.rsp",
-            "Directory.Packages.props",
-            "global.json",
-            "NuGet.Config",
-            "nuget.config",
-        ],
-    )?;
-    let projects: Vec<PathBuf> = (definition.files.iter())
-        .filter(|f| {
-            f.extension()
-                .is_some_and(|e| e.to_string_lossy().ends_with("proj"))
-        })
-        .cloned()
-        .collect();
-    for file in projects {
-        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
-            continue;
-        };
-        let name = name.to_string_lossy();
-        definition.add_existing(
-            &folder.join("obj"),
-            &[
-                &format!("{name}.nuget.g.props"),
-                &format!("{name}.nuget.g.targets"),
-                "project.assets.json",
-            ],
-        )?;
-    }
-    definition.add_program("dotnet", &plan.invocation.program, root, variables);
-    Ok(AgentTests {
-        plan,
-        builds: true,
-        definition,
-    })
+    definition.add_above(root, &msbuild_files::ABOVE)?;
+    msbuild_files::follow(root, variables, definition)
 }
 
 /// Debugging: a Microsoft.Testing.Platform test application is a program,

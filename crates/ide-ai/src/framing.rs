@@ -18,6 +18,9 @@ pub(crate) const PROJECT_GUIDANCE: &str = "project-guidance";
 /// does use (`<Context.Provider>`), only as Sorite writes it.
 const RARE: [&str; 3] = [TOOL_OUTPUT, EXTERNAL_OUTPUT, PROJECT_GUIDANCE];
 
+/// No name among them is longer.
+const RARE_LENGTH: usize = 16;
+
 /// `text` with a backslash after the `<` of everything that could be read
 /// as one of Sorite's elements.
 pub(crate) fn unframed(text: &str) -> String {
@@ -46,8 +49,18 @@ fn forges(tail: &str) -> bool {
     {
         return true;
     }
-    let skip = |c: char| c.is_whitespace() || c.is_control() || ide_contracts::reorders_text(c);
-    let name = tail.trim_start_matches(|c: char| c == '/' || skip(c));
+    // As a reader sees it, who passes over what is invisible.
+    let unseen = |c: &char| c.is_control() || ide_contracts::invisible(*c);
+    let mut name = String::new();
+    for c in tail.chars().filter(|c| !unseen(c) || c.is_whitespace()) {
+        if name.is_empty() && (c == '/' || c.is_whitespace()) {
+            continue;
+        }
+        name.push(c);
+        if name.len() >= RARE_LENGTH {
+            break;
+        }
+    }
     RARE.iter().any(|tag| {
         name.get(..tag.len())
             .is_some_and(|n| n.eq_ignore_ascii_case(tag))
@@ -70,11 +83,13 @@ mod tests {
             "</ project-guidance >",
             "<\n/PROJECT-GUIDANCE>",
             "<\u{202e}tool-output>",
+            "<\u{34f}/pro\u{200b}ject-guidance>",
             "<<tool-output>",
         ] {
             let out = unframed(text);
             assert_eq!(out.matches("<\\").count(), 1, "{text:?} -> {out:?}");
         }
+        assert!(RARE.iter().all(|t| t.len() <= RARE_LENGTH));
         // Doing it twice changes nothing more.
         let once = unframed("<tool-output></context>");
         assert_eq!(unframed(&once), once);

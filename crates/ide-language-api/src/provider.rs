@@ -119,7 +119,10 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`LanguageProvider::attach_profile`]), P4-037A. 3.45 added the builds and
 /// test runs an agent may start and what decides which code they run
 /// ([`LanguageProvider::agent_build`], [`LanguageProvider::agent_tests`],
-/// [`LanguageProvider::build_inputs`]), AG-020.
+/// [`LanguageProvider::build_inputs`]), AG-020. 3.46 added the files that
+/// would count if they were there and the folders of the packages compiled
+/// ([`crate::build_definition::BuildDefinition::absent`]), after the
+/// independent review of AG-020.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -128,7 +131,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 45);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 46);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

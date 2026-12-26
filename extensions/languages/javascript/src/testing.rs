@@ -494,7 +494,7 @@ pub(crate) fn agent_plan(
 ) -> Result<AgentTests, ProviderError> {
     let mut definition = BuildDefinition::default();
     let root = &project.root;
-    definition.add_below(root, &|name| {
+    definition.add_below(root, &|_, _| false, &|name| {
         matches!(
             name,
             "package.json"

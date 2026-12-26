@@ -136,6 +136,8 @@ pub struct Fingerprint {
     variables: BTreeMap<String, u64>,
     files: BTreeMap<PathBuf, FileMark>,
     programs: BTreeMap<String, ProgramMark>,
+    /// Files that would count and were not there.
+    absent: BTreeSet<PathBuf>,
     root: PathBuf,
 }
 
@@ -193,6 +195,7 @@ impl Fingerprint {
             variables,
             files,
             programs,
+            absent: definition.absent.clone(),
             root: root.to_path_buf(),
         })
     }
@@ -264,9 +267,15 @@ impl Fingerprint {
     }
 
     /// Files and programs that changed since this was taken, also when
-    /// they were changed back (on Unix).
+    /// they were changed back (on Unix), and files that appeared where one
+    /// counts. Quick: nothing is read but what the system says about them.
     pub(crate) fn moved(&self) -> Vec<String> {
-        let mut found = Vec::new();
+        let mut found: Vec<String> = self
+            .absent
+            .iter()
+            .filter(|path| std::fs::symlink_metadata(path).is_ok())
+            .map(|path| self.name(path))
+            .collect();
         for (path, mark) in &self.files {
             if Stamp::of(path) != mark.stamp {
                 found.push(self.name(path));
@@ -407,6 +416,18 @@ mod tests {
         );
         definition.files.insert(dir.path().join("gone"));
         assert!(Fingerprint::take(&base, &definition, dir.path(), &key).is_err());
+    }
+
+    #[test]
+    fn a_file_that_appears_where_one_counts_is_noticed() {
+        let (dir, mut definition, key) = setup();
+        let settings = dir.path().join(".tool").join("settings");
+        definition.absent.insert(settings.clone());
+        let f = Fingerprint::take(&spec(dir.path()), &definition, dir.path(), &key).unwrap();
+        assert!(f.moved().is_empty());
+        std::fs::create_dir(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, "").unwrap();
+        assert_eq!(f.moved().len(), 1);
     }
 
     #[test]

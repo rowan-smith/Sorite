@@ -372,6 +372,32 @@ fn agent_tests_download_nothing_either() {
 }
 
 #[test]
+fn the_coverage_tool_is_one_of_the_programs_of_a_test_run() {
+    let m = machine();
+    let own = format!("cargo-home/bin/{}", exe("cargo-llvm-cov"));
+    let data = format!(
+        "rustup/toolchains/stable-host/lib/rustlib/host/bin/{}",
+        exe("llvm-profdata")
+    );
+    write(&m.base(), &own, "tool");
+    write(&m.base(), &data, "tool");
+    let get = |name: &str| m.vars.get(name).cloned();
+    for request in [
+        None,
+        Some(TestRequest::Coverage {
+            selection: TestSelection::All,
+            folder: m.base().join("report"),
+        }),
+    ] {
+        let run = test_run(&m.project(), request.as_ref(), &BuildVariables(&get)).unwrap();
+        let programs: Vec<_> = run.definition.programs.values().collect();
+        for tool in [&own, &data] {
+            assert!(programs.contains(&&m.base().join(tool)), "{programs:?}");
+        }
+    }
+}
+
+#[test]
 fn inputs_are_read_as_cargo_writes_them() {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("a b").join(exe("app"));

@@ -229,6 +229,9 @@ struct RunInner {
     launch: Option<Arc<LaunchRecord>>,
     /// How an agent's run compared with what the person approved.
     agent: Option<AgentStart>,
+    /// Applied proposals that were on disk when it started, and still when
+    /// it ended.
+    in_place: Vec<u64>,
     terminal: Option<TaskTerminal>,
     started: Option<Instant>,
     finished: Option<Instant>,
@@ -265,7 +268,7 @@ struct RunShared {
     /// Record what the programs it builds were built from.
     records: Option<Records>,
     /// Proposals already applied when it was queued.
-    applied: Vec<u64>,
+    applied: Vec<crate::applied_changes::AppliedChange>,
     waker: Arc<dyn Fn() + Send + Sync>,
     /// [`TaskState::changed`].
     changed: Arc<AtomicBool>,
@@ -470,6 +473,12 @@ impl TaskState {
     /// How agent run `id` compared with what was approved.
     pub(crate) fn agent_start(&self, id: RunId) -> Option<AgentStart> {
         lock(&self.run(id)?.inner).agent.clone()
+    }
+
+    /// The applied proposals run `id` had on disk from its start to its end.
+    pub(crate) fn in_place(&self, id: RunId) -> Vec<u64> {
+        self.run(id)
+            .map_or_else(Vec::new, |r| lock(&r.inner).in_place.clone())
     }
 
     /// Active runs in `root` that build, test or run something, with who
@@ -801,7 +810,7 @@ impl Ide {
         };
         self.target_ready(&home).map_err(|e| e.to_string())?;
         if holder == ide_process::Holder::Person && !config.is_service() {
-            self.agent_build_in_the_way(&home)?;
+            self.agent_build_in_the_way(&home, holder)?;
         }
         let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         if self.tasks.queue.len() >= self.tasks.limits.max_queued {
@@ -863,6 +872,7 @@ impl Ide {
                 cwd: None,
                 launch: None,
                 agent: None,
+                in_place: Vec::new(),
                 terminal: None,
                 started: None,
                 finished: None,
@@ -878,7 +888,7 @@ impl Ide {
             records: self
                 .agent_session_live()
                 .then(|| Arc::clone(&self.tasks.records)),
-            applied: self.proposals.applied(),
+            applied: self.proposals.applied_changes(),
             waker: Arc::clone(&self.waker),
             changed: Arc::clone(&self.tasks.changed),
         });
@@ -1281,6 +1291,11 @@ impl Ide {
     /// How agent run `run` compared with what was approved.
     pub(crate) fn agent_start(&self, run: RunId) -> Option<AgentStart> {
         self.tasks.agent_start(run)
+    }
+
+    /// The applied proposals `run` had on disk from its start to its end.
+    pub(crate) fn task_in_place(&self, run: RunId) -> Vec<u64> {
+        self.tasks.in_place(run)
     }
 
     pub(crate) fn task_active(&self, run: RunId) -> bool {
@@ -2641,6 +2656,7 @@ fn record_programs(
     provider: &dyn LanguageProvider,
     started: std::time::SystemTime,
     ended_well: bool,
+    definition: Option<&BuildDefinition>,
 ) {
     let Some(project) = run.config.project.as_deref() else {
         return;
@@ -2649,33 +2665,39 @@ fn record_programs(
         let inner = lock(&run.inner);
         (inner.artifacts.clone(), inner.agent.clone())
     };
+    let in_place = lock(&run.inner).in_place.clone();
     if !ended_well {
         crate::build_records::stopped(&mut lock(records), project);
         return;
     }
-    let ended = Ended {
-        run: run.id.0,
-        project,
-        holder: run.holder,
-        started,
-        plan: start.as_ref().map(|s| s.plan.clone()),
-        applied: &run.applied,
-    };
+    let plan = start.as_ref().map(|s| s.plan.clone());
     let doubt = start.filter(|s| !s.changed.is_empty()).map(|s| {
         format!(
             "what decides what the build runs changed while it ran ({})",
             s.changed.join(", ")
         )
     });
+    let ended = Ended {
+        run: run.id.0,
+        project,
+        holder: run.holder,
+        started,
+        plan,
+        applied: &in_place,
+        doubt,
+        definition: definition
+            .into_iter()
+            .flat_map(|d| d.files.iter().chain(&d.absent))
+            .cloned()
+            .collect(),
+    };
+    let known = lock(records).clone();
     let made = artifacts
         .iter()
         .filter(|a| !a.test)
         .map(|a| {
-            let mut record = BuildRecord::make(&ended, &a.executable, a.fresh, provider);
-            if doubt.is_some() {
-                record.doubt.clone_from(&doubt);
-            }
-            record
+            let seen = crate::build_records::seen(&known, &a.executable);
+            BuildRecord::make(&ended, &a.executable, a.fresh, seen, provider)
         })
         .collect();
     crate::build_records::keep(&mut lock(records), made);
@@ -2820,6 +2842,26 @@ fn launch(
         run: run.id.0,
         agent: run.agent.as_ref().map(|a| &a.kind),
     };
+    // Worked out again for an agent's run, right after the start and at the
+    // end.
+    let again = run
+        .agent
+        .is_some()
+        .then(|| (provider.clone(), path_var.clone(), homes.clone()));
+    let recheck = |plan: &AgentPlan| -> Vec<String> {
+        let moved = plan.fingerprint.moved();
+        let (Some((provider, path_var, homes)), Some(form), true) =
+            (again.clone(), run.agent.as_ref(), moved.is_empty())
+        else {
+            return moved;
+        };
+        let now = prepare(&asked, provider, path_var, homes)
+            .and_then(|prepared| AgentPlan::of(&prepared, &run.root, &form.key));
+        match now {
+            Ok(now) => plan.changes(&now),
+            Err(why) => vec![why],
+        }
+    };
     let prepared = match prepare(&asked, provider, path_var, homes) {
         Ok(prepared) => prepared,
         Err(reason) => return finish(run, RunState::Failed(reason)),
@@ -2878,6 +2920,10 @@ fn launch(
         return notify(run);
     }
     let started_at = std::time::SystemTime::now();
+    // What the disk holds is what the run sees, not what was applied.
+    if !run.applied.is_empty() {
+        lock(&run.inner).in_place = crate::applied_changes::in_place(&run.applied);
+    }
     #[cfg(any(test, feature = "testing"))]
     before_agent_start(run);
     let mut handle = match supervisor.spawn(spec, None) {
@@ -2886,11 +2932,9 @@ fn launch(
     };
     // Nothing can keep another program from changing a file between the
     // look and the start. A second look right after it sees that this
-    // happened, and ends what was started.
-    let raced = plan
-        .as_ref()
-        .map(|p| p.fingerprint.moved())
-        .unwrap_or_default();
+    // happened, and ends what was started. It begins with what is quick to
+    // see: a file can be gone again soon.
+    let raced = plan.as_ref().map(&recheck).unwrap_or_default();
     if !raced.is_empty() {
         handle.kill();
         if let Some(start) = &mut lock(&run.inner).agent {
@@ -2975,10 +3019,14 @@ fn launch(
     let ended_itself = report.reason == ExitReason::Exited;
     let ended_well = report.success && ended_itself;
     if let Some(plan) = &plan {
-        let changed = plan.fingerprint.moved();
+        let changed = recheck(plan);
         if let Some(start) = &mut lock(&run.inner).agent {
             start.changed = changed;
         }
+    }
+    if !run.applied.is_empty() {
+        let still = crate::applied_changes::in_place(&run.applied);
+        lock(&run.inner).in_place.retain(|id| still.contains(id));
     }
     if let (Some(records), Some(provider)) = (&run.records, &tool)
         && lock(&run.disabled_by).is_none()
@@ -2986,7 +3034,14 @@ fn launch(
         // A build that failed changed nothing that a look does not show;
         // one that was stopped can have.
         if ended_well || !ended_itself {
-            record_programs(run, records, provider.as_ref(), started_at, ended_well);
+            record_programs(
+                run,
+                records,
+                provider.as_ref(),
+                started_at,
+                ended_well,
+                plan.as_ref().map(|p| &p.definition),
+            );
         }
     }
     let state = if run.revoked.load(Ordering::SeqCst) {

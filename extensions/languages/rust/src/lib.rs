@@ -10,6 +10,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 mod agent_build;
+mod cargo_programs;
 mod dependencies;
 pub mod frameworks;
 mod inspections;
@@ -22,9 +23,11 @@ mod providers;
 mod refactorings;
 pub mod relations;
 mod requirements;
+mod script_sources;
 pub mod templates;
 mod testing;
 mod unused_deps;
+mod vendored;
 
 pub use requirements::{REQUIREMENT_FILES, read_version_files};
 

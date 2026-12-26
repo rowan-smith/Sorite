@@ -34,7 +34,7 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-017 | HTTP client | Done ([below](#ag-017)) |
 | AG-018 | Database tooling | **Not built**: database tooling is not approved ([deferral](#ag-019-deferred)) |
 | AG-019 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#ag-019-owner)) |
-| AG-020 | Agents rebuild an approved program | Built 2026-12-26 for Cargo, **test builds only**; the independent review and the owner's decision to turn it on are open ([record](#ag-020-built)) |
+| AG-020 | Agents rebuild an approved program | Built 2026-12-26 for Cargo, **test builds only**; the independent review is done and its findings are fixed ([review](#ag-020-review)), the owner's decision to turn it on is open ([record](#ag-020-built)) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -1369,35 +1369,56 @@ Found while reading the code for it: an agent's test run compiles code under an 
 
 | Requirement of the owner | How it is met | Shown by |
 |---|---|---|
-| Build scripts, macros, wrappers, local dependencies and generated code can run | Named in the approval and part of the fingerprint; the approval says that building runs code with the person's rights | `the_person_approves_what_a_build_runs_and_it_is_built`; `ide-lang-rust` `agent_build` tests (wrappers, linkers, what a script includes) |
-| The fingerprint covers executables, configuration, transitive definitions and executable inputs | Identity of Cargo, the compiler and its library, linker and wrappers; every manifest, lock file, `.cargo` file up to the root, toolchain file; build scripts and macro sources; variables as keyed digests | `each_changed_part_of_the_build_definition_asks_again` (six kinds of change, two of them files that did not exist before); `each_part_that_changes_is_named` |
-| The race between check and start | Compared right before the start, looked at again right after it (the tree is stopped) and at the end | `a_definition_that_changes_while_it_builds_leaves_the_program_in_doubt`; `a_file_changed_and_changed_back_is_noticed` |
+| Build scripts, macros, wrappers, local dependencies and generated code can run | Named in the approval and part of the fingerprint; the approval says that building runs code with the person's rights. **The first version missed some of them** ([F1 to F3](#ag-020-review)) | `the_person_approves_what_a_build_runs_and_it_is_built`; `ide-lang-rust` `agent_build` tests (wrappers, linkers, what a script includes) |
+| The fingerprint covers executables, configuration, transitive definitions and executable inputs | Identity of Cargo, the compiler and its library, linker and wrappers; every manifest, lock file, `.cargo` file up to the root, toolchain file; build scripts and macro sources; variables as keyed digests. **This was not true of the first version** ([F1 to F3](#ag-020-review)); it is now | `each_changed_part_of_the_build_definition_asks_again` (six kinds of change, two of them files that did not exist before); `each_part_that_changes_is_named` |
+| The race between check and start | Compared right before the start, looked at again right after it (the tree is stopped) and at the end. Files that appear are seen since [F6](#ag-020-review) | `a_definition_that_changes_while_it_builds_leaves_the_program_in_doubt`; `a_file_changed_and_changed_back_is_noticed` |
 | The protections for agent test runs | A form that installs nothing and the approved definition, per language | `a_changed_build_definition_needs_the_persons_approval_before_tests_run`; `tests_real` with Cargo, .NET, Maven, Gradle, pytest, unittest, Jest, Vitest and CTest |
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
-| An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes; a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
+| An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 16 tests that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 29 tests that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 
 | Test | State |
 |---|---|
 | 19 Only an approved configuration | Passes for a configuration outside the charter, one that does not exist and one that was changed. The other excluded kinds are refused too: `a_chartered_configuration_that_launches_no_built_program_is_refused` |
-| 20 Each part of the plan | Passes. The moment right before the start is hit by `a_definition_that_changes_right_before_the_start_ends_the_build` |
+| 20 Each part of the plan | Passes. The moment right before the start is hit by `a_definition_that_changes_right_before_the_start_ends_the_build` for a changed file and, since the review, by `a_new_setting_right_before_the_start_ends_the_build` for a new one |
 | 21 Proposals | Passes |
 | 22 Missing dependency | Passes: typed result, unchanged lock file. Cargo is held to `--frozen`; a local registry counts connections and sees none, while a control run without the protection does connect. A missing toolchain is refused before anything runs (`ide-lang-rust`) |
 | 23 What a script leaves behind | Passes on Linux, also for a process that left its group. The Windows version of the test looks with `tasklist`; it runs in CI |
 | 24 Other, missing, linked and replaced programs | Passes for links, replaced and missing programs. Another target: `a_program_the_project_does_not_make_is_never_up_to_date` |
-| 25 States of a program | Passes |
-| 26 Evidence | Passes |
-| 27 The person's work | Passes for unsaved files, a running build and the reverse case. Debugging: `an_agents_build_is_refused_while_the_person_debugs_and_disturbs_nothing` |
+| 25 States of a program | Passes since the review: `a_program_something_else_wrote_is_not_vouched_for_by_a_build_with_nothing_to_do` |
+| 26 Evidence | Passes since the review: `a_build_names_no_proposal_that_was_undone`, `a_run_verifies_only_proposals_whose_change_is_on_disk` |
+| 27 The person's work | Passes for unsaved files, a running build and the reverse case. Debugging: `an_agents_build_is_refused_while_the_person_debugs_and_disturbs_nothing`, and the reverse since the review: `a_program_is_not_debugged_while_an_agents_build_replaces_it` |
 | 28 Everything that ends it | Passes: interrupt, take over, end, permission withdrawn, folder closed, AI off, time limit |
 | 29 One call | Passes: one operation, bounded output. Planted secrets, a private key of several lines among them: `secrets_a_build_prints_are_not_in_its_result`. It found a defect ([finding 1](./phase-4-validation.md#p4-041-findings)) |
 | 30 Not after its run, not elsewhere | Passes; macOS and product builds are refused (`agent_access`, `agent_product.py`) |
 
-The gaps this table named at first were closed in [P4-041](./phase-4-validation.md#p4-041), with seven more tests. An independent review is still open.
+The gaps this table named at first were closed in [P4-041](./phase-4-validation.md#p4-041), with seven more tests.
 
 **Defects found by these tests, all fixed before the first push:** a program counted as up to date after its manifest changed; a missing dependency was reported as an ordinary failure, because Cargo words it in several ways; Interrupt left a build running.
+
+### Independent review {#ag-020-review}
+
+2026-12-26, by a separate agent session that had not written the code, on commit `5a874494`. It read the code, ran the tests and wrote programs that break the rules. **Verdict: not ready to be turned on**, because files and programs that run in a build could change without asking. It also found that two of the problems reach agent test runs, which product builds have.
+
+| # | Weight | Finding | Fix and test that fails without it |
+|---|---|---|---|
+| F1 | P1 | Files compiled into a build script were missed when the source was written unusually: a module with a comment behind it, two on a line, a path made with `concat!` | The source is read token by token. `every_file_compiled_into_a_build_script_is_compared` |
+| F2 | P1 | Programs named in `rustflags` and `[env]` were neither shown nor compared | `a_program_named_in_flags_or_variables_is_compared` |
+| F3 | P1 | Vendored packages were not compared, though they lie in the project | Their checksum list and every file not on it are; Cargo itself refuses a listed file that changed, which the test shows. `vendored_packages_are_shown_and_compared` |
+| F4 | P1 | A program something else wrote became "up to date" after a build with nothing to do | `a_program_something_else_wrote_is_not_vouched_for_by_a_build_with_nothing_to_do` |
+| F5 | P1 | **Also in product builds, for test runs:** a proposal that was applied but not saved, or undone since, counted as verified | The disk must hold it at the start and at the end. `a_run_verifies_only_proposals_whose_change_is_on_disk`, `a_build_names_no_proposal_that_was_undone` |
+| F6 | P2 | A new settings file between check and start was not seen | `a_new_setting_right_before_the_start_ends_the_build` |
+| F7 | P2 | Unsaved text of a local dependency outside the project's folder was not noticed | `unsaved_text_of_a_dependency_elsewhere_is_in_the_way_too` |
+| F8 | P2 | **Also in product builds, for test runs:** .NET build files in folders called `build` and projects outside the folder were not compared | `msbuild_files.rs` follows imports and references. The same gap was closed for Gradle and Maven, for pytest settings above the folder, and for CTest folders called `build` or `bin`. `projects_and_imports_elsewhere_are_followed`, `build_files_in_folders_called_build_count_and_output_does_not`, `build_files_elsewhere_and_in_folders_called_build_count` |
+| F9 | P3 | A person could start debugging a program that an agent's build was replacing | `a_program_is_not_debugged_while_an_agents_build_replaces_it` |
+| F10 | P3 | The coverage tool was not among the compared programs | `the_coverage_tool_is_one_of_the_programs_of_a_test_run`; gcovr too |
+
+The real tools then found a mistake in the fix of F8: every .NET project that uses xunit was refused, because a file of that package imports another through a name Sorite cannot work out. A package's own file is now compared and what it imports in turn is not (`a_package_s_own_file_is_compared_and_not_followed`; `tests_real` for .NET). A project cannot name its own folders as packages to escape the check.
+
+What it confirmed: offline is told apart from isolation, the supervisor, runner, evidence and waiting are reused, the limits hold over all sessions, and product builds have neither class nor tools. It ran on Linux only. **The fixes were written by the development agent and have not been reviewed again.**
 
 ### Sorite used on itself {#ag-020-cli}
 

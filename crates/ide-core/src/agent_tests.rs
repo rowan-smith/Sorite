@@ -375,6 +375,25 @@ impl Ide {
                     None
                 }
             });
+        // Applied in the editor is not yet in the files the tests ran on.
+        let in_place = state
+            .task
+            .map(|t| self.task_in_place(t))
+            .unwrap_or_default();
+        let (verifies, missing): (Vec<u64>, Vec<u64>) = if note.is_some() {
+            (Vec::new(), Vec::new())
+        } else {
+            kept.verifies.iter().partition(|p| in_place.contains(p))
+        };
+        let note = note.or_else(|| {
+            (state.state != TestRunState::Running && !missing.is_empty()).then(|| {
+                let ids: Vec<String> = missing.iter().map(u64::to_string).collect();
+                format!(
+                    "the files on disk did not hold applied proposal {} as it was applied (not saved, undone or changed since), so this run says nothing about it",
+                    ids.join(", ")
+                )
+            })
+        });
         let mut report = AgentTestReport {
             run,
             project: kept.project.clone(),
@@ -387,11 +406,7 @@ impl Ide {
             failing,
             failing_total,
             coverage,
-            verifies: if note.is_some() {
-                Vec::new()
-            } else {
-                kept.verifies.clone()
-            },
+            verifies,
             note,
             approval: start
                 .is_some_and(|s| s.refused.is_some())

@@ -437,6 +437,105 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
     );
 }
 
+/// An applied change that was not saved, or that was undone, is not in what
+/// the tests ran.
+#[test]
+fn a_run_verifies_only_proposals_whose_change_is_on_disk() {
+    use ide_contracts::wire;
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    let diagnosis = f
+        .ide
+        .agent_diagnose(
+            &cx,
+            vec![ClaimRequest {
+                claim: "a fix is needed".into(),
+                cites: Vec::new(),
+            }],
+        )
+        .unwrap();
+    let rel = "app/shop/cart.spect";
+    let path = f.root.join(rel);
+    let before = fs::read_to_string(&path).unwrap();
+    let start = wire::Position {
+        line: 0,
+        character: 0,
+    };
+    let proposal = wire::Proposal {
+        title: "A fix".into(),
+        source: wire::CallerRecord::User,
+        explanation: "a fix".into(),
+        evidence: Vec::new(),
+        changes: vec![wire::Change::Text {
+            target: wire::TextTarget::File {
+                path: wire::WorkspacePath {
+                    root: wire::RootId(f.ide.roots()[0].id().0),
+                    path: wire::RelPath::parse(rel).unwrap(),
+                },
+            },
+            expect: wire::Expect::File {
+                version: ide_core::proposals::file_version(&path).unwrap(),
+            },
+            edits: vec![wire::TextEdit {
+                start,
+                end: start,
+                text: "FIXED\n".into(),
+            }],
+        }],
+    };
+    let id_of_it = f
+        .ide
+        .agent_propose(&cx, proposal, diagnosis.id, Instant::now())
+        .unwrap();
+    let (files, ops) = f.ide.review_proposal(id_of_it).unwrap();
+    f.ide
+        .approve_proposal(
+            &ide_core::access::user(),
+            id_of_it,
+            &|_, _| true,
+            &files,
+            &ops,
+            Instant::now(),
+        )
+        .unwrap();
+    let report = |f: &mut Fixture| {
+        let run = f
+            .ide
+            .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+            .unwrap();
+        settle_agent_tests(&mut f.ide, session, run);
+        f.ide.agent_test_results(&cx, run).unwrap()
+    };
+    // Applied to the open file, and not saved.
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    let unsaved = report(&mut f);
+    assert_eq!((unsaved.passed, unsaved.verifies.len()), (1, 0));
+    assert!(
+        unsaved
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("not saved")),
+        "{unsaved:?}"
+    );
+    // Saved: it is what the tests ran.
+    let docs: Vec<_> = f.ide.documents().map(|d| d.id).collect();
+    for doc in docs {
+        f.ide.save(doc).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while f.ide.documents().any(|d| d.is_dirty()) {
+        assert!(Instant::now() < deadline);
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+    assert_eq!(report(&mut f).verifies, [id_of_it.0]);
+    // Undone on disk.
+    fs::write(&path, &before).unwrap();
+    assert!(report(&mut f).verifies.is_empty());
+}
+
 #[test]
 fn a_changed_build_definition_needs_the_persons_approval_before_tests_run() {
     use ide_core::agent_builds::{BuildApprovalState, BuildSubject};

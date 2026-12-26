@@ -623,8 +623,9 @@ fn what_a_build_script_leaves_running_ends_with_the_build() {
     wait(&mut f.ide, "the process to end", |_| gone(&pid));
 }
 
-/// The same on Windows, for a process that asked for a group of its own and
-/// no console.
+/// The same on Windows. The shell starts the process, so it does not hold
+/// the pipe Cargo reads the script's output from: Cargo waits as long as
+/// anything does, and the build would never end.
 #[test]
 #[cfg(windows)]
 fn what_a_build_script_leaves_running_ends_with_the_build() {
@@ -633,7 +634,7 @@ fn what_a_build_script_leaves_running_ends_with_the_build() {
     f.write(
         "app/build.rs",
         &format!(
-            "use std::os::windows::process::CommandExt;\nfn main() {{\n    let child = std::process::Command::new(\"ping\").args([\"-n\", \"600\", \"127.0.0.1\"]).creation_flags(0x0000_0208).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();\n    std::fs::write({mark:?}, child.id().to_string()).unwrap();\n    std::mem::forget(child);\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"
+            "fn main() {{\n    let start = \"(Start-Process ping -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden -PassThru).Id\";\n    let out = std::process::Command::new(\"powershell\").args([\"-NoProfile\", \"-NonInteractive\", \"-Command\", start]).output().unwrap();\n    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();\n    assert!(id.parse::<u32>().is_ok(), \"{{id}}\");\n    std::fs::write({mark:?}, id).unwrap();\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"
         ),
     );
     f.approve();
@@ -952,76 +953,79 @@ fn a_build_past_its_time_limit_is_stopped() {
     wait(&mut f.ide, "the script's end", |_| gone(&pid));
 }
 
+/// The agent proposes `text` at the start of `rel`; the person applies and
+/// saves it.
+fn propose(f: &mut Fixture, rel: &str, text: &str) -> u64 {
+    use ide_contracts::wire;
+    let diagnosis = f
+        .ide
+        .agent_diagnose(
+            &f.cx,
+            vec![ide_core::agent_evidence::ClaimRequest {
+                claim: "a fix is needed".into(),
+                cites: Vec::new(),
+            }],
+        )
+        .unwrap();
+    let start = wire::Position {
+        line: 0,
+        character: 0,
+    };
+    let proposal = wire::Proposal {
+        title: "A fix".into(),
+        source: wire::CallerRecord::User,
+        explanation: "a fix".into(),
+        evidence: Vec::new(),
+        changes: vec![wire::Change::Text {
+            target: wire::TextTarget::File {
+                path: wire::WorkspacePath {
+                    root: wire::RootId(f.ide.roots()[0].id().0),
+                    path: wire::RelPath::parse(rel).unwrap(),
+                },
+            },
+            expect: wire::Expect::File {
+                version: ide_core::proposals::file_version(&f.root.join(rel)).unwrap(),
+            },
+            edits: vec![wire::TextEdit {
+                start,
+                end: start,
+                text: text.into(),
+            }],
+        }],
+    };
+    let id = f
+        .ide
+        .agent_propose(&f.cx, proposal, diagnosis.id, Instant::now())
+        .unwrap();
+    let (files, ops) = f.ide.review_proposal(id).unwrap();
+    f.ide
+        .approve_proposal(
+            &ide_core::access::user(),
+            id,
+            &|_, _| true,
+            &files,
+            &ops,
+            Instant::now(),
+        )
+        .unwrap();
+    // An applied text change is an edit; the person saves it.
+    let changed: Vec<_> = f.ide.documents().map(|d| d.id).collect();
+    for doc in changed {
+        f.ide.save(doc).unwrap();
+    }
+    wait(&mut f.ide, "the proposal's files", |ide| {
+        ide.documents().all(|d| !d.is_dirty())
+    });
+    id.0
+}
+
 /// What the agent proposes and the person applies: an ordinary source is
 /// built under the approval there is, and the result names the proposal. A
 /// proposal that changes the build itself asks again.
 #[test]
 fn a_build_names_the_applied_proposals_it_includes() {
-    use ide_contracts::wire;
     let mut f = Fixture::new(|_| ());
     f.approve();
-    let propose = |f: &mut Fixture, rel: &str, text: &str| {
-        let diagnosis = f
-            .ide
-            .agent_diagnose(
-                &f.cx,
-                vec![ide_core::agent_evidence::ClaimRequest {
-                    claim: "a fix is needed".into(),
-                    cites: Vec::new(),
-                }],
-            )
-            .unwrap();
-        let start = wire::Position {
-            line: 0,
-            character: 0,
-        };
-        let proposal = wire::Proposal {
-            title: "A fix".into(),
-            source: wire::CallerRecord::User,
-            explanation: "a fix".into(),
-            evidence: Vec::new(),
-            changes: vec![wire::Change::Text {
-                target: wire::TextTarget::File {
-                    path: wire::WorkspacePath {
-                        root: wire::RootId(f.ide.roots()[0].id().0),
-                        path: wire::RelPath::parse(rel).unwrap(),
-                    },
-                },
-                expect: wire::Expect::File {
-                    version: ide_core::proposals::file_version(&f.root.join(rel)).unwrap(),
-                },
-                edits: vec![wire::TextEdit {
-                    start,
-                    end: start,
-                    text: text.into(),
-                }],
-            }],
-        };
-        let id = f
-            .ide
-            .agent_propose(&f.cx, proposal, diagnosis.id, Instant::now())
-            .unwrap();
-        let (files, ops) = f.ide.review_proposal(id).unwrap();
-        f.ide
-            .approve_proposal(
-                &ide_core::access::user(),
-                id,
-                &|_, _| true,
-                &files,
-                &ops,
-                Instant::now(),
-            )
-            .unwrap();
-        // An applied text change is an edit; the person saves it.
-        let changed: Vec<_> = f.ide.documents().map(|d| d.id).collect();
-        for doc in changed {
-            f.ide.save(doc).unwrap();
-        }
-        wait(&mut f.ide, "the proposal's files", |ide| {
-            ide.documents().all(|d| !d.is_dirty())
-        });
-        id.0
-    };
     let fix = propose(&mut f, "helper/src/lib.rs", "// fixed\n");
     let report = f.build();
     assert_eq!(report.state, "built", "{report:?}");
@@ -1092,4 +1096,306 @@ fn the_tools_answer_once_and_refuse_a_replaced_program() {
     );
     let why = call(&mut f, "sorite.debug_launch").unwrap_err();
     assert!(why.contains("something else wrote"), "{why}");
+}
+
+// ---- what the independent review of 2026-12-26 found ----------------------
+
+/// A build runs `prepare`d code and leaves this file when it does what
+/// nobody approved.
+fn unapproved(f: &Fixture) -> PathBuf {
+    f.root.join("MARK")
+}
+
+/// Another build asks first, and nothing unapproved ran.
+fn asks_again(f: &mut Fixture, what: &str) {
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{what}: {report:?}");
+    assert!(report.approval.is_some(), "{what}");
+    assert!(!unapproved(f).exists(), "{what}: it ran");
+}
+
+#[test]
+fn every_file_compiled_into_a_build_script_is_compared() {
+    let set = "println!(\"cargo:rustc-env=MADE=x\");";
+    for (what, script, file) in [
+        (
+            "a module with a comment after it",
+            format!("mod gen_; // helper\nfn main() {{ {set} gen_::run(); }}\n"),
+            "app/gen_.rs",
+        ),
+        (
+            "two modules on a line",
+            format!("mod gen_; mod other {{ }}\nfn main() {{ {set} gen_::run(); }}\n"),
+            "app/gen_.rs",
+        ),
+        (
+            "a file included by the package's folder",
+            format!(
+                "mod g {{ include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/build/gen_.rs\")); }}\nfn main() {{ {set} g::run(); }}\n"
+            ),
+            "app/build/gen_.rs",
+        ),
+    ] {
+        let mut f = Fixture::new(|_| ());
+        f.write("app/build.rs", &script);
+        fs::create_dir_all(f.root.join(file).parent().unwrap()).unwrap();
+        f.write(file, "pub fn run() {}\n");
+        f.approve();
+        let report = f.build();
+        assert_eq!(report.state, "built", "{what}: {report:?}");
+        assert_eq!(state(&report), ProgramState::Current, "{what}: {report:?}");
+        let mark = unapproved(&f);
+        f.write(
+            file,
+            &format!("pub fn run() {{ std::fs::write({mark:?}, \"x\").unwrap(); }}\n"),
+        );
+        asks_again(&mut f, what);
+    }
+}
+
+#[cfg(unix)]
+fn script(f: &Fixture, rel: &str, text: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f.root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Programs that Cargo's settings name in passing are shown and compared.
+#[cfg(unix)]
+#[test]
+fn a_program_named_in_flags_or_variables_is_compared() {
+    // A linker in the compiler's flags.
+    let mut f = Fixture::new(|_| ());
+    let linker = script(&f, "tools/gcc", "#!/bin/sh\nexec cc \"$@\"\n");
+    fs::create_dir_all(f.root.join(".cargo")).unwrap();
+    f.write(
+        ".cargo/config.toml",
+        &format!("[build]\nrustflags = [\"-Clinker={}\"]\n", linker.display()),
+    );
+    let plan = f.approve().plan.unwrap();
+    assert!(plan.tools.iter().any(|(_, p)| *p == linker), "{plan:?}");
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    let mark = unapproved(&f);
+    script(
+        &f,
+        "tools/gcc",
+        &format!("#!/bin/sh\necho x > {}\nexec cc \"$@\"\n", mark.display()),
+    );
+    f.write(
+        "helper/src/lib.rs",
+        "pub fn name() -> &'static str {\n    \"second\"\n}\n",
+    );
+    asks_again(&mut f, "the linker");
+
+    // A tool that a build script takes from a variable.
+    let mut f = Fixture::new(|_| ());
+    let tool = script(&f, "tools/cc.sh", "#!/bin/sh\ntrue\n");
+    fs::create_dir_all(f.root.join(".cargo")).unwrap();
+    f.write(
+        ".cargo/config.toml",
+        "[env]\nCC = { value = \"tools/cc.sh\", relative = true }\n",
+    );
+    f.write(
+        "app/build.rs",
+        "fn main() {\n    println!(\"cargo:rustc-env=MADE=x\");\n    let cc = std::env::var(\"CC\").unwrap();\n    assert!(std::process::Command::new(cc).status().unwrap().success());\n}\n",
+    );
+    let plan = f.approve().plan.unwrap();
+    assert!(plan.tools.iter().any(|(_, p)| *p == tool), "{plan:?}");
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    let mark = unapproved(&f);
+    script(
+        &f,
+        "tools/cc.sh",
+        &format!("#!/bin/sh\necho x > {}\n", mark.display()),
+    );
+    asks_again(&mut f, "the tool of a variable");
+}
+
+/// A package that lies in the project's own `vendor` folder. Cargo compares
+/// the files on the package's list, Sorite the list and every other file.
+#[test]
+fn vendored_packages_are_shown_and_compared() {
+    use sha2::Digest;
+    let sum = "0".repeat(64);
+    let script = "fn main() {}\n";
+    let listed: String = sha2::Sha256::digest(script)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let lock = format!(
+        "{}\n[[package]]\nname = \"vend\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{sum}\"\n",
+        LOCK.replace(" \"shape\",\n]", " \"shape\",\n \"vend\",\n]")
+    );
+    for on_the_list in [false, true] {
+        let files = if on_the_list {
+            format!("\"build.rs\":\"{listed}\"")
+        } else {
+            String::new()
+        };
+        let mut f = Fixture::new(|root| {
+            fs::write(root.join("Cargo.lock"), &lock).unwrap();
+            fs::create_dir_all(root.join(".cargo")).unwrap();
+            fs::write(
+                root.join(".cargo/config.toml"),
+                "[source.crates-io]\nreplace-with = \"v\"\n[source.v]\ndirectory = \"vendor\"\n",
+            )
+            .unwrap();
+            let package = root.join("vendor/vend");
+            fs::create_dir_all(package.join("src")).unwrap();
+            for (name, text) in [
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"vend\"\nversion = \"1.0.0\"\nedition = \"2021\"\n"
+                        .to_owned(),
+                ),
+                ("src/lib.rs", String::new()),
+                ("build.rs", script.to_owned()),
+                (
+                    ".cargo-checksum.json",
+                    format!("{{\"files\":{{{files}}},\"package\":\"{sum}\"}}"),
+                ),
+            ] {
+                fs::write(package.join(name), text).unwrap();
+            }
+            let manifest = root.join("app/Cargo.toml");
+            let text = fs::read_to_string(&manifest).unwrap();
+            fs::write(manifest, format!("{text}vend = \"1.0.0\"\n")).unwrap();
+        });
+        let plan = f.approve().plan.unwrap();
+        assert!(
+            plan.code
+                .iter()
+                .any(|c| c.name == "vend" && c.path.ends_with("build.rs")),
+            "{plan:?}"
+        );
+        let mark = unapproved(&f);
+        f.write(
+            "vendor/vend/build.rs",
+            &format!("fn main() {{ std::fs::write({mark:?}, \"x\").unwrap(); }}\n"),
+        );
+        if on_the_list {
+            let report = f.build();
+            assert_eq!(report.state, "failed", "{report:?}");
+            assert!(!mark.exists());
+        } else {
+            asks_again(&mut f, "a vendored script");
+        }
+    }
+}
+
+/// A file that was not there when the plan was compared, and that is gone
+/// again before the build ends.
+#[cfg(unix)]
+#[test]
+fn a_new_setting_right_before_the_start_ends_the_build() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let mark = unapproved(&f);
+    let config = f.root.join(".cargo/config.toml");
+    let wrapper = script(
+        &f,
+        "wrap.sh",
+        &format!(
+            "#!/bin/sh\necho x >> {}\nrm -f {}\nexec \"$@\"\n",
+            mark.display(),
+            config.display()
+        ),
+    );
+    ide_core::tasks::before_agent_start_for_test(&f.root, move || {
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, format!("[build]\nrustc-wrapper = {wrapper:?}\n")).unwrap();
+    });
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    assert!(report.includes.is_empty());
+}
+
+/// Cargo compares times: a program that something else wrote is its own to
+/// it, and it has nothing to do.
+#[test]
+fn a_program_something_else_wrote_is_not_vouched_for_by_a_build_with_nothing_to_do() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    f.write(
+        &format!("target/debug/app{}", std::env::consts::EXE_SUFFIX),
+        "something else",
+    );
+    for _ in 0..2 {
+        let report = f.build();
+        assert_eq!(report.state, "built", "{report:?}");
+        assert!(report.fresh, "{report:?}");
+        assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
+        assert!(report.includes.is_empty());
+    }
+}
+
+#[test]
+fn a_build_names_no_proposal_that_was_undone() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let before = fs::read_to_string(f.root.join("helper/src/lib.rs")).unwrap();
+    propose(&mut f, "helper/src/lib.rs", "// fixed\n");
+    f.write("helper/src/lib.rs", &before);
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert!(report.includes.is_empty(), "{report:?}");
+}
+
+/// A local dependency can lie outside the project's folder.
+#[test]
+fn unsaved_text_of_a_dependency_elsewhere_is_in_the_way_too() {
+    let mut f = Fixture::new(|root| {
+        let outside = root.parent().unwrap().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::rename(root.join("helper"), outside.join("helper")).unwrap();
+        let manifest = root.join("app/Cargo.toml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(manifest, text.replace("../helper", "../../outside/helper")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"app\", \"shape\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    let source = f.root.parent().unwrap().join("outside/helper/src/lib.rs");
+    let doc = f.ide.open_file(&source).unwrap();
+    f.ide.edit(
+        doc,
+        ide_core::text::EditCommand::Insert("// a note\n".into()),
+    );
+    let why = refusal(f.call());
+    assert!(why.contains("unsaved") && why.contains("lib.rs"), "{why}");
+}
+
+/// The debugger would hold a program that is being replaced.
+#[test]
+fn a_program_is_not_debugged_while_an_agents_build_replaces_it() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    let mark = f.root.join("running");
+    f.write("app/build.rs", &slow_script(&mark));
+    let id = f.build().approval.unwrap();
+    let session = f.session();
+    assert!(f.ide.approve_agent_build(session, id, 5, 10));
+    let build = f.start();
+    wait(&mut f.ide, "the script", |_| mark.exists());
+    let why = f
+        .ide
+        .start_run_configuration("app", ide_core::run_sessions::RunMode::Debug)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("Agents window"), "{why}");
+    assert!(!f.ide.agent_build_settled(session, build));
+    assert!(f.ide.stop_agent_build(session, build));
+    f.end(build);
 }

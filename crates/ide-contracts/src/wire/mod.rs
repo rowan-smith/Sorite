@@ -71,7 +71,7 @@ pub use service::{
     ServiceAction, ServiceChange, ServiceClass, ServiceCommand, ServiceConnectionField,
     ServiceConnectionId, ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter,
     ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
-    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone, bound_nodes, reorders_text,
-    service_line, valid_service_local_id,
+    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone, bound_nodes, invisible,
+    reorders_text, service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

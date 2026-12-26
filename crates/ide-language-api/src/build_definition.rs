@@ -62,6 +62,13 @@ pub struct BuildDefinition {
     /// Packages from elsewhere whose code the build may run, so far as the
     /// lock file says; `None` when it does not.
     pub external_packages: Option<usize>,
+    /// Files that would count if they were there: one that appears between
+    /// the last look and the start is noticed (contract 3.46).
+    pub absent: BTreeSet<PathBuf>,
+    /// Folders of the project's own packages that are compiled, wherever
+    /// they lie: unsaved changes there would not be in the program
+    /// (contract 3.46).
+    pub folders: BTreeSet<PathBuf>,
     /// Beginnings of the names of variables the build tool and its scripts
     /// read. An agent's build gets no others of the person's.
     pub variables: &'static [&'static str],
@@ -128,8 +135,10 @@ pub struct BuildInputs {
     pub definition: Vec<PathBuf>,
 }
 
-/// Folders of a project that hold what tools made or fetched.
-const SKIPPED: [&str; 14] = [
+/// Folders that hold a tool's own data or fetched packages, whatever the
+/// project. `build`, `out` or `bin` are not among them: projects keep build
+/// files in folders of these names, so the provider says which are output.
+const SKIPPED: [&str; 9] = [
     ".git",
     ".gradle",
     ".hg",
@@ -137,12 +146,7 @@ const SKIPPED: [&str; 14] = [
     ".tox",
     ".venv",
     "__pycache__",
-    "bin",
-    "build",
     "node_modules",
-    "obj",
-    "out",
-    "target",
     "venv",
 ];
 /// Folders looked through for one definition.
@@ -150,10 +154,12 @@ const MAX_FOLDERS: usize = 20_000;
 
 impl BuildDefinition {
     /// Name the files below `root` whose name `wanted` accepts, past the
-    /// folders of build output and packages. Links are not followed.
+    /// folders of packages and those `output` says are build output (asked
+    /// with the folder above and the name). Links are not followed.
     pub fn add_below(
         &mut self,
         root: &Path,
+        output: &dyn Fn(&Path, &str) -> bool,
         wanted: &dyn Fn(&str) -> bool,
     ) -> Result<(), ProviderError> {
         let mut waiting = vec![root.to_path_buf()];
@@ -181,7 +187,7 @@ impl BuildDefinition {
                     continue;
                 };
                 if kind.is_dir() {
-                    if !SKIPPED.contains(&&*name) {
+                    if !SKIPPED.contains(&&*name) && !output(&folder, &name) {
                         waiting.push(entry.path());
                     }
                 } else if wanted(&name) {
@@ -206,12 +212,15 @@ impl BuildDefinition {
             let path = folder.join(name);
             if path.is_file() {
                 self.add(path)?;
+            } else if !path.exists() {
+                self.absent.insert(path);
             }
         }
         Ok(())
     }
 
-    fn add(&mut self, path: PathBuf) -> Result<(), ProviderError> {
+    /// Name one file.
+    pub fn add(&mut self, path: PathBuf) -> Result<(), ProviderError> {
         self.files.insert(path);
         if self.files.len() > MAX_DEFINITION_FILES {
             return Err(ProviderError::Invalid(format!(
@@ -297,21 +306,33 @@ mod tests {
             "a/project/tool.toml",
             "a/project/app/tool.toml",
             "a/project/app/other.txt",
+            "a/project/build/tool.toml",
             "a/project/node_modules/x/tool.toml",
+            "a/project/app/out/tool.toml",
         ] {
             let path = dir.path().join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();
         }
         let mut found = BuildDefinition::default();
-        found.add_below(&root, &|n| n == "tool.toml").unwrap();
+        found
+            .add_below(
+                &root,
+                &|above, n| n == "out" && above.ends_with("app"),
+                &|n| n == "tool.toml",
+            )
+            .unwrap();
         assert_eq!(
             found.files,
-            BTreeSet::from([root.join("tool.toml"), root.join("app/tool.toml")])
+            BTreeSet::from([
+                root.join("tool.toml"),
+                root.join("app/tool.toml"),
+                root.join("build/tool.toml")
+            ])
         );
         found.add_above(&root, &["tool.toml"]).unwrap();
         assert!(found.files.contains(&dir.path().join("a/tool.toml")));
-        assert_eq!(found.files.len(), 3);
+        assert_eq!(found.files.len(), 4);
     }
 
     #[test]

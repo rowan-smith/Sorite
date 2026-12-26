@@ -159,11 +159,13 @@ fn a_hidden_monitor_takes_no_samples() {
         assert!(!sample.limitations.is_empty());
     }
     if cfg!(target_os = "linux") {
-        assert!(
-            summary
-                .headline()
+        // Not always in the first sample: while a process of another test
+        // ends, its memory cannot be read, and then there is no total.
+        wait(&mut ide, "a total", |ide| {
+            ide.resource_summary()
+                .and_then(|s| s.headline())
                 .is_some_and(|(m, _)| m == MemoryMeasure::Pss)
-        );
+        });
     }
     ide.set_resource_monitor_visible(false);
     assert!(!ide.resource_sampler_running(), "hiding stops the sampler");

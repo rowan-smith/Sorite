@@ -6667,7 +6667,9 @@ fn an_agents_build_is_approved_from_the_agents_window() {
     };
     wait_for_label_containing(&mut h, "Build of Shop: running");
     h.get_by_label("Stop Build");
-    fs::write(f.root.join("go"), "").unwrap();
+    // A folder: a file that the script names would be a part of the build
+    // that changed.
+    fs::create_dir(f.root.join("go")).unwrap();
     wait_until(&mut h, "the build", |app| {
         app.ide.agent_build_settled(session, build)
     });

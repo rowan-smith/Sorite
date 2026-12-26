@@ -810,6 +810,10 @@ impl Ide {
             .or_else(|| self.workspace())
             .map(|r| r.root().to_path_buf())
             .ok_or("no workspace is open")?;
+        // Its program could be exchanged under the debugger.
+        if matches!(plan.request, DebugRequest::Launch { .. }) {
+            self.agent_build_in_the_way(&home, holder)?;
+        }
         let authorization = self.authorize_in(Permission::WorkspaceExecution, &home)?;
         // The debuggee and adapter run at the plan's folders; inside any
         // root they must be allowed there (and everything they can reach),

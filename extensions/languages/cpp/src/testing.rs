@@ -401,14 +401,20 @@ pub(crate) fn agent_plan(
     };
     let mut definition = BuildDefinition::default();
     // Which programs CTest starts, folder by folder.
-    definition.add_below(&build, &|name| {
+    definition.add_below(&build, &|_, _| false, &|name| {
         name.ends_with(".cmake") && name.contains("est") || name == "CTestCustom.ctest"
     })?;
-    // The coverage report is made by another program (gcovr) and runs no
-    // test: what decides which code runs stays the same.
     definition.add_program(
         "ctest",
         std::path::Path::new("ctest"),
+        &project.root,
+        variables,
+    );
+    // It makes the coverage report. Named also when none is asked for: the
+    // person approves test runs, not one with it and one without.
+    definition.add_program(
+        "gcovr",
+        std::path::Path::new("gcovr"),
         &project.root,
         variables,
     );
