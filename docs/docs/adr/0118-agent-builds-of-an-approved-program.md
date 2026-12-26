@@ -1,0 +1,129 @@
+# 0118: An agent rebuilds an approved program
+
+- Status: **Proposed**, 2026-12-26. Nothing described here exists or is enabled. Agents still cannot build.
+- Date: 2026-12-26
+- Would amend [0076](./0076-bounded-agent-sessions.md) and [0077](./0077-controlled-agentic-debugging.md), and builds on [0012](./0012-process-supervision.md), [0063](./0063-run-configurations.md) and [0102](./0102-agent-process-containment.md). Threat model: [proposed additions](../roadmap/agentic-operation-security.md#proposed-builds). Owner request: [AG-019](../roadmap/agentic-operation-validation.md#ag-019-owner).
+
+## Context
+
+An agent can investigate, propose a reviewed change, run the tests of its charter and debug a program its charter names. It cannot rebuild that program. Once the person has applied its fix, it can debug only the program as it was before, unless the person builds.
+
+What exists today, read from the code on 2026-12-26:
+
+- `debug.launch` refuses every configuration with steps before it, every task, and every configuration that builds before it debugs (`agent_debug.rs`).
+- The approval of a configuration is bound to its effective fingerprint: the configuration, project variables, folder, execution target and resolved toolchain (`agent_sessions.rs`). It does not cover the command a build would run, which the language provider makes later.
+- Providers report the programs a build made (`BuildArtifact`). Nothing records which sources a program was built from, so Sorite cannot tell whether an existing program is up to date.
+- `tests.run` already builds and runs workspace code. For Rust it passes neither `--locked` nor `--offline`, so an agent's test run may let Cargo download dependencies or change `Cargo.lock` ([finding](#finding-test-runs)).
+
+## Decision (proposed)
+
+### 1. One operation, one class
+
+`build.run` takes the id of a configuration and nothing else: no arguments, variables, target, profile or folder. It is offered only when the charter has a **build approval** for that id. There is no general "build" permission, and `debug.launch` never builds on its own.
+
+A configuration can have a build approval only if it launches a program of a local, trusted project, has no steps before it, is not a compound, custom, attach, page, service or module configuration, names the program it launches, and its provider supports agent builds (section 4).
+
+### 2. The approval is bound to a resolved build plan
+
+The core resolves the plan before the person is asked, in the way a build of the person's is resolved, and binds the approval to a digest of it:
+
+| Part | Content |
+|---|---|
+| Configuration | Its effective fingerprint, as today |
+| Project | Id, root, and the trust and permission epochs of the folder |
+| Execution target | Local only |
+| Command | The program after resolution, every argument, the working folder, the names of the variables and a keyed digest of their values, and what the host prepares |
+| Toolchain | The tools' paths, versions and file identities |
+| Build definition | The content of the files that decide what a build runs: for Cargo every manifest and build script of the workspace, `Cargo.lock`, the `.cargo` configuration files that apply and the toolchain file |
+| Intended program | Target name, kind and the path the configuration launches |
+
+The digest is made again immediately before the process starts. If any part differs, the build is refused, that approval is withdrawn, and the person sees what changed and can approve the new plan. This also applies when the change to the build definition came from a reviewed proposal: the person approved the text, not a build that runs it.
+
+Ordinary source files are not part of the digest. A changed source is the reason to build, and it reaches the disk only through the person or a reviewed proposal. A build lists the files changed since the approval in its record. **Source files can also run during a build** (procedural macros, code included by a build script), which the approval says.
+
+The approval belongs to one agent run. It is never saved, copied to another run or offered as a default. It allows a number of builds, 5 by default and 10 at most, until the charter ends.
+
+### 3. A build is running code
+
+The approval dialog shows, in Sorite's own chrome: the command, the folder, the toolchain, the program it should make, the number and names of the build scripts and code generators the provider knows of, and this sentence: "Building runs code of this project and its dependencies with your rights. Sorite limits how long it runs and how much it uses. It does not limit what it can read, change or reach."
+
+The build needs the folder's execution permission, is started by the process supervisor with the clean environment of an agent-owned process, and is contained as [ADR 0102](./0102-agent-process-containment.md) says. On a platform without that containment (macOS today) it is refused.
+
+### 4. No dependency is installed
+
+A provider supports agent builds only if it can state a form of the build in which **the build tool itself** neither downloads dependencies or tools nor rewrites the lock file, and that leaves no process behind. A missing dependency ends the build with a typed result, "restore the dependencies first", and the person restores them. This binds the build tool. A build script can still open a connection, so it is not described as working offline.
+
+| Tool | Form | First slice |
+|---|---|---|
+| Cargo | `--frozen`, documented as [`--locked` and `--offline` together](https://doc.rust-lang.org/cargo/commands/cargo.html); the toolchain's own `cargo` rather than rustup's launcher, with [`RUSTUP_AUTO_INSTALL=0`](https://rust-lang.github.io/rustup/environment-variables.html) in case a script calls it | **Yes** |
+| CMake | A build can configure the project again and fetch content while it does; the form that prevents both is to be verified | No |
+| .NET, Java, JavaScript, Python | Agents cannot debug these programs yet, so a build has no use | No |
+
+### 5. The program is checked before it is debugged
+
+Each build Sorite runs, the person's included, leaves a **build record** in memory: plan digest, start and end, result, the program it reported, that file's identity and digest, and the inputs the tool named (for Cargo its dependency files) with their state when the build started.
+
+A build succeeds for the agent only if the tool ended successfully, reported a program with the intended target name and kind, and that program is a regular file at the path the configuration launches, inside the project's output folder. Otherwise the result is "built, but not the program you approved" and names the difference. Cargo reports a program also when it was [already up to date](https://doc.rust-lang.org/cargo/reference/external-tools.html); the result says which of the two it was.
+
+| State | When |
+|---|---|
+| **Current** | A build record exists, the file is still the one it recorded, and none of the recorded inputs changed since that build started |
+| **Outdated** | The file or a recorded input changed, or an input changed while the build ran; without a record, a source of the project is newer than the program |
+| **Unverifiable** | No record, or the tool did not name its inputs. Times alone never make a program current |
+
+`debug.launch` checks the state right before it starts and puts it into its result and evidence. An outdated or unverifiable program can still be debugged, as today, and is labelled as such. Evidence counts as verification of a proposal only if the program was current and built after the proposal was applied. A program recorded as built by the agent whose file has changed since is not started: something else wrote it.
+
+### 6. The person's work comes first
+
+- Files are never saved for a build. If the project has unsaved files, the build is refused and names them, because its result would not match what the person sees.
+- One build of a project's output folder runs at a time. An agent's build is refused while the person builds, tests, runs or debugs in that project, and does not queue behind them.
+- If the person starts a build, run or test in that project, they are asked whether to stop the agent's build. Taking over a build is not offered: it can be stopped or left to end.
+- While a build runs, no proposal is applied to the project without a notice that the build becomes outdated.
+
+### 7. Ownership, ending and evidence
+
+- The build's processes belong to the agent session. Interrupting, revoking, closing the folder, turning AI off or ending the session stops the whole tree. The files a stopped build wrote remain, as after the person's own cancelled build, and every record of that output folder becomes unverifiable.
+- Limits on top of the charter's: one agent build at a time over all sessions, 10 minutes each (30 at most, set by the person in the dialog), and the memory and process limits of agent-owned processes. A build counts as a state-changing operation and as a launch.
+- **One call, one answer.** The call stays in flight until the build ends, fails, is stopped or reaches its time limit. Nothing asks again and no model request is made meanwhile. A caller whose protocol cannot wait that long gets one handle and one wait on it.
+- The answer has the result, the program and its state, and at most 32 diagnostics: severity, code, file, line and a message of at most 300 characters, with paths outside the workspace left out, after the existing redaction and under the existing consent for what is shared. If no diagnostic was recognised it has the last 4 KiB of error output on the same terms. The full output stays in the Tasks view.
+- Diagnostics are data written by the project and are marked as such to the model. They are kept as observed evidence, with the plan digest and the build record's id.
+- The audit records approval, refusal with its reason, start, end, digest, program state and counts. It records no output and no values.
+
+### 8. What is reused
+
+Resolution and output reading are those of the task runner, the approval is an entry of the charter, processes go through the supervisor, waiting through the tool waits, and results through the evidence records. New are the build approval, the plan digest, the build record and one provider capability: the agent form of a build, its definition files and its inputs. There is no second runner.
+
+## Security amendments (proposed, continuing 1 to 7 of ADR 0076) {#security-amendments}
+
+8. **Building is its own permission.** No other class, configuration or existing tool implies it.
+9. **The approval covers the resolved plan**, checked again immediately before the start, never only the configuration's name.
+10. **A changed build definition asks again**, whoever changed it.
+11. **The build tool installs nothing** and changes no lock file. Without a verified form for that, the provider is refused.
+12. **Only a program Sorite checked counts as current.** Not knowing is reported as not knowing.
+13. **The person's output folder is shared property.** The agent never builds over a program the person is using.
+14. **One call, one answer**, bounded, redacted and marked as data.
+
+## Finding: agent test runs {#finding-test-runs}
+
+`tests.run` compiles code already, with less protection than proposed here: its approval does not cover the build definition, and Cargo may download dependencies or change the lock file. Accepting this record would apply amendments 10 and 11 to agent test runs as well. An agent test run would then be refused where the dependencies were never fetched. It is written down separately because it narrows something that is allowed today.
+
+## Alternatives considered
+
+| Alternative | For | Against |
+|---|---|---|
+| `debug.launch` builds when needed | One call | Hides that code runs at build time; a launch approval would silently become a build approval |
+| Allow steps before a launch, or tasks in general | Little new code | Steps can be any command; this is the arbitrary execution the owner excluded |
+| Ask the person before every build | Clearest consent | The same plan is asked again and again, which teaches people to click; kept as an option |
+| Build in a separate output folder | Cannot disturb the person's program | Full second build of every dependency, and the approved configuration launches another path; worth another look if conflicts are common |
+| Leave it as it is | No new risk | The person builds between a fix and its check |
+
+## Consequences
+
+- Building becomes the second way, after tests, in which an agent run executes project code. What that code can read or reach does not change.
+- The first slice covers Rust only. C and C++ stay with builds by the person until CMake's form is verified.
+- Program states help the person too: a debug session can say that it runs an outdated program.
+- A new provider contract version, and a digest over the build definition at each approval and start. The files are few and bounded: 2,000 files and 16 MiB, beyond which the build is refused.
+
+## Before it could be enabled
+
+The [proposed tests 19 to 30](../roadmap/agentic-operation-security.md#proposed-build-tests) pass on Linux and Windows, with a real Cargo project that has a build script and a procedural macro; an independent review of the change; and the owner's separate decision to turn it on. Until then the class would exist in test builds only, as debugging did before AG-012.

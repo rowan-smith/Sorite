@@ -1312,6 +1312,8 @@ Extended run 51855299547 on `8e62eea4` (CI runners):
 
 Later run 51860618296 on `acb2c886`: Rust passed on Linux and macOS and debug acceptance passed; Windows was still running when this was written, and the four macOS dev builds were cancelled (**not verified**). The fix below was tested on Linux only so far (38 core suites); the extended run on its commit is to be recorded here.
 
+Run 51869629369 on `3a7a6443`, which has the fix: Rust passed on Linux and macOS, and `an_agents_capture_is_converted_under_its_sessions_limits` passed on Windows too. Windows failed in one other test, a click in the Agents window that missed ([cause](./phase-4-validation.md#p4-040-missed-click)). The macOS dev build for Intel was cancelled (**not verified**).
+
 Physical machines, Wayland and other distributions: not exercised (FINAL-000, ADR 0098).
 
 ### Deferred, with the owner's agreement asked {#ag-019-deferred}
@@ -1350,3 +1352,9 @@ Physical machines, Wayland and other distributions: not exercised (FINAL-000, AD
 | Adapters stay restricted until each is verified operation by operation. macOS stays off until containment is shown | Unchanged |
 
 Carried: requests in flight when a session ends (P4-040); the converters of recordings, also after a session ended, and the permissions of the audit file on Windows (P4-041); memory and processor time per agent over the whole process tree (P4H-010); comparisons of agents with and without Sorite (P4H-018).
+
+## AG-020: Design of agent builds {#ag-020}
+
+Design only, 2026-12-26: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md) with security amendments 8 to 14, [threats T24 to T31 and tests 19 to 30](./agentic-operation-security.md#proposed-builds). No code changed and agents still cannot build. It awaits the owner's decision.
+
+Found while reading the code for it: an agent's test run compiles code under an approval that does not cover the build definition, and for Rust passes neither `--locked` nor `--offline` ([finding](../adr/0118-agent-builds-of-an-approved-program.md#finding-test-runs)). Behaviour is unchanged until the owner decides.

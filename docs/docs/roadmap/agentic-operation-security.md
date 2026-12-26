@@ -106,3 +106,37 @@ Each may be revisited only with its own ADR, threat model update and the owner's
 16. Refusal flood ends the session; audit write failure pauses it and is shown.
 17. Adapter inspection policy: unknown adapter or version refused; a getter fixture is never evaluated by any allowed request on each verified adapter.
 18. Policy versus enablement: before AG-012, no release build can reach agent debugger access (compile-time or test-only switch checked by a test).
+
+## Proposed: builds by an agent {#proposed-builds}
+
+:::warning[Proposed, not implemented]
+
+These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md), which the owner has not decided. Agents cannot build today.
+
+:::
+
+| # | Threat | Example | Proposed mitigation | Residual |
+|---|---|---|---|---|
+| T24 | **Code that runs while building** | A build script or procedural macro reads files or opens a connection | Building is a permission of its own, approved with a list of known scripts; trusted folder; contained process tree | An approved build runs with the person's rights. Containment is not a sandbox |
+| T25 | **The agent plants build-time code through a reviewed change** | A harmless-looking proposal adds a build script or a dependency | A changed build definition withdraws the approval and shows what changed | A changed ordinary source used by a macro or script does not ask again; the dialog says so |
+| T26 | **The plan drifts after approval** | The toolchain, a Cargo configuration file or a variable changes between approval and start | Digest of the resolved plan, made again right before the start | A file changed between that check and its use by the tool |
+| T27 | **Something is installed** | A missing dependency or toolchain is downloaded and its script runs | Only forms of a build in which the tool downloads nothing; refused where none is verified | A build script can download by itself |
+| T28 | **The wrong or an old program is debugged** | The build made another target; the fix is "verified" on the old program | Intended program checked by name, kind, path and digest; three states; only a current program verifies a proposal | Inputs a tool does not name are not noticed when they change |
+| T29 | **The person's work is disturbed** | The program being debugged is overwritten; unsaved text is saved | Refused while the person uses the project's output; files are never saved | A build the person runs outside Sorite is not seen |
+| T30 | **Build output steers or leaks** | A `compile_error!` tells the model what to do; a script prints a token | Bounded, typed diagnostics marked as data; redaction; existing sharing consent | Redaction is heuristic, as in T11 |
+| T31 | **Builds without end** | Repeated or hanging builds; the model asks for progress again and again | Count, time and one-at-a-time limits; one call gives one answer | None known |
+
+### Proposed mandatory tests {#proposed-build-tests}
+
+19. `build.run` is refused without a build approval for that very configuration, and for every kind of configuration ADR 0118 excludes; no request field can add arguments, variables or a target.
+20. Each part of the plan digest changed on its own, between approval and call and between check and start, refuses the build and withdraws only that approval.
+21. A reviewed proposal that changes a manifest, build script, lock file or Cargo configuration needs a new approval; one that changes an ordinary source does not.
+22. With a dependency missing from the local cache, a build ends with the typed result, no connection to a local test registry is made and the lock file is unchanged. The same for a missing toolchain.
+23. A real build script and a real procedural macro run contained; a script that starts a process which leaves its group is cleaned up as in ADR 0102, on Linux and Windows.
+24. Another target, a missing program, a symbolic link out of the output folder and a program replaced after the build are each told apart, and none is reported as current.
+25. Program states: current, input changed after the build, input changed during the build, no record, no inputs named, and a newer file time on its own.
+26. Evidence from an outdated, unverifiable or earlier program never counts as verification of a proposal.
+27. With the person building, testing, running or debugging in the project, or with unsaved files, the agent's build is refused and nothing of the person's changes; focus included.
+28. Interrupt, revocation, session end, folder close, AI turned off and the time limit each stop the whole tree and leave no program marked current.
+29. A build longer than the ordinary tool limit takes one call and makes no model request until it ends. Output floods, hostile text and planted secrets are bounded, marked and redacted.
+30. No approval survives its run. macOS and every provider without a verified form are refused. A release build cannot reach the class before it is enabled.
