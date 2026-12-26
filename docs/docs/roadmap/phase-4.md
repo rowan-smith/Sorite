@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: **in progress**. Requested by the owner on 2026-12-09 and authorised on 2026-12-18, after [Phase 3](./phase-3.md) was accepted and squash-merged into `main` (`b2cf944c`). The work queue is `/next-impl/phase-4/`; evidence is in the [Phase 4 ledger](./phase-4-validation.md). The overall order is in the [remaining roadmap](./remaining-roadmap.md).
+Status: **complete except for named parts, waiting for the owner's acceptance** ([report](./phase-4-validation.md#p4-043)). Requested by the owner on 2026-12-09 and authorised on 2026-12-18, after [Phase 3](./phase-3.md) was accepted and squash-merged into `main` (`b2cf944c`). The work queue is `/next-impl/phase-4/`; evidence is in the [Phase 4 ledger](./phase-4-validation.md). The overall order is in the [remaining roadmap](./remaining-roadmap.md).
 
 ## Objective
 
@@ -74,7 +74,7 @@ P4-035 delivers third-party appearance packs (format 5, SVG pipeline) on the cla
 
 The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of what Phase 3 already delivered: partial means a package builds on delivered parts.
 
-| Package | Title | Priority | Outcome | Status at P4-001 |
+| Package | Title | Priority | Outcome | Status |
 |---|---|---|---|---|
 | P4-001 | Phase 3 reconciliation, architecture review and dogfooding corpus | P0 | Establish exactly what Phase 3 delivered, reconcile every Phase 4 requirement against it, and set up the real-repository corpus that every later package and checkpoint validates against. | Done |
 | P4-002 | Semantic fact model: authoritative and approximate knowledge | P0 | Define one contract for what Sorite knows about code, so that every consumer can tell a compiler-backed fact from a syntactic or textual approximation, and so that LSP is one source among several rather than the ceiling. | Done (P4-002; ADR 0099 accepted) |
@@ -110,18 +110,18 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-032 | Code evolution and historical context | P2 | Bring history to the point of use: who changed a symbol and why, how often it changes, and what tends to change with it. | Done |
 | P4-033 | Repository-aware AI: semantic context and native tools | P1 | Let AI features draw precise, bounded, permission-checked context from Sorite's indexes and act only through Sorite's own capabilities. | Done |
 | P4-034 | AI workflows grounded in deterministic evidence **(checkpoint)** | P1 | Deliver the repository-aware workflows, with every claim tied to evidence Sorite computed or marked as hypothesis. | Done |
-| P4-034A | External-agent MCP dogfooding pilot | P1 | Optional development adapter over existing AI agent seam; real Claude workflow or documented same-dispatch fallback, safe isolated native instance and evidence. | Planned |
-| P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. | Partial |
+| P4-034A | External-agent MCP dogfooding pilot | P1 | Optional development adapter over existing AI agent seam; real Claude workflow or documented same-dispatch fallback, safe isolated native instance and evidence. | Done |
+| P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. | Done, except what waits for the runtime |
 | P4-035A | Agent, skill and capability management | P1 | Scoped definitions, skills and instructions; actual capability and MCP connection projections over existing registries; no new execution authority. | Done |
-| P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. | Partial |
+| P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. | Done: a prototype; the runtime itself is EM-016A on |
 | P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. | Done |
 | P4-037A | Launched application monitor and profiler integration | P1 | Run-specific CPU/memory history, process identity and redacted launch environment; attach supported optional profilers to owned live runs through shared lifecycle and sampler. | Done |
-| P4-038 | Containers: development containers and container execution targets (re-scoped 2026-12-11; Docker and Compose management moved to the [Docker services queue](./docker-services.md))  **Partly done, blocked by DS-007** ([ledger](./phase-4-validation.md#p4-038)) | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. | Missing |
-| P4-039 | Remote, SSH and WSL development: contract and assessment. **Delivered, waiting for the decision on [ADR 0117](../adr/0117-remote-development.md)** | P2 | Decide how Sorite should support remote toolchains and define the provider contract, with a WSL or SSH vertical slice only if the owner approves the architecture. | Partial |
+| P4-038 | Containers: development containers and container execution targets (re-scoped 2026-12-11; Docker and Compose management moved to the [Docker services queue](./docker-services.md))  **Partly done; the rest needs the Docker packages from DS-009 on** ([ledger](./phase-4-validation.md#p4-038)) | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. | Partial |
+| P4-039 | Remote, SSH and WSL development: contract and assessment. **[ADR 0117](../adr/0117-remote-development.md) accepted on 2026-12-26; the experiment in WSL is P4-039A** | P2 | Decide how Sorite should support remote toolchains and define the provider contract, with a WSL or SSH vertical slice only if the owner approves the architecture. | Done, without the slice |
 | P4-040 | Reliability, recovery and failure isolation | P0 | Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows. | Done |
 | P4-041 | Security and privacy review of Phase 4 | P0 | Review every capability added in Phase 4 against the security boundaries and fix what the review confirms. | Done |
-| P4-042 | Cross-platform validation and compatibility matrix verification | P0 | Validate Phase 4 functionality on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64, and bring the compatibility matrices to a verified state. | Partial |
-| P4-043 | Independent Phase 4 acceptance **(checkpoint)** | P0 | Independently trace every Phase 4 requirement to evidence and report what is complete, partial or deferred, then stop for owner review before Phase 4H. | Not started |
+| P4-042 | Cross-platform validation and compatibility matrix verification | P0 | Validate Phase 4 functionality on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64, and bring the compatibility matrices to a verified state. | Done |
+| P4-043 | Independent Phase 4 acceptance **(checkpoint)** | P0 | Independently trace every Phase 4 requirement to evidence and report what is complete, partial or deferred, then stop for owner review before Phase 4H. | Presented on 2026-12-26 ([report](./phase-4-validation.md#p4-043)) |
 
 ## Exclusions and approval gates
 

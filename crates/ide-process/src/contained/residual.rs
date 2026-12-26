@@ -129,13 +129,33 @@ fn valid_tree(tree: &str) -> bool {
     !tree.is_empty() && tree.len() <= 64 && tree.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
+/// A held lock, given back when dropped. Closing the file would not do: a
+/// program this process starts at that moment has a copy of it until it
+/// runs, and the lock would stay with the copy. Another reader would take
+/// that for a live owner.
+#[derive(Debug)]
+struct Lock(File);
+
+impl Lock {
+    /// The lock if nobody holds it.
+    fn take(file: File) -> Option<Self> {
+        file.try_lock().is_ok().then_some(Self(file))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// A live tree's record, owned (locked) by this Sorite until dropped.
 #[derive(Debug)]
 pub struct Record {
     dir: PathBuf,
     fields: Fields,
     /// Held for the record's lifetime: its lock tells others we are alive.
-    _lock: File,
+    _lock: Lock,
 }
 
 impl Record {
@@ -154,7 +174,7 @@ impl Record {
         let record = Self {
             dir: dir.to_path_buf(),
             fields,
-            _lock: lock,
+            _lock: Lock(lock),
         };
         record.write()?;
         Ok(record)
@@ -266,9 +286,7 @@ fn recover_one(dir: &Path, tree: &str) -> Option<Recovered> {
         .truncate(false)
         .open(&lock_path)
         .ok()?;
-    if lock.try_lock().is_err() {
-        return None;
-    }
+    let _lock = Lock::take(lock)?;
     let forget = || {
         let _ = fs::remove_file(&rec_path);
         let _ = fs::remove_file(&lock_path);
@@ -345,9 +363,9 @@ pub fn confirm(dir: &Path, tree: &str) -> bool {
     else {
         return false;
     };
-    if lock.try_lock().is_err() {
+    let Some(_lock) = Lock::take(lock) else {
         return false;
-    }
+    };
     let _ = fs::remove_file(dir.join(format!("{tree}.rec")));
     let _ = fs::remove_file(&lock_path);
     true
@@ -535,6 +553,19 @@ mod tests {
         assert!(!confirm(dir.path(), "../a2"));
     }
 
+    /// What a program has that is being started while the lock is let go:
+    /// a copy of the open file.
+    #[test]
+    fn a_lock_let_go_does_not_stay_with_a_copy_of_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = Record::create(dir.path(), fields("dd", State::Transferring)).unwrap();
+        let _copy = record._lock.0.try_clone().unwrap();
+        assert!(recover(dir.path()).is_empty(), "held");
+        drop(record);
+        assert_eq!(recover(dir.path()).len(), 1);
+        assert!(confirm(dir.path(), "dd"));
+    }
+
     #[test]
     fn a_lock_file_without_a_record_is_cleared_quietly() {
         let dir = tempfile::tempdir().unwrap();
@@ -556,17 +587,7 @@ mod tests {
             ..fields("cc", State::Agent)
         };
         drop(Record::create(dir.path(), f).unwrap());
-        // A process another test forks in parallel holds a copy of the
-        // record's lock until it execs, which rightly reads as a live
-        // owner (the tree is then skipped, not reported): try again briefly.
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let found = loop {
-            let found = recover(dir.path());
-            if found.iter().any(|f| f.settled) || std::time::Instant::now() > until {
-                break found;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
+        let found = recover(dir.path());
         assert_eq!(found.len(), 1);
         assert!(
             found[0].settled && found[0].what.contains("another process"),

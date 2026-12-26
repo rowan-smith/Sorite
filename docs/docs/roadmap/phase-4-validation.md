@@ -4537,20 +4537,20 @@ CI on `5a874494` (this package) and on `bbb2ded6` (the independent review's firs
 
 ## P4-042: cross-platform validation {#p4-042}
 
-Begun on 2026-12-26. All results are from hosted CI runners unless a line says otherwise. Physical machines stay with FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+Done on 2026-12-26, with one test not yet confirmed on macOS ([below](#p4-042-tools)). All results are from hosted CI runners unless a line says otherwise. Physical machines stay with FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
 
 ### Requirements {#p4-042-requirements}
 
 | Requirement | State and evidence |
 |---|---|
-| Corpus workflows and real-tool suites on each system | [Done](#p4-042-tools) on Linux x64, Windows x64 and macOS arm64 runners. Dependencies, packages, coverage and profiling on Windows and macOS: **result pending**, their jobs are new. Intel macOS: builds and starts under Rosetta, no suite |
+| Corpus workflows and real-tool suites on each system | [Done](#p4-042-tools) on Linux x64, Windows x64 and macOS arm64 runners. Dependencies, packages, coverage and profiling, which had never run there, pass on Windows. On macOS they pass except one test, whose repair has [not run there yet](#p4-042-tools). Intel macOS: builds and starts under Rosetta, no suite |
 | Paths, letter case, process lifecycle, SDK discovery, WebView, international text, accessibility tree | The extended test suite on each system; findings in [the list](#p4-040-ci). Screen readers, input methods, scaling and GPU need physical machines (FINAL-000) |
 | Results labelled by kind of machine | Done; nothing here comes from a physical machine |
 | Defects fixed or recorded | [Findings](#p4-040-ci), [threads of LLDB](#p4-037-threads), [csharp-ls](#p4-042-csharp-ls) |
 | Every cell of the tables checked against evidence | [Done](#p4-042-tables) |
 | C# provider comparison on each system ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md)) | Passed on all three, with Roslyn's refactorings across three projects on macOS for the first time. Differences are listed by the test per provider, not hidden |
 | Security of attaching and of debug listeners on Windows and macOS (from P4-026) | Passed in extended runs on both: `attach_joins_a_running_process_and_detaching_leaves_it_running`, `this_process_and_process_0_are_never_attached`, `endpoints_name_this_computer_only`, `windows_owner_from_tasklist`. With real adapters, detaching from Python and Node.js leaves the program running. Who owns a listener can be told on Linux only and is reported as unknown elsewhere |
-| Monitoring of started programs (P4-037A) | `a_programs_history_comes_from_the_monitors_own_samples` and the measures of each system passed on Windows and macOS. Recording a running Java program there: **pending**, in the new jobs |
+| Monitoring of started programs (P4-037A) | `a_programs_history_comes_from_the_monitors_own_samples` and the measures of each system passed on Windows and macOS. `a_running_java_program_is_recorded_with_whole_stacks_and_goes_on` passed with real Java on both |
 | Leases on analysed files and waiting of agents (P4-034B) | All 20 tests of `analysis_leases` passed on Windows and macOS |
 | Agents, skills and capabilities (P4-035A) | Format, scope, hostile text and window tests passed on Windows and macOS |
 | The development MCP adapter (P4-034A) | **Linux only, by hand.** The protocol tests need the built application with a display and are ignored in CI, so nothing is claimed for Windows and macOS |
@@ -4571,7 +4571,7 @@ Run 51921431044 on `5a874494`, on hosted runners (Windows x64, macOS arm64):
 | The dogfooding corpus | Pass | Pass |
 | An agent debugging with a real LLDB in a product build | Pass, 7 checks | Refused, as designed |
 
-The threads view failed because newer LLDB answers its first question about threads with the list from before the program ran. It is [fixed](#p4-037-threads); a run with the fix has yet to confirm the names shown.
+The threads view failed because newer LLDB answers its first question about threads with the list from before the program ran. It is [fixed](#p4-037-threads), and the names shown are right on both systems since (run 51958099272), except for Rust on Windows, where LLDB itself ends (below).
 
 **Never run with real tools on Windows and macOS until now:** dependency graphs, package operations, coverage and profiling. The comparison below showed it. The manual run has two slices for them from this package on. What they cannot do there is named in the job and not counted as passed: perf and Valgrind exist on Linux only, py-spy needs root on macOS, Memray has no Windows build, vcpkg is not on the macOS image, and C++ coverage needs GCC or Clang.
 
@@ -4590,7 +4590,7 @@ The threads view failed because newer LLDB answers its first question about thre
 | `flight_recorder_allocations…` (macOS, the same run) | Harness fault, and a property of Java's recorder: it takes samples and writes them down about once a second, so of 1 GB allocated in less than a second it saw between 64 and 737 MB when repeated on Linux | The program allocates 20 GB. The [guide](../guides/profiling-and-resources.md) says that a short program shows less than it allocates |
 | Flask and Django through a run configuration | Harness fault: the test put all of the runner's `PATH` into the configuration, which holds 4096 bytes per value | The test names the folders it needs |
 
-The two profiling tests passed on Windows in run 51953867228 with their fixes.
+**With all fixes, on `0b3d883a`:** every one of these jobs passed on Windows (runs 51958099272 and 51958096907), Gradle and both profiling tests among them. On macOS all 11 dependency and 18 package tests passed. The macOS job for coverage and profiling was cancelled without a machine in both runs, so the repair of `flight_recorder_allocations…` is **not verified there**.
 
 Everything else in these jobs passed on Windows: 10 of 11 dependency tests, 14 of 18 package tests, all 6 coverage tests and 11 of 12 profiling tests, a running Java program's recording among them. On macOS the dependency, package, coverage and profiling tests passed, and so did Java, JavaScript and C++; the job for the other languages was cancelled without a runner (**not verified** in this run).
 
@@ -4628,3 +4628,212 @@ A push run runs the tests on Linux only. Its jobs called "Rust (windows-latest)"
 | `the_fixture_builds_for_every_supported_version` (ASP.NET Core 8 to 11) | Framework intelligence | Cannot run: it needs .NET SDK 11, that machine has 10 | Linux, with SDK 11 |
 
 Three more that no table names, `rust_analyzer_rename_while_indexing_is_refused_never_partial`, `a_real_program_gets_the_profile` and `real_python_servers_start` (the development servers of .NET, Flask and Django), pass here too and run in the same places. The last had the path of a virtual environment written for Unix only, and the TypeScript fixture could not be made on Windows; both are repaired.
+
+## P4-043: acceptance of Phase 4 {#p4-043}
+
+**State: presented to the owner on 2026-12-26.** Phase 4H does not start without the owner's approval. The same development agent that wrote most of Phase 4 made this report. That is weaker than a separate reviewer. Agent builds and chosen files were [reviewed by a separate session](./agentic-operation-validation.md#ag-020-review); the rest was not. So the report starts from evidence that can be repeated, not from what the sections above say.
+
+### Result {#p4-043-result}
+
+**Phase 4 is complete except for what the table names.** Of 216 requirements 174 are delivered, 24 in part, 4 are deferred by a decision, 11 wait for the owner's approval of database tooling, and 3 are not delivered. No defect that loses data, breaks a permission or gives wrong authority is known to be open.
+
+What an owner should know before accepting:
+
+- **Databases** (P4-028, P4-029) were never started, because they need an approval.
+- **Containers** are the weakest part of the phase: they are recognised, and nothing is built or started in one. Compose projects and execution profiles are missing.
+- **Refactoring** offers what the language servers offer. Change signature and safe delete exist in no language.
+- **Memory** with a folder open grew by a third, [mostly memory that is free and not given back](#p4-043-measurements).
+- **macOS** is the least verified system. GitHub's machines for it were often not available, and a cancelled job is never counted as passed.
+
+### How it was checked {#p4-043-method}
+
+1. The functional requirements of every package were read back from its package file in the history, not from this ledger: 216 in 43 packages, without this package and the experiment P4-039A.
+2. `tools/docs/ledger_evidence.py` looked for every test the five ledgers of this phase name, first in the code and then as a pass in the logs of extended run [51958099272](https://github.com/rowan-smith/sorite/actions/runs/51958099272) on `0b3d883a`.
+3. The limits each section states were compared with the code of today. Those that no longer hold are not repeated here.
+4. What CI cannot run was run by hand ([below](#p4-043-hand)).
+
+| Ledger | Tests named | Failed in the run | In no log of the run |
+|---|---|---|---|
+| Phase 4 | 684 | 0 | 17 |
+| Agentic operation | 185 | 0 | 0 |
+| Agentic workbench | 84 | 0 | 0 |
+| Docker services | 72 | 0 | 0 |
+| Extension management | 39 | 0 | 0 |
+
+Linux and Windows are from this run and from 51958096907 on the same commit. For macOS the Rust tests are from run 51949852946 on `556c6be4`, because both newer jobs were cancelled without a machine.
+
+The 17 in no log: 13 tests of the [extension runtime prototypes](./extension-runtime-prototypes.md) and one of Roslyn's framework choice, which run only when asked for; the tests of the development adapter, [run by hand](#p4-043-hand); and two measurements, which are not checks. About ten names in the ledgers belong to tests that a later commit replaced or renamed. The sections keep them, because they describe the day they were written.
+
+### Requirements {#p4-043-requirements}
+
+Delivered means that the requirement is in the product and that its tests passed in the run above. "Partial" means that a person can use it and that a stated part is missing.
+
+| Package | Delivered | What is missing |
+|---|---|---|
+| [P4-001](#p4-001) | 5 of 5 |  |
+| [P4-002](#p4-002) | 4 of 4 |  |
+| [P4-003](#p4-003) | 6 of 6 |  |
+| [P4-004](#p4-004) | 7 of 7 |  |
+| [P4-005](#p4-005) | 5 of 5 |  |
+| [P4-006](#p4-006) | 4 of 5 | Partial: Facts exported by a provider: the store takes them and refuses stale ones, but no provider exports any. |
+| [P4-007](#p4-007) | 5 of 5 |  |
+| [P4-008](#p4-008) | 5 of 5 |  |
+| [P4-009](#p4-009) | 4 of 5 | Partial: JavaScript and TypeScript: conditional package exports are not evaluated. |
+| [P4-010](#p4-010) | 2 of 4 | Partial: Editors come back with their cursor and folds, not with their exact scroll position or further selections. Partial: Language services are unloaded when idle or by hand, not because memory is short. |
+| [P4-011](#p4-011) | 4 of 5 | Partial: Read and write access is carried and shown, but no server reports it. |
+| [P4-012](#p4-012) | 4 of 5 | Partial: Decompiled sources that a language server offers without a file (csharp-ls, Eclipse JDT) are counted and not opened; attached source archives are not looked up. |
+| [P4-013](#p4-013) | 6 of 6 |  |
+| [P4-014](#p4-014) | 3 of 5 | Partial: Change signature and safe delete exist in no language, because no tested server offers them; Python has rename only. Deferred: An analysis host for more than LSP can express: deferred by [ADR 0106](../adr/0106-refactoring-operations-by-provider-capability.md); Roslyn's own server is there by choice since. |
+| [P4-015](#p4-015) | 4 of 4 |  |
+| [P4-016](#p4-016) | 6 of 6 |  |
+| [P4-017](#p4-017) | 3 of 4 | Partial: No fix removes an unused declaration, for the reason under P4-014; removing an unused dependency works. |
+| [P4-018](#p4-018) | 4 of 5 | Partial: Dependency sources: vendored folders and packages already opened, not every package cache. |
+| [P4-019](#p4-019) | 5 of 5 |  |
+| [P4-020](#p4-020) | 4 of 4 |  |
+| [P4-021](#p4-021) | 4 of 5 | Deferred: Angular and Vue templates: written up as P4-035B, not placed by the owner. |
+| [P4-022](#p4-022) | 3 of 3 |  |
+| [P4-023](#p4-023) | 6 of 7 | Partial: Input methods are tested with synthetic events; real ones wait for the physical machines of FINAL-000. |
+| [P4-024](#p4-024) | 6 of 6 |  |
+| [P4-025](#p4-025) | 3 of 5 | Partial: No allocation profiles for .NET, native ones on Linux only; saved heap dumps are not read. Partial: Counters of a runtime are not sampled; pauses, locks and threads come from recordings. |
+| [P4-026](#p4-026) | 2 of 6 | Partial: Child processes are followed only where js-debug does it itself. Deferred: An address off this computer is refused, by the owner's decision of 2026-12-26. Partial: The value view is built; layouts that an extension contributes as data are not (P4-035B). Partial: Task lists exist for Python only, because no other debugger lists them. |
+| [P4-027](#p4-027) | 4 of 5 | Partial: Warnings from an analyser were checked with real tools for Python only; Java has none. |
+| P4-028 | 0 of 5 | Gated: Database connections: gated by the owner. |
+| P4-029 | 0 of 6 | Gated: Schema and SQL tooling: gated with it. |
+| [P4-030](#p4-030) | 3 of 4 | Partial: An upgrade preview shows versions, links and uses, not what changed in the package's API. |
+| [P4-031](#p4-031) | 3 of 4 | Partial: No view of modules: no provider supplies imports. |
+| [P4-032](#p4-032) | 4 of 5 | Not delivered: The optional overlay with coverage or profiles. |
+| [P4-033](#p4-033) | 3 of 4 | Partial: Database metadata as a source: gated with P4-028. |
+| [P4-034](#p4-034) | 5 of 7 | Partial: Files, lines and names in an answer are checked; edges of a graph are not. Partial: A generated test is proposed, and the person runs it; the workflow does not. |
+| [P4-035](#p4-035) | 5 of 6 | Partial: Packaged grammars and catalogue entries from extensions: the first waits for the runtime, the second is excluded by the owner's decision of 2026-12-10. |
+| [P4-036](#p4-036) | 3 of 3 |  |
+| [P4-037](#p4-037) | 5 of 5 |  |
+| [P4-037A](#p4-037a) | 5 of 6 | Partial: Live recording for Java only; on Windows not for a program Maven or Gradle started. |
+| [P4-038](#p4-038) | 1 of 4 | Partial: Development containers are recognised; building and starting one waits for the Docker packages. Not delivered: Services started together from a Compose file: DS-011. Not delivered: Execution profiles for each environment: assessed, not built. |
+| [P4-039](#p4-039) | 2 of 3 | Deferred: The slice on WSL is P4-039A, approved on 2026-12-26 as an experiment, not started. |
+| [P4-040](#p4-040) | 6 of 6 |  |
+| [P4-041](#p4-041) | 6 of 6 |  |
+| [P4-042](#p4-042) | 5 of 5 |  |
+
+Four packages were described as a whole and not as a list:
+
+| Package | State |
+|---|---|
+| [P4-034A](#p4-034a), development adapter for outside agents | Done. It is not in product builds (`agent_product.py`). A signed-in Claude client has never driven it |
+| [P4-034B](#p4-034b), open for analysis and waiting | Done |
+| [P4-035A](#p4-035a), agents, skills and capabilities | Done |
+| P4-035B and P4-036A | Not started. The first is not placed; the second is an assessment for a pause at a checkpoint |
+
+### Requirements added on the way {#p4-043-amendments}
+
+| Amendment | Traced to | What stays open |
+|---|---|---|
+| Verified hybrid intelligence | C# servers compared with a reviewed fixture on three systems ([P4-042](#p4-042-tools)); `a_majority_decides_nothing`; damage, restarts and stale answers in [P4-040](#p4-040). No provider was promoted: csharp-ls is the default, Roslyn is off until chosen, and [the candidates](../adr/0108-dotnet-intelligence-architecture.md#stage-2-promotion) wait | On Windows csharp-ls [misses references](#p4-042-csharp-ls) of other frameworks. Only C# has a comparison of two servers |
+| Extension profiles and suggestions | [P4-035, part C](#p4-035-profiles): Entity Framework Core and Minecraft from package facts, a folder with several languages, and `a_repositorys_advice_changes_nothing_by_itself`. Guide: [Extensions](../guides/extensions.md) | Extensions of Phase 4E are not suggested, because they do not exist |
+| Monitoring of started programs | [P4-037A](#p4-037a): one sampler, no samples while hidden, variables cut from the record, optional tools never fetched by themselves | Live recording for Java only |
+| Development adapter for outside agents | [P4-034A](#p4-034a), with real calls and one shared dispatch; no part of it in a product build | No signed-in Claude client has used it |
+| Leases and waiting | [P4-034B](#p4-034b): 20 tests on three systems | Comparing models needs trial folders and separate judges, and an approval |
+| Agents, skills and instructions | [P4-035A](#p4-035a), [AW-014](./agentic-workbench-validation.md#aw-014) and [AW-015](./agentic-workbench-validation.md#aw-015) | Files of a personal folder are shown and never sent, by decision |
+| Memory and start of EM-015 and EM-016 | [Measurements](#p4-043-measurements) | Phase 4H |
+| Checks on physical machines | None, moved to FINAL-000 by the owner | [Not verified](#p4-043-unverified) |
+
+### Queues beside Phase 4 {#p4-043-queues}
+
+| Queue | State |
+|---|---|
+| Agentic operation | Done. Agent builds (AG-020) are in test builds only and wait for the owner. AG-016 (Docker) and AG-018 (databases) come later |
+| Agentic workbench | Done. Chosen files in agent runs (AW-015) are in test builds only and wait for the owner |
+| Extension management | Stages A to C done. Stage D (code from extensions) needs a plan (EM-016A) and the owner's exceptions for licences and unsafe code |
+| Docker services | DS-001 to DS-008 done. DS-009 to DS-023 are open and move behind this checkpoint. They never block Phase 4. The provider is compiled in; that is a way to deliver it, not containment |
+
+### The unified interface {#p4-043-interface}
+
+Every capability above is reached through the shared shell, its commands and menus. The inventory test (`UPDATE_UI_INVENTORY`) fails when a command has no place. The WebView workbench is frozen and lacks the native views, as decided in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+### Repeated runs {#p4-043-runs}
+
+Before this acceptance the owner asked for repeated extended runs with every first failure listed. All are in [the list](#p4-040-ci), each with its class: defect of the product, fault of the test, or unresolved.
+
+Since that request on 2026-12-24, 46 extended runs ran the Rust tests. In 7 of them these passed on all three systems. The others failed or lacked a machine on at least one system, most often Windows, usually with one to three tests out of about 4,000. The names of all failed tests were read from the logs again for this report and compared with the ledgers: each has an entry, alone or with the group it failed in. Two came new, both from run 51953867228 on `37130eac`:
+
+| Failure | Class | State |
+|---|---|---|
+| `an_unconfirmed_tree_from_an_earlier_session_blocks_agent_debugging_until_confirmed` (Linux). It had also failed once on the development machine, at the P4-027 checkpoint, and had passed when repeated | **Product defect, small.** A program that is being started has a copy of every open file until it runs. A lock that Sorite gave back in that moment stayed with the copy. Confirming a leftover process tree could then do nothing until it was tried again. In the test, which plays the crashed Sorite and the next one in a single process, the leftover also read as owned by a running Sorite, and the agent was let through. After a real crash the locks end with the process | The lock is given back for every copy. `a_lock_let_go_does_not_stay_with_a_copy_of_its_file` fails without the fix. Under load the first test failed in 18 of 400 repetitions before and in 0 of 800 after |
+| `csharp_…`, `rust_…` and `cpp_through_the_desktop_app` (Windows) | Environment: GitHub answered 503 while the C++ test libraries were being fetched, so the debuggers were never installed | Passed in both later runs. Nothing changed |
+
+**Still unresolved**, each seen once in these runs: `the_branch_selector_follows_the_repository` (Windows), the end status of the WebView window check on Linux, and `an_agents_build_is_approved_from_the_agents_window` (Windows). All three print more now if they fail again. They are open, not explained by the passes since.
+
+**The Windows preview timeout** of P4-010, which had to be settled before this acceptance, has a [cause and a fix](#p4-022-corrections): the workbench asked a host that was still starting whether it is alive, and ended it. The test that reproduces it is `a_host_still_starting_is_not_taken_for_a_hung_one`. No timeout was raised. The Windows build job, which runs that workload, has passed 47 times since the fix. It failed once, because that commit did not compile, and was cancelled 4 times.
+
+### Measurements {#p4-043-measurements}
+
+Two release builds, `b2cf944c` (end of Phase 3) and `0b3d883a`, measured in turns on the development VM (Linux x86_64, 4 cores, no graphics card, 2026-12-26): `tools/native-frontend/kit.py`, twice five runs each. Medians; no figure is a limit.
+
+| Window | Phase 3 | Now |
+|---|---|---|
+| Start until usable | 118 ms (108 to 289) | 125 ms (117 to 161) |
+| Frame while typing in a 100 KB file, p95 | 2.9 ms | 3.4 ms |
+| Typing in a large file, p95 | 8.9 ms | 9.9 ms |
+| Typing in a long line, p95 | 15.3 ms | 16.4 ms |
+| Switching tabs, p95 | 9.0 ms | 9.1 ms |
+| Scrolling a page, p95 | 9.9 ms | 10.6 ms |
+| Opening 50 files, p95 for each | 17.5 ms | 18.2 ms |
+| Opening the file of the scroll test | 42 ms | 50 ms |
+| Processor time in 10 s idle | 0.17 s | 0.17 s |
+| Processor time of a flood of terminal output | 0.47 s | 0.76 s |
+| Memory (PSS), one small file, no folder | 149 MiB | 165 MiB |
+| Memory (PSS), a folder open, idle | 151 MiB | 205 MiB |
+| Memory (PSS), 50 files open | 172 MiB | 225 MiB |
+
+**Where the 54 MiB come from:** asking the C library to give back free memory in the running window took 40 MiB off (205 to 165 MiB) and 2 MiB off the Phase 3 build (150 to 148). So most of it was used while the folder was read, is free, and stays with the process. 11 MiB are more pages of a larger program (95.6 MB of code against 77.2 MB). With a single allocation arena the difference was 40 MiB instead of 55. This is an observation for P4H-006; no allocator is preferred by it and nothing was changed.
+
+**The core alone on 15 real projects**, `sorite-perf` of P4-001 (`d0379f4c`) and of today, in turns, two runs each, restricted folders:
+
+| Project | Memory idle | Opening the slowest file | First text search | Processor time in 10 s idle |
+|---|---|---|---|---|
+| Sorite (2,318 files) | 46 → 100 MiB | 46 → 48 ms | 107 → 123 ms | 20 to 90 → 0 to 10 ms |
+| .NET, medium (1,176) | 38 → 74 MiB | 61 → 68 to 81 ms | 48 → 63 ms | 10 → 10 to 20 ms |
+| Java, medium (755) | 35 → 75 MiB | 22 → 28 to 39 ms | 40 → 40 ms | 10 to 30 → 10 to 20 ms |
+| C++, medium (1,685) | 40 → 83 to 89 MiB | 76 to 83 → 94 to 102 ms | 45 → 77 ms | 0 → 0 to 10 ms |
+| Apache Arrow (5,389) | 57 → 117 to 129 MiB | 38 → 85 ms | 127 → 170 ms | **170 to 240 → 10 ms** |
+
+The search figures are the second run, when the files were in the system's cache. The search and the first files opened now share the processor with building the symbol index, which costs 8.4 s of processor time once for Arrow and 2.7 to 3.4 s for Sorite. The finding of P4-001 that a large project is never idle is gone.
+
+### Run by hand {#p4-043-hand}
+
+- The development adapter against a built Sorite in a window (Linux): all 6 of its tests passed, `a_session_answers_separate_command_lines_and_closes`, `either_side_killed_ends_the_other_and_nothing_waits` and the limits of a session among them.
+- Docker Engine 29.9.3 on Linux: the 6 tests with a real engine, at [DS-008](./docker-services-validation.md#ds-008).
+- Sorite on its own code, through the [persistent CLI](#persistent-cli): 27 sessions in this phase, each recorded with what helped and what failed. No saving of time or tokens is claimed.
+
+### Not verified {#p4-043-unverified}
+
+- **No physical machine.** Graphics cards, real input methods, screen readers, scaling and several monitors wait for FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)). Everything here comes from CI runners and one virtual machine.
+- **Intel Macs:** built and started, no test suite.
+- **No AI model.** Every AI test uses a local stand-in. Nothing is claimed about the quality of answers, the cost of tokens or prompt caches (P4H-018).
+- **Docker** on Windows and macOS, and Docker Desktop.
+- **Edge, Brave** and a bundler's page in the debugger; .NET workloads, MSVC libraries and the Windows SDK in the health checks.
+
+### Open for the owner {#p4-043-decisions}
+
+| # | Decision | Recommended |
+|---|---|---|
+| 1 | Accept Phase 4 with the partial, deferred and missing parts above | Accept |
+| 2 | Turn on agent builds in product builds ([limits](../adr/0118-agent-builds-of-an-approved-program.md#limits)) | Asked separately |
+| 3 | Turn on chosen files in agent runs | Asked separately |
+| 4 | Database tooling (P4-028, P4-029) | Decide before Phase 4E, which builds on it |
+| 5 | Place P4-035B (Angular, Vue, more framework inspectors) | After Phase 4H |
+| 6 | Ship the Roslyn extension file with Sorite ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md#provisioning)) | With the first release |
+| 7 | More Windows calls in `ide-sys`: names of child processes, the owner of a pipe, an own access list for the audit and conversations | One request, prepared in P4H-013 |
+| 8 | Remove the experimental window hosts that hold the last four dependency alerts | Remove |
+| 9 | Exceptions for licences and unsafe code of the extension runtime | After the plan of EM-016A |
+
+### For Phase 4H {#p4-043-4h}
+
+| Observation | Data | Package |
+|---|---|---|
+| Free memory is not given back after a folder was read | 40 of 54 MiB | P4H-006, P4H-011 |
+| The program grew by 18 MB of code | 77.2 to 95.6 MB | P4H-012 |
+| Building the symbol index competes with the first files a person opens | Arrow: 38 to 85 ms for the slowest file | P4H-004, P4H-009 |
+| Terminal output costs more processor time | 0.47 to 0.76 s, the time until it is shown is the same | P4H-001 (find the change first) |
+| Typing costs up to 1 ms more for each frame | Table above | P4H-001 |
+| Instructions repeated in each request of an agent | Not measured: needs a model and its approval | P4H-018 |
+| Files without an owner check on Windows | [Residual risks](#p4-041-residual) | P4H-013 |
