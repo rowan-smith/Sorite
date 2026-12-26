@@ -751,6 +751,39 @@ fn serve(root: PathBuf) -> u16 {
     port
 }
 
+/// A browser that needs longer to start than js-debug's own 10 seconds is
+/// waited for: the session said "Could not attach to main target".
+#[test]
+#[cfg(unix)]
+#[ignore = "requires Node.js 22, a Chromium-based browser, a display and js-debug (the js-debug-dap release) in $JS_DEBUG_HOME"]
+fn js_debug_waits_for_a_browser_that_starts_slowly() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let browser = std::env::var_os("CHROME_PATH")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::env::split_paths(&path).map(|f| f.join("google-chrome")))
+        .chain(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()])
+        .find(|p| p.is_file())
+        .expect("Google Chrome, or a browser in $CHROME_PATH");
+    let dir = tempfile::tempdir().unwrap();
+    let slow = dir.path().join("browser");
+    fs::write(
+        &slow,
+        format!("#!/bin/sh\nsleep 12\nexec '{}' \"$@\"\n", browser.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o700)).unwrap();
+    // The browser is named by the environment, so in a process of its own.
+    let ended = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["js_debug_stops_in_a_page_of_a_real_browser", "--exact"])
+        .args(["--ignored", "--nocapture"])
+        .env("CHROME_PATH", &slow)
+        .status()
+        .unwrap();
+    assert!(ended.success());
+}
+
 /// P4-037: a page of this computer stops at a breakpoint in the file it was
 /// served from, in a real browser with a profile of its own.
 #[test]

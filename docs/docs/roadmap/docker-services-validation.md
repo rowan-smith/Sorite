@@ -767,6 +767,13 @@ Extended run [51975747328](https://github.com/rowan-smith/Sorite/actions/runs/51
 - **Rust, Windows: failed (1 of 4,001 tests), a product defect, fixed.** `changes_at_the_same_moment_are_all_kept`: "could not lock the settings: Access is denied". Windows refuses the name of a file that is just being deleted, and a window that saved its settings at the moment another released the lock gave up. It now waits, for as long as it waits for a lock that is held; the services and recent projects use the same lock. `a_lock_that_is_being_deleted_is_waited_for` builds that state on purpose. It is Windows only and has not run yet.
 - **C++ tools and the preview host, macOS: cancelled, not verified.**
 
+Extended run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) on `82c3de19`:
+
+- `a_lock_that_is_being_deleted_is_waited_for` passed on Windows. The browser test above passed on macOS.
+- **Real toolchains (core), Linux: failed, the test's own fault, fixed.** `an_idle_connection_is_one_program_that_waits` saw a second program 0.8 s after it began. It counts programs in a process of its own, but the engine was shared: the tests beside it were making containers, which a connection rightly hears and reads. Tests that need the engine unchanged, or restart it, now have it alone, and this one first waits until the engine reports nothing for as long as a watch looks back. All 11 tests pass side by side on the Linux VM. The assertion is unchanged.
+- **Real tools (javascript), Linux: failed; a product defect that gives this failure is fixed.** `js_debug_stops_in_a_page_of_a_real_browser` ended after 10.7 s with "Could not attach to main target". js-debug gives a browser 10 seconds to show its page, while Sorite allows a launch 60. A browser made to start 12 seconds late gives the same message every time; one 5 seconds late passes. Sorite now tells js-debug its own limit (`js_debug_waits_for_a_browser_that_starts_slowly`). That Chrome was slow on that machine is likely from the time it took, but the log does not show it. 60 runs of the unchanged test on the VM, and 3 with all processors busy, did not fail. The macOS failure above had another message and stays unresolved.
+- **C++ tools and the preview host, macOS: cancelled again, not verified.**
+
 ### Open findings {#ds-010-open}
 
 - **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried. This needs a machine with them.

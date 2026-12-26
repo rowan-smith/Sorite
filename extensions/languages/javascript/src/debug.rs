@@ -30,6 +30,10 @@ use crate::providers::{id, is_typescript};
 /// Paused at the first line, inspector on an ephemeral loopback port.
 pub const INSPECT_FLAG: &str = "--inspect-brk=127.0.0.1:0";
 
+/// How long js-debug waits for the page of a browser it starts: as long as
+/// the host waits for a launch.
+const PAGE_START_MS: u64 = 60_000;
+
 /// A Node program to debug.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeLaunch {
@@ -443,6 +447,9 @@ impl NodeDebug {
             "userDataDir": profile,
             // 0 is js-debug's pipe to the browser it starts.
             "port": 0,
+            // js-debug gives up after 10 seconds, less than a browser may
+            // take on a busy computer. The host's own limit decides.
+            "timeout": PAGE_START_MS,
             "cleanUp": "wholeBrowser",
             "sourceMaps": true,
             "skipFiles": ["<node_internals>/**"],
@@ -633,6 +640,7 @@ mod tests {
         assert_eq!(args["url"], "http://localhost:5173/");
         assert_eq!(args["webRoot"], "/work/web");
         assert_eq!(args["userDataDir"], "/tmp/profile");
+        assert_eq!(args["timeout"], 60_000);
         assert_eq!(args["runtimeExecutable"], "/usr/bin/chromium");
         for elsewhere in ["https://example.com", "http://localhost:80@example.com/"] {
             assert!(debug.page_with(&page(elsewhere), server, browser).is_err());

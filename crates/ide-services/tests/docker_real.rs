@@ -13,8 +13,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
@@ -29,8 +29,23 @@ fn socket() -> PathBuf {
         .map_or_else(|| "/var/run/docker.sock".into(), PathBuf::from)
 }
 
-/// Whether there is an engine to test with.
-fn engine() -> bool {
+/// The engine is one for all tests, and each connection hears what the
+/// others do to it. Most tests share it; one that needs it unchanged, or
+/// restarts it, has it alone.
+static ENGINE: RwLock<()> = RwLock::new(());
+
+/// The engine, shared with other tests until this is dropped, if there is
+/// one to test with.
+fn engine() -> Option<RwLockReadGuard<'static, ()>> {
+    answers().then(|| ENGINE.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The engine with no other test using it.
+fn engine_alone() -> Option<RwLockWriteGuard<'static, ()>> {
+    answers().then(|| ENGINE.write().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn answers() -> bool {
     let answers = Command::new("docker")
         .args([
             "--host",
@@ -109,9 +124,9 @@ fn connect(ide: &mut Ide, kind: &str, field: &str, value: &str) -> (ServiceConne
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_real_engine_answers_and_its_change_of_place_is_noticed() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let link = base.join("engine.sock");
@@ -177,9 +192,9 @@ fn planted_settings() {
 #[test]
 #[ignore = "needs a Docker engine"]
 fn the_persons_own_docker_settings_change_nothing() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let home = base.join("home");
@@ -350,9 +365,9 @@ fn rows(ide: &mut Ide, c: ServiceConnectionId, parent: &str, text: &str) -> Vec<
 #[test]
 #[ignore = "needs a Docker engine"]
 fn what_happens_outside_sorite_appears_in_the_tree() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("live");
@@ -443,8 +458,6 @@ fn what_happens_outside_sorite_appears_in_the_tree() {
     shows("its project too", "projects", &name, &[]);
 }
 
-/// A restart of the engine, where the machine lets the test do that:
-/// `SORITE_TEST_DOCKER_RESTART` is a program that restarts it.
 /// Processes this one started: id, arguments, processor time in hundredths
 /// of a second, and memory in KiB with its part of what is shared.
 #[cfg(target_os = "linux")]
@@ -491,9 +504,9 @@ fn started_here() -> Vec<(u32, String, u64, u64)> {
 #[cfg(target_os = "linux")]
 #[ignore = "needs a Docker engine"]
 fn an_idle_connection_is_one_program_that_waits() {
-    if !engine() {
+    let Some(_engine) = engine_alone() else {
         return;
-    }
+    };
     // In a process of its own: programs of other tests would be counted.
     const ALONE: &str = "SORITE_TEST_DOCKER_ALONE";
     if std::env::var_os(ALONE).is_none() {
@@ -505,6 +518,12 @@ fn an_idle_connection_is_one_program_that_waits() {
             .unwrap();
         assert!(ended.success());
         return;
+    }
+    // A watch also hears what happened up to two seconds before it began.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !docker(&["events", "--since", "3s", "--until", "0s"]).is_empty() {
+        assert!(Instant::now() < deadline, "the engine is never quiet");
+        std::thread::sleep(Duration::from_millis(100));
     }
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
@@ -543,6 +562,8 @@ fn an_idle_connection_is_one_program_that_waits() {
     );
 }
 
+/// A restart of the engine, where the machine lets the test do that:
+/// `SORITE_TEST_DOCKER_RESTART` is a program that restarts it.
 #[test]
 #[ignore = "needs a Docker engine it may restart"]
 fn a_restarted_engine_is_followed_again() {
@@ -550,9 +571,9 @@ fn a_restarted_engine_is_followed_again() {
         eprintln!("skipped: no way to restart the engine");
         return;
     };
-    if !engine() {
+    let Some(_engine) = engine_alone() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("restart");
@@ -585,9 +606,9 @@ fn a_restarted_engine_is_followed_again() {
 #[test]
 #[ignore = "needs a Docker engine"]
 fn many_containers_are_read_in_pages() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let many: usize = std::env::var("SORITE_TEST_DOCKER_MANY")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -781,9 +802,9 @@ fn act(ide: &mut Ide, c: ServiceConnectionId, action: &str, node: &NodeId) -> Op
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_container_is_operated_and_the_engine_agrees() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("life");
@@ -947,9 +968,9 @@ fn kept(ide: &Ide, channel: &str) -> Vec<String> {
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_flood_of_logs_is_followed_and_bounded() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("flood");
@@ -994,9 +1015,9 @@ fn a_flood_of_logs_is_followed_and_bounded() {
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_terminal_in_a_container_has_a_size_and_ends_with_its_shell() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("shell");
@@ -1058,9 +1079,9 @@ fn values(ide: &Ide, c: ServiceConnectionId, node: &NodeId) -> String {
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_planted_secret_stays_in_the_details() {
-    if !engine() {
+    let Some(_engine) = engine() else {
         return;
-    }
+    };
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let made = Made::new("secret");
