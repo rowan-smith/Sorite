@@ -1,7 +1,6 @@
 //! Subsystems inside the core (ADR 0054, PF-006).
 //!
-//! `Ide` is the composition root. A subsystem (terminals, tasks, version
-//! control so far) is a struct that owns its state and exposes typed
+//! `Ide` is the composition root. A subsystem is a struct that owns its state and exposes typed
 //! methods; the root keeps thin `Ide` methods that forward to it. A
 //! subsystem never receives `&mut Ide`: it gets a [`Cx`], which borrows only
 //! the kernel parts it may use, so it cannot reach another subsystem's

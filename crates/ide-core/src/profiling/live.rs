@@ -30,10 +30,10 @@ use super::{
 };
 use crate::Ide;
 use crate::attach::{AttachTarget, inspect, inspect_again};
-use crate::debug::Holder;
 use crate::invalidations::Invalidation;
 use crate::shared_ids::ProgramId;
 use crate::trust::Permission;
+use ide_process::Holder;
 
 /// How long one command of a plan may run.
 const COMMAND_TIME: Duration = Duration::from_secs(30);

@@ -234,6 +234,12 @@ impl ToolDiscovery {
     }
 }
 
+impl crate::subsystem::Subsystem for ToolDiscovery {
+    fn shutdown(&mut self) {
+        self.cancel();
+    }
+}
+
 impl Drop for ToolDiscovery {
     fn drop(&mut self) {
         self.cancel();

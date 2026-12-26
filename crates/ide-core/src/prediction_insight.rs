@@ -11,10 +11,12 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ide_languages::predict::{
     HazardKind, PredictEnd, PredictInput, PredictKind, PredictResult, Value, parse_observed,
 };
+use ide_languages::provider::ProviderId;
 
 /// Inputs listed for one annotation.
 pub const MAX_INPUTS: usize = 8;
@@ -24,6 +26,28 @@ pub const MAX_STATE: usize = 16;
 pub const MAX_HAZARDS: usize = 16;
 /// Candidate diagnostics taken from one file.
 pub const MAX_CANDIDATES: usize = 64;
+
+/// A prediction for an agent session's stop.
+#[derive(Debug, Clone)]
+pub(crate) enum AgentPrediction {
+    /// Being computed (or waiting for the frame's locals): ask again.
+    Pending,
+    Ready(PredictionFor),
+    Unavailable(String),
+}
+
+/// A finished prediction and what it was computed from.
+#[derive(Debug, Clone)]
+pub(crate) struct PredictionFor {
+    pub(crate) stop: u64,
+    pub(crate) frame: i64,
+    pub(crate) path: PathBuf,
+    pub(crate) line: u32,
+    pub(crate) revision: u64,
+    pub(crate) provider: ProviderId,
+    pub(crate) result: Arc<PredictResult>,
+    pub(crate) insight: Arc<PredictionInsight>,
+}
 
 /// How an input of a prediction is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

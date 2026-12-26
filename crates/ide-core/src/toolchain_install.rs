@@ -88,6 +88,16 @@ pub(crate) struct ManagedState {
     rx: Receiver<Message>,
 }
 
+impl crate::subsystem::Subsystem for ManagedState {
+    /// A download or an installation stops at its next step; what it left
+    /// is settled at the next start (`install::recover`).
+    fn shutdown(&mut self) {
+        for job in &self.jobs {
+            job.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Where managed tools and downloads live: the machine's local data and
 /// cache folders. Until P4-037 both were in the configuration folder; a
 /// chosen configuration folder still keeps everything together.

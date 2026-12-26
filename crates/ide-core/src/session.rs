@@ -5634,8 +5634,6 @@ impl Ide {
         if let Some(store) = &self.conversations {
             store.flush();
         }
-        self.debug.shutdown();
-        self.prediction.shutdown();
         self.subsystems_shutdown();
         self.services.shutdown_all(Duration::from_secs(2));
     }
@@ -5661,6 +5659,12 @@ impl Ide {
 /// subsystems themselves (ADR 0054).
 pub(crate) struct Parts<'a> {
     pub(crate) cx: Cx<'a>,
+    pub(crate) debug: &'a mut debug::DebugState,
+    pub(crate) prediction: &'a mut prediction::PredictionState,
+    pub(crate) search: &'a mut search::SearchStateHolder,
+    pub(crate) symbols: &'a mut symbols::SymbolState,
+    pub(crate) tools: &'a mut tool_discovery::ToolDiscovery,
+    pub(crate) managed: &'a mut toolchain_install::ManagedState,
     pub(crate) tasks: &'a mut tasks::TaskState,
     pub(crate) terminals: &'a mut terminals::TerminalState,
     pub(crate) vcs: &'a mut vcs::VcsState,
@@ -5712,6 +5716,12 @@ impl Ide {
                 &mut self.exclusions,
                 &self.waker,
             ),
+            debug: &mut self.debug,
+            prediction: &mut self.prediction,
+            search: &mut self.search,
+            symbols: &mut self.symbols,
+            tools: &mut self.tools,
+            managed: &mut self.managed,
             tasks: &mut self.tasks,
             terminals: &mut self.terminals,
             vcs: &mut self.vcs,
@@ -5754,6 +5764,12 @@ impl Ide {
     ) {
         let Parts {
             mut cx,
+            debug,
+            prediction,
+            search,
+            symbols,
+            tools,
+            managed,
             tasks,
             terminals,
             vcs,
@@ -5785,7 +5801,13 @@ impl Ide {
             project_model,
             workspace_session,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 28] = [
+        let all: [&mut dyn Subsystem; 34] = [
+            debug,
+            prediction,
+            search,
+            symbols,
+            tools,
+            managed,
             tasks,
             terminals,
             vcs,

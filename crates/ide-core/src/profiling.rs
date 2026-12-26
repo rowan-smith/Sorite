@@ -148,7 +148,7 @@ pub struct ProfileEntry {
     pub started: SystemTime,
     /// Who answers for the capture (the person; an agent session once
     /// agents may profile, AG-014).
-    pub holder: crate::debug::Holder,
+    pub holder: ide_process::Holder,
     /// Set once read.
     pub summary: Option<ProfileSummary>,
     /// Kept between sessions under this name (P4-025).
@@ -622,7 +622,7 @@ impl Ide {
     /// has no profiler or the provider refuses the target; the task
     /// subsystem then checks trust as for any run.
     pub fn profile_run_configuration(&mut self, id: &str) -> Result<ProfileId, String> {
-        self.profile_run_configuration_held(id, crate::debug::Holder::Person)
+        self.profile_run_configuration_held(id, ide_process::Holder::Person)
     }
 
     /// [`Ide::profile_run_configuration`] for `holder` (an agent session's
@@ -631,7 +631,7 @@ impl Ide {
     pub(crate) fn profile_run_configuration_held(
         &mut self,
         id: &str,
-        holder: crate::debug::Holder,
+        holder: ide_process::Holder,
     ) -> Result<ProfileId, String> {
         let config = self
             .run_configuration(id)
@@ -845,7 +845,7 @@ impl Ide {
     pub(crate) fn profiling_entry_running(
         &self,
         id: ProfileId,
-        holder: crate::debug::Holder,
+        holder: ide_process::Holder,
     ) -> bool {
         self.profiling
             .entry(id)
@@ -854,7 +854,7 @@ impl Ide {
 
     /// Who answers for profile `id` (the person again after an agent
     /// session ends, AG-014).
-    pub(crate) fn set_profile_holder(&mut self, id: ProfileId, holder: crate::debug::Holder) {
+    pub(crate) fn set_profile_holder(&mut self, id: ProfileId, holder: ide_process::Holder) {
         if let Some(e) = self.profiling.entry_mut(id) {
             e.view.holder = holder;
             self.mark(Invalidation::Profiling);
@@ -1117,7 +1117,7 @@ impl Ide {
                 },
                 state: ProfileState::Reading,
                 started: SystemTime::now(),
-                holder: crate::debug::Holder::Person,
+                holder: ide_process::Holder::Person,
                 summary: None,
                 kept: None,
             },
@@ -1648,7 +1648,7 @@ impl Ide {
                                 },
                                 state: ProfileState::Stored,
                                 started: meta.kept_time(),
-                                holder: crate::debug::Holder::Person,
+                                holder: ide_process::Holder::Person,
                                 summary: None,
                                 kept: Some(KeptProfile {
                                     name: meta.name.clone(),

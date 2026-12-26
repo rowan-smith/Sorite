@@ -693,3 +693,60 @@ fn related_symbols_list_every_declaration_with_the_name() {
     );
     assert!(list.partial[0].contains("Matched by name"));
 }
+
+/// P4-040: what was found belongs to the folders it was found in. Another
+/// folder never shows it; adding a folder or moving one keeps it.
+#[test]
+fn results_go_with_the_folder_they_were_found_in() {
+    use ide_core::search::{SearchLimits, SearchQuery, SearchState};
+    let f = fixture();
+    let mut ide = indexed(&f, "config");
+    let other = f.base.join("other");
+    write(&other, "readme.txt", "nothing here\n");
+    let ask = |ide: &mut Ide| {
+        ide.request_symbols("order", SymbolScope::All).unwrap();
+        ide.request_references_by_name("Order").unwrap();
+        let query = SearchQuery {
+            pattern: "order".into(),
+            ..SearchQuery::default()
+        };
+        ide.search_workspace(&query, SearchLimits::default())
+            .unwrap();
+    };
+    let shown = |ide: &Ide| {
+        (
+            ide.workspace_symbols().is_some_and(|s| !s.items.is_empty()),
+            (ide.references_by_name()).is_some_and(|r| !r.items.is_empty()),
+            matches!(ide.search_state(), SearchState::Done(o) if !o.hits.is_empty()),
+        )
+    };
+    ask(&mut ide);
+    until(&mut ide, "all three", |i| shown(i) == (true, true, true));
+    ide.add_roots(vec![other.clone()]).unwrap();
+    until(&mut ide, "the second folder", |i| i.roots().len() == 2);
+    let id = ide.roots()[1].id();
+    ide.move_root(id, 0).unwrap();
+    assert_eq!(shown(&ide), (true, true, true), "another folder beside it");
+    ide.remove_root(id).unwrap();
+    // Language servers may have gone with the folder, and symbols are
+    // asked of them: those are asked again.
+    let (_, references, text) = shown(&ide);
+    assert!(references && text, "nothing was found there");
+
+    ide.open_workspace(&other).unwrap();
+    assert_eq!(
+        shown(&ide),
+        (false, false, false),
+        "found in the old folder"
+    );
+    // Asked just before the folder goes: the late answers are dropped.
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "indexing", Ide::indexing_idle);
+    ask(&mut ide);
+    ide.open_workspace(&other).unwrap();
+    for _ in 0..20 {
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(10));
+    }
+    assert_eq!(shown(&ide), (false, false, false), "late answers");
+}

@@ -239,6 +239,47 @@ fn approved_downloads_install_managed_tools_that_discovery_finds() {
     }
 }
 
+/// P4-040: closing Sorite ends a download that is under way, instead of
+/// leaving it to run for as long as the process does.
+#[test]
+fn closing_ends_a_running_download() {
+    let dir = tempfile::tempdir().unwrap();
+    // Large, and sent a little at a time.
+    let archive = vec![0x1f; 1 << 20];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let body = archive.clone();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let mut h = String::new();
+            if reader.read_line(&mut h).is_err() || h.trim().is_empty() {
+                break;
+            }
+        }
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        stream.write_all(head.as_bytes()).unwrap();
+        tx.send("sending").unwrap();
+        let sent = body.chunks(1024).try_for_each(|c| {
+            std::thread::sleep(Duration::from_millis(20));
+            stream.write_all(c)
+        });
+        let _ = tx.send(if sent.is_err() { "hung up" } else { "all sent" });
+    });
+    let config = dir.path().join("config");
+    let mut ide = ide(&config, &dir.path().join("home"), port, &archive);
+    ide.toolchain_install("node", None, false, true, false)
+        .unwrap();
+    let wait = Duration::from_secs(8);
+    assert_eq!(rx.recv_timeout(wait), Ok("sending"));
+    // The session itself is kept: only closing can end it.
+    ide.shutdown();
+    assert_eq!(rx.recv_timeout(wait), Ok("hung up"));
+    assert!(ide.managed_toolchains().installed.is_empty());
+}
+
 /// Tools an earlier Sorite kept beside its settings move at the next
 /// start, before anything runs; choices follow, also one written by hand,
 /// and nothing is downloaded again (the server is gone).

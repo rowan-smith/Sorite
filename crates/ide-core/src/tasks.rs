@@ -1163,7 +1163,7 @@ impl Ide {
         self.debug_launch_plan_with(
             run,
             target,
-            crate::debug::LaunchOptions {
+            crate::debug_requests::LaunchOptions {
                 args,
                 ..Default::default()
             },
@@ -1175,7 +1175,7 @@ impl Ide {
         &self,
         run: RunId,
         target: &str,
-        options: crate::debug::LaunchOptions,
+        options: crate::debug_requests::LaunchOptions,
     ) -> Result<LaunchPlan, String> {
         self.authorize(Permission::WorkspaceExecution)?;
         let shared = self.tasks.run(run).ok_or("that task run is gone")?;
@@ -1263,7 +1263,7 @@ impl Ide {
         self.debug_launch_plan_for_program_with(
             project,
             program,
-            crate::debug::LaunchOptions {
+            crate::debug_requests::LaunchOptions {
                 args,
                 ..Default::default()
             },
@@ -1276,7 +1276,7 @@ impl Ide {
         &self,
         project: &str,
         program: &Path,
-        options: crate::debug::LaunchOptions,
+        options: crate::debug_requests::LaunchOptions,
     ) -> Result<LaunchPlan, String> {
         let owner = crate::workspace::canonicalize(program)
             .ok()
@@ -1326,7 +1326,7 @@ impl Ide {
         &self,
         project: &str,
         module: &str,
-        mut options: crate::debug::LaunchOptions,
+        mut options: crate::debug_requests::LaunchOptions,
     ) -> Result<LaunchPlan, String> {
         if !DebugRequest::valid_module(module) {
             return Err(format!("`{module}` is not a module name"));
@@ -2696,7 +2696,7 @@ mod ring_tests {
 /// them (ADR 0063).
 fn options_supported(
     provider: &dyn LanguageProvider,
-    options: &crate::debug::LaunchOptions,
+    options: &crate::debug_requests::LaunchOptions,
 ) -> Result<(), String> {
     let wanted: Vec<&str> = [
         (!options.env.is_empty()).then_some("environment variables"),

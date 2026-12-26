@@ -107,7 +107,7 @@ impl Handle {
 /// `languages`, and the text index (`search.text_index`).
 pub(crate) fn standard_indexers(
     indexers: &[Arc<dyn Indexer>],
-    search: &crate::search::SearchSettings,
+    search: &crate::search_job::SearchSettings,
     languages: &ide_languages::LanguageRegistry,
 ) -> Vec<Arc<dyn Indexer>> {
     let mut all = indexers.to_vec();
@@ -787,7 +787,10 @@ impl Ide {
     /// text indexer is registered, the coordinator runs on an open store
     /// and the pattern requires some trigrams. Reading the postings
     /// happens on the search thread.
-    pub(crate) fn text_query(&self, query: &crate::search::SearchQuery) -> Option<text::TextQuery> {
+    pub(crate) fn text_query(
+        &self,
+        query: &crate::search_job::SearchQuery,
+    ) -> Option<text::TextQuery> {
         self.indexing.handle.as_ref()?;
         if !self
             .indexing

@@ -38,13 +38,18 @@ reported_failures
 semantic
 tasks
 terminals
+# Subsystem since P4-040.
 debug
+# Subsystem since P4-040.
 prediction
 exclusions
 watch
 vcs
+# Subsystem since P4-040: which tools the machine has.
 tools
+# Subsystem since P4-040: tools Sorite installs.
 managed
+# Subsystem since P4-040: symbol search and references by name.
 symbols
 history
 resources
@@ -127,6 +132,7 @@ max_document_bytes
 journal
 next_untitled
 recovery
+# Subsystem since P4-040: text search and the file list.
 search
 keymap
 agent_scans

@@ -42,13 +42,13 @@ pub use impact::{
 };
 pub use store::{CoverageRecord, Flaky, MAX_COVERAGE_RECORDS, MAX_RECORDS, TestRecord, flaky_of};
 
-use crate::debug::Holder;
 use crate::invalidations::Invalidation;
 use crate::shared_ids::RunId;
 pub use crate::shared_ids::TestRunId;
 use crate::subsystem::{Cx, Subsystem};
 pub use crate::task_requests::TestRunKind;
 use crate::task_requests::{FinishedTests, RunState};
+use ide_process::Holder;
 
 /// Results kept per test, newest last.
 pub const MAX_TEST_HISTORY: usize = 10;
@@ -436,7 +436,7 @@ pub struct TestRun {
     pub debug_session: Option<u64>,
     /// Who answers for the run (the person; an agent session once agents
     /// may run tests, AG-013).
-    pub holder: crate::debug::Holder,
+    pub holder: ide_process::Holder,
     pub state: TestRunState,
     pub passed: usize,
     pub failed: usize,
@@ -808,7 +808,7 @@ impl TestExplorer {
             kind,
             task,
             debug_session: None,
-            holder: crate::debug::Holder::Person,
+            holder: ide_process::Holder::Person,
             state: TestRunState::Running,
             passed: 0,
             failed: 0,
@@ -1891,7 +1891,7 @@ impl crate::Ide {
             .get(&id)
             .cloned()
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
-        let mut options = crate::debug::LaunchOptions::default();
+        let mut options = crate::debug_requests::LaunchOptions::default();
         self.add_project_env_to_launch(Some(&project.id), &mut options)?;
         let launched = crate::debug::Launched::from(&options);
         let config = ide_languages::provider::DebugConfig {
@@ -1916,7 +1916,7 @@ impl crate::Ide {
             module,
             launched,
             Some(&project.id),
-            crate::debug::Holder::Person,
+            ide_process::Holder::Person,
         )
     }
 
@@ -2033,7 +2033,7 @@ impl crate::Ide {
                     RunState::Exited { success: true, .. } => self.debug_artifact_options(
                         pending.task,
                         &pending.target,
-                        crate::debug::LaunchOptions {
+                        crate::debug_requests::LaunchOptions {
                             args: pending.args,
                             ..Default::default()
                         },

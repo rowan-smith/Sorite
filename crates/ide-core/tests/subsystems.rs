@@ -274,6 +274,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ),
     ("coverage", &["coverage.rs"]),
     ("credentials", &["credentials.rs"]),
+    ("debug", &["debug.rs"]),
     ("decorations", &["decorations.rs"]),
     ("dependencies", &["dependencies.rs"]),
     ("documentation", &["documentation.rs"]),
@@ -292,6 +293,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ),
     ("output", &["output.rs"]),
     ("profiling", &["profiling.rs", "profiling/live.rs"]),
+    ("prediction", &["prediction.rs"]),
     (
         "project_model",
         &["project_model.rs", "project_model/evaluation.rs"],
@@ -305,6 +307,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
         &["resource_monitor.rs", "program_history.rs"],
     ),
     ("run_configs", &["run_configs.rs"]),
+    ("search", &["search.rs"]),
     (
         "services",
         &[
@@ -317,8 +320,11 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
             "services/workers.rs",
         ],
     ),
-    ("tasks", &["tasks.rs", "launch_record.rs"]),
+    ("symbols", &["symbols.rs"]),
+    ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
+    ("tool_discovery", &["tool_discovery.rs"]),
+    ("toolchain_install", &["toolchain_install.rs"]),
     (
         "test_explorer",
         &[
@@ -453,6 +459,7 @@ fn subsystem_of(module: &str) -> Option<&'static str> {
 #[test]
 fn no_subsystem_imports_another() {
     let mut found = Vec::new();
+    let mut reached = std::collections::BTreeSet::new();
     for (name, files) in SUBSYSTEMS {
         for file in *files {
             for (module, item) in module_paths(&subsystem_code(&source(file))) {
@@ -465,16 +472,21 @@ fn no_subsystem_imports_another() {
                 let allowed = ALLOWED.iter().any(|(from, to, items, _)| {
                     from == name && *to == other && items.contains(&item.as_str())
                 });
-                assert!(
-                    allowed,
-                    "{file} (subsystem {name}) reaches subsystem {other} through `{module}::{item}`. \
-                     Pass a value through the composition root, move a shared type to a neutral \
-                     module, or list it in ALLOWED with a reason (ADR 0054)"
-                );
+                if !allowed {
+                    reached.insert(format!(
+                        "{file} (subsystem {name}) reaches subsystem {other} through \
+                         `{module}::{item}`"
+                    ));
+                }
                 found.push((*name, other, item));
             }
         }
     }
+    assert!(
+        reached.is_empty(),
+        "{reached:#?}\nPass a value through the composition root, move a shared type to a neutral \
+         module, or list it in ALLOWED with a reason (ADR 0054)"
+    );
     for (from, to, items, reason) in ALLOWED {
         assert!(!reason.is_empty());
         for item in *items {

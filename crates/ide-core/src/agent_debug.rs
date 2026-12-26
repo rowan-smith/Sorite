@@ -32,8 +32,8 @@ use serde::Serialize;
 use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_sessions::{Acquire, AgentRefusal, OwnedResource};
-use crate::debug::Holder;
 use crate::trust::Permission;
+use ide_process::Holder;
 
 /// The largest hit count an agent breakpoint may carry.
 pub const MAX_AGENT_HIT_COUNT: u32 = 1_000_000;

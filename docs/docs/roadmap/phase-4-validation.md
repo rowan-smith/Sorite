@@ -4334,6 +4334,19 @@ Traced, not changed:
 | Language server | Started again with growing pauses and a limit on attempts, which a stable run renews; then it stays down, says so and can be restarted by hand | `lsp_lifecycle` and `declared_lsp` in `ide-languages`, `language_services_restart_and_unload_through_their_owner` |
 | Debug adapter | The session ends and leaves nothing of an agent behind. It is not started again by itself: that would run the person's program a second time | `an_adapter_crash_leaves_nothing_owned` |
 
+### Every owner of background work follows one rule {#p4-040-ownership}
+
+ADR 0054 asks that the root cannot forget a part of the core when trust changes, a folder goes or the session ends. Six parts with workers of their own were still handled by hand, and two of them had been forgotten in places:
+
+| Defect | Seen before the change | Now |
+|---|---|---|
+| Text search results and references by name of the old folder were still shown after another folder was opened | `results_go_with_the_folder_they_were_found_in` failed | They go with any folder they were found in. A folder that is added, moved or removed beside it changes nothing |
+| Ending the session did not stop a tool download | `closing_ends_a_running_download` failed: the download ran on | It stops at its next read. A server that sends nothing holds it until the stall limit, as Cancel does |
+
+Debugging, prediction, text search, symbol search, tool discovery and tool installs are subsystems now, and the root passes the same four steps to each. The types they share with others are values in neutral modules, so the list of allowed exceptions stays empty. The check lists every violation at once instead of the first. What stays with the root, and why: [crate architecture](../architecture/platform/crates.md#not-subsystems).
+
+**Used with Sorite itself**, session 22 of the [persistent CLI](#persistent-cli), by the development agent: 8 calls, 2 refused, 104 s waiting, of which 90 s for rust-analyzer to load. Both refusals came from asking before it had loaded; the second one said so and named the call that waits. Then the references to `shutdown` (0.7 s) showed that only one place ends a session, and those to `permission_epoch` (1.0 s, 28 places) gave the lookups that guard themselves by hand (the last row of the table linked above). The two defects were not found by it: they came from reading the fields' uses and from the new test.
+
 ### Failure cases of the amendments {#p4-040-amendments}
 
 Most cases asked for by the amendments were tested when their feature was built. This is where:
@@ -4352,6 +4365,24 @@ Most cases asked for by the amendments were tested when their feature was built.
 | A newer language server turned off again | `an_experimental_server_is_opt_in_and_never_runs_beside_the_one_it_replaces` |
 | Native and server answers compared | `differential.rs` |
 
+### Requirements and evidence {#p4-040-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Crash and unsaved-text recovery with every store present | Done | [Interrupted saves](#p4-040-interrupted-saves), [damaged files](#p4-040-damaged) |
+| Limited automatic recovery, visible, with a restart by hand | Done for language servers. Debug adapters end the session on purpose. There is no analysis host and no extension process to restart: extensions are declarations, and a compiled-in service provider that panics fails one read (`a_provider_that_panics_fails_one_read_only`) | [Services](#p4-040-services) |
+| Versioned migration with a copy and a way back | Done; going back is by hand | [Older files](#p4-040-upgrades) |
+| Shutdown completes or records what is in flight | Done | [Interrupted saves](#p4-040-interrupted-saves), [ownership](#p4-040-ownership) |
+| Several windows: settings, trust, index, tool installs | Done | [Settings](#p4-040-settings-windows), `invalidate_caches_is_refused_while_another_window_holds_the_store`, `two_windows_installing_the_same_tool_install_it_once` |
+| A redacted report, made only on request | Done | [Problem report](#p4-040-problem-report) |
+| Fault injection stays out of release builds | Done: the faults are made from outside (kills, damaged files, size limits, servers that stop answering). The hooks that exist need the `testing` feature, which `tools/ci/release_features.py` refuses in a product build | CI |
+| Faults: random kills, failing and full disk, network loss, malformed configuration, edits from outside, hostile content | Done | The sections above; `differential.rs`, `store_damage.rs`, the fuzz slice |
+| Slow disk | Partly: conversations (`a_slow_disk_holds_nobody_up_and_later_changes_are_written_once`). No other store was tried on one | |
+| Low memory | **Not done.** Rust ends the program when an allocation fails, so what counts is recovery after a sudden end, which the random kills cover. The system's own out-of-memory killer was not tried | |
+| Hours of work without growth | See [the soak](#p4-040-soak) | `soak.rs` |
+
+User interface: the report, the interrupted save and refused settings use the existing notifications, menu and editor. No new kind of dialog was added.
+
 ### Intermittent tests and CI {#p4-040-ci}
 
 | Test | Class | State |
@@ -4364,6 +4395,7 @@ Most cases asked for by the amendments were tested when their feature was built.
 | `no_damaged_store_stops_the_work_or_is_written_over` (Windows, run 51891251635) | Harness fault: the test dropped its session without closing it, which the application never does, and listed the settings folder during a write | It closes the session as the application does (`Ide::shutdown` waits for the writer) |
 | `damaged_mapping_files_for_a_long_time` (fuzz, seed 51891251635) | Product defect, minor: the message about a wrong name in an icon pack repeated a control character from the pack's own file | Control characters are spelled out. Test: `a_control_character_in_a_name_is_spelled_out`. The same seed passes a million inputs |
 | `merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown` (local, full desktop run) | Harness race: after signing in the test waited for the request only, and the files and checks that arrive later moved the button under the press | It waits for everything it waited for the first time. Under load (96 runs, 24 at once) 6 failed before and none after |
+| `cancel_stops_a_server_that_never_answers` (Linux, run 51897257932) | Harness race: the test slept 150 ms and cancelled. On a loaded runner the request had not connected yet, so it was never sent and there was no connection to see closed. Without the sleep it fails every time in the same way | It waits until the server has read the request. The other half is a test too: `cancelled_before_it_connects_a_request_is_never_sent` |
 
 Extended run 51891251635 on `faa65ba7`: 30 jobs passed. Rust on Windows and the fuzz slice failed with the two tests above. Rust on macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).
 

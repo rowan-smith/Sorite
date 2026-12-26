@@ -233,6 +233,20 @@ Forgetting one of these calls for a new subsystem is a security or leak bug, so 
 - Git is looked for the first time version control needs it (`GitProvider::lazy`), not at session creation.
 - `Ide` has 69 fields (73 at the PF-001 baseline). Supporting-file state is one `SupportingState` field. `tests/subsystems.rs` fails when a field is added outside `tests/fixtures/ide-fields.txt`, or when a subsystem module reaches another.
 
+### What is not a subsystem (P4-040) {#not-subsystems}
+
+P4-040 moved the last parts that own background work and state of their own: debugging, prediction, text search, symbol search, tool discovery and tool installs. That makes 34 which are always there, and agent sessions and conversations, which are created on first use. Types that several of them name are values in neutral modules: `shared_ids`, `task_requests`, `debug_requests`, `search_job`, `launch_record`. The list of exceptions in `tests/subsystems.rs` is empty.
+
+These stay with the root:
+
+| Field | Reason |
+|---|---|
+| `services`, `semantic` | The language servers are owned by `ide-languages`, one per folder and language. Their answers are read together with documents and are dropped together (`reset_semantics`) whenever a server or a folder goes |
+| `watch`, `documents`, `roots`, `trust`, `settings`, `background` | Kernel: every subsystem is given a view of them |
+| `history`, `recovery`, `resources` | Records and files on disk, written through the shared pool. No worker or process of their own |
+| `extension_packages`, `extension_suggestions`, `guidance`, `supporting` | They read what the root composes (projects, extensions, open documents). Leaving a folder drops their results and their workers' answers |
+| One lookup at a time (related files, hierarchy, impact, structural search, unused code, architecture) | Their state is part of `semantic`. When a folder goes the root replaces all of it, so a late answer has nowhere to go; the worker itself reads on to its own limit. Those that wait longer also compare the permission epoch they were asked in |
+
 ### Migration without a big bang
 
 1. New subsystems (from 014 onward) are written this way.

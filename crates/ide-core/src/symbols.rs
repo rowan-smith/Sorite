@@ -31,6 +31,7 @@ use ide_languages::lsp::{ServiceKey, ServiceState, path_to_uri, uri_to_path};
 use ide_text::Utf16Position;
 
 use super::{Ide, IdeEvent};
+use crate::subsystem::{Cx, Subsystem};
 
 /// Most results kept for one query, over all servers.
 pub const MAX_SYMBOL_RESULTS: usize = 5_000;
@@ -141,6 +142,42 @@ pub(crate) struct SymbolState {
     references: Option<ReferenceSearch>,
     reference_job: Option<ReferenceJob>,
     reference_generation: u64,
+    /// The folders open when the references were asked for.
+    references_within: Vec<PathBuf>,
+}
+
+impl SymbolState {
+    fn stop_lookup(&mut self) {
+        if let Some(lookup) = self.lookup.take() {
+            lookup.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn drop_references(&mut self) {
+        if let Some(job) = self.reference_job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.references = None;
+        self.references_within.clear();
+    }
+}
+
+impl Subsystem for SymbolState {
+    /// References found in a folder go with it. Symbols are asked of
+    /// language servers as well, so the root drops them together with what
+    /// else those servers answered (`reset_semantics`).
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        let open = cx.root_paths();
+        if !self.references_within.iter().all(|r| open.contains(r)) {
+            self.drop_references();
+            cx.mark(crate::invalidations::Invalidation::Search);
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.stop_lookup();
+        self.drop_references();
+    }
 }
 
 /// Most reference results kept for one name.
@@ -315,9 +352,7 @@ impl Ide {
     /// Stop the current symbol query; what arrived stays.
     pub fn cancel_workspace_symbols(&mut self) {
         self.mark(crate::invalidations::Invalidation::Search);
-        if let Some(lookup) = self.symbols.lookup.take() {
-            lookup.cancel.store(true, Ordering::Relaxed);
-        }
+        self.symbols.stop_lookup();
         if let Some(search) = &mut self.symbols.search {
             search.index_pending = false;
         }
@@ -458,9 +493,9 @@ impl Ide {
         let cancel = Arc::new(AtomicBool::new(false));
         let words = self.word_search_job(
             name,
-            crate::search::SearchLimits {
+            crate::search_job::SearchLimits {
                 max_matches: MAX_REFERENCE_RESULTS,
-                ..crate::search::SearchLimits::default()
+                ..crate::search_job::SearchLimits::default()
             },
             Arc::clone(&cancel),
         )?;
@@ -470,6 +505,7 @@ impl Ide {
             .iter()
             .map(|r| (r.id().0, r.root().to_path_buf()))
             .collect();
+        let root_paths = root_ids.iter().map(|(_, p)| p.clone()).collect();
         let (tx, rx) = bounded(1);
         let waker = Arc::clone(&self.waker);
         let stop = Arc::clone(&cancel);
@@ -482,6 +518,7 @@ impl Ide {
             })
             .map_err(|e| e.to_string())?;
         self.symbols.epoch = self.permission_epoch;
+        self.symbols.references_within = root_paths;
         self.symbols.references = Some(ReferenceSearch {
             name: name.to_owned(),
             generation,
@@ -504,10 +541,7 @@ impl Ide {
     /// Stop and forget the reference lookup.
     pub fn clear_references_by_name(&mut self) {
         self.mark(crate::invalidations::Invalidation::Search);
-        if let Some(job) = self.symbols.reference_job.take() {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-        self.symbols.references = None;
+        self.symbols.drop_references();
     }
 
     fn references_tick(&mut self, events: &mut Vec<IdeEvent>) {
@@ -627,7 +661,7 @@ fn find_references(
     name: &str,
     store: Option<Arc<ide_index_store::IndexStore>>,
     root_ids: &[(u64, PathBuf)],
-    words: &crate::search::SearchJob,
+    words: &crate::search_job::SearchJob,
     cancel: &AtomicBool,
 ) -> ReferencesAnswer {
     use crate::indexing::provider_facts::read_current;
@@ -668,7 +702,7 @@ fn find_references(
     }
     let mut truncated = false;
     match words.run() {
-        crate::search::SearchOutput::Text(results) => {
+        crate::search_job::SearchOutput::Text(results) => {
             truncated = results.truncated.is_some();
             for hit in results.hits {
                 let line = u32::try_from(hit.line).unwrap_or(u32::MAX);
@@ -688,7 +722,7 @@ fn find_references(
                 });
             }
         }
-        crate::search::SearchOutput::Files(..) => {}
+        crate::search_job::SearchOutput::Files(..) => {}
     }
     items.sort_by(|a, b| {
         (a.confidence, &a.path, a.line, a.character).cmp(&(

@@ -63,7 +63,7 @@ pub(crate) struct Compile {
     pub(crate) facts: Vec<(String, String)>,
     /// Who answers for the compiler's process tree: an agent session's
     /// listing (AG-014) runs contained under its supervisor.
-    pub(crate) holder: crate::debug::Holder,
+    pub(crate) holder: ide_process::Holder,
 }
 
 /// A small file read without following links, or `None`.
@@ -132,7 +132,7 @@ impl Ide {
         source: &Path,
         request: ListingRequest,
     ) -> Result<ArtifactId, String> {
-        self.generate_listing_held(source, request, crate::debug::Holder::Person)
+        self.generate_listing_held(source, request, ide_process::Holder::Person)
     }
 
     /// [`Ide::generate_listing`] for `holder` (an agent session, AG-014).
@@ -140,7 +140,7 @@ impl Ide {
         &mut self,
         source: &Path,
         request: ListingRequest,
-        holder: crate::debug::Holder,
+        holder: ide_process::Holder,
     ) -> Result<ArtifactId, String> {
         if source
             .components()

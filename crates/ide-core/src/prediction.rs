@@ -35,6 +35,7 @@ use ide_languages::provider::{CancelToken, LanguageProvider, ProviderId, Provide
 
 use super::Ide;
 use super::prediction_insight::{self, HazardCandidate, PredictionInsight};
+pub(crate) use super::prediction_insight::{AgentPrediction, PredictionFor};
 
 /// Results kept for contexts seen recently.
 const CACHE_ENTRIES: usize = 8;
@@ -135,7 +136,7 @@ struct Queued {
 #[derive(Clone)]
 pub(crate) struct SourceCheck {
     /// Content hashes taken at launch (shared with the hashing thread).
-    pub(crate) hashes: Arc<Mutex<super::debug::Evidence>>,
+    pub(crate) hashes: Arc<Mutex<crate::debug_requests::Evidence>>,
     /// Build time of a compiled program.
     pub(crate) built: Option<SystemTime>,
     /// The file's diagnostics that may be hazards (P4-027).
@@ -161,28 +162,6 @@ pub(crate) struct PredictionState {
 
 /// Results kept for agent sessions' stops.
 const AGENT_CACHE_ENTRIES: usize = 4;
-
-/// A prediction for an agent session's stop.
-#[derive(Debug, Clone)]
-pub(crate) enum AgentPrediction {
-    /// Being computed (or waiting for the frame's locals): ask again.
-    Pending,
-    Ready(PredictionFor),
-    Unavailable(String),
-}
-
-/// A finished prediction and what it was computed from.
-#[derive(Debug, Clone)]
-pub(crate) struct PredictionFor {
-    pub(crate) stop: u64,
-    pub(crate) frame: i64,
-    pub(crate) path: PathBuf,
-    pub(crate) line: u32,
-    pub(crate) revision: u64,
-    pub(crate) provider: ProviderId,
-    pub(crate) result: Arc<PredictResult>,
-    pub(crate) insight: Arc<PredictionInsight>,
-}
 
 impl std::fmt::Debug for PredictionState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -219,8 +198,10 @@ impl PredictionState {
         self.view = view;
         self.insight = None;
     }
+}
 
-    pub(crate) fn shutdown(&mut self) {
+impl crate::subsystem::Subsystem for PredictionState {
+    fn shutdown(&mut self) {
         self.invalidate(PredictionView::Hidden);
         self.cache.clear();
         if let Some(job) = self.agent.take() {
@@ -254,7 +235,7 @@ fn work(
     {
         let evidence = check.hashes.lock().unwrap_or_else(|p| p.into_inner());
         match evidence.hashes.get(&input.path) {
-            Some(hash) if *hash == super::debug::content_hash(&bytes) => {}
+            Some(hash) if *hash == crate::debug_requests::content_hash(&bytes) => {}
             Some(_) => return Err("the file changed after debugging started".into()),
             None => return Err("the file was not part of the program at launch".into()),
         }

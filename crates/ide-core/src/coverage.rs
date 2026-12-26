@@ -216,7 +216,7 @@ struct Pending {
     started: SystemTime,
     root: PathBuf,
     /// Who answers for the run's tasks (AG-013).
-    holder: crate::debug::Holder,
+    holder: ide_process::Holder,
 }
 
 /// A report read and resolved on a worker.
@@ -703,7 +703,7 @@ impl crate::Ide {
         project: &str,
         selection: TestSelection,
     ) -> Result<CoverageRunId, String> {
-        self.run_tests_with_coverage_held(project, selection, crate::debug::Holder::Person)
+        self.run_tests_with_coverage_held(project, selection, ide_process::Holder::Person)
     }
 
     /// [`Ide::run_tests_with_coverage`] for `holder` (an agent session's
@@ -713,7 +713,7 @@ impl crate::Ide {
         &mut self,
         project: &str,
         selection: TestSelection,
-        holder: crate::debug::Holder,
+        holder: ide_process::Holder,
     ) -> Result<CoverageRunId, String> {
         if let TestSelection::Items(ids) = &selection
             && ids.is_empty()
@@ -842,7 +842,7 @@ impl crate::Ide {
             setup: CoverageSetup::default(),
             started: SystemTime::UNIX_EPOCH,
             root: PathBuf::new(),
-            holder: crate::debug::Holder::Person,
+            holder: ide_process::Holder::Person,
         });
         Ok(id)
     }

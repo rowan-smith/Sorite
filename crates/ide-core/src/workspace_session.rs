@@ -198,13 +198,13 @@ pub struct SearchHistoryEntry {
 }
 
 impl SearchHistoryEntry {
-    pub fn query(&self) -> crate::search::SearchQuery {
-        crate::search::SearchQuery {
+    pub fn query(&self) -> crate::search_job::SearchQuery {
+        crate::search_job::SearchQuery {
             pattern: self.pattern.clone(),
             regex: self.regex,
             case_sensitive: self.case_sensitive,
             whole_word: self.whole_word,
-            scope: crate::search::SearchScope {
+            scope: crate::search_job::SearchScope {
                 include: self.include.clone(),
                 exclude: self.exclude.clone(),
                 include_ignored: self.include_ignored,
@@ -223,7 +223,7 @@ pub struct SearchSet {
 }
 
 fn small(patterns: &[String]) -> bool {
-    patterns.len() <= crate::search::MAX_SCOPE_PATTERNS
+    patterns.len() <= crate::search_job::MAX_SCOPE_PATTERNS
         && patterns.iter().map(String::len).sum::<usize>() <= MAX_REMEMBERED_PATTERN
 }
 
@@ -805,7 +805,7 @@ impl crate::Ide {
     /// Long patterns are not kept.
     pub(crate) fn remember_search(
         &mut self,
-        query: &crate::search::SearchQuery,
+        query: &crate::search_job::SearchQuery,
         target: &crate::search_targets::SearchTarget,
     ) {
         let entry = SearchHistoryEntry {
@@ -917,7 +917,7 @@ impl crate::Ide {
         if !small(&set.include) || !small(&set.exclude) {
             return Err("The set has too many or too long patterns".into());
         }
-        crate::search::ScopeFilter::compile(&crate::search::SearchScope {
+        crate::search_job::ScopeFilter::compile(&crate::search_job::SearchScope {
             include: set.include.clone(),
             exclude: set.exclude.clone(),
             include_ignored: false,

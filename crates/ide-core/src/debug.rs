@@ -17,12 +17,10 @@
 //! taken for the code that runs ([`SourceMatch`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-pub use crate::breakpoints::BreakpointEntry;
 pub use ide_debug::Resume;
 use ide_debug::{
     AdapterCommand, LaunchSpec, RequestKind, SessionEvent, SourceBreakpoint, Transport,
@@ -44,6 +42,8 @@ pub use ide_process::Holder;
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
+pub use crate::debug_requests::{DebugTarget, LaunchOptions, ViewEffects};
+pub(crate) use crate::debug_requests::{Evidence, Launched, content_hash};
 use crate::invalidations::Invalidation;
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 use crate::trust::Permission;
@@ -53,39 +53,6 @@ use ide_text::Utf16Position;
 pub const MAX_LIVE_SESSIONS: usize = 4;
 /// Ended sessions kept for inspection; the oldest go first.
 const MAX_ENDED_SESSIONS: usize = 4;
-
-/// How a debug session is launched beyond the provider's defaults: the
-/// same arguments, variables and working folder Run uses (ADR 0063).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LaunchOptions {
-    pub args: Vec<String>,
-    pub env: BTreeMap<String, String>,
-    /// Values among `env` to mask in the debug console (secrets).
-    pub secret_values: Vec<String>,
-    pub cwd: Option<PathBuf>,
-    /// The debug adapter to use, when the provider offers several.
-    pub adapter: Option<String>,
-    /// Names among `env` that are the project's variables.
-    pub project_env: Vec<String>,
-}
-
-/// What a session's console hides and its launch record shows.
-#[derive(Debug, Default)]
-pub(crate) struct Launched {
-    pub secret_values: Vec<String>,
-    env: BTreeMap<String, String>,
-    project_env: Vec<String>,
-}
-
-impl From<&LaunchOptions> for Launched {
-    fn from(options: &LaunchOptions) -> Self {
-        Self {
-            secret_values: options.secret_values.clone(),
-            env: options.env.clone(),
-            project_env: options.project_env.clone(),
-        }
-    }
-}
 
 /// What the debugger was asked to start; `None` when it starts nothing of
 /// its own (attached, or a page). What the debugger itself passes on is
@@ -129,51 +96,6 @@ pub struct DebugSessionInfo {
     pub focused: bool,
     /// The session whose adapter asked for this one (`startDebugging`).
     pub parent: Option<u64>,
-}
-
-/// One debug session named for an operation that must not depend on the
-/// person's focus (AG-002): the session, and optionally the thread and the
-/// stop the caller saw ([`DebugSession::suspend_generation`], bumped on
-/// every stop and every resume).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DebugTarget {
-    pub session: u64,
-    pub thread: Option<i64>,
-    pub stop: Option<u64>,
-}
-
-impl DebugTarget {
-    pub fn session(session: u64) -> Self {
-        Self {
-            session,
-            thread: None,
-            stop: None,
-        }
-    }
-
-    pub fn thread(self, thread: i64) -> Self {
-        Self {
-            thread: Some(thread),
-            ..self
-        }
-    }
-
-    /// Refuse the operation unless the program is still at this stop.
-    pub fn at_stop(self, stop: u64) -> Self {
-        Self {
-            stop: Some(stop),
-            ..self
-        }
-    }
-}
-
-/// Whether an operation may move the person's view (focus, editor, caret).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ViewEffects {
-    /// The person's own command: the editor follows the session.
-    Follow,
-    /// Nothing in the person's view changes.
-    None,
 }
 
 /// Why a session-addressed debugger operation was refused.
@@ -240,13 +162,6 @@ pub enum SourceMatch {
     Changed(String),
     /// Not known (outside the project, too large, or still being read).
     Unknown,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Evidence {
-    /// Content hashes at launch, filled by a background thread.
-    pub(crate) hashes: HashMap<PathBuf, u64>,
-    pub(crate) done: bool,
 }
 
 #[derive(Debug)]
@@ -414,8 +329,10 @@ impl DebugState {
             )
             .min()
     }
+}
 
-    pub(crate) fn shutdown(&mut self) {
+impl crate::subsystem::Subsystem for DebugState {
+    fn shutdown(&mut self) {
         for active in &mut self.sessions {
             active.session.kill();
         }
@@ -424,12 +341,6 @@ impl DebugState {
         self.supervisor
             .shutdown(std::time::Duration::from_millis(500));
     }
-}
-
-pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// Hash the project's source files (by extension) in the background.
@@ -569,7 +480,11 @@ impl Ide {
     }
 
     /// A breakpoint's options and whether it is on.
-    pub fn breakpoint(&self, path: &Path, line: u32) -> Option<&BreakpointEntry> {
+    pub fn breakpoint(
+        &self,
+        path: &Path,
+        line: u32,
+    ) -> Option<&crate::breakpoints::BreakpointEntry> {
         self.breakpoints.entries.get(&(path.to_path_buf(), line))
     }
 
@@ -629,9 +544,10 @@ impl Ide {
             .entry(path.to_path_buf())
             .or_default()
             .insert(line);
-        self.breakpoints
-            .entries
-            .insert(key, BreakpointEntry { options, enabled });
+        self.breakpoints.entries.insert(
+            key,
+            crate::breakpoints::BreakpointEntry { options, enabled },
+        );
         self.breakpoints_changed(Some(path))
     }
 

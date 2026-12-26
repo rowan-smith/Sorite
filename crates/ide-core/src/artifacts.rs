@@ -991,12 +991,12 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
     // `.pdb` beside the same `.dll` is new content.
     let content = {
         let mut size = bytes.len() as u64;
-        let mut hash = crate::debug::content_hash(bytes.as_ref());
+        let mut hash = crate::debug_requests::content_hash(bytes.as_ref());
         for (name, companion) in &companions {
             size += companion.len() as u64;
             hash = hash.rotate_left(17).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                ^ crate::debug::content_hash(name.as_bytes())
-                ^ crate::debug::content_hash(companion.as_ref()).rotate_left(29);
+                ^ crate::debug_requests::content_hash(name.as_bytes())
+                ^ crate::debug_requests::content_hash(companion.as_ref()).rotate_left(29);
         }
         (size, hash)
     };
@@ -1081,7 +1081,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 limits: &spec.limits,
                 budget: &budget,
                 cancel: &spec.cancel,
-                holder: crate::debug::Holder::Person,
+                holder: ide_process::Holder::Person,
             };
             let (text, truncated) = tool.run(&input, &request, &program, &env)?;
             let document = VirtualDocument {
@@ -1273,7 +1273,7 @@ struct ToolRun<'a> {
     limits: &'a Limits,
     budget: &'a Budget,
     cancel: &'a CancelToken,
-    holder: crate::debug::Holder,
+    holder: ide_process::Holder,
 }
 
 impl ToolRun<'_> {

@@ -37,8 +37,9 @@ use serde_json::{Value, json};
 use crate::Ide;
 use crate::access::{AccessClass, Request};
 use crate::agent_observe::{Observation, Relation};
-use crate::debug::{DebugTarget, SessionState};
-use crate::prediction::{AgentPrediction, PredictionFor};
+use crate::debug_requests::DebugTarget;
+use crate::prediction_insight::{AgentPrediction, PredictionFor};
+use ide_debug::SessionState;
 
 /// Records kept per agent session.
 pub const MAX_EVIDENCE: usize = 256;

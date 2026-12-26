@@ -35,7 +35,9 @@ use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_debug::StopCause;
 use crate::agent_sessions::{Acquire, AgentRefusal, OwnedResource};
-use crate::debug::{DebugTarget, Holder, Resume, SessionState, ViewEffects};
+use crate::debug_requests::{DebugTarget, ViewEffects};
+use ide_debug::{Resume, SessionState};
+use ide_process::Holder;
 
 // ---- verified adapter inspection policy (amendment 4) -----------------
 

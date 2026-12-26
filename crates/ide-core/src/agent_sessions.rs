@@ -22,10 +22,10 @@ use ide_contracts::wire::{
 use serde::Serialize;
 
 use crate::Ide;
-use crate::debug::Holder;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
 use crate::workspace::RootId;
+use ide_process::Holder;
 
 /// Agent sessions alive at once (not yet closed), across every agent.
 pub const MAX_LIVE_AGENT_SESSIONS: usize = 4;

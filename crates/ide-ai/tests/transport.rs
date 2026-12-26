@@ -38,7 +38,8 @@ fn read_request(stream: &mut TcpStream) -> String {
 }
 
 /// Accept one request, write `head`, then hold the connection until the
-/// client closes it. Reports how long after `start` the close was seen.
+/// client closes it. Tells when the request had arrived, then when the
+/// close was seen.
 fn stalling_server(head: &'static [u8]) -> (String, mpsc::Receiver<Instant>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -46,6 +47,7 @@ fn stalling_server(head: &'static [u8]) -> (String, mpsc::Receiver<Instant>) {
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         read_request(&mut stream);
+        let _ = tx.send(Instant::now());
         let _ = stream.write_all(head);
         let mut buf = [0u8; 64];
         // Blocks until the client shuts the connection down.
@@ -85,6 +87,7 @@ fn cancel_closes_a_stalled_stream_at_once() {
     // The server now sends nothing: the client is blocked in a read whose
     // timeout is 60 s.
     std::thread::sleep(Duration::from_millis(100));
+    closed.recv().expect("the request arrived");
     let start = Instant::now();
     job.cancel();
     assert_eq!(
@@ -105,7 +108,11 @@ fn cancel_stops_a_server_that_never_answers() {
     let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let (url, closed) = stalling_server(b"");
     let job = AiJob::spawn(Arc::new(provider(&url, None)), &request(), || {});
-    std::thread::sleep(Duration::from_millis(150));
+    // Cancelled before it connected, it would never reach the server, and
+    // there would be no connection to close (seen on a loaded runner).
+    closed
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the request arrived");
     let start = Instant::now();
     job.cancel();
     assert_eq!(
@@ -116,6 +123,20 @@ fn cancel_stops_a_server_that_never_answers() {
         .recv_timeout(Duration::from_secs(5))
         .expect("connection closed");
     assert!(seen.duration_since(start) < Duration::from_secs(2));
+}
+
+#[test]
+fn cancelled_before_it_connects_a_request_is_never_sent() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let (url, arrived) = stalling_server(b"");
+    let token = ide_ai::CancelToken::new();
+    token.cancel();
+    let result = provider(&url, None).stream(&request().messages(), &token, &mut |_| {});
+    assert!(
+        matches!(result, Err(ide_ai::AiError::Cancelled)),
+        "{result:?}"
+    );
+    assert!(arrived.recv_timeout(Duration::from_millis(300)).is_err());
 }
 
 #[test]
