@@ -15,6 +15,7 @@ use ide_ai::registry::{
     AiConfig, AiProviderId, AiRegistry, ClientFactory, ModelConfig, ModelId, ModelLimits,
     ProviderConfig, ProviderKind, Purpose, Route,
 };
+use ide_ai::run_guidance::{RunFile, RunGuidance};
 use ide_ai::service::{AiService, SchedulerLimits};
 use ide_ai::tools::{
     ExecutionPlan, RunTask, ToolAccess, ToolDef, ToolError, ToolErrorKind, ToolHost, ToolInput,
@@ -128,6 +129,8 @@ struct Host {
     debugger: Option<u64>,
     file_text: String,
     resume_on_read: bool,
+    /// The digest of each file a run carries, or why it may not go.
+    files: BTreeMap<PathBuf, Result<String, String>>,
 }
 
 impl Host {
@@ -271,6 +274,13 @@ impl ToolHost for Host {
             fingerprint: 42,
             epoch: self.epoch,
         })
+    }
+    fn guidance_digest(&self, path: &std::path::Path) -> Result<String, HostError> {
+        match self.files.get(path) {
+            Some(Ok(digest)) => Ok(digest.clone()),
+            Some(Err(why)) => Err(HostError::Unavailable(why.clone())),
+            None => Err(HostError::Unavailable("the file does not exist".into())),
+        }
     }
 }
 
@@ -926,4 +936,303 @@ fn debugger_snapshots_need_their_own_grant_and_go_stale() {
         before + 2,
         "nothing sent after the change"
     );
+}
+
+// ---- files the person reviewed for a run (AW-015) -------------------------------------
+
+fn run_file(name: &str, digest: &str, text: &str) -> RunFile {
+    RunFile::new(
+        PathBuf::from("/work").join(name),
+        name.into(),
+        "instructions",
+        String::new(),
+        digest.into(),
+        text,
+    )
+}
+
+/// Start a run that carries `files`, without waiting for its plan.
+fn begin_with(service: &mut AiService, host: &mut Host, files: Vec<RunFile>) -> AgentRun {
+    for file in &files {
+        host.files
+            .insert(file.path.clone(), Ok(file.digest.clone()));
+    }
+    let start = AgentRun::prepare(
+        service,
+        &*host,
+        "Fix add",
+        AgentLimits::default(),
+        true,
+        None,
+        RunGuidance::new(files).unwrap(),
+    )
+    .unwrap();
+    AgentRun::begin(service, &*host, start, Instant::now()).unwrap()
+}
+
+fn user_text(request: &ModelRequest) -> &str {
+    &request.messages[0].content
+}
+
+fn wait_requests(model: &Model, count: usize) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while model.requests().len() < count {
+        assert!(Instant::now() < end, "only {}", model.requests().len());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_run_without_files_sends_exactly_what_it_always_did() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    let mut run = start(&model, &mut service, &mut host, AgentLimits::default());
+    model.text("Done.");
+    approve(&mut run, &mut service, &mut host);
+    let sent = model.requests();
+    let mut listing = String::new();
+    for def in registered_tools() {
+        listing.push_str(&format!(
+            "- {} ({}): {}\n",
+            def.qualified(),
+            def.access.label(),
+            def.description
+        ));
+    }
+    assert_eq!(
+        user_text(&sent[0]),
+        format!("Objective:\nFix add\n\nTools available after the plan is approved:\n{listing}")
+    );
+    assert_eq!(
+        user_text(&sent[1]),
+        "Objective:\nFix add\n\nApproved plan:\n1. Read add. 2. Fix it. 3. Run the tests."
+    );
+    assert_eq!(run.usage().guidance_tokens, 0);
+}
+
+#[test]
+fn preparing_a_run_sends_nothing_and_every_request_holds_the_reviewed_text() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    let files = vec![run_file("AGENTS.md", "d1", "Use tabs.")];
+    let block = RunGuidance::new(files.clone()).unwrap().block();
+    let start = AgentRun::prepare(
+        &service,
+        &host,
+        "Fix add",
+        AgentLimits::default(),
+        true,
+        None,
+        RunGuidance::new(files.clone()).unwrap(),
+    )
+    .unwrap();
+    assert!(user_text(&start.prepared().request).ends_with(&block));
+    drop(start);
+    assert!(model.requests().is_empty(), "nothing is sent by preparing");
+
+    model.text("The plan.");
+    let mut run = begin_with(&mut service, &mut host, files);
+    settle(&mut run, &mut service, &mut host);
+    // The file changes on disk: the run keeps what was reviewed.
+    host.files.insert("/work/AGENTS.md".into(), Ok("d2".into()));
+    model.call("sorite_read_range", read("src/lib.rs"));
+    model.text("Done.");
+    approve(&mut run, &mut service, &mut host);
+    let sent = model.requests();
+    assert_eq!(sent.len(), 3, "{:?}", run.state());
+    for request in &sent {
+        assert!(
+            user_text(request).ends_with(&block),
+            "{}",
+            user_text(request)
+        );
+        let system = request.system.as_deref().unwrap();
+        assert!(!system.contains("Use tabs."), "never in the system text");
+    }
+    assert!(run.guidance().files()[0].changed);
+    let once = run.guidance().tokens();
+    assert_eq!(run.usage().guidance_tokens, once * 3, "paid at every step");
+    let record: String = run.activity().iter().map(|a| a.text.as_str()).collect();
+    assert!(
+        record.contains("AGENTS.md (instructions, d1, 9 bytes)"),
+        "{record}"
+    );
+    assert!(!record.contains("Use tabs."), "the record holds no text");
+}
+
+#[test]
+fn removing_a_file_cancels_the_request_that_carries_it() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    let files = vec![
+        run_file("AGENTS.md", "d1", "Use tabs."),
+        run_file("CLAUDE.md", "d2", "Use spaces."),
+    ];
+    // While the plan is asked for.
+    model.push(Reply::Block);
+    model.text("The plan.");
+    let mut run = begin_with(&mut service, &mut host, files);
+    wait_requests(&model, 1);
+    let old = run.job().unwrap();
+    run.remove_guidance(
+        &mut service,
+        &mut host,
+        std::path::Path::new("/work/AGENTS.md"),
+        Instant::now(),
+    )
+    .unwrap();
+    assert_ne!(run.job(), Some(old), "the old request is gone");
+    // A late answer of the cancelled request changes nothing.
+    run.on_event(old, &ide_ai::AiEvent::Chunk("late".into()));
+    settle(&mut run, &mut service, &mut host);
+    assert_eq!(run.plan(), Some("The plan."));
+    let sent = model.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(user_text(&sent[0]).contains("Use tabs."));
+    assert!(!user_text(&sent[1]).contains("Use tabs."));
+    assert!(user_text(&sent[1]).contains("Use spaces."));
+
+    // While a step works.
+    model.push(Reply::Block);
+    model.text("Done.");
+    run.approve_plan(&mut service, &mut host, Instant::now())
+        .unwrap();
+    wait_requests(&model, 3);
+    run.remove_guidance(
+        &mut service,
+        &mut host,
+        std::path::Path::new("/work/CLAUDE.md"),
+        Instant::now(),
+    )
+    .unwrap();
+    settle(&mut run, &mut service, &mut host);
+    assert!(matches!(run.state(), AgentState::Finished { .. }));
+    let sent = model.requests();
+    assert!(user_text(&sent[2]).contains("Use spaces."));
+    assert!(!user_text(&sent[3]).contains("project-guidance"));
+    assert_eq!(run.iterations(), 2, "a request sent twice counts twice");
+}
+
+#[test]
+fn a_file_that_may_no_longer_be_sent_pauses_the_run() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    let path = PathBuf::from("/work/AGENTS.md");
+    model.text("The plan.");
+    let mut run = begin_with(
+        &mut service,
+        &mut host,
+        vec![run_file("AGENTS.md", "d1", "Use tabs.")],
+    );
+    settle(&mut run, &mut service, &mut host);
+    // Lost while a request that carries it is in flight.
+    model.push(Reply::Block);
+    run.approve_plan(&mut service, &mut host, Instant::now())
+        .unwrap();
+    wait_requests(&model, 2);
+    host.files.insert(path.clone(), Err("excluded".into()));
+    run.tick(
+        &mut service,
+        &mut host,
+        Instant::now() + Duration::from_secs(3),
+    );
+    assert!(run.job().is_none(), "the request was cancelled");
+    let AgentState::Paused { reason } = run.state().clone() else {
+        panic!("{:?}", run.state());
+    };
+    assert!(reason.contains("AGENTS.md") && reason.contains("excluded"));
+    assert!(run.waiting_for_user() && run.guidance().is_empty());
+    // It waits: nothing is sent by ticking on, not even once the file may
+    // be shared again.
+    host.files.insert(path, Ok("d1".into()));
+    for i in 4..10 {
+        let later = Instant::now() + Duration::from_secs(i);
+        run.tick(&mut service, &mut host, later);
+    }
+    assert_eq!(model.requests().len(), 2);
+    model.text("Done.");
+    run.resume(&mut service, &mut host, Instant::now()).unwrap();
+    settle(&mut run, &mut service, &mut host);
+    assert!(matches!(run.state(), AgentState::Finished { .. }));
+    assert!(!user_text(&model.requests()[2]).contains("Use tabs."));
+    assert!(run.resume(&mut service, &mut host, Instant::now()).is_err());
+}
+
+#[test]
+fn the_check_right_before_a_request_stops_a_file_that_was_just_lost() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    model.text("The plan.");
+    let mut run = begin_with(
+        &mut service,
+        &mut host,
+        vec![run_file("AGENTS.md", "d1", "Use tabs.")],
+    );
+    settle(&mut run, &mut service, &mut host);
+    host.files.clear();
+    // Approved in the same moment: no periodic check came in between.
+    run.approve_plan(&mut service, &mut host, Instant::now())
+        .unwrap();
+    assert!(matches!(run.state(), AgentState::Paused { .. }));
+    assert_eq!(model.requests().len(), 1);
+}
+
+#[test]
+fn a_reviewed_change_goes_with_the_next_request() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let mut service = service(&model, tools(), None);
+    let mut host = Host::new();
+    model.text("The plan.");
+    let mut run = begin_with(
+        &mut service,
+        &mut host,
+        vec![run_file("AGENTS.md", "d1", "Use tabs.")],
+    );
+    settle(&mut run, &mut service, &mut host);
+    host.files.insert("/work/AGENTS.md".into(), Ok("d2".into()));
+    run.replace_guidance(run_file("AGENTS.md", "d2", "Use spaces."), Instant::now())
+        .unwrap();
+    let other = run_file("other.md", "d3", "x");
+    assert!(run.replace_guidance(other, Instant::now()).is_err());
+    model.text("Done.");
+    approve(&mut run, &mut service, &mut host);
+    let sent = model.requests();
+    assert!(user_text(&sent[1]).contains("Use spaces."));
+    assert!(!user_text(&sent[1]).contains("Use tabs."));
+    let late = run.replace_guidance(run_file("AGENTS.md", "d4", "y"), Instant::now());
+    assert!(late.is_err(), "the run has ended");
+}
+
+#[test]
+fn files_that_pass_the_context_limit_are_refused_before_the_first_request() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let model = Model::default();
+    let service = service(&model, tools(), None);
+    let limits = AgentLimits {
+        max_context_bytes: 4 * 1024,
+        ..AgentLimits::default()
+    };
+    let files = RunGuidance::new(vec![run_file("AGENTS.md", "d1", &"word ".repeat(1_000))]);
+    let err = AgentRun::prepare(
+        &service,
+        &Host::new(),
+        "Fix add",
+        limits,
+        true,
+        None,
+        files.unwrap(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("choose fewer files"), "{err}");
 }

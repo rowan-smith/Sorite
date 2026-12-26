@@ -453,6 +453,46 @@ mod tests {
     }
 
     #[test]
+    fn the_run_picker_ticks_project_files_only_and_one_definition() {
+        use super::super::run_files::pick_rows;
+        let mut c = catalogue();
+        let agent = |name: &str| entry(name, GuidanceFormat::ClaudeAgent, None);
+        c.entries.push(agent(".claude/agents/a.md"));
+        c.entries.push(agent(".claude/agents/b.md"));
+        let mut personal = entry("AGENTS.md", GuidanceFormat::AgentsMd, None);
+        personal.origin = GuidanceOrigin::Personal("/home/me/.claude".into());
+        personal.path = "/home/me/.claude/AGENTS.md".into();
+        c.entries.push(personal);
+        let one = c
+            .entries
+            .iter()
+            .find(|e| e.relative == ".claude/agents/a.md")
+            .unwrap()
+            .path
+            .clone();
+        let rows = pick_rows(&c, &[], std::slice::from_ref(&one));
+        let last = rows.last().unwrap();
+        assert_eq!(last.refused.as_deref(), Some("stays on this computer"));
+        let of = |name: &str| rows.iter().find(|r| r.place.ends_with(name)).unwrap();
+        assert!(of("agents/a.md").refused.is_none(), "it can be unticked");
+        assert!(
+            of("agents/b.md")
+                .refused
+                .as_deref()
+                .unwrap()
+                .contains("one agent")
+        );
+        // What conversations use comes first and is not ticked by that.
+        let choice = GuidanceChoice {
+            path: of("agents/b.md").path.clone(),
+            digest: "d".into(),
+        };
+        let rows = pick_rows(&c, &[choice], &[]);
+        assert!(rows[0].in_conversations && rows[0].place.ends_with("agents/b.md"));
+        assert!(rows[0].spoken().contains("used in conversations"));
+    }
+
+    #[test]
     fn rows_follow_the_kind_the_filter_and_the_choices() {
         let c = catalogue();
         let mut m = GuidanceModel::default();

@@ -15,6 +15,7 @@ use std::path::Path;
 
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Notice;
+use ide_core::ai_session::StartRefusal;
 use ide_core::ai_workbench::{self, ActivationCause};
 use ide_core::conversation_store::{ConversationId, ExportFormat};
 use ide_workbench::model::agents::{Filter, RunRow};
@@ -35,6 +36,11 @@ enum TabAct {
     Result(ide_core::ai_references::ReferenceTarget),
     Model(Option<String>),
     Reference,
+    /// Tick project files for the next run (AW-015).
+    Files,
+    /// Look at the new text of a file the run carries, or take it out.
+    ReviewFile(ide_core::ai::run::RunId, std::path::PathBuf),
+    RemoveFile(ide_core::ai::run::RunId, std::path::PathBuf),
     Run(ide_core::ai::run::RunId, RunAct),
 }
 
@@ -44,6 +50,8 @@ enum RunAct {
     Approve,
     Decline,
     Review,
+    /// Continue a run that lost a file.
+    Continue,
     Stop,
 }
 
@@ -213,6 +221,12 @@ impl SoriteApp {
                 .with_ai(|ai, ide| ai.agent_end(ide, run, "stopped by you"));
             return;
         }
+        if what == RunAct::Continue {
+            if let Err(err) = self.ide.with_ai(|ai, ide| ai.agent_resume(ide, run)) {
+                self.notify(Notice::Info(err));
+            }
+            return;
+        }
         if let Err(err) = self.ide.ai_mut().agent_focus(run) {
             self.notify(Notice::Info(err));
             return;
@@ -221,7 +235,7 @@ impl SoriteApp {
             RunAct::Approve => Act::AgentApprove,
             RunAct::Decline => Act::AgentDecline,
             RunAct::Review => Act::AgentReview,
-            RunAct::Stop => Act::AgentStop,
+            RunAct::Continue | RunAct::Stop => Act::AgentStop,
         });
     }
 
@@ -590,31 +604,49 @@ impl SoriteApp {
             self.chat_acts(None, chat_acts);
             return;
         }
-        ui.label("Describe what the agent should do. It first proposes a plan; nothing from your workspace is sent until you approve it. Changes are proposals you review.");
+        ui.label(if self.conversations.draft.files.is_empty() {
+            "Describe what the agent should do. It first proposes a plan; nothing from your workspace is sent until you approve it. Changes are proposals you review."
+        } else {
+            "Describe what the agent should do. You review the chosen project files before they are sent; then it proposes a plan. Nothing else from your workspace is sent until you approve the plan. Changes are proposals you review."
+        });
         let cost = tab_cost(&mut self.ide, None);
         let mut acts = Vec::new();
         composer(ui, &mut self.conversations.draft, cost, false, &mut acts);
         for act in acts {
             match act {
-                TabAct::Send => self.send_draft(),
+                TabAct::Send => self.send_draft(None),
                 TabAct::Reference => {
                     let ide = &self.ide;
                     if let Err(err) = self.conversations.draft.insert_reference(ide) {
                         self.notify(Notice::Info(err));
                     }
                 }
+                TabAct::Files => self.pick_run_files(None),
                 _ => {}
             }
         }
     }
 
-    fn send_draft(&mut self) {
+    /// The person approved the request `approval` names: start that run.
+    pub(super) fn start_reviewed(&mut self, target: &Option<ConversationId>, approval: String) {
+        match target {
+            Some(id) => self.send_in_conversation(id, Some(approval)),
+            None => self.send_draft(Some(approval)),
+        }
+    }
+
+    fn send_draft(&mut self, approved: Option<String>) {
         let draft = &self.conversations.draft;
         let Some(prompt) = draft.prompt() else {
             return;
         };
         let (writes, accept) = (draft.writes, draft.accept_unknown_cost);
-        match self.ide.conversation_new_run(&prompt, writes, accept) {
+        let again = approved.is_some();
+        let files = ai_workbench::RunFiles {
+            chosen: draft.files.clone(),
+            approved,
+        };
+        match (self.ide).conversation_new_run_with(&prompt, writes, accept, &files) {
             Ok((id, _)) => {
                 self.conversations.draft = Default::default();
                 self.close_draft_tabs();
@@ -623,6 +655,13 @@ impl SoriteApp {
                 {
                     self.notify(Notice::Info(err));
                 }
+            }
+            Err(StartRefusal::Review(review)) => {
+                self.dialog = Some(Dialog::RunReview {
+                    target: None,
+                    review,
+                    again,
+                });
             }
             Err(refusal) => self.notify(Notice::Info(refusal.to_string())),
         }
@@ -654,7 +693,15 @@ impl SoriteApp {
     fn tab_act(&mut self, id: &ConversationId, act: TabAct) {
         use super::ai_ui::Act;
         match act {
-            TabAct::Send => self.send_in_conversation(id),
+            TabAct::Send => self.send_in_conversation(id, None),
+            TabAct::Files => self.pick_run_files(Some(id.clone())),
+            TabAct::ReviewFile(run, path) => self.review_run_file(run, &path),
+            TabAct::RemoveFile(run, path) => {
+                let removed = (self.ide).with_ai(|ai, ide| ai.agent_take_out_file(ide, run, &path));
+                if let Err(err) = removed {
+                    self.notify(Notice::Info(err));
+                }
+            }
             TabAct::Earlier => {
                 let tab = self.conversations.tab(id);
                 tab.earlier(&mut self.ide, id);
@@ -677,21 +724,35 @@ impl SoriteApp {
         }
     }
 
-    fn send_in_conversation(&mut self, id: &ConversationId) {
+    fn send_in_conversation(&mut self, id: &ConversationId, approved: Option<String>) {
         let composer = &self.conversations.tab(id).composer;
         let Some(prompt) = composer.prompt() else {
             return;
         };
         let (writes, accept) = (composer.writes, composer.accept_unknown_cost);
-        match self.ide.conversation_run(id, &prompt, writes, accept) {
+        let again = approved.is_some();
+        let files = ai_workbench::RunFiles {
+            chosen: composer.files.clone(),
+            approved,
+        };
+        match (self.ide).conversation_run_with(id, &prompt, writes, accept, &files) {
             Ok(_) => {
                 let tab = self.conversations.tab(id);
                 tab.composer.input.clear();
+                // For this run only.
+                tab.composer.files.clear();
                 if let Some((_, follow)) = self.conversation_texts.get_mut(id.as_str()) {
                     *follow = true;
                 }
             }
-            Err(ide_core::ai_session::agent_runs::StartRefusal::History { destination, turns }) => {
+            Err(StartRefusal::Review(review)) => {
+                self.dialog = Some(Dialog::RunReview {
+                    target: Some(id.clone()),
+                    review,
+                    again,
+                });
+            }
+            Err(StartRefusal::History { destination, turns }) => {
                 self.dialog = Some(Dialog::ConfirmConversationHistory {
                     id: id.clone(),
                     destination,
@@ -705,7 +766,7 @@ impl SoriteApp {
     /// The person agreed in the dialog: remember it and send.
     pub(super) fn allow_conversation_history(&mut self, id: &ConversationId, destination: &str) {
         match self.ide.conversation_allow_history(id, destination) {
-            Ok(()) => self.send_in_conversation(id),
+            Ok(()) => self.send_in_conversation(id, None),
             Err(err) => self.notify(Notice::Warning(err)),
         }
     }
@@ -997,6 +1058,7 @@ fn run_panel(
     ui.label(egui::RichText::new(&agent.progress).color(c.muted));
     crate::components::protected_area(ui, |ui| {
         let c = style::colors(ui.ctx());
+        run_files(ui, run, agent, live, acts);
         ui.horizontal(|ui| {
             match &agent.waiting {
                 Waiting::Plan => {
@@ -1020,6 +1082,12 @@ fn run_panel(
                         acts.push(TabAct::Run(run, RunAct::Review));
                     }
                 }
+                Waiting::Paused(reason) => {
+                    ui.colored_label(c.warning, format!("Paused: {reason}"));
+                    if ui.button("Continue Without It").clicked() {
+                        acts.push(TabAct::Run(run, RunAct::Continue));
+                    }
+                }
                 Waiting::Working => {
                     ui.spinner();
                 }
@@ -1031,6 +1099,47 @@ fn run_panel(
         });
     });
     ui.separator();
+}
+
+/// The project files that go with every request of the run.
+fn run_files(
+    ui: &mut egui::Ui,
+    run: ide_core::ai::run::RunId,
+    agent: &ide_workbench::model::ai::AgentView,
+    live: bool,
+    acts: &mut Vec<TabAct>,
+) {
+    if agent.sent.is_empty() {
+        return;
+    }
+    let c = style::colors(ui.ctx());
+    let label = if live {
+        "Goes with every request:"
+    } else {
+        "Went with every request:"
+    };
+    ui.label(egui::RichText::new(label).color(c.muted));
+    for file in &agent.sent {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&file.name);
+            if file.changed {
+                ui.colored_label(c.warning, "Changed since you reviewed it");
+                if live && ui.small_button("Review Change…").clicked() {
+                    acts.push(TabAct::ReviewFile(run, file.path.clone()));
+                }
+            }
+            if live {
+                let b = ui
+                    .small_button("Remove")
+                    .on_hover_text("What was already sent cannot be taken back.");
+                let name = format!("Remove {} from the run", file.name);
+                b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if b.clicked() {
+                    acts.push(TabAct::RemoveFile(run, file.path.clone()));
+                }
+            }
+        });
+    }
 }
 
 /// Agent (a run that plans and may propose changes) or Chat (ask the
@@ -1065,6 +1174,16 @@ fn composer(
         r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "File to reference"));
         if ui.small_button("Reference File").clicked() || enter {
             acts.push(TabAct::Reference);
+        }
+        // Not offered where the owner has not turned it on.
+        if ide_core::guidance::RUN_FILES_AVAILABLE {
+            let text = match composer.files.len() {
+                0 => "Project Files…".to_owned(),
+                n => format!("Project Files ({n})…"),
+            };
+            if ui.small_button(text).clicked() {
+                acts.push(TabAct::Files);
+            }
         }
     });
     let r = ui.add(
@@ -1247,6 +1366,12 @@ fn agent_row(
                         }
                         if ui.button("Decline").clicked() {
                             acts.push(AgentAct::Run(row.run, RunAct::Decline));
+                        }
+                    }
+                    Waiting::Paused(reason) => {
+                        ui.colored_label(c.warning, format!("Paused: {reason}"));
+                        if ui.button("Continue Without It").clicked() {
+                            acts.push(AgentAct::Run(row.run, RunAct::Continue));
                         }
                     }
                     Waiting::Review => {

@@ -86,6 +86,23 @@ enum Dialog {
         destination: String,
         turns: usize,
     },
+    /// Tick project files for the next run of a conversation (AW-015).
+    RunFiles {
+        target: run_files_ui::Target,
+        ticked: Vec<PathBuf>,
+    },
+    /// What a run with files sends, before anything is sent. `again`: it
+    /// changed after the person saw it.
+    RunReview {
+        target: run_files_ui::Target,
+        review: Box<ide_core::guidance::RunReview>,
+        again: bool,
+    },
+    /// The new text of a file a live run carries.
+    RunFileChange {
+        run: ide_core::ai::run::RunId,
+        file: Box<ide_core::guidance::ReviewedFile>,
+    },
     /// An agent run asks for an agent session (AG-010): the charter
     /// dialog, fixed first-party chrome. `draft` is what the person edits.
     AgentCharter {
@@ -3550,6 +3567,22 @@ impl SoriteApp {
             Dialog::AgentCharter { run, draft } => {
                 next = self.charter_dialog(ctx, modal, run, draft);
             }
+            Dialog::RunFiles { target, ticked } => {
+                next = self.run_files_dialog(ctx, modal, target, ticked);
+                if escape && next.is_some() {
+                    self.run_files_closed();
+                }
+            }
+            Dialog::RunReview {
+                target,
+                review,
+                again,
+            } => {
+                next = self.run_review_dialog(ctx, modal, target, review, again);
+            }
+            Dialog::RunFileChange { run, file } => {
+                next = self.run_file_change_dialog(ctx, modal, run, file);
+            }
             Dialog::AiSetup => {
                 self.ai.refresh(&mut self.ide);
                 let mut acts = Vec::new();
@@ -5120,6 +5153,8 @@ mod ai_ui;
 mod ai_workbench_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
+#[path = "run_files_ui.rs"]
+mod run_files_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;

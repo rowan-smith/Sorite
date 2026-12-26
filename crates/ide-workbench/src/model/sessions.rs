@@ -197,7 +197,8 @@ pub fn indicator_of(state: &ide_core::ai::agent::AgentState) -> Indicator {
     match state {
         AgentState::PlanReady { .. }
         | AgentState::NeedsApproval { .. }
-        | AgentState::ReviewingProposal { .. } => Indicator::NeedsApproval,
+        | AgentState::ReviewingProposal { .. }
+        | AgentState::Paused { .. } => Indicator::NeedsApproval,
         AgentState::Planning | AgentState::Working | AgentState::RunningTool { .. } => {
             Indicator::Active
         }

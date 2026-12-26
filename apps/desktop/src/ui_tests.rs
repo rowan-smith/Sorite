@@ -6963,3 +6963,116 @@ fn chosen_fonts_are_drawn_and_unusable_ones_are_said_once() {
         assert_eq!(h.state().editor.look.family.as_ref(), Some(&fixed.name));
     }
 }
+
+/// AW-015: files are ticked for one run, the exact request is reviewed
+/// before anything leaves, and a file is taken out or its new text
+/// reviewed while the run works. By keyboard too, every control named.
+#[test]
+fn a_run_with_project_files_is_reviewed_before_it_sends() {
+    use egui_kittest::kittest::NodeT;
+    use ide_core::ai_workbench::CONVERSATION_TAB;
+    let ai = fake_ai(vec![Reply::Stream(vec!["1. Read".into()], Duration::ZERO)]);
+    let f = fixture();
+    fs::write(f.root.join("AGENTS.md"), "Use tabs. marker-one\n").unwrap();
+    fs::create_dir_all(f.root.join("app")).unwrap();
+    fs::write(f.root.join("app/AGENTS.md"), "App rules\u{202e}.\n").unwrap();
+    agent_settings(&f, &ai.url);
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    h.state_mut()
+        .open_contributed_tab(CONVERSATION_TAB, "new")
+        .unwrap();
+    h.state_mut().conversations.draft.input = "Tidy up".into();
+    h.state_mut().conversations.draft.accept_unknown_cost = true;
+    frames(&mut h, 2);
+
+    h.get_by_label("Project Files…").click();
+    frames(&mut h, 2);
+    kit::wait_for_label(&mut h, "AGENTS.md, Instructions");
+    kit::assert_every_control_named(h.root().accesskit_node());
+    // Nothing is ticked beforehand; ticked by keyboard and by pointer.
+    let ticked = |h: &Harness<'static, SoriteApp>| match &h.state().dialog {
+        Some(Dialog::RunFiles { ticked, .. }) => ticked.len(),
+        _ => panic!("the picker is open"),
+    };
+    // Approving buttons count a press only once they stand still.
+    let still = |h: &mut Harness<'static, SoriteApp>| {
+        frames(h, 6);
+        std::thread::sleep(Duration::from_millis(350));
+        frames(h, 2);
+    };
+    assert_eq!(ticked(&h), 0);
+    h.get_by_label("AGENTS.md, Instructions").focus();
+    frames(&mut h, 1);
+    h.key_press(Key::Space);
+    frames(&mut h, 2);
+    assert_eq!(ticked(&h), 1);
+    h.get_by_label("app/AGENTS.md, Instructions").click();
+    frames(&mut h, 2);
+    assert_eq!(ticked(&h), 2);
+    h.get_by_label("Use These Files").click();
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state().ide.guidance(),
+        ide_core::guidance::GuidanceView::Closed,
+        "the list is read only while it is shown"
+    );
+    h.get_by_label("Project Files (2)…");
+    h.get_by_label_contains("You review the chosen project files before they are sent");
+
+    // Send opens the review. Cancel leaves nothing behind.
+    h.get_by_label("Send").click();
+    // A dialog takes some frames to find its size and place.
+    frames(&mut h, 6);
+    h.get_by_label("Review what this run sends");
+    kit::assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label_contains("Line 2: U+202E changes the direction of text");
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+    assert_eq!(h.state().ide.ai().agent_runs().count(), 0);
+
+    // A file that changes while the review is open: Start sends nothing
+    // and shows the request as it is now.
+    h.get_by_label("Send").click();
+    frames(&mut h, 2);
+    fs::write(f.root.join("AGENTS.md"), "Use tabs. marker-two\n").unwrap();
+    still(&mut h);
+    h.get_by_label("Start Run").click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("Something changed since you last looked");
+    assert!(ai.requests.lock().unwrap().is_empty());
+    still(&mut h);
+    h.get_by_label("Start Run").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    kit::wait_for_label(&mut h, "Review Plan…");
+    let sent = ai.requests.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("marker-two"));
+
+    // The run's panel: a change is said and reviewed, a file taken out.
+    h.get_by_label("Goes with every request:");
+    fs::write(f.root.join("AGENTS.md"), "Use tabs. marker-three\n").unwrap();
+    kit::wait_for_label(&mut h, "Changed since you reviewed it");
+    h.get_by_label("Review Change…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Review the changed file");
+    still(&mut h);
+    h.get_by_label("Use New Text").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Changed since you reviewed it").is_none());
+    h.get_by_label("Remove app/AGENTS.md from the run").click();
+    frames(&mut h, 3);
+    let runs: Vec<_> = h.state().ide.ai().agent_runs().map(|(id, _)| id).collect();
+    let slot = h.state().ide.ai().agent_slot(runs[0]).unwrap();
+    let held = slot.agent.run.as_ref().unwrap().guidance();
+    assert_eq!(held.files().len(), 1);
+    assert!(held.files()[0].text().contains("marker-three"));
+    // The next run starts without files.
+    assert!(h.state().conversations.draft.files.is_empty());
+}

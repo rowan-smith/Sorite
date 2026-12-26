@@ -2449,6 +2449,66 @@ fn ai_agent_build(theme: &str) {
     shoot(&mut h, "guides/ai/agent-build", theme);
 }
 
+/// A new conversation with its project files (AW-015), up to the picker.
+fn run_files_picker(theme: &str) -> (Harness<'static, SoriteApp>, Workspace) {
+    let url = stub_model("1. Read the price functions\n2. Propose the change");
+    let ws = example(theme, "python").settings(&ai_settings_for(theme, &url));
+    for (path, text) in [
+        (
+            "AGENTS.md",
+            "# Working here\n\n- Prices are decimals, never floats.\n- Every change to a price needs a test.\n",
+        ),
+        (
+            ".skills/price-tests/SKILL.md",
+            "---\nname: price-tests\ndescription: How prices are tested here.\n---\n\nTest each currency, and zero.\n",
+        ),
+        (
+            ".claude/agents/reviewer.md",
+            "---\nname: reviewer\ndescription: Reviews a change.\ntools: Read\n---\n\nLook for missing tests first.\n",
+        ),
+    ] {
+        std::fs::create_dir_all(ws.path(path).parent().unwrap()).unwrap();
+        std::fs::write(ws.path(path), text).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    h.state_mut().ide.set_workspace_sharing(true).unwrap();
+    let app = h.state_mut();
+    app.open_contributed_tab(ide_core::ai_workbench::CONVERSATION_TAB, "new")
+        .unwrap();
+    app.conversations.draft.input = "Add a price in Swiss francs".into();
+    app.conversations.draft.accept_unknown_cost = true;
+    app.conversations.draft.writes = true;
+    settle(&mut h);
+    h.get_by_label("Project Files…").click();
+    super::kit::wait_for_label(&mut h, "AGENTS.md, Instructions");
+    // The dialog grows to its list first.
+    settle(&mut h);
+    h.get_by_label("AGENTS.md, Instructions").click();
+    frames(&mut h, 2);
+    h.get_by_label(".skills/price-tests/SKILL.md, Skill")
+        .click();
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    (h, ws)
+}
+
+fn ai_run_files(theme: &str) {
+    let (mut h, _ws) = run_files_picker(theme);
+    shoot(&mut h, "guides/ai/run-files", theme);
+}
+
+/// The review of the same run: nothing was sent yet.
+fn ai_run_review(theme: &str) {
+    let (mut h, _ws) = run_files_picker(theme);
+    h.get_by_label("Use These Files").click();
+    frames(&mut h, 2);
+    h.get_by_label("Send").click();
+    settle(&mut h);
+    h.get_by_label("Review what this run sends");
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/run-review", theme);
+}
+
 /// A saved HTTP request (AG-017) on the agent's session card, waiting for
 /// Approve Request: the destination, the masked token and the environment
 /// are what the approval binds. Nothing has been sent.
@@ -4556,6 +4616,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/ai/agent-commit", ai_agent_commit, BOTH),
     ("guides/ai/agent-http", ai_agent_http, BOTH),
     ("guides/ai/agent-build", ai_agent_build, BOTH),
+    ("guides/ai/run-files", ai_run_files, BOTH),
+    ("guides/ai/run-review", ai_run_review, BOTH),
     ("guides/ai/references", ai_references, BOTH),
     ("guides/ai/chat", ai_chat, BOTH),
     ("guides/ai/context", ai_context, BOTH),

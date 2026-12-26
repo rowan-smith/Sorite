@@ -1023,6 +1023,10 @@ impl ToolHost for ToolSession<'_> {
     fn plan_execution(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError> {
         self.plan_task(input)
     }
+
+    fn guidance_digest(&self, path: &std::path::Path) -> Result<String, ide_ai::host::HostError> {
+        self.ide.run_file_digest(path)
+    }
 }
 
 impl ToolSession<'_> {

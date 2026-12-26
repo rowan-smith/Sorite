@@ -83,6 +83,7 @@ pub(super) fn charter_dialog(
     run: RunId,
     asked: &CharterDraft,
     draft: &mut CharterDraft,
+    files: &[String],
     close: &mut bool,
 ) -> Option<bool> {
     let c = style::colors(ui.ctx());
@@ -105,6 +106,15 @@ pub(super) fn charter_dialog(
         };
         ui.label(egui::RichText::new(words).italics());
     });
+    if !files.is_empty() {
+        ui.add(
+            egui::Label::new(format!(
+                "This run was given {}. Their text may have shaped the request. It grants nothing.",
+                files.join(", ")
+            ))
+            .wrap(),
+        );
+    }
     ui.add_space(t.spacing.s);
     egui::ScrollArea::vertical()
         .max_height(360.0)
@@ -688,11 +698,24 @@ impl SoriteApp {
                 (w.id(), name)
             })
             .collect();
+        let files: Vec<String> = self
+            .ide
+            .ai()
+            .agent_slot(run)
+            .and_then(|s| s.agent.run.as_ref())
+            .map(|r| {
+                r.guidance()
+                    .files()
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut close = false;
         let mut decided = None;
         modal.show(ctx, |ui| {
             ui.set_max_width(560.0);
-            decided = charter_dialog(ui, &roots, run, &asked, &mut draft, &mut close);
+            decided = charter_dialog(ui, &roots, run, &asked, &mut draft, &files, &mut close);
         });
         match decided {
             Some(true) => {

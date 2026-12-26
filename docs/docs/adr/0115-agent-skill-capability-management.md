@@ -1,6 +1,6 @@
 # 0115: Agent, skill and capability management
 
-- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Chosen files in agent runs: [amendment below](#agent-runs-amendment), accepted on 2026-12-26 and not yet built.
+- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Chosen files in agent runs: [amendment below](#agent-runs-amendment), accepted on 2026-12-26 and built for test builds only.
 - Date: 2026-12-25
 - Specification: [Agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md).
 - Builds on ADRs 0051/0053/0054/0055/0056, 0072, 0076/0077, 0080–0082, 0092/0098 and 0112. Preserves open ADR 0093 decision.
@@ -27,9 +27,9 @@ Adds bounded on-demand metadata/read-model cost and parsing/security responsibil
 
 ## Amendment (2026-12-26): chosen files in agent runs {#agent-runs-amendment}
 
-:::warning[Accepted, not built yet]
+:::warning[Test builds only]
 
-Accepted by the owner on 2026-12-26 with [further requirements](../roadmap/agentic-workbench-validation.md#aw-015-owner). Agent runs get no agent definitions, instructions or skills until it is built and the owner turns it on separately.
+Accepted by the owner on 2026-12-26 with [further requirements](../roadmap/agentic-workbench-validation.md#aw-015-owner) and [built](../roadmap/agentic-workbench-validation.md#aw-015-built). In product builds agent runs get no agent definitions, instructions or skills until an independent review and a separate decision of the owner.
 
 :::
 
@@ -64,6 +64,19 @@ Accepted by the owner on 2026-12-26 with [further requirements](../roadmap/agent
 10. **A budget of its own.** At most 8 files and 32 KiB for a run, also counted against the run's context and token limits. A file that does not fit is refused as a whole and never cut, because half an instruction can say the opposite. If the results so far need the room, the snapshot stays and the run stops with the existing context limit.
 11. **Only what is needed is read.** Metadata is read when the review or the page is opened. Texts are read when they are ticked. Turning AI off frees everything.
 12. **Nothing new underneath.** Catalogue, digest, context source, run records and the audit are the existing ones. New are the list of texts a run holds and the review before the plan request. There is no second store of prompts, no agent configuration, no runtime for skills and no permission. External agents get none of this through Sorite.
+
+### As built {#agent-runs-as-built}
+
+Where the code differs from the design, or decides what it left open:
+
+- **"Reviewed before" lasts for the session of the application.** The digests of texts approved for runs are kept in memory (at most 256) next to the choices stored for conversations. Nothing new is written to disk.
+- **Removing a file sends the request again.** The cancelled request is repeated without the file and counts as one more request and its tokens. A file that is deleted, excluded or no longer shared pauses the run instead.
+- **When files are checked.** The host compares the files with disk or the editor every two seconds and right before each request. A file that goes away in between can still be in a request that is under way; that request is cancelled at the next check.
+- **Secrets are looked for once**, when the text is taken for the review. The text cannot change after that, so a second search would find nothing else. Exclusion, sharing and existence are checked again before each request.
+- **The approval covers the first request**: its complete body, provider, address and model. Later requests repeat the same block of files, together with the plan and the results of the approved tools, as in every run. A run stops when its provider or address changes.
+- **The review shows the text with hidden characters written out**, such as `[U+202E]`. The model gets the original characters.
+- **The model gets the first 12 characters of the digest.** The whole digest is kept in the run.
+- **The size shown includes the frame** around each text, because that is sent too.
 
 ### Threats {#agent-runs-threats}
 

@@ -5,7 +5,7 @@ sidebar_label: Agents, skills and capabilities
 
 # Agent, skill and capability management
 
-**Status: owner-requested scope, proposed design (2026-12-25).** P4-035A follows P4-035, before P4-036 and AW-013. [ADR 0115](../../adr/0115-agent-skill-capability-management.md) is proposed. Built on 2026-12-25 as described here ([evidence, limits and open choices](../../roadmap/phase-4-validation.md#p4-035a)); that is not a decision on the ADR and not production MCP approval.
+**Status: accepted.** [ADR 0115](../../adr/0115-agent-skill-capability-management.md) was accepted on 2026-12-26. Built on 2026-12-25 as described here ([evidence and limits](../../roadmap/phase-4-validation.md#p4-035a)); that is not production MCP approval. Chosen files in agent runs ([section 7](#agent-runs)) exist in test builds only.
 
 ## 1. Purpose and foundations
 
@@ -104,7 +104,42 @@ The normal application must not acquire the dev bridge feature, start an adapter
 - Management belongs to sorite.ai: unregister views/commands, reclaim owned catalogue/cache work on disable while retaining preferences. Re-enable lazily. Basic Markdown editing independent of AI. Hiding views does not stop active runs.
 - Instructions and skills are untrusted contextual data with provenance, not host policy. Only explicit reviewed selection enters context with sharing and budget checks. Declared tools may narrow but cannot widen effective authority. No instruction changes model/provider settings, charter, approval, trust, permissions or execution policy. No automatic invocation, script execution, subagent delegation or background start.
 
-## 7. Delivery and evidence
+## 7. Chosen files in agent runs {#agent-runs}
+
+**Test builds only** until the owner turns it on ([amendment of ADR 0115](../../adr/0115-agent-skill-capability-management.md#agent-runs-amendment), [evidence](../../roadmap/agentic-workbench-validation.md#aw-015-built)).
+
+```mermaid
+sequenceDiagram
+  actor Person
+  participant Core as ide-core
+  participant Run as Agent run (ide-ai)
+  participant Model
+  Person->>Core: Tick files, Send
+  Core->>Core: Read, check sharing, replace secrets
+  Core-->>Person: Review of the exact first request
+  Person->>Core: Start Run (digest of that request)
+  Core->>Core: Read again and compare
+  Core->>Run: Snapshot of the approved texts
+  loop Every request
+    Run->>Core: May each file still be sent?
+    Run->>Model: Request with the snapshot
+  end
+```
+
+| Part | Where |
+| --- | --- |
+| Texts of a run, their frame and limits | `ide-ai`, `run_guidance.rs` |
+| Requests, removing, replacing, pausing | `ide-ai`, `agent.rs` |
+| Which file may go, the review, the digest it is approved by | `ide-core`, `guidance/for_runs.rs` |
+| Start, record and "reviewed before" | `ide-core`, `ai_agent_runs.rs` |
+| Picker, review and changed-file dialogs | `ide-workbench`, `model/run_files.rs`; `apps/desktop`, `run_files_ui.rs` |
+
+- A start with files answers with a review and starts nothing. The second start carries the digest of the reviewed request, its address and its model. The files are read again for it, so a changed file gives another digest and another review.
+- The block of files stands at the end of the user message, never in the system text, so the part of a request that is the same for every run stays the same.
+- Tools, limits, charter and approvals are computed without the files.
+- One place reads files into a run and one replaces them. Both use the rules of the context pipeline, and both refuse in product builds.
+
+## 8. Delivery and evidence
 
 Deliver native menu/navigation, discover/inspect/edit/validate scoped definitions and skills, reviewed Sorite AI context selection, actual capability explorer and host-known connection/exposure inspection. Opt-in user sources; supported bundled/installed data only. Creation templates, bulk import/export, automatic skill invocation, external-client synchronisation and production runtime integration are deferred. A necessary new manifest version/contribution needs normal separate review; otherwise show unsupported.
 

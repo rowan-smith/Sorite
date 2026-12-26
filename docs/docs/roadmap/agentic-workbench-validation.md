@@ -24,7 +24,7 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-012 | Concurrency, conflicts, worktree evaluation | Done; owner decision 2026-12-24 ([below](#aw-012-owner)) |
 | AW-013 | Performance and resources | Done ([below](#aw-013)) |
 | AW-014 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#aw-014-owner)) |
-| AW-015 | Design: chosen instructions and skills in agent runs | Approved to design only ([decision](#aw-014-owner)) |
+| AW-015 | Chosen instructions, skills and one agent definition in agent runs | Built for test builds ([below](#aw-015-built)); independent review (P4-041) and the owner's decision to turn it on are open |
 
 ## AW-001: Reconcile the baseline {#aw-001}
 
@@ -924,9 +924,9 @@ Recommended: accept, accept ADR 0115, and keep 3 and 4 as they are.
 
 Carried: interrupted writes, damaged stores, full disks and turning AI off under load (P4-040); permissions of stored conversations on Windows (P4-041); memory of long conversations and many tabs (P4H-007); watching the folders of agent files in batches, for the turn of 18 ms (P4H-009); figures per agent (P4H-010); what a build without any AI code would need and save (P4H-012).
 
-## AW-015: Design of chosen files in agent runs {#aw-015}
+## AW-015: Chosen files in agent runs {#aw-015}
 
-Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-amendment) with six threats and twelve mandatory tests. No code changed: agent runs still get no agent definitions, instructions or skills. The owner accepted it the same day.
+Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-amendment) with six threats and twelve mandatory tests. The owner accepted it the same day.
 
 ### Owner decision on the design (2026-12-26) {#aw-015-owner}
 
@@ -941,3 +941,43 @@ Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-sk
 - Repeated token use and provider prompt caches are measured in P4H-018. No savings are claimed, and reviewed text is never summarised silently.
 
 It is turned on in product builds by a separate decision.
+
+### Built {#aw-015-built}
+
+2026-12-26, test builds only. In product builds the button is not shown and the core refuses every file (`RUN_FILES_AVAILABLE`, checked by `ide-agent-product`). How it works: [architecture](../architecture/platform/agent-skill-capability-management.md#agent-runs). Differences from the design: [ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-as-built).
+
+| Requirement | How | Evidence |
+|---|---|---|
+| No request before the exact content is approved | A start with files returns a review. The approval is the digest of the whole first request with its address and model | `nothing_is_sent_before_the_person_approved_exactly_this_request`, window test |
+| No instruction widens authority | Tools, limits, charter and approvals do not read the files | `hostile_files_change_no_tool_limit_or_permission` |
+| Changed instructions need a new review | The run keeps the reviewed text; the new one enters by the digest the person saw | `a_changed_text_enters_a_run_only_after_its_own_review` |
+| Taking back cancels affected requests | Removing cancels and sends again without the file; loss by deletion, exclusion or sharing pauses | `removing_a_file_cancels_the_request_in_flight`, `a_deleted_file_pauses_the_run_and_lost_permission_ends_it` |
+| Usage counts the repeated cost | Shown as an estimate for the whole run in the review, and counted per request in the run | `the_numbers_are_those_of_what_is_sent_and_hidden_text_is_shown` |
+| External agents unchanged | They get no files through Sorite, and no tool or schema changed | The tool-spec snapshots are unchanged |
+| Personal files stay here | Refused by the host by their folder, also inside an open folder and through a link | `personal_files_are_refused_whatever_names_them` |
+| Token use and prompt caches | Not measured: that needs model runs (P4H-018). No saving is claimed | |
+
+The tests are in `crates/ide-core/tests/agent_guidance.rs`, against a local stand-in for a provider that records what it receives. Eight more in `crates/ide-ai/tests/agent.rs` cover the run by itself.
+
+| # | Mandatory test | State |
+|---|---|---|
+| 1 | Without a choice nothing changes | Passes: the request equals the one of a run started the old way (`ide-ai`) |
+| 2 | Nothing before Start, nothing after Cancel | Passes, in the core and in the window |
+| 3 | Approved texts in every request | Passes for an edited and a deleted file. **A renamed file is only covered as a deleted one** |
+| 4 | Changed text needs a review | Passes for an unsaved edit and for a later run. **The change of an applied proposal is stood in for by an edit in the editor, which is what applying one does** |
+| 5 | Removing, exclusion, deletion, loss of sharing, trust, AI off, folder closed | Passes. **An exclusion added during a run is not tested by itself**; it takes the same path as deletion |
+| 6 | Personal files refused | Passes for the folder, a path around the project, a personal folder in an open one and a link. **The link is tested on Linux and macOS only** |
+| 7 | Hostile files | Passes with three files that try to forge the frame, claim tools and name a script. **Small corpus: the review should extend it** |
+| 8 | Secrets, exclusions, unshared folders | Passes at the review and for a run |
+| 9 | Limits | Passes: refused whole |
+| 10 | Numbers and hidden characters | Passes |
+| 11 | Record without text, memory freed | Passes. **Freed is shown by the run being gone, not by measuring memory** |
+| 12 | AI off, unopened page, keyboard and names | Passes in the window test. **No screen reader was used** |
+
+What the window test found: the review was taller than the window, long lines ran out of sight, and the text of the files stood below the request's fixed part, so that a hurried reader saw Sorite's own instructions first. Now every file's text stands right under its name, long lines wrap, and the buttons stay in view.
+
+### Sorite used on itself {#aw-015-cli}
+
+Persistent CLI, session 24, on the uncommitted code. Question: can a file get into a run, or a run with files start, by a way that misses the review? `references` answered: `run_guidance`, `approved_run_file`, `prepare`, `begin` and `replace_guidance` have one caller each in the product, all in `ai_agent_runs.rs`, behind the comparison of the digest. `send_next` has two callers, both after the check of the files. No defect was found this way.
+
+14 calls, 2 refused, 176 s waiting. **What failed:** `open_for_analysis` with `wait` needed four calls (171 s) until rust-analyzer had loaded the project. Two questions about a file that was not open were refused, as they should be; opening it by itself for a question would have saved both. The MCP adapter was not used in this session.

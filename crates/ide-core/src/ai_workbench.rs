@@ -523,6 +523,14 @@ impl Ide {
     }
 }
 
+/// The project files the person ticked for one run, and the review they
+/// agreed to, if they saw it already (AW-015).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunFiles {
+    pub chosen: Vec<std::path::PathBuf>,
+    pub approved: Option<String>,
+}
+
 /// Agent runs in conversations (AW-006).
 impl Ide {
     /// Write queued run outcomes into their conversations (a run summary
@@ -570,6 +578,24 @@ impl Ide {
         writes: bool,
         accept_unknown_cost: bool,
     ) -> Result<ide_ai::run::RunId, StartRefusal> {
+        self.conversation_run_with(
+            id,
+            objective,
+            writes,
+            accept_unknown_cost,
+            &RunFiles::default(),
+        )
+    }
+
+    /// [`conversation_run`](Self::conversation_run) with project files.
+    pub fn conversation_run_with(
+        &mut self,
+        id: &ConversationId,
+        objective: &str,
+        writes: bool,
+        accept_unknown_cost: bool,
+        files: &RunFiles,
+    ) -> Result<ide_ai::run::RunId, StartRefusal> {
         let (history, turns) = self
             .conversation_history_excerpt(id)
             .map_err(StartRefusal::Other)?;
@@ -590,6 +616,8 @@ impl Ide {
             history: (!history.is_empty()).then_some(history),
             writes,
             model,
+            files: files.chosen.clone(),
+            approved: files.approved.clone(),
             ..AgentStart::new(objective)
         };
         let run = self.with_ai(|ai, ide| ai.agent_start_run(ide, start))?;
@@ -608,6 +636,18 @@ impl Ide {
         writes: bool,
         accept_unknown_cost: bool,
     ) -> Result<(ConversationId, ide_ai::run::RunId), StartRefusal> {
+        self.conversation_new_run_with(prompt, writes, accept_unknown_cost, &RunFiles::default())
+    }
+
+    /// [`conversation_new_run`](Self::conversation_new_run) with project
+    /// files.
+    pub fn conversation_new_run_with(
+        &mut self,
+        prompt: &str,
+        writes: bool,
+        accept_unknown_cost: bool,
+        files: &RunFiles,
+    ) -> Result<(ConversationId, ide_ai::run::RunId), StartRefusal> {
         let id = self
             .conversation_start(prompt)
             .map_err(StartRefusal::Other)?;
@@ -615,6 +655,8 @@ impl Ide {
             accept_unknown_cost,
             conversation: Some(id.clone()),
             writes,
+            files: files.chosen.clone(),
+            approved: files.approved.clone(),
             ..AgentStart::new(prompt)
         };
         match self.with_ai(|ai, ide| ai.agent_start_run(ide, start)) {

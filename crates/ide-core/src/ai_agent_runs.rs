@@ -144,6 +144,10 @@ pub enum StartRefusal {
     /// was turned on (W14): ask, then
     /// [`Ide::conversation_allow_history`](crate::Ide::conversation_allow_history).
     History { destination: String, turns: usize },
+    /// The run would carry project files (AW-015): the person reviews the
+    /// exact request first, then starts again with
+    /// [`AgentStart::approved`]. Nothing was sent.
+    Review(Box<crate::guidance::RunReview>),
     /// Anything else (no route, cost, agent unknown).
     Other(String),
 }
@@ -160,6 +164,12 @@ impl std::fmt::Display for StartRefusal {
             StartRefusal::History { destination, turns } => write!(
                 f,
                 "the last {turns} messages of this conversation would go to {destination}; agree first"
+            ),
+            StartRefusal::Review(review) => write!(
+                f,
+                "review the {} chosen files before they go to {}",
+                review.files.len(),
+                review.destination
             ),
         }
     }
@@ -182,6 +192,12 @@ pub struct AgentStart {
     /// A configured model (`provider/model`) for every request of the run,
     /// instead of the agent route (a conversation's model).
     pub model: Option<String>,
+    /// Project files that go with every request of this run (AW-015).
+    pub files: Vec<PathBuf>,
+    /// The [`RunReview::approval`](crate::guidance::RunReview::approval)
+    /// the person agreed to. A request that differs in anything is
+    /// reviewed again.
+    pub approved: Option<String>,
 }
 
 impl AgentStart {
@@ -195,6 +211,8 @@ impl AgentStart {
             writes: true,
             scope: None,
             model: None,
+            files: Vec::new(),
+            approved: None,
         }
     }
 }
@@ -218,7 +236,13 @@ pub struct AgentRuns {
     /// to, in memory only (never stored with the conversation); at most
     /// [`MAX_HISTORY_CONSENTS`], cleared when AI is turned off.
     history_consent: BTreeMap<ConversationId, String>,
+    /// Digests of file texts the person approved for a run, for this
+    /// session only; at most [`MAX_REVIEWED`], and never the texts.
+    reviewed: std::collections::BTreeSet<(PathBuf, String)>,
 }
+
+/// Reviewed texts remembered by digest.
+const MAX_REVIEWED: usize = 256;
 
 /// Conversations with a remembered history destination.
 pub const MAX_HISTORY_CONSENTS: usize = 64;
@@ -306,6 +330,15 @@ impl AgentRuns {
         );
         if !files.is_empty() {
             summary.push_str(&format!(" Files: {}.", files.join(", ")));
+        }
+        let sent: Vec<&str> = run
+            .guidance()
+            .files()
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        if !sent.is_empty() {
+            summary.push_str(&format!(" Went with every request: {}.", sent.join(", ")));
         }
         Some(RunEnding {
             run: id,
@@ -438,7 +471,65 @@ impl AiSession {
             self.drop_run(id, reason);
         }
         self.agent_runs.history_consent.clear();
+        self.agent_runs.reviewed.clear();
         self.changed();
+    }
+
+    /// Whether the person approved this very text for a run before.
+    pub(crate) fn run_file_reviewed(&self, path: &std::path::Path, digest: &str) -> bool {
+        self.agent_runs
+            .reviewed
+            .contains(&(path.to_path_buf(), digest.to_owned()))
+    }
+
+    fn remember_reviewed(&mut self, files: &[ide_ai::run_guidance::RunFile]) {
+        for file in files {
+            if self.agent_runs.reviewed.len() >= MAX_REVIEWED {
+                self.agent_runs.reviewed.clear();
+            }
+            self.agent_runs
+                .reviewed
+                .insert((file.path.clone(), file.digest.clone()));
+        }
+    }
+
+    /// Take a file out of a run (AW-015). A request that carries it is
+    /// cancelled, and no later one holds it.
+    pub fn agent_take_out_file(
+        &mut self,
+        ide: &mut Ide,
+        run: RunId,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        self.with_agent_run(ide, run, |run, service, host, now| {
+            run.remove_guidance(service, host, path, now)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// The person reviewed the new text of a run's file (`reviewed`: its
+    /// digest in [`Ide::review_run_file`]): it goes with the next request.
+    pub fn agent_update_file(
+        &mut self,
+        ide: &mut Ide,
+        run: RunId,
+        path: &std::path::Path,
+        reviewed: &str,
+    ) -> Result<(), String> {
+        let file = ide.approved_run_file(path, reviewed)?;
+        self.with_agent_run(ide, run, |run, _, _, now| {
+            run.replace_guidance(file.clone(), now)
+                .map_err(|e| e.to_string())
+        })?;
+        self.remember_reviewed(std::slice::from_ref(&file));
+        Ok(())
+    }
+
+    /// Continue a run that paused because it lost a file.
+    pub fn agent_resume(&mut self, ide: &mut Ide, run: RunId) -> Result<(), String> {
+        self.with_agent_run(ide, run, |run, service, host, now| {
+            run.resume(service, host, now).map_err(|e| e.to_string())
+        })
     }
 
     /// Where a run of the agent with `model` (or the agent route) sends
@@ -615,16 +706,38 @@ impl AiSession {
             .map(|r| r.route.to_string())
             .unwrap_or_default();
         let objective = objective_with_history(&start.objective, start.history.as_deref());
-        let run = AgentRun::start_to(
+        let cannot = |err| StartRefusal::Other(format!("The agent cannot start: {err}"));
+        let files = ide
+            .run_guidance(&start.files)
+            .map_err(StartRefusal::Other)?;
+        let request = AgentRun::prepare(
             service,
             ide,
             &objective,
             Self::budgets(ide).cap_agent(descriptor.limits),
             start.accept_unknown_cost,
             chosen,
-            Instant::now(),
+            files,
         )
-        .map_err(|err| StartRefusal::Other(format!("The agent cannot start: {err}")))?;
+        .map_err(cannot)?;
+        // With files, nothing leaves before the person approved exactly
+        // this request: the files were read just now, so a text that
+        // changed since the review is another request.
+        let mut reviewed = Vec::new();
+        if !request.guidance().is_empty() {
+            let mut review = ide.run_review(&request);
+            for file in &mut review.files {
+                file.reviewed_before |= self
+                    .agent_runs
+                    .reviewed
+                    .contains(&(file.path.clone(), file.digest.clone()));
+            }
+            if start.approved.as_deref() != Some(review.approval.as_str()) {
+                return Err(StartRefusal::Review(Box::new(review)));
+            }
+            reviewed = request.guidance().files().to_vec();
+        }
+        let run = AgentRun::begin(service, ide, request, Instant::now()).map_err(cannot)?;
         let limits = run.limits();
         let id = self
             .runs
@@ -666,6 +779,7 @@ impl AiSession {
                 charter_request: None,
             },
         );
+        self.remember_reviewed(&reviewed);
         self.agent_runs.focused = Some(id);
         self.agent_runs.trim();
         self.changed();
@@ -962,7 +1076,8 @@ impl AiSession {
                 AgentState::Planning | AgentState::Working => (RunState::Running, None),
                 AgentState::PlanReady { .. }
                 | AgentState::NeedsApproval { .. }
-                | AgentState::ReviewingProposal { .. } => (RunState::AwaitingApproval, None),
+                | AgentState::ReviewingProposal { .. }
+                | AgentState::Paused { .. } => (RunState::AwaitingApproval, None),
                 AgentState::RunningTool { .. } => (RunState::AwaitingTool, None),
                 AgentState::Finished { .. } => (RunState::Completed, None),
                 AgentState::Stopped { reason } => (RunState::Cancelled, Some(reason.as_str())),
@@ -1025,13 +1140,14 @@ impl AiSession {
     }
 
     /// What a run's view shows, cheaply compared.
-    fn agent_signature(&self, id: RunId) -> Option<(String, usize, String, usize)> {
+    fn agent_signature(&self, id: RunId) -> Option<(String, usize, String, usize, Vec<bool>)> {
         let run = self.agent_runs.slots.get(&id)?.agent.run.as_ref()?;
         Some((
             run.state().label(),
             run.activity().len(),
             format!("{}/{}", run.iterations(), run.tool_calls()),
             run.files().count(),
+            run.guidance().files().iter().map(|f| f.changed).collect(),
         ))
     }
 }

@@ -32,6 +32,7 @@ pub mod permission;
 pub mod providers;
 pub mod registry;
 pub mod run;
+pub mod run_guidance;
 pub mod service;
 pub mod tools;
 pub mod wire;

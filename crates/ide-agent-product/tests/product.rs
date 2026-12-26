@@ -150,6 +150,8 @@ fn build_facts() {
     // which skip the checks instead.
     let fact = std::hint::black_box;
     assert!(!fact(AGENT_TEST_BUILD));
+    // Project files in agent runs wait for the owner's decision (AW-015).
+    assert!(!fact(ide_core::guidance::RUN_FILES_AVAILABLE));
     let authorised = cfg!(any(target_os = "linux", target_os = "windows"));
     assert_eq!(fact(AGENT_DEBUG_PLATFORM), authorised);
     assert_eq!(

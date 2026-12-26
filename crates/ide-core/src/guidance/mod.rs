@@ -35,7 +35,10 @@ use crate::workspace_fs::{
 
 use super::Ide;
 
+mod for_runs;
 mod formats;
+
+pub use for_runs::{RUN_FILES_AVAILABLE, ReviewedFile, RunReview};
 
 pub use formats::{
     Field, FieldUse, Finding, FindingLevel, GuidanceFormat, GuidanceKind, MAX_METADATA_BYTES,

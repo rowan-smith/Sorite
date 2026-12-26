@@ -251,7 +251,39 @@ The file then appears in the message's preview before anything is sent, like any
 
 Your choice is tied to the text you reviewed. When the file changes, Sorite leaves it out and says so until you review it and choose it again. **Stop Using** ends it. You can choose up to 32 files per workspace.
 
-Chosen files go to conversations and edit requests. [Agent runs](#the-agent) do not get them yet.
+Chosen files go to conversations and edit requests. [Agent runs](#the-agent) do not get them.
+
+#### Use files in an agent run
+
+:::info[Not in releases yet]
+
+This is built and tested, and releases do not offer it. The project's owner turns it on after a security review.
+
+:::
+
+![The dialog "Project files for this run" with an instruction file and a skill ticked and an agent definition left out](/img/docs/guides/ai/run-files-dark.png)
+
+An agent run starts without any of these files, whatever your conversations use. To send some with a run, press **Project Files…** under the message, tick them and press **Use These Files**. You can tick up to 8 files of your project, 32 KiB together, and one agent definition. Personal files cannot be ticked.
+
+![The review of a run: where it goes, what the files cost over the whole run, and the exact text of each file](/img/docs/guides/ai/run-review-dark.png)
+
+**Send** then shows a review, and nothing has been sent at that point. It shows:
+
+- where the request goes, and the model
+- each file with its exact text, its size and whether it is committed
+- hidden characters, very long lines and replaced secrets
+- the whole first request
+- an estimate of what the files cost over the run. They go with **every** request, so they are paid for each time
+
+Press **Start Run** to send it. If a file changed while you were reading, Sorite sends nothing and shows the new text.
+
+While the run works, its tab lists the files under **Goes with every request**:
+
+- **Changed since you reviewed it** means that the run still uses the text you reviewed. Press **Review Change…** to read the new text and use it from the next request on.
+- **Remove** takes a file out. The request under way is cancelled and sent again without it. What was already sent cannot be taken back.
+- When a file is deleted, excluded or no longer shared, it leaves the run and the run pauses. Press **Continue Without It**, or stop the run.
+
+The files are information for the model. They cannot give the agent tools, permissions or higher limits.
 
 #### Personal files
 

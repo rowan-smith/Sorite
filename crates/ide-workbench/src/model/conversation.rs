@@ -40,6 +40,9 @@ pub struct Composer {
     pub reference: String,
     /// Ask the model (the chat, AW-009) instead of starting an agent run.
     pub ask: bool,
+    /// Project files ticked for the next run (AW-015). Never kept for a
+    /// later one.
+    pub files: Vec<std::path::PathBuf>,
 }
 
 impl Composer {

@@ -85,6 +85,7 @@ pub fn role_label(role: Role) -> &'static str {
 pub fn step_text(state: &AgentState) -> String {
     match state {
         AgentState::PlanReady { .. } => "Plan ready for approval".into(),
+        AgentState::Paused { .. } => "Paused".into(),
         AgentState::NeedsApproval { plan, .. } => format!("Waiting for approval: {}", plan.label),
         AgentState::ReviewingProposal { .. } => "Proposed changes are ready to review".into(),
         AgentState::Finished { .. } => "Finished".into(),
@@ -535,6 +536,8 @@ pub struct AgentView {
     /// The plan or summary (the model's words), then the activity.
     pub log: Transcript,
     pub files: Vec<String>,
+    /// Project files that go with every request (AW-015).
+    pub sent: Vec<super::run_files::RunFileRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -548,6 +551,8 @@ pub enum Waiting {
         details: Vec<String>,
     },
     Review,
+    /// It lost a file and sends nothing until the person continues.
+    Paused(String),
 }
 
 /// Everything the window draws, rebuilt when the core's AI state moves.
@@ -771,6 +776,7 @@ pub fn agent_view(run: &AgentRun) -> AgentView {
             details: plan.details.clone(),
         },
         AgentState::ReviewingProposal { .. } => Waiting::Review,
+        AgentState::Paused { reason } => Waiting::Paused(reason.clone()),
         AgentState::Finished { summary } => {
             log.push(
                 "Summary (the model's words; task results below are actual)",
@@ -825,6 +831,7 @@ pub fn agent_view(run: &AgentRun) -> AgentView {
         terminal: state.is_terminal(),
         log: log.stamped(version),
         files: run.files().map(str::to_owned).collect(),
+        sent: super::run_files::run_rows(run),
     }
 }
 

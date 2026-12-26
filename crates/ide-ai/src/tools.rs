@@ -525,6 +525,17 @@ pub trait ToolHost: AiHost {
     /// What running the task `input` names would do, for the approval
     /// prompt.
     fn plan_execution(&self, input: &ToolInput) -> Result<ExecutionPlan, ToolError>;
+
+    /// The digest of the text `path`, a file the person chose for the run,
+    /// has now, or why it may not be sent any more (deleted, excluded, no
+    /// longer shared). Asked before every request that carries it. A host
+    /// that does not know refuses.
+    fn guidance_digest(&self, path: &std::path::Path) -> Result<String, crate::host::HostError> {
+        let _ = path;
+        Err(crate::host::HostError::Unavailable(
+            "this host takes no files for a run".into(),
+        ))
+    }
 }
 
 // ---- registry view -----------------------------------------------------------------

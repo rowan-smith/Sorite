@@ -26,6 +26,10 @@
 //!   (estimated when the provider does not report them).
 //! - Tool output is framed as untrusted data ([`frame_output`]).
 //! - After a stop, late model events and tool results are discarded.
+//! - Files the person reviewed for the run ([`RunGuidance`]) go with every
+//!   request as reviewed. Each is checked again before each request; one
+//!   that may no longer be sent leaves the run, cancels a request that
+//!   carries it, and pauses the run until the person decides.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -36,7 +40,8 @@ use crate::host::ContextRequest;
 use crate::model::{Count, Exchange, ModelRequest, Pricing, ToolCall, ToolResult, Usage};
 use crate::permission::{GrantId, Operation, PathScope, WorkspaceScope};
 use crate::registry::{Purpose, ResolvedRoute};
-use crate::service::{AiJobId, AiService};
+use crate::run_guidance::{RunFile, RunGuidance};
+use crate::service::{AiJobId, AiService, Prepared};
 use crate::tools::{
     ExecutionPlan, ToolAccess, ToolDef, ToolError, ToolErrorKind, ToolHost, ToolInput, ToolOutput,
     ToolRegistry, ToolStart, frame_output,
@@ -119,6 +124,11 @@ pub enum AgentState {
     ReviewingProposal {
         call: u64,
     },
+    /// A file the person chose for the run may no longer be sent. Nothing
+    /// is sent until the person continues without it or stops.
+    Paused {
+        reason: String,
+    },
     Finished {
         summary: String,
     },
@@ -148,6 +158,7 @@ impl AgentState {
                 format!("waiting for approval to run {}", plan.label)
             }
             AgentState::ReviewingProposal { .. } => "waiting for proposal review".into(),
+            AgentState::Paused { reason } => format!("paused: {reason}"),
             AgentState::Finished { .. } => "finished".into(),
             AgentState::Stopped { reason } => format!("stopped: {reason}"),
             AgentState::Failed { reason } => format!("failed: {reason}"),
@@ -199,6 +210,9 @@ pub struct AgentUsage {
     pub estimated: bool,
     /// Millionths of the pricing currency; `None` when not calculable.
     pub cost_micros: Option<u64>,
+    /// Input tokens the chosen files took, over every request so far.
+    /// Always an estimate, and already part of `input_tokens`.
+    pub guidance_tokens: u64,
 }
 
 impl AgentUsage {
@@ -216,6 +230,12 @@ impl AgentUsage {
             "tokens in {}, out {}{mark}",
             self.input_tokens, self.output_tokens
         );
+        if self.guidance_tokens > 0 {
+            text.push_str(&format!(
+                ", about {} of them for the chosen files",
+                self.guidance_tokens
+            ));
+        }
         match (self.cost_micros, pricing) {
             (Some(micros), Some(p)) => {
                 text.push_str(&format!(
@@ -278,6 +298,77 @@ pub struct AgentRun {
     grant: Option<GrantId>,
     next_call: u64,
     debugger_revision: Option<u64>,
+    /// The tools as the plan request lists them.
+    listing: String,
+    guidance: RunGuidance,
+    /// When the files were last compared with the host's.
+    guidance_checked: Instant,
+    /// Why nothing may be sent until the person continues.
+    hold: Option<String>,
+    /// The last request was cancelled and has to be sent again.
+    resend: bool,
+}
+
+/// A run that is ready to start: its first request exists and nothing was
+/// sent. With files chosen, this is what the person reviews.
+#[derive(Debug)]
+pub struct AgentStartRequest {
+    objective: String,
+    limits: AgentLimits,
+    tools: ToolRegistry,
+    route: ResolvedRoute,
+    chosen: Option<crate::registry::Route>,
+    scope: WorkspaceScope,
+    cost_known: bool,
+    listing: String,
+    guidance: RunGuidance,
+    prepared: Prepared,
+}
+
+impl AgentStartRequest {
+    /// The first request, exactly as it would be sent.
+    pub fn prepared(&self) -> &Prepared {
+        &self.prepared
+    }
+
+    pub fn guidance(&self) -> &RunGuidance {
+        &self.guidance
+    }
+
+    pub fn limits(&self) -> &AgentLimits {
+        &self.limits
+    }
+}
+
+/// How often the files of a live run are compared with the host's, besides
+/// before each request.
+const GUIDANCE_CHECK: Duration = Duration::from_secs(2);
+
+/// The planning request.
+fn plan_request(
+    objective: &str,
+    listing: &str,
+    guidance: &RunGuidance,
+    route: &ResolvedRoute,
+) -> ModelRequest {
+    ModelRequest {
+        system: Some(PLAN_SYSTEM.to_owned()),
+        messages: vec![crate::ChatMessage {
+            role: "user",
+            content: format!(
+                "Objective:\n{objective}\n\nTools available after the plan is approved:\n{listing}{}",
+                guidance.block()
+            ),
+        }],
+        tools: Vec::new(),
+        max_output_tokens: Some(
+            route
+                .capabilities
+                .output_tokens
+                .map_or(2048, |t| t.min(2048)),
+        ),
+        exchanges: Vec::new(),
+    }
 }
 
 impl std::fmt::Debug for AgentRun {
@@ -292,6 +383,17 @@ impl std::fmt::Debug for AgentRun {
 
 /// Most characters in an objective.
 pub const MAX_OBJECTIVE_CHARS: usize = 4000;
+
+/// A file in the run's record: never its text.
+fn described(file: &RunFile) -> String {
+    format!(
+        "{} ({}, {}, {} bytes)",
+        file.name,
+        file.kind,
+        file.short_digest(),
+        file.text().len()
+    )
+}
 
 impl AgentRun {
     /// Whether the agent route's cost can be calculated (prices configured
@@ -343,6 +445,29 @@ impl AgentRun {
         chosen: Option<crate::registry::Route>,
         now: Instant,
     ) -> Result<Self, AiError> {
+        let start = Self::prepare(
+            service,
+            host,
+            objective,
+            limits,
+            accept_unknown_cost,
+            chosen,
+            RunGuidance::default(),
+        )?;
+        Self::begin(service, host, start, now)
+    }
+
+    /// Everything [`start_to`](Self::start_to) checks and builds, without
+    /// sending: a run with files is reviewed in between.
+    pub fn prepare(
+        service: &AiService,
+        host: &dyn crate::host::AiHost,
+        objective: &str,
+        limits: AgentLimits,
+        accept_unknown_cost: bool,
+        chosen: Option<crate::registry::Route>,
+        guidance: RunGuidance,
+    ) -> Result<AgentStartRequest, AiError> {
         let objective = objective.trim();
         if objective.is_empty() {
             return Err(AiError::NotConfigured(
@@ -390,23 +515,7 @@ impl AgentRun {
                 def.description
             ));
         }
-        let request = ModelRequest {
-            system: Some(PLAN_SYSTEM.to_owned()),
-            messages: vec![crate::ChatMessage {
-                role: "user",
-                content: format!(
-                    "Objective:\n{objective}\n\nTools available after the plan is approved:\n{listing}"
-                ),
-            }],
-            tools: Vec::new(),
-            max_output_tokens: Some(
-                route
-                    .capabilities
-                    .output_tokens
-                    .map_or(2048, |t| t.min(2048)),
-            ),
-            exchanges: Vec::new(),
-        };
+        let request = plan_request(objective, &listing, &guidance, &route);
         let prepared = service.prepare_request_to(
             host,
             Purpose::Agent,
@@ -416,10 +525,59 @@ impl AgentRun {
             Operation::ShareSelection,
             Vec::new(),
         )?;
+        // Only a run with files can be too large before its first request.
+        if !guidance.is_empty() {
+            if prepared.body.len() > limits.max_context_bytes {
+                return Err(AiError::Denied(format!(
+                    "the first request passes the context limit of {} KiB; choose fewer files",
+                    limits.max_context_bytes / 1024
+                )));
+            }
+            if estimate_tokens(&prepared.body) > limits.max_tokens {
+                return Err(AiError::Denied(format!(
+                    "the first request passes the token limit of {}; choose fewer files",
+                    limits.max_tokens
+                )));
+            }
+        }
+        Ok(AgentStartRequest {
+            objective: objective.to_owned(),
+            limits,
+            tools,
+            route,
+            chosen,
+            scope,
+            cost_known,
+            listing,
+            guidance,
+            prepared,
+        })
+    }
+
+    /// Send the first request of a prepared run. For one with files, only
+    /// after the person approved exactly this request.
+    pub fn begin(
+        service: &mut AiService,
+        host: &dyn crate::host::AiHost,
+        start: AgentStartRequest,
+        now: Instant,
+    ) -> Result<Self, AiError> {
+        let AgentStartRequest {
+            objective,
+            limits,
+            tools,
+            route,
+            chosen,
+            scope,
+            cost_known,
+            listing,
+            guidance,
+            prepared,
+        } = start;
         let estimated_input = estimate_tokens(&prepared.body);
         let job = service.send(host, prepared, now)?;
         let mut run = Self {
-            objective: objective.to_owned(),
+            objective,
             limits,
             state: AgentState::Planning,
             tools,
@@ -444,6 +602,7 @@ impl AgentRun {
             audit: Vec::new(),
             usage: AgentUsage {
                 cost_micros: cost_known.then_some(0),
+                guidance_tokens: guidance.tokens(),
                 ..AgentUsage::default()
             },
             started: now,
@@ -453,7 +612,21 @@ impl AgentRun {
             grant: None,
             next_call: 0,
             debugger_revision: None,
+            listing,
+            guidance,
+            guidance_checked: now,
+            hold: None,
+            resend: false,
         };
+        // Names, digests and sizes only: the text stays out of the record.
+        let approved: Vec<String> = run.guidance.files().iter().map(described).collect();
+        for file in approved {
+            run.note(
+                now,
+                ActivityKind::Decision,
+                format!("You approved sending {file} with every request"),
+            );
+        }
         run.note(
             now,
             ActivityKind::Note,
@@ -473,6 +646,11 @@ impl AgentRun {
     /// call is still checked when it is made.
     pub fn set_tools(&mut self, tools: Vec<ToolDef>) {
         self.tools = ToolRegistry::new(tools);
+    }
+
+    /// The files that go with every request of this run.
+    pub fn guidance(&self) -> &RunGuidance {
+        &self.guidance
     }
 
     pub fn state(&self) -> &AgentState {
@@ -559,6 +737,7 @@ impl AgentRun {
             AgentState::PlanReady { .. }
                 | AgentState::NeedsApproval { .. }
                 | AgentState::ReviewingProposal { .. }
+                | AgentState::Paused { .. }
         )
     }
 
@@ -656,7 +835,7 @@ impl AgentRun {
         self.grant = Some(grant);
         self.note(now, ActivityKind::Decision, "You approved the plan".into());
         self.state = AgentState::Working;
-        self.send_turn(service, host, now);
+        self.send_next(service, host, now);
         Ok(())
     }
 
@@ -737,6 +916,133 @@ impl AgentRun {
         self.advance(service, host, now);
     }
 
+    /// The person took a file out of the run: a request that carries it is
+    /// cancelled and sent again without it, and no later one holds it. What
+    /// was sent before cannot be taken back.
+    pub fn remove_guidance(
+        &mut self,
+        service: &mut AiService,
+        host: &mut dyn ToolHost,
+        path: &std::path::Path,
+        now: Instant,
+    ) -> Result<(), AiError> {
+        if self.state.is_terminal() {
+            return Err(AiError::Stale("the run has ended".into()));
+        }
+        let Some(file) = self.guidance.remove(path) else {
+            return Err(AiError::Stale("the file is not in this run".into()));
+        };
+        self.note(
+            now,
+            ActivityKind::Decision,
+            format!("You removed {} from the run", described(&file)),
+        );
+        self.cancel_request(service);
+        self.advance(service, host, now);
+        Ok(())
+    }
+
+    /// The person reviewed the new text of a file of this run: it takes the
+    /// old one's place from the next request on.
+    pub fn replace_guidance(&mut self, file: RunFile, now: Instant) -> Result<(), AiError> {
+        if self.state.is_terminal() {
+            return Err(AiError::Stale("the run has ended".into()));
+        }
+        let new = described(&file);
+        let old = self.guidance.replace(file).map_err(AiError::Denied)?;
+        self.note(
+            now,
+            ActivityKind::Decision,
+            format!(
+                "You reviewed the changed text: {new} goes with the next request instead of {}",
+                old.short_digest()
+            ),
+        );
+        Ok(())
+    }
+
+    /// The person continues a paused run without what it lost.
+    pub fn resume(
+        &mut self,
+        service: &mut AiService,
+        host: &mut dyn ToolHost,
+        now: Instant,
+    ) -> Result<(), AiError> {
+        if !matches!(self.state, AgentState::Paused { .. }) {
+            return Err(AiError::Stale("the run is not paused".into()));
+        }
+        self.hold = None;
+        self.note(
+            now,
+            ActivityKind::Decision,
+            "You continued the run without it".into(),
+        );
+        self.state = self.sending_state();
+        self.advance(service, host, now);
+        Ok(())
+    }
+
+    fn sending_state(&self) -> AgentState {
+        if self.plan.is_none() {
+            AgentState::Planning
+        } else {
+            AgentState::Working
+        }
+    }
+
+    /// Cancel the request in flight, to be sent again. An answer that is
+    /// already complete stays: there is nothing to cancel.
+    fn cancel_request(&mut self, service: &mut AiService) {
+        if self.turn.as_ref().is_none_or(|t| t.done.is_some()) {
+            return;
+        }
+        if let Some(turn) = self.turn.take() {
+            service.abandon(turn.job);
+            // It was sent, so it counts.
+            self.account(&turn);
+            self.resend = true;
+        }
+    }
+
+    /// Compare the run's files with the host's. One that may no longer be
+    /// sent leaves the run, and the run waits for the person.
+    fn check_guidance(&mut self, service: &mut AiService, host: &dyn ToolHost, now: Instant) {
+        self.guidance_checked = now;
+        let paths: Vec<PathBuf> = self
+            .guidance
+            .files()
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        for path in paths {
+            match host.guidance_digest(&path) {
+                Ok(digest) => {
+                    let Some(file) = self.guidance.get(&path) else {
+                        continue;
+                    };
+                    let changed = file.digest != digest;
+                    if changed && !file.changed {
+                        let text = format!(
+                            "{} changed since you reviewed it; the run keeps the reviewed text",
+                            file.name
+                        );
+                        self.note(now, ActivityKind::Note, text);
+                    }
+                    self.guidance.mark_changed(&path, changed);
+                }
+                Err(why) => {
+                    let Some(file) = self.guidance.remove(&path) else {
+                        continue;
+                    };
+                    let reason = format!("{} left the run: {why}", file.name);
+                    self.note(now, ActivityKind::Note, reason.clone());
+                    self.cancel_request(service);
+                    self.hold = Some(reason);
+                }
+            }
+        }
+    }
+
     /// Stop the run: cancel the model request and any host work, and
     /// revoke the run's grant.
     pub fn stop(
@@ -799,6 +1105,11 @@ impl AgentRun {
             self.halt(service, host, AgentState::Stopped { reason }, now);
             return;
         }
+        if !self.guidance.is_empty()
+            && now.saturating_duration_since(self.guidance_checked) >= GUIDANCE_CHECK
+        {
+            self.check_guidance(service, &*host, now);
+        }
         if self.turn.as_ref().is_some_and(|t| t.done.is_some()) {
             let turn = self.turn.take().expect("checked");
             self.finish_turn(service, host, turn, now);
@@ -841,15 +1152,22 @@ impl AgentRun {
             return None;
         }
         let wall = self.started + self.limits.max_wall;
-        Some(match self.in_flight.as_ref().and_then(|f| f.deadline) {
+        let mut next = match self.in_flight.as_ref().and_then(|f| f.deadline) {
             Some(d) => d.min(wall),
             None => wall,
-        })
+        };
+        if !self.guidance.is_empty() {
+            next = next.min(self.guidance_checked + GUIDANCE_CHECK);
+        }
+        Some(next)
     }
 
     /// Start queued calls and send the next request when all results are in.
     fn advance(&mut self, service: &mut AiService, host: &mut dyn ToolHost, now: Instant) {
-        if self.state.is_terminal() || self.turn.is_some() {
+        if self.state.is_terminal()
+            || self.turn.is_some()
+            || matches!(self.state, AgentState::Paused { .. })
+        {
             return;
         }
         while self.in_flight.is_none() && !self.state.is_terminal() {
@@ -858,14 +1176,86 @@ impl AgentRun {
             };
             self.begin_call(service, host, call, now);
         }
-        if self.in_flight.is_none()
-            && self.queue.is_empty()
-            && !self.results.is_empty()
-            && !self.state.is_terminal()
+        if self.in_flight.is_some()
+            || !self.queue.is_empty()
+            || self.state.is_terminal()
+            || (self.results.is_empty() && !self.resend)
         {
+            return;
+        }
+        if !self.results.is_empty() {
             let results = std::mem::take(&mut self.results);
             self.exchanges.push(Exchange::ToolResults(results));
+        }
+        self.send_next(service, host, now);
+    }
+
+    /// Send the next request, unless a file of the run was lost: then the
+    /// run waits for the person. The files are compared right before.
+    fn send_next(&mut self, service: &mut AiService, host: &mut dyn ToolHost, now: Instant) {
+        self.check_guidance(service, &*host, now);
+        if let Some(reason) = self.hold.clone() {
+            self.resend = true;
+            self.state = AgentState::Paused { reason };
+            return;
+        }
+        self.resend = false;
+        if self.plan.is_none() {
+            self.send_plan(service, host, now);
+        } else {
             self.send_turn(service, host, now);
+        }
+    }
+
+    /// Ask for the plan again, after its request was cancelled because the
+    /// person took a file out or continued without one. The rest of it is
+    /// what they approved.
+    fn send_plan(&mut self, service: &mut AiService, host: &mut dyn ToolHost, now: Instant) {
+        let request = plan_request(&self.objective, &self.listing, &self.guidance, &self.route);
+        let sent = service
+            .prepare_request_to(
+                host,
+                Purpose::Agent,
+                self.chosen.as_ref(),
+                "Agent plan",
+                request,
+                Operation::ShareSelection,
+                Vec::new(),
+            )
+            .and_then(|prepared| {
+                if prepared.route.route != self.route.route
+                    || prepared.route.endpoint.as_str() != self.route.endpoint.as_str()
+                {
+                    return Err(AiError::Stale("the AI provider or model changed".into()));
+                }
+                let estimated_input = estimate_tokens(&prepared.body);
+                if self.usage.tokens() + estimated_input > self.limits.max_tokens {
+                    return Err(AiError::Stale(format!(
+                        "token limit of {} reached",
+                        self.limits.max_tokens
+                    )));
+                }
+                let job = service.send(host, prepared, now)?;
+                Ok((job, estimated_input))
+            });
+        match sent {
+            Ok((job, estimated_input)) => {
+                self.usage.guidance_tokens += self.guidance.tokens();
+                self.turn = Some(Turn {
+                    job,
+                    text: String::new(),
+                    calls: Vec::new(),
+                    usage: None,
+                    estimated_input,
+                    done: None,
+                });
+                self.state = AgentState::Planning;
+                self.note(now, ActivityKind::Note, "Asked for a plan again".into());
+            }
+            Err(err) => {
+                let reason = err.to_string();
+                self.halt(service, host, AgentState::Stopped { reason }, now);
+            }
         }
     }
 
@@ -1053,7 +1443,11 @@ impl AgentRun {
             )),
             messages: vec![crate::ChatMessage {
                 role: "user",
-                content: format!("Objective:\n{}\n\nApproved plan:\n{plan}", self.objective),
+                content: format!(
+                    "Objective:\n{}\n\nApproved plan:\n{plan}{}",
+                    self.objective,
+                    self.guidance.block()
+                ),
             }],
             tools: self.offered(service, now),
             max_output_tokens: self.route.capabilities.output_tokens,
@@ -1112,6 +1506,7 @@ impl AgentRun {
         match service.send_granted(host, prepared, now) {
             Ok(job) => {
                 self.iterations = step;
+                self.usage.guidance_tokens += self.guidance.tokens();
                 self.turn = Some(Turn {
                     job,
                     text: String::new(),
