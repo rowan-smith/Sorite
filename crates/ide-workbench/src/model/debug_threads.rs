@@ -224,6 +224,39 @@ mod tests {
         path.starts_with("/w")
     }
 
+    /// The innermost functions of these stacks, as LLDB gave them in CI run
+    /// 51934386120, name a condition and a semaphore.
+    #[test]
+    fn what_the_system_does_innermost_is_not_what_a_thread_waits_for() {
+        let wait = |names: &[&str]| {
+            let mut frames: Vec<Frame> = names.iter().map(|n| frame(n, None, 0)).collect();
+            frames.push(frame("main", Some("/w/main"), 5));
+            place(&frames, NATIVE_WAITS, own).wait.map(|(w, _)| w)
+        };
+        // C++ on Windows
+        let lock = [
+            "NtWaitForAlertByThreadId",
+            "RtlSleepConditionVariableSRW",
+            "RtlAcquireSRWLockExclusive",
+            "_Mtx_lock",
+            "void std::_Mutex_base::lock(void)",
+        ];
+        assert_eq!(wait(&lock), Some(Wait::Lock));
+        // Rust on macOS
+        let park = [
+            "semaphore_wait_trap",
+            "_dispatch_semaphore_wait_slow",
+            "<std::sys::sync::thread_parking::darwin::Parker>::park [opt]",
+        ];
+        for (called, is) in [
+            ("<std::sync::mpsc::Receiver<i32>>::recv", Wait::Message),
+            ("<std::sync::poison::rwlock::RwLock<i32>>::read", Wait::Lock),
+            ("std::thread::functions::park [opt]", Wait::Wake),
+        ] {
+            assert_eq!(wait(&[&park[..], &[called]].concat()), Some(is));
+        }
+    }
+
     #[test]
     fn a_wait_is_the_function_the_programs_own_code_called() {
         // As LLDB lists std::thread::join.

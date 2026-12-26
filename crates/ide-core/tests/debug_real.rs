@@ -334,6 +334,7 @@ fn lldb_dap_call_stacks_say_what_blocked_threads_wait_for() {
     );
     expect_waits(
         &mut f.ide,
+        "main.cpp",
         &[Wait::Time, Wait::Lock, Wait::Condition, Wait::Thread],
     );
     f.ide.debug_stop();
@@ -341,7 +342,11 @@ fn lldb_dap_call_stacks_say_what_blocked_threads_wait_for() {
 
 /// Read every thread's call stack and check that each of `expected` is
 /// what some thread waits for.
-fn expect_waits(ide: &mut Ide, expected: &[ide_core::languages::concurrency::Wait]) {
+fn expect_waits(
+    ide: &mut Ide,
+    main_file: &str,
+    expected: &[ide_core::languages::concurrency::Wait],
+) {
     use ide_core::debug::StackState;
     use ide_core::languages::concurrency::{Wait, wait_of};
     let session = ide.debug_session().unwrap();
@@ -362,7 +367,14 @@ fn expect_waits(ide: &mut Ide, expected: &[ide_core::languages::concurrency::Wai
             panic!("no call stack of {thread}");
         };
         names.push(frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-        waits.extend(frames.iter().find_map(|f| wait_of(&rules, &f.name)));
+        // As the window reads it (`debug_threads::place`): from the function
+        // the program itself called inwards. The system's innermost ones are
+        // shared by locks, channels and conditions.
+        let own = |f: &ide_core::debug::Frame| {
+            (f.path.as_deref()).is_some_and(|p| p.file_name() == Some(main_file.as_ref()))
+        };
+        let library = frames.iter().position(own).unwrap_or(frames.len());
+        waits.extend((frames[..library].iter().rev()).find_map(|f| wait_of(&rules, &f.name)));
     }
     for wait in expected {
         assert!(waits.contains(wait), "{wait:?}: {names:#?}");
@@ -420,6 +432,7 @@ fn lldb_dap_call_stacks_say_what_blocked_rust_threads_wait_for() {
     );
     expect_waits(
         &mut f.ide,
+        "main.rs",
         &[
             Wait::Time,
             Wait::Lock,

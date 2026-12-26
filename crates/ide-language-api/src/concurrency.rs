@@ -52,12 +52,6 @@ pub struct WaitRule {
 
 /// The wait `function` stands for, by the first rule that fits.
 pub fn wait_of(rules: &[WaitRule], function: &str) -> Option<Wait> {
-    // Windows' own library exports few names, so a debugger without its
-    // symbols gives the nearest one: this stands above a lock too. What is
-    // really waited for is the next frame that says something.
-    if function.contains("RtlSleepConditionVariable") {
-        return None;
-    }
     rules
         .iter()
         .find(|r| r.parts.iter().all(|p| function.contains(p)))
@@ -78,6 +72,8 @@ pub const NATIVE_WAITS: &[WaitRule] = &[
     rule(&["sync::poison::mutex", "::lock"], Wait::Lock),
     rule(&["sync::rwlock", "::read"], Wait::Lock),
     rule(&["sync::rwlock", "::write"], Wait::Lock),
+    rule(&["sync::poison::rwlock", "::read"], Wait::Lock),
+    rule(&["sync::poison::rwlock", "::write"], Wait::Lock),
     rule(&["sync::condvar", "::wait"], Wait::Condition),
     rule(&["sync::poison::condvar", "::wait"], Wait::Condition),
     rule(&["sync::barrier", "::wait"], Wait::Condition),
@@ -236,10 +232,6 @@ mod tests {
         ] {
             assert_eq!(of(name), Some(Wait::Lock), "{name}");
         }
-        // LLDB on Windows, above a lock (CI 51934386120) and for a condition.
-        assert_eq!(of("RtlSleepConditionVariableSRW"), None);
-        assert_eq!(of("RtlAcquireSRWLockExclusive"), Some(Wait::Lock));
-        assert_eq!(of("SleepConditionVariableSRW"), Some(Wait::Condition));
         let recv = "<std::sync::mpsc::Receiver<i32>>::recv";
         assert_eq!(of(recv), Some(Wait::Message));
         let park = "std::thread::functions::park";
