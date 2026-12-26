@@ -886,6 +886,8 @@ Extended run 51855299547 on `8e62eea4` (CI runners), the core tests of this queu
 
 The four tests AW-013 added or replaced (saving and searching in the background) came after that run. They passed on all three systems in run 51867096018 on `c1210dd5`. Physical machines, Wayland, a GPU and a real screen reader were not exercised (ADR 0098). No hosted AI service was contacted in any of this: the tests use local stand-ins.
 
+Run 51869629369 on `3a7a6443`: Rust passed on Linux and macOS. Windows failed in `a_proposed_change_set_is_used_from_the_agents_window` and no other test ([cause](./phase-4-validation.md#p4-040-missed-click)).
+
 ### Limits, and where each goes {#aw-014-limits}
 
 | Limit | Proposed place |
@@ -921,3 +923,7 @@ Recommended: accept, accept ADR 0115, and keep 3 and 4 as they are.
 | Delegated child runs, approved in 2026 as D6 and D8 and never built, are a deferred requirement. No recursive starting of agents is approved | P5-021 |
 
 Carried: interrupted writes, damaged stores, full disks and turning AI off under load (P4-040); permissions of stored conversations on Windows (P4-041); memory of long conversations and many tabs (P4H-007); watching the folders of agent files in batches, for the turn of 18 ms (P4H-009); figures per agent (P4H-010); what a build without any AI code would need and save (P4H-012).
+
+## AW-015: Design of chosen files in agent runs {#aw-015}
+
+Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-amendment) with six threats and twelve mandatory tests. No code changed: agent runs still get no agent definitions, instructions or skills. It awaits the owner's decision.
