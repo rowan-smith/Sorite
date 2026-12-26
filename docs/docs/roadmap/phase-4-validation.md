@@ -4584,6 +4584,15 @@ The threads view failed because newer LLDB answers its first question about thre
 
 Everything else in these jobs passed on Windows: 10 of 11 dependency tests, 14 of 18 package tests, all 6 coverage tests and 11 of 12 profiling tests, a running Java program's recording among them. On macOS the dependency, package, coverage and profiling tests passed, and so did Java, JavaScript and C++; the job for the other languages was cancelled without a runner (**not verified** in this run).
 
+### Sorite on its own code {#p4-042-dogfooding}
+
+Persistent CLI, session 26, on the uncommitted code. Question: do other parts of the product make the two mistakes the runs had just shown, taking an interrupted read for a fact about the file, or counting positions in a file's bytes? The first `open_for_analysis` waited 103 s in three calls until rust-analyzer was ready. `references` of `WorkspaceFs::read` (4.9 s, 23 places) and of `TextChange::chars` (1.1 s) gave short lists to read. One call was refused because its file was not open, and said what to do.
+
+- No other place records an interrupted read.
+- **Three more places counted positions in the bytes** of a file that is not open. With Windows line endings or a byte order mark these changes were refused, never applied in the wrong place: an edit proposed by the assistant or an agent, a structural replacement, and a rule added to an existing ignore file. All use the text as the editor holds it now. Each test fails without the fix: `an_edit_plan_reaches_the_right_lines_of_a_closed_windows_file`, `a_replace_in_a_closed_file_with_windows_line_endings_is_applied`, `an_ignore_rule_is_added_to_a_file_with_windows_line_endings`.
+
+The lists did not show the structural replacement, which builds its change without that function; a text search for the type did. No saving of time or tokens is claimed.
+
 ### Language tables {#p4-042-tables}
 
 All 120 cells were compared with the logs of runs 51897257932, 51915383901, 51920928082, 51921431044 and 51927798393. A cell now names each system on which **all** of its evidence tests passed there. 97 of them gained at least one system, 242 entries in all. The nine evidence tests that had [never run in CI](#p4-042-unrun) have passed there on Linux. No cell claimed a system without evidence. A name of a system says where the tests ran, not that everything in the cell's status is complete; "partial" stays partial.

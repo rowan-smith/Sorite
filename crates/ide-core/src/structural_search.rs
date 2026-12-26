@@ -500,8 +500,8 @@ impl Ide {
                             path,
                             StructuralLimits::default().max_bytes,
                         ) {
-                            Ok((bytes, _)) => match String::from_utf8(bytes) {
-                                Ok(t) => (path.clone(), ide_text::Document::from_text(&t)),
+                            Ok((bytes, _)) => match ide_text::Document::from_bytes(&bytes) {
+                                Ok(t) => (path.clone(), t),
                                 Err(_) => continue,
                             },
                             Err(_) => continue,
@@ -689,7 +689,7 @@ fn scan(
         let text = match open.get(path) {
             Some(t) => t.clone(),
             None => match crate::fsio::read_bounded(path, limits.max_bytes) {
-                Ok((b, _)) => match String::from_utf8(b) {
+                Ok((b, _)) => match crate::documents::text_as_edited(&b) {
                     Ok(t) => t,
                     Err(_) => continue,
                 },

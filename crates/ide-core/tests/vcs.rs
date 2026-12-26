@@ -264,6 +264,32 @@ fn nothing_runs_until_activated_then_status_is_indexed_and_refreshed() {
 }
 
 #[test]
+fn an_ignore_rule_is_added_to_a_file_with_windows_line_endings() {
+    let mut f = fixture();
+    let ignore = f.root.join(".gitignore");
+    fs::write(&ignore, "*.log\r\n*.tmp\r\n").unwrap();
+    f.ide.vcs_activate();
+    f.ready();
+    fs::write(f.root.join("src/one.txt"), "x").unwrap();
+    let proposal = f
+        .ide
+        .vcs_propose_ignore(&f.root.join("src/one.txt"), false)
+        .unwrap();
+    let reviewed = f.ide.preview_proposal(&proposal).unwrap();
+    f.ide
+        .apply_reviewed(&proposal, &|_, _| true, &reviewed)
+        .unwrap();
+    assert!(f.ide.save_all().is_empty());
+    f.settle("the save", |_| {
+        fs::read_to_string(&ignore).is_ok_and(|t| t.contains("one"))
+    });
+    assert_eq!(
+        fs::read_to_string(&ignore).unwrap(),
+        "*.log\r\n*.tmp\r\n/src/one.txt\r\n"
+    );
+}
+
+#[test]
 fn ignore_rules_are_explained_proposed_and_stop_at_other_repositories() {
     let mut f = fixture();
     fs::write(f.root.join("debug.log"), "x").unwrap();

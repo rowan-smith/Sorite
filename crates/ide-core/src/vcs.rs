@@ -1354,7 +1354,8 @@ fn read_small(path: &Path) -> Result<String, String> {
     if meta.len() > 1024 * 1024 {
         return Err(format!("{} is too large to edit here", path.display()));
     }
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    crate::documents::text_as_edited(&bytes).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

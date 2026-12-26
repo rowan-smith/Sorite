@@ -1181,9 +1181,7 @@ fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<C
         // the file's own and stay, so they are no part of the change. The
         // tools rewrite lock files with the system's endings.
         let text = |b: Vec<u8>| {
-            ide_text::Document::from_bytes(&b)
-                .map(|d| d.text())
-                .map_err(|e| format!("{}: {e}", rel.display()))
+            crate::documents::text_as_edited(&b).map_err(|e| format!("{}: {e}", rel.display()))
         };
         let before = match before {
             Some((b, v)) => Some((text(b)?, v)),

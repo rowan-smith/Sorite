@@ -557,6 +557,55 @@ fn an_edit_after_the_preview_stops_the_send() {
 }
 
 /// An edit plan as a model would answer, for `src/main.rs` at `revision`.
+/// The lines a model names are counted as the editor counts them, also in a
+/// closed file with Windows line endings and a byte order mark.
+#[test]
+fn an_edit_plan_reaches_the_right_lines_of_a_closed_windows_file() {
+    let f = fixture();
+    let mut ide = ide(&f);
+    let s = setup();
+    let lib = f.root.join("src/lib.rs");
+    fs::write(
+        &lib,
+        "\u{feff}pub fn a() {}\r\npub fn b() {}\r\npub fn c() {}\r\n",
+    )
+    .unwrap();
+    let prepared = s
+        .service
+        .prepare_with(
+            &ide,
+            Purpose::Edit,
+            Instruction::Edit("rename b".into()),
+            &[ContextRequest::File {
+                path: "src/lib.rs".into(),
+            }],
+            &[],
+            ContextBudget::default(),
+        )
+        .unwrap();
+    let shared = prepared.shared_files();
+    let revision = shared[0].1;
+    // Models answer with either line ending.
+    for (old, new) in [
+        ("pub fn b() {}\n", "pub fn d() {}\n"),
+        ("pub fn b() {}\r\n", "pub fn d() {}\r\n"),
+    ] {
+        let plan = parse_edit_plan(&plan_json("src/lib.rs", revision, old, new)).unwrap();
+        let proposal = ide.proposal_from_plan("AI", "m", &plan, &shared).unwrap();
+        ide.preflight(&proposal).unwrap();
+        let tx = ide.apply_proposal(&proposal, &|_, _| true).unwrap();
+        let text = |ide: &Ide| {
+            let doc = ide.documents().find(|d| d.path == lib).unwrap().id;
+            ide.document(doc).unwrap().text.text()
+        };
+        assert_eq!(text(&ide), "pub fn a() {}\npub fn d() {}\npub fn c() {}\n");
+        ide.undo_transaction(tx).unwrap();
+        for id in ide.documents().map(|d| d.id).collect::<Vec<_>>() {
+            ide.close_document(id, true).unwrap();
+        }
+    }
+}
+
 fn plan_json(path: &str, revision: u64, old: &str, new: &str) -> String {
     serde_json::json!({
         "explanation": "rename the call",

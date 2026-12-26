@@ -328,6 +328,13 @@ pub enum SaveError {
 }
 
 /// Read and decode a document through the single bounded reader.
+/// A closed file's text as the editor would hold it, which is what an edit's
+/// positions count in: `\n` alone, and no byte order mark. Both stay the
+/// file's own when it is saved.
+pub(crate) fn text_as_edited(bytes: &[u8]) -> Result<String, ide_text::DocumentError> {
+    Document::from_bytes(bytes).map(|d| d.text())
+}
+
 pub(crate) fn read_document(
     path: &Path,
     limit: usize,

@@ -220,6 +220,34 @@ fn replace_is_reviewed_labelled_and_undone_in_one_step() {
 }
 
 #[test]
+fn a_replace_in_a_closed_file_with_windows_line_endings_is_applied() {
+    let mut f = fixture();
+    let lib = f.root.join("src/lib.rs");
+    fs::write(
+        &lib,
+        "\u{feff}// one\r\n// two\r\nfn f() { cell.unwrap(); }\r\n",
+    )
+    .unwrap();
+    f.ide
+        .start_structural_search(&unwraps(Some("$e.expect(\"x\")")), &SearchTarget::Workspace)
+        .unwrap();
+    finished(&mut f.ide);
+    let proposal = f.ide.structural_replace_proposal().unwrap();
+    let reviewed = f.ide.preview_proposal(&proposal).unwrap();
+    f.ide
+        .apply_reviewed(&proposal, &|_, _| true, &reviewed)
+        .unwrap();
+    assert!(f.ide.save_all().is_empty());
+    wait(&mut f.ide, "saving", |_| {
+        fs::read_to_string(&lib).is_ok_and(|t| t.contains("expect"))
+    });
+    assert_eq!(
+        fs::read_to_string(&lib).unwrap(),
+        "\u{feff}// one\r\n// two\r\nfn f() { cell.expect(\"x\"); }\r\n"
+    );
+}
+
+#[test]
 fn a_replace_after_an_external_change_is_refused() {
     let mut f = fixture();
     f.ide

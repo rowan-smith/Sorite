@@ -186,6 +186,8 @@ impl Ide {
                 if fingerprint(&text) != shared_revision {
                     return Err("changed on disk since it was shared; ask again".into());
                 }
+                let text = crate::documents::text_as_edited(text.as_bytes())
+                    .map_err(|e| format!("cannot be edited: {e}"))?;
                 (
                     ChangeTarget::File {
                         path: requested,
@@ -232,7 +234,9 @@ fn line_edit(starts: &[usize], edit: &LineEdit) -> Result<TextChange, String> {
         ));
     }
     let range = starts[first]..starts[last.max(first)];
-    Ok(TextChange::chars(range, edit.new_text.clone()).expecting(edit.old_text.clone()))
+    // Positions count one character per line end, as the editor holds it.
+    let text = |t: &str| t.replace("\r\n", "\n");
+    Ok(TextChange::chars(range, text(&edit.new_text)).expecting(text(&edit.old_text)))
 }
 
 fn nearest_existing(path: &Path) -> Option<PathBuf> {
