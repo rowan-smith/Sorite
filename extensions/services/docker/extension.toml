@@ -45,6 +45,8 @@ resource_kinds = [
   { id = "compose-service", title = "Compose service", icon = "folder" },
   { id = "containers", title = "Containers", icon = "folder" },
   { id = "container", title = "Container", icon = "terminal" },
+  { id = "container-paused", title = "Container", icon = "terminal" },
+  { id = "container-stopped", title = "Container", icon = "terminal" },
   { id = "images", title = "Images", icon = "folder" },
   { id = "image", title = "Image", icon = "copy" },
   { id = "volumes", title = "Volumes", icon = "folder" },
@@ -52,6 +54,95 @@ resource_kinds = [
   { id = "networks", title = "Networks", icon = "folder" },
   { id = "network", title = "Network", icon = "link" },
 ]
+
+# A container is of the kind that says what can be done with it now.
+[[contributes.services.actions]]
+id = "start"
+title = "Start"
+icon = "play"
+kinds = ["container-stopped"]
+classes = ["operate"]
+may_need = ["execute"]
+placement = ["toolbar", "context_menu", "inline"]
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "resume"
+title = "Resume"
+icon = "play"
+kinds = ["container-paused"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu", "inline"]
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "stop"
+title = "Stop"
+icon = "stop"
+kinds = ["container", "container-paused"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu", "inline"]
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "restart"
+title = "Restart"
+kinds = ["container"]
+classes = ["operate"]
+may_need = ["execute"]
+placement = ["context_menu"]
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "pause"
+title = "Pause"
+kinds = ["container"]
+classes = ["operate"]
+placement = ["context_menu"]
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "terminal"
+title = "Open Terminal"
+icon = "terminal"
+kinds = ["container"]
+classes = ["execute"]
+terminal = true
+placement = ["toolbar", "context_menu"]
+
+[[contributes.services.actions]]
+id = "kill"
+title = "Kill"
+kinds = ["container"]
+classes = ["operate"]
+placement = ["context_menu"]
+confirm = "Its programs end at once and cannot save anything first."
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "remove"
+title = "Remove"
+icon = "close"
+kinds = ["container-stopped"]
+classes = ["destroy"]
+placement = ["toolbar", "context_menu"]
+confirm = "The container, and what was written inside it, are deleted. Volumes and the image stay."
+max_nodes = 50
+
+[[contributes.services.actions]]
+id = "remove-running"
+title = "Stop and Remove"
+icon = "close"
+kinds = ["container", "container-paused"]
+classes = ["destroy"]
+placement = ["context_menu"]
+confirm = "Its programs end at once. The container, and what was written inside it, are deleted. Volumes and the image stay."
+max_nodes = 50
+
+[[contributes.services.streams]]
+id = "logs"
+title = "Logs"
+kinds = ["container", "container-paused", "container-stopped"]
 
 [[contributes.services.facets]]
 id = "state"
@@ -110,6 +201,66 @@ classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 
 [[contributes.services.program.commands]]
+id = "inspect"
+words = ["container", "inspect"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "logs"
+words = ["container", "logs"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "start"
+words = ["container", "start"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "stop"
+words = ["container", "stop"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "restart"
+words = ["container", "restart"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "pause"
+words = ["container", "pause"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "resume"
+words = ["container", "unpause"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "kill"
+words = ["container", "kill"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "remove"
+words = ["container", "rm"]
+classes = ["destroy"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "exec"
+words = ["container", "exec"]
+classes = ["execute"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--privileged"]
+
+[[contributes.services.program.commands]]
 id = "images"
 words = ["image", "ls", "--no-trunc"]
 classes = ["inspect"]
@@ -118,6 +269,12 @@ refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert",
 [[contributes.services.program.commands]]
 id = "volumes"
 words = ["volume", "ls"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "volume"
+words = ["volume", "inspect"]
 classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 

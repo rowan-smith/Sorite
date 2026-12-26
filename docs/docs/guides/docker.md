@@ -4,7 +4,7 @@ title: Docker
 
 # Docker
 
-Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. For now it only looks: starting, stopping and removing come next.
+Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs and open a terminal in them. Images, volumes and networks can only be looked at so far.
 
 You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own.
 
@@ -59,6 +59,50 @@ Type in the filter, or choose a value beside it. Both look at everything the eng
 
 ![The same window with the filter on Unhealthy. Only shop-api-1 is left, in its project and in Containers.](/img/docs/guides/services/filter-dark.png)
 
+## Work with containers
+
+What you may do depends on what you allowed the connection. To allow more, open the connection's own page and tick what Sorite may do: **Look**, **Change** (start, stop, pause), **Remove** or **Run code** (terminals, and starting containers with unusual rights).
+
+Select a container, then use the buttons above the tree or its context menu. Several selected containers are done together. Only what fits their state is offered.
+
+| Action | What it does |
+|---|---|
+| **Start**, **Restart** | Starts it. One that ends at once is reported with its exit code |
+| **Stop** | Asks its programs to end. Docker ends them by force after 10 seconds, or the time the container sets, and Sorite tells you when that happened |
+| **Pause**, **Resume** | Halts its programs where they are, and lets them go on |
+| **Kill** | Ends its programs at once. Asks first |
+| **Remove**, **Stop and Remove** | Deletes the container and what was written inside it. Volumes and the image stay. Asks every time |
+
+![The question before a container is removed. It names shop-migrate-1, says that this removes things for good and that volumes and the image stay. Cancel has the focus.](/img/docs/guides/services/remove-dark.png)
+
+Sorite reads from the engine what an action achieved, and reports that. When you stop waiting, or the engine stops answering, it says that the outcome is unknown and reads the state again.
+
+**Some containers can do more than others.** One may change folders of your computer, control Docker itself, use devices or run as an administrator. Before Sorite starts such a container it tells you which rights it has and asks you.
+
+### Read the details
+
+**Details** shows how a container runs: its state, health check, command, ports, mounts, networks and labels. Unusual rights are listed under **Rights on this computer**.
+
+![The details of shop-api-1: running, its image and times, a health check that failed 61 times in a row, its command, and its environment, whose values are hidden behind an eye.](/img/docs/guides/services/container-dark.png)
+
+The value of every environment variable is hidden until you choose the eye beside it. So are commands, labels and messages that look as if they hold a password or a token. Sorite recognises these by their words, so a secret with an ordinary name can be shown.
+
+### Follow the logs
+
+Choose the **Logs** tab. It starts with the last 2,000 lines and goes on while it is open. What a container writes to its error output is red. You can stop scrolling, pause, hide the times, search, and copy everything. The pin keeps it reading while you look at something else.
+
+![The Logs tab of shop-api-1 with times. A line about a failed request is red.](/img/docs/guides/services/logs-dark.png)
+
+Logs can hold secrets. Sorite hides those it recognises, such as private keys and tokens of well-known services, and cannot know the others.
+
+### Open a terminal
+
+Choose **Open Terminal** and agree. Sorite uses the first of `bash`, `sh` and `ash` that the container has. An image without a shell has no terminal.
+
+![A terminal named shop-web-1 · Docker that lists the folders of the container.](/img/docs/guides/services/container-terminal-dark.png)
+
+The terminal ends when you close it, when the container stops, or when you take the permission back.
+
 ## What Sorite does with your Docker settings
 
 - **Nothing in `~/.docker` changes what Sorite reaches or runs.** Every command gets an empty settings folder and the address you allowed. Plugins, proxies, credential helpers and the current context of your own settings do not count, nor do `DOCKER_HOST` and similar variables. The one exception is a context you name: Sorite reads its address there.
@@ -93,4 +137,6 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 - Contexts are read from `~/.docker`. A `DOCKER_CONFIG` that points elsewhere is not followed.
 - If a different engine is started at the same address, Sorite does not notice.
 - On Windows Sorite does not check who owns a named pipe.
+- Lines of a container's two outputs are put in order by their times. When one of them arrives much later, it stays where it arrived.
+- After you close a terminal, a program you started in it can go on inside the container. That is how `docker exec` works; stop the container to be sure.
 - Tried with Docker Engine 29.9.3 on Linux. Docker Desktop, macOS and Windows engines have not been tried.

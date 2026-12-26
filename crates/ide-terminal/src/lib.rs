@@ -25,7 +25,7 @@
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -73,6 +73,10 @@ pub struct TerminalSpec {
     pub rows: u16,
     pub cols: u16,
     pub limits: TerminalLimits,
+    /// The program shows a terminal of somewhere else and passes the size
+    /// on. A change while it is still connecting can escape it, so the size
+    /// is told again for a few seconds.
+    pub relays: bool,
 }
 
 impl TerminalSpec {
@@ -86,6 +90,7 @@ impl TerminalSpec {
             rows: 24,
             cols: 80,
             limits: TerminalLimits::default(),
+            relays: false,
         }
     }
 }
@@ -283,7 +288,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Terminal {
     shared: Arc<Shared>,
     input: SyncSender<Vec<u8>>,
-    master: Box<dyn MasterPty + Send>,
+    master: Master,
+    /// Ends the thread of [`tell_again`] with the terminal.
+    _telling: Option<Sender<()>>,
     program: String,
     limits: TerminalLimits,
     pid: Option<u32>,
@@ -366,6 +373,45 @@ fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Resul
         .name(name.into())
         .spawn(f)
         .map(|_| ())
+}
+
+type Master = Arc<Mutex<Box<dyn MasterPty + Send>>>;
+
+/// When a program that relays is told its size again: it can take this long
+/// until it is connected.
+#[cfg(unix)]
+const TELL_AGAIN: [Duration; 4] = [
+    Duration::from_millis(250),
+    Duration::from_millis(750),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+];
+
+/// Tell the program its size a few times more, as a change that only
+/// concerns the unused size in pixels: the same size again tells nobody.
+/// Windows has no such signal; programs there look for themselves.
+#[cfg(unix)]
+fn tell_again(master: &Master) -> std::io::Result<Sender<()>> {
+    let (keep, ended) = std::sync::mpsc::channel::<()>();
+    let master = Arc::downgrade(master);
+    spawn_thread("terminal-size", move || {
+        for (i, wait) in TELL_AGAIN.into_iter().enumerate() {
+            if ended.recv_timeout(wait) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                return;
+            }
+            let Some(master) = master.upgrade() else {
+                return;
+            };
+            let master = lock(&master);
+            if let Ok(now) = master.get_size() {
+                let _ = master.resize(PtySize {
+                    pixel_width: u16::from(i % 2 == 0),
+                    ..now
+                });
+            }
+        }
+    })?;
+    Ok(keep)
 }
 
 impl Terminal {
@@ -575,11 +621,21 @@ impl Terminal {
             })
             .map_err(|e| fail(spawn_error(e)))?;
         }
+        let master: Master = Arc::new(Mutex::new(pty.master));
+        #[cfg(unix)]
+        let telling = spec
+            .relays
+            .then(|| tell_again(&master))
+            .transpose()
+            .map_err(|e| fail(spawn_error(e)))?;
+        #[cfg(not(unix))]
+        let telling = None;
         log::info!("terminal started: {program_text}");
         Ok(Self {
             shared,
             input,
-            master: pty.master,
+            master,
+            _telling: telling,
             program: program_text,
             limits: spec.limits,
             pid,
@@ -642,7 +698,7 @@ impl Terminal {
                 .version
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        if let Err(err) = self.master.resize(PtySize {
+        if let Err(err) = lock(&self.master).resize(PtySize {
             rows: rows.get(),
             cols: cols.get(),
             pixel_width: 0,

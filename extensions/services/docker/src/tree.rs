@@ -356,6 +356,23 @@ impl Container {
         self.state == "running" && self.status.contains("(unhealthy)")
     }
 
+    /// A kind for each thing that can be done with it now, so that only
+    /// what fits is offered.
+    fn kind(&self) -> &'static str {
+        match self.state.as_str() {
+            "running" | "restarting" => "container",
+            "paused" => "container-paused",
+            _ => "container-stopped",
+        }
+    }
+
+    fn exit_code(&self) -> &str {
+        self.status
+            .strip_prefix("Exited (")
+            .and_then(|s| s.split_once(')'))
+            .map_or("", |(code, _)| code)
+    }
+
     /// Without how long ago: that would be wrong a minute later.
     fn status(&self) -> Status {
         let (label, tone) = match self.state.as_str() {
@@ -369,11 +386,7 @@ impl Container {
             "created" => ("Created", Tone::Neutral),
             "dead" => ("Dead", Tone::Error),
             "exited" => {
-                let code = self
-                    .status
-                    .strip_prefix("Exited (")
-                    .and_then(|s| s.split_once(')'))
-                    .map_or("", |(code, _)| code);
+                let code = self.exit_code();
                 return Status {
                     label: if code.is_empty() {
                         "Exited".into()
@@ -405,7 +418,7 @@ impl Container {
             cells: some(&self.ports).map(Cell::Text).into_iter().collect(),
             ..row(
                 NodeId::parse(&format!("{prefix}{}", self.id)).ok()?,
-                "container",
+                self.kind(),
                 self.name().to_owned(),
             )
         })
@@ -673,6 +686,29 @@ fn page(nodes: &[ResourceNode], from: Option<&str>) -> Result<ChildrenPage, Cont
     })
 }
 
+/// How a container is right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Now {
+    pub id: String,
+    pub state: String,
+    /// Empty unless it ended.
+    pub code: String,
+}
+
+/// These containers as they are, without those that are gone.
+pub fn now(to: &ConnectionContext, ids: &[&str]) -> Result<Vec<Now>, ContractError> {
+    let filters: Vec<String> = ids.iter().map(|id| format!("id={id}")).collect();
+    let all = Container::list(to, &filters)?;
+    Ok(all
+        .into_iter()
+        .map(|c| Now {
+            code: c.exit_code().to_owned(),
+            id: c.id,
+            state: c.state,
+        })
+        .collect())
+}
+
 /// One page of what is below `parent`.
 pub fn children(
     to: &ConnectionContext,
@@ -871,24 +907,6 @@ pub fn detail(
 ) -> Result<Option<(String, DetailSection)>, ContractError> {
     let gone = Ok(None);
     match target {
-        Target::Container(id) => {
-            let all = Container::list(to, &[format!("id={id}")])?;
-            let Some(c) = all.iter().find(|c| c.id == id) else {
-                return gone;
-            };
-            let rows = [
-                field("Status", &c.status),
-                field("Image", &c.image),
-                field("Ports", &c.ports),
-                field("Networks", &c.networks),
-                field("Mounts", &c.mounts),
-                field("Compose project", &c.project),
-                field("Compose service", &c.service),
-                field("Created", &c.created),
-                field("Id", &c.id),
-            ];
-            Ok(Some((c.name().to_owned(), fields("Container", rows))))
-        }
         Target::Image(id, name) => {
             let all = Image::list(to, &[])?;
             let Some(i) = all.iter().find(|i| i.id == id && i.name() == name) else {
@@ -950,7 +968,8 @@ pub fn detail(
             group.title().to_owned(),
             fields(group.title(), [field("Address", &to.endpoint)]),
         ))),
-        Target::Engine => gone,
+        // Described by the engine itself.
+        Target::Engine | Target::Container(_) => gone,
     }
 }
 

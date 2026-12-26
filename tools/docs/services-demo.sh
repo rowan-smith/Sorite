@@ -19,6 +19,11 @@ services:
     <<: *app
     image: shop-api:1.4
     command: ["/app"]
+    environment:
+      DATABASE_URL: "postgres://shop:kiwi-42@db/shop"
+      LOG_LEVEL: info
+    ports: ["127.0.0.1:8080:8080"]
+    network_mode: bridge
     healthcheck: { test: ["CMD", "/app", "1"], interval: 1s, retries: 1 }
   db:
     <<: *app
@@ -35,20 +40,38 @@ if [ "$1" = down ]; then
   docker image rm shop-web:1.4 shop-api:1.4 shop-db:16 shop-api:1.3
   exit
 fi
-# With a number it ends with it; without one it waits to be stopped.
+# With a number it ends with it; without one it writes a few lines and
+# waits to be stopped.
 cat > "$work/app.c" <<'C'
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 static void end(int s) { (void)s; _exit(0); }
 int main(int n, char **a) {
   if (n > 1) return atoi(a[1]);
   signal(SIGTERM, end);
+  puts("listening on 0.0.0.0:8080");
+  puts("GET /prices 200 4 ms");
+  puts("GET /orders/17 200 11 ms");
+  fflush(stdout);
+  usleep(20000);  /* Docker notes the time of each output on its own. */
+  fputs("GET /stock 502: no answer from the warehouse\n", stderr);
+  usleep(20000);
+  puts("GET /prices 200 3 ms");
+  fflush(stdout);
   for (;;) pause();
 }
 C
 cc -static -o "$work/root/app" "$work/app.c"
+# A shell for the terminal, with the libraries it needs.
+for tool in sh ls; do
+  for file in "/bin/$tool" $(ldd "/bin/$tool" | grep -o '/[^ ]*'); do
+    mkdir -p "$work/root$(dirname "$file")"
+    cp -L "$file" "$work/root$file"
+  done
+done
 for image in shop-api:1.3 shop-api:1.4 shop-web:1.4 shop-db:16; do
-  tar -C "$work/root" -c app | docker image import --message "$image" - "$image"
+  tar -C "$work/root" -c . | docker image import --message "$image" - "$image"
 done
 docker compose -f "$work/compose.yaml" up --detach

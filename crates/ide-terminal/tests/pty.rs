@@ -69,6 +69,24 @@ fn resizing_reaches_the_program() {
     wait("stty", || term.contents().contains("30 100"));
 }
 
+/// A program that shows a terminal of somewhere else can miss a change while
+/// it connects. Here it starts to listen only after the change.
+#[cfg(unix)]
+#[test]
+fn a_size_missed_while_connecting_is_told_again() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let mut spec = spec(TerminalLimits::default());
+    spec.relays = true;
+    let script = "sleep 0.5; trap 'echo told; stty size' WINCH; while true; do sleep 0.05; done";
+    spec.args = vec!["-c".into(), script.into()];
+    let term = Terminal::spawn(spec, Arc::new(|| {})).unwrap();
+    term.resize(30, 100);
+    wait("the size again", || {
+        term.contents().contains("told\n30 100")
+    });
+    assert_eq!(term.snapshot().size, (30, 100));
+}
+
 #[cfg(unix)]
 #[test]
 fn scrollback_and_input_are_bounded() {

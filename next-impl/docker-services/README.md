@@ -29,7 +29,6 @@
 
 ## Order
 
-- 009 — Container lifecycle, inspection, logs and terminals (`009-container-lifecycle-inspect-logs-terminal.md`)
 - 010 — Checkpoint B: Docker management MVP (`010-checkpoint-b.md`)
   - **Checkpoint: stop for owner review.**
 - 011 — Compose projects and services (`011-compose.md`)

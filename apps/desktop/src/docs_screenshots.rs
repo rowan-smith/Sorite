@@ -3900,6 +3900,76 @@ fn bundled_service(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "guides/services/filter", theme);
+    containers(&mut h, theme);
+}
+
+/// What can be done with a container, on the connection of
+/// [`bundled_service`].
+fn containers(h: &mut Harness<'static, SoriteApp>, theme: &str) {
+    use ide_core::contracts::ServiceClass;
+    use ide_core::services::StreamState;
+    use ide_workbench::model::services::{DetailTab, Pick};
+    let row = |app: &SoriteApp, label: &str| {
+        let rows = app.services.view.built();
+        rows.iter().position(|r| r.label == label)
+    };
+    let app = h.state_mut();
+    app.services.view.facets.clear();
+    app.services.view.apply_filter(&mut app.ide);
+    let id = app.ide.service_connections()[0].id;
+    for class in ServiceClass::ALL {
+        app.ide.service_allow_for_test(id, class);
+    }
+    let choose = |h: &mut Harness<'static, SoriteApp>, label: &str| {
+        wait_until(h, label, |app| row(app, label).is_some());
+        let at = row(h.state(), label).unwrap();
+        h.state_mut().services.view.pick(at, Pick::Only);
+        wait_until(h, "its detail", |app| app.ide.service_counts().running == 0);
+        settle(h);
+    };
+    choose(h, "shop-api-1");
+    shoot(h, "guides/services/container", theme);
+
+    h.state_mut().services.view.tab = DetailTab::Stream("logs".into());
+    wait_until(h, "the lines", |app| {
+        app.services.view.stream(&app.ide).is_some_and(|s| {
+            s.state == StreamState::Following
+                && app
+                    .ide
+                    .output_since(&s.channel, 0, 10)
+                    .is_some_and(|p| p.lines.len() >= 5)
+        })
+    });
+    settle(h);
+    shoot(h, "guides/services/logs", theme);
+    h.state_mut().services.view.tab = DetailTab::Details;
+
+    choose(h, "shop-migrate-1");
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "remove");
+    settle(h);
+    shoot(h, "guides/services/remove", theme);
+    h.state_mut().ide.service_decline();
+
+    choose(h, "shop-web-1");
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "terminal");
+    let question = app.ide.service_confirmation().unwrap().id;
+    app.ide.service_confirm(question).unwrap();
+    let says = |app: &SoriteApp, text: &str| {
+        let ide = &app.ide;
+        let first = ide.terminals().first().map(|(t, _)| *t);
+        first
+            .and_then(|t| ide.terminal(t))
+            .is_some_and(|t| t.contents().contains(text))
+    };
+    wait_until(h, "the shell", |app| says(app, "#"));
+    let ide = &h.state().ide;
+    let t = ide.terminals()[0].0;
+    ide.terminal(t).unwrap().write(b"ls /\r").unwrap();
+    wait_until(h, "its answer", |app| says(app, "lib64"));
+    settle(h);
+    shoot(h, "guides/services/container-terminal", theme);
 }
 
 /// A terminal inside a service, and a run configuration that starts

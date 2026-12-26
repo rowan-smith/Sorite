@@ -63,8 +63,12 @@ fn wait(ide: &mut Ide, what: &str, mut done: impl FnMut(&mut Ide) -> bool) {
     while !done(ide) {
         assert!(
             Instant::now() < deadline,
-            "never: {what}; {:?}",
-            ide.service_connections()
+            "never: {what}; {:?}; {:?}",
+            ide.service_connections(),
+            ide.terminals()
+                .iter()
+                .filter_map(|(id, _)| Some(ide.terminal(*id)?.contents()))
+                .collect::<Vec<_>>()
         );
         ide.poll(Instant::now());
         std::thread::sleep(Duration::from_millis(1));
@@ -561,4 +565,396 @@ fn many_containers_are_read_in_pages() {
     wait(&mut ide, "the last one", |ide| {
         rows(ide, c, "containers", "") == [format!("{last} Created")]
     });
+}
+
+// ---- DS-009: containers ----------------------------------------------------
+
+use ide_core::contracts::DetailSection;
+use ide_core::services::{DetailView, OperationState};
+
+impl Made {
+    /// An image with a shell, `sleep` and `stty` of this computer, made
+    /// without a registry.
+    fn shell_image(&self, base: &Path) -> String {
+        let root = base.join("shell");
+        let put = |from: &Path, to: &Path| {
+            let to = root.join(to.strip_prefix("/").unwrap());
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(from, to).unwrap();
+        };
+        for (from, to) in [
+            ("/bin/sh", "/bin/sh"),
+            ("/bin/sleep", "/bin/sleep"),
+            ("/bin/stty", "/bin/stty"),
+        ] {
+            put(Path::new(from), Path::new(to));
+            let needs = Command::new("ldd").arg(from).output().unwrap();
+            for word in String::from_utf8_lossy(&needs.stdout).split_whitespace() {
+                if word.starts_with('/') {
+                    put(Path::new(word), Path::new(word));
+                }
+            }
+        }
+        let tar = base.join("shell.tar");
+        let packed = Command::new("tar")
+            .args(["-C", root.to_str().unwrap(), "-cf", tar.to_str().unwrap()])
+            .arg(".")
+            .status();
+        assert!(packed.unwrap().success());
+        let name = format!("{}:shell", self.0);
+        docker(&["image", "import", tar.to_str().unwrap(), &name]);
+        name
+    }
+
+    /// A running container that does this, with these options.
+    fn runs(&self, image: &str, name: &str, options: &[&str], script: &str) -> NodeId {
+        let (name, label) = (format!("{}-{name}", self.0), self.label());
+        let first = [
+            "container",
+            "run",
+            "--detach",
+            "--network=none",
+            "--name",
+            &name,
+            "--label",
+            &label,
+        ];
+        let last = [image, "/bin/sh", "-c", script];
+        let id = docker(&[&first, options, &last].concat());
+        NodeId::parse(&format!("c:{id}")).unwrap()
+    }
+}
+
+/// A connection that may do everything, with this container on screen.
+fn open(ide: &mut Ide, node: &NodeId) -> ServiceConnectionId {
+    let place = format!("unix://{}", socket().display());
+    let (c, _) = connect(ide, "engine", "address", &place);
+    ide.service_ask_access(c);
+    wait(ide, "the request", |ide| {
+        matches!(ide.service_access_request(), Some(AccessAsk::Ready(_)))
+    });
+    let Some(AccessAsk::Ready(request)) = ide.service_access_request() else {
+        unreachable!();
+    };
+    let id = request.id;
+    ide.service_allow(id, &ServiceClass::ALL.into()).unwrap();
+    wait(ide, "the container", |ide| shown(ide, c, node).is_some());
+    c
+}
+
+/// The state of a container as the tree shows it.
+fn shown(ide: &mut Ide, c: ServiceConnectionId, node: &NodeId) -> Option<String> {
+    let group = NodeId::parse("containers").unwrap();
+    ide.service_expand(c, None);
+    ide.service_expand(c, Some(&group));
+    let list = ide.service_children(c, Some(&group))?;
+    let n = list.nodes.iter().find(|n| n.id == *node)?;
+    n.status.as_ref().map(|s| s.label.clone())
+}
+
+/// Do it as a person would, agreeing when asked, and say how it ended.
+fn act(ide: &mut Ide, c: ServiceConnectionId, action: &str, node: &NodeId) -> OperationState {
+    let since = Instant::now();
+    let before = ide.service_operations(c).len();
+    ide.service_invoke(c, action, std::slice::from_ref(node))
+        .unwrap();
+    wait(ide, action, |ide| {
+        if let Some(q) = ide.service_confirmation().map(|q| q.id) {
+            ide.service_confirm(q).unwrap();
+        }
+        let all = ide.service_operations(c);
+        all.len() > before && all.iter().all(|o| !o.state.is_live() && o.reconciled)
+    });
+    let all = ide.service_operations(c);
+    let end = all.into_iter().max_by_key(|o| o.id).unwrap().state;
+    println!("{action}: {end:?} after {:?}", since.elapsed());
+    end
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_container_is_operated_and_the_engine_agrees() {
+    if !engine() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("life");
+    let image = made.shell_image(&base);
+    let ends = "trap 'exit 0' TERM; while true; do sleep 0.05; done";
+    let node = made.runs(&image, "a", &[], ends);
+    let id = node.as_str()[2..].to_owned();
+    let mut ide = session(&base);
+    let c = open(&mut ide, &node);
+    let is = || docker(&["container", "inspect", "--format", "{{.State.Status}}", &id]);
+    for (action, state, label) in [
+        ("pause", "paused", "Paused"),
+        ("resume", "running", "Running"),
+        ("restart", "running", "Running"),
+        ("stop", "exited", "Exited (0)"),
+        ("start", "running", "Running"),
+        ("kill", "exited", "Exited (137)"),
+    ] {
+        let end = act(&mut ide, c, action, &node);
+        assert!(
+            matches!(end, OperationState::Completed(_)),
+            "{action}: {end:?}"
+        );
+        assert_eq!(is(), state, "{action}");
+        wait(&mut ide, label, |ide| {
+            shown(ide, c, &node).as_deref() == Some(label)
+        });
+    }
+    let end = act(&mut ide, c, "remove", &node);
+    assert_eq!(end, OperationState::Completed("Removed".into()));
+    let left = docker(&["container", "ls", "-aq", "--no-trunc"]);
+    assert!(!left.contains(&id));
+
+    // One that does not listen is ended by force, and that is told.
+    let deaf = made.runs(
+        &image,
+        "deaf",
+        &["--stop-timeout=1"],
+        "trap '' TERM; while true; do sleep 0.05; done",
+    );
+    wait(&mut ide, "it", |ide| shown(ide, c, &deaf).is_some());
+    let end = act(&mut ide, c, "stop", &deaf);
+    assert!(
+        matches!(&end, OperationState::Completed(m) if m.contains("by force")),
+        "{end:?}"
+    );
+
+    // One that ends at once with an error.
+    let short = made.runs(&image, "short", &[], "exit 3");
+    wait(&mut ide, "its end", |ide| {
+        shown(ide, c, &short).as_deref() == Some("Exited (3)")
+    });
+    let end = act(&mut ide, c, "start", &short);
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+
+    // One that changes a folder of this computer is asked about.
+    let mount = format!("--volume={}:/host", base.display());
+    let mounted = made.runs(&image, "mounted", &[&mount], "exit 0");
+    wait(&mut ide, "its end", |ide| {
+        shown(ide, c, &mounted).as_deref() == Some("Exited (0)")
+    });
+    ide.service_invoke(c, "start", std::slice::from_ref(&mounted))
+        .unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let why = ide
+        .service_confirmation()
+        .unwrap()
+        .elevated
+        .clone()
+        .unwrap();
+    assert!(why.contains(base.to_str().unwrap()), "{why}");
+    ide.service_decline();
+
+    // So is one whose volume is that folder under another name.
+    let volume = format!("{}-disguised", made.0);
+    let device = format!("device={}", base.display());
+    let made_of = ["type=none", "o=bind", &device];
+    let mut args = vec!["volume", "create", "--label"];
+    let label = made.label();
+    args.push(&label);
+    args.extend(made_of.iter().flat_map(|o| ["--opt", *o]));
+    args.push(&volume);
+    docker(&args);
+    let mount = format!("--volume={volume}:/data");
+    let disguised = made.runs(&image, "disguised", &[&mount], "exit 0");
+    wait(&mut ide, "its end", |ide| {
+        shown(ide, c, &disguised).as_deref() == Some("Exited (0)")
+    });
+    ide.service_invoke(c, "start", std::slice::from_ref(&disguised))
+        .unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let why = ide
+        .service_confirmation()
+        .unwrap()
+        .elevated
+        .clone()
+        .unwrap();
+    assert!(why.contains(base.to_str().unwrap()), "{why}");
+    ide.service_decline();
+
+    let running = made.runs(&image, "running", &[], ends);
+    wait(&mut ide, "it runs", |ide| {
+        shown(ide, c, &running).as_deref() == Some("Running")
+    });
+    let end = act(&mut ide, c, "remove-running", &running);
+    assert_eq!(end, OperationState::Completed("Removed".into()));
+}
+
+/// Everything the channel still has, which is read in pages.
+fn kept(ide: &Ide, channel: &str) -> Vec<String> {
+    let (mut out, mut after) = (Vec::new(), 0);
+    while let Some(page) = ide.output_since(channel, after, 1000) {
+        let Some(last) = page.lines.last() else { break };
+        after = last.seq;
+        out.extend(page.lines.into_iter().map(|l| l.text));
+    }
+    out
+}
+
+/// A container that writes as fast as it can neither holds Sorite up nor
+/// grows without end, and following ends when nobody looks.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_flood_of_logs_is_followed_and_bounded() {
+    if !engine() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("flood");
+    let image = made.shell_image(&base);
+    let script =
+        "i=0; while [ $i -lt 300000 ]; do echo line $i; i=$((i+1)); done; echo last; sleep 600";
+    let node = made.runs(&image, "a", &[], script);
+    let mut ide = session(&base);
+    let c = open(&mut ide, &node);
+    let s = ide.service_open_stream(c, &node, "logs").unwrap();
+    ide.service_streams_shown(&[s].into());
+    let channel = ide.service_stream(s).unwrap().channel.clone();
+    let since = Instant::now();
+    let mut slowest = Duration::ZERO;
+    wait(&mut ide, "the last line", |ide| {
+        let before = Instant::now();
+        ide.poll(before);
+        slowest = slowest.max(before.elapsed());
+        ide.service_streams_shown(&[s].into());
+        kept(ide, &channel).last().is_some_and(|l| l == "last")
+    });
+    let kept = kept(&ide, &channel);
+    println!(
+        "300,000 lines in {:?}, longest turn {slowest:?}, {} kept",
+        since.elapsed(),
+        kept.len()
+    );
+    assert!(kept.len() <= 10_000, "{}", kept.len());
+    let numbers: Vec<u32> = kept
+        .iter()
+        .filter_map(|l| l.strip_prefix("line ")?.parse().ok())
+        .collect();
+    assert!(numbers.is_sorted(), "in the order they were written");
+    // Nobody looks: the program that follows is gone.
+    ide.service_streams_shown(&[].into());
+    ide.service_streams_leave_now_for_test();
+    wait(&mut ide, "the program's end", |ide| {
+        ide.service_programs_for_test() <= 1
+    });
+}
+
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_terminal_in_a_container_has_a_size_and_ends_with_its_shell() {
+    if !engine() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("shell");
+    let image = made.shell_image(&base);
+    let node = made.runs(&image, "a", &[], "sleep 600");
+    let mut ide = session(&base);
+    let c = open(&mut ide, &node);
+    act(&mut ide, c, "terminal", &node);
+    wait(&mut ide, "the terminal", |ide| !ide.terminals().is_empty());
+    let t = ide.terminals()[0].0;
+    let says = |ide: &mut Ide, what: &str| {
+        wait(ide, what, |ide| {
+            ide.terminal(t).is_some_and(|t| t.contents().contains(what))
+        });
+    };
+    // The window gives it its size when it is first drawn, which is while
+    // Docker's program connects. It misses some changes then.
+    ide.terminal(t).unwrap().resize(33, 101);
+    says(&mut ide, "#");
+    ide.terminal(t).unwrap().write(b"echo $TERM\r").unwrap();
+    says(&mut ide, "xterm-256color");
+    let sized = |ide: &mut Ide, size: &str| {
+        let mut asked = Instant::now();
+        wait(ide, size, |ide| {
+            let t = ide.terminal(t).unwrap();
+            if asked.elapsed() > Duration::from_millis(200) {
+                asked = Instant::now();
+                t.write(b"stty size\r").unwrap();
+            }
+            t.contents().contains(size)
+        });
+    };
+    sized(&mut ide, "33 101");
+    ide.terminal(t).unwrap().resize(20, 70);
+    sized(&mut ide, "20 70");
+    ide.terminal(t).unwrap().write(b"exit 4\r").unwrap();
+    wait(&mut ide, "its end", |ide| {
+        ide.terminal(t).is_none_or(|t| t.exit().is_some())
+    });
+}
+
+/// Every value of the details as a person sees it. `Debug` hides more.
+fn values(ide: &Ide, c: ServiceConnectionId, node: &NodeId) -> String {
+    let Some(DetailView::Ready(detail)) = ide.service_detail(c, node) else {
+        return String::new();
+    };
+    let one = |s: &DetailSection| match s {
+        DetailSection::Fields { rows, .. } => rows
+            .iter()
+            .map(|r| format!("{}={}\n", r.key, r.value))
+            .collect(),
+        other => format!("{other:?}\n"),
+    };
+    detail.sections.iter().map(one).collect()
+}
+
+/// A secret given to a container is found only where the person asks for
+/// it.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_planted_secret_stays_in_the_details() {
+    if !engine() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("secret");
+    let image = made.shell_image(&base);
+    let options = [
+        "--env=DB_PASSWORD=pl4nted-env",
+        "--label=deploy.token=pl4nted-label",
+        "--stop-timeout=1",
+    ];
+    let script = "sleep 600 # --password pl4nted-arg";
+    let node = made.runs(&image, "a", &options, script);
+    let mut ide = session(&base);
+    let c = open(&mut ide, &node);
+    ide.service_open_detail(c, &node);
+    let said = |ide: &Ide| values(ide, c, &node);
+    wait(&mut ide, "the details", |ide| {
+        said(ide).contains("DB_PASSWORD")
+    });
+    assert!(!said(&ide).contains("pl4nted"), "{}", said(&ide));
+    act(&mut ide, c, "restart", &node);
+    act(&mut ide, c, "remove-running", &node);
+    let mut everything = format!(
+        "{:?} {:?} {:?}",
+        ide.service_operations(c),
+        ide.service_connections(),
+        ide.notifications_since(0)
+    );
+    for channel in ide.output_channels() {
+        let page = ide.output_since(&channel.id, 0, 10_000);
+        everything += &format!("{page:?}");
+    }
+    assert!(!everything.contains("pl4nted"), "{everything}");
+    // Nor in anything Sorite keeps on disk.
+    let kept = Command::new("grep")
+        .args(["-r", "pl4nted", base.join("config").to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(kept.stdout.is_empty());
 }

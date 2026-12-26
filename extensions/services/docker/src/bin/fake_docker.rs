@@ -6,6 +6,19 @@
 //!   `version`, `context`, `container`, `image`, `volume` or `network`.
 //! - `<command>.late`: while it exists, the answer that was read is held
 //!   back, and `<command>.read` says that it was.
+//! - `container-<word>.out` and so on: the same for `container start`,
+//!   `container inspect` and the others, and for `volume inspect`, but not
+//!   for `ls`.
+//!   Without files they say nothing and end well.
+//! - `container-<word>.then`: becomes `container.out`, as if the engine had
+//!   done it.
+//! - `container-<word>.hold`: while it exists, the command does not end,
+//!   though it has been done.
+//! - `shells`: the shells of every container, one on each line. `container
+//!   exec` starts one of them: without a terminal it ends at once, with one
+//!   it says who it is and answers each line until `exit`.
+//! - `logs.out` and `logs.err`: what a container writes, followed like the
+//!   events until there is a file `logs.end`.
 //! - `events.out`: what `events` says. It goes on with what is added to
 //!   the file, until there is a file `events.end`.
 //! - `wait`: while it exists, no answer is given.
@@ -14,6 +27,7 @@
 //!   environment follows as `env NAME`.
 
 use std::io::Write;
+use std::path::Path;
 use std::time::Duration;
 
 const COMMANDS: [&str; 7] = [
@@ -26,20 +40,55 @@ const COMMANDS: [&str; 7] = [
     "events",
 ];
 
-/// Say what is in `events.out` and what is added to it.
-fn follow(folder: &std::path::Path) {
-    let mut told = 0;
-    while !folder.join("events.end").exists() {
-        let said = std::fs::read(folder.join("events.out")).unwrap_or_default();
-        if said.len() > told {
-            let mut out = std::io::stdout();
-            let _ = out.write_all(&said[told..]);
-            let _ = out.flush();
-            told = said.len();
+/// Say what is in `<name>.out` and `<name>.err`, and what is added to
+/// them, until there is `<name>.end`.
+fn follow(folder: &Path, name: &str) {
+    let mut told = [0, 0];
+    loop {
+        // Looked at first, so that nothing written before it is missed.
+        let ends = folder.join(format!("{name}.end")).exists();
+        let outputs: [(&str, Box<dyn Write>); 2] = [
+            ("out", Box::new(std::io::stdout())),
+            ("err", Box::new(std::io::stderr())),
+        ];
+        for ((end, mut to), told) in outputs.into_iter().zip(&mut told) {
+            let said = std::fs::read(folder.join(format!("{name}.{end}"))).unwrap_or_default();
+            if said.len() > *told {
+                let _ = to.write_all(&said[*told..]);
+                let _ = to.flush();
+                *told = said.len();
+            }
+        }
+        if ends {
+            return;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    std::process::exit(1);
+}
+
+/// `container exec [options] <id> <shell>`.
+fn exec(folder: &Path, args: &[String]) -> i32 {
+    let (Some(shell), shells) = (
+        args.last(),
+        std::fs::read_to_string(folder.join("shells")).unwrap_or_default(),
+    ) else {
+        return 125;
+    };
+    if !shells.lines().any(|s| s == shell) {
+        eprintln!("exec: \"{shell}\": executable file not found in $PATH");
+        return 127;
+    }
+    if !args.iter().any(|a| a == "--tty") {
+        return 0;
+    }
+    println!("this is {shell}");
+    for line in std::io::stdin().lines() {
+        match line.as_deref() {
+            Ok("exit") | Err(_) => break,
+            Ok(line) => println!("you said {line}"),
+        }
+    }
+    0
 }
 
 fn main() {
@@ -62,12 +111,32 @@ fn main() {
     while folder.join("wait").exists() {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let command = args
-        .iter()
-        .find(|a| COMMANDS.contains(&a.as_str()))
-        .map_or("none", String::as_str);
-    if command == "events" {
-        follow(&folder);
+    let at = args.iter().position(|a| COMMANDS.contains(&a.as_str()));
+    let command = at.map_or("none", |i| args[i].as_str());
+    let word = at.and_then(|i| args.get(i + 1)).map_or("", String::as_str);
+    match (command, word) {
+        ("events", _) => {
+            follow(&folder, "events");
+            std::process::exit(1);
+        }
+        ("container", "logs") if !folder.join("container-logs.code").exists() => {
+            follow(&folder, "logs");
+            std::process::exit(0);
+        }
+        ("container", "exec") => std::process::exit(exec(&folder, &args)),
+        _ => {}
+    }
+    let command = &if matches!(command, "container" | "volume") && word != "ls" {
+        format!("{command}-{word}")
+    } else {
+        command.to_owned()
+    };
+    let then = folder.join(format!("{command}.then"));
+    if then.exists() {
+        let _ = std::fs::rename(then, folder.join("container.out"));
+    }
+    while folder.join(format!("{command}.hold")).exists() {
+        std::thread::sleep(Duration::from_millis(5));
     }
     let read = |end: &str| std::fs::read(folder.join(format!("{command}.{end}")));
     let answer = read("out").unwrap_or_default();

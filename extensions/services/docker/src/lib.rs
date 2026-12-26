@@ -4,7 +4,10 @@
 //! checks, runs and stops them. Between two calls it keeps at most the one
 //! list whose pages are being read.
 
+mod actions;
 mod events;
+mod inspect;
+mod logs;
 mod place;
 mod tree;
 mod version;
@@ -13,11 +16,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ide_contracts::services::{
-    ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, OperationSink, ServiceProvider,
+    ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, LineSink, OperationSink,
+    ServiceProvider,
 };
 use ide_contracts::{
-    CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail, DetailField,
-    DetailSection, NodeId, OperationEnd, ProgramCall, ResourceNode, Status, Tone,
+    ActionNeeds, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
+    DetailField, DetailSection, NodeId, OperationEnd, ProgramCall, ResourceNode, Status,
+    TerminalPlan, Tone,
 };
 
 use place::Address;
@@ -182,6 +187,15 @@ impl ServiceProvider for Docker {
         node: &NodeId,
     ) -> Result<Detail, ContractError> {
         let target = Target::of(node).ok_or_else(gone)?;
+        if let Target::Container(id) = target {
+            let found = inspect::read(to, &[id])?;
+            let c = found.first().ok_or_else(gone)?;
+            return Ok(Detail {
+                title: c.name().to_owned(),
+                sections: c.detail(),
+                truncated: false,
+            });
+        }
         if target != Target::Engine {
             let (title, section) = tree::detail(to, target)?.ok_or_else(gone)?;
             return Ok(Detail {
@@ -234,15 +248,49 @@ impl ServiceProvider for Docker {
         })
     }
 
-    fn invoke(
+    fn needs(
         &self,
         _: &CallContext,
-        _: &ConnectionContext,
-        _: &str,
-        _: &[NodeId],
-        _: &OperationSink,
+        to: &ConnectionContext,
+        action: &str,
+        nodes: &[NodeId],
+    ) -> Result<ActionNeeds, ContractError> {
+        actions::needs(to, action, nodes)
+    }
+
+    fn invoke(
+        &self,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        action: &str,
+        nodes: &[NodeId],
+        progress: &OperationSink,
     ) -> Result<OperationEnd, ContractError> {
-        Err(ContractError::Unsupported)
+        actions::invoke(cx, to, action, nodes, progress)
+    }
+
+    fn terminal(
+        &self,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        action: &str,
+        node: &NodeId,
+    ) -> Result<TerminalPlan, ContractError> {
+        actions::terminal(cx, to, action, node)
+    }
+
+    fn stream(
+        &self,
+        _: &CallContext,
+        to: &ConnectionContext,
+        node: &NodeId,
+        stream: &str,
+        lines: &LineSink,
+    ) -> Result<(), ContractError> {
+        match Target::of(node) {
+            Some(Target::Container(id)) if stream == "logs" => logs::follow(to, id, lines),
+            _ => Err(ContractError::Unsupported),
+        }
     }
 
     fn watch(

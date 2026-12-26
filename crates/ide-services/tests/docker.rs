@@ -65,6 +65,8 @@ struct Fixture {
     /// Where the stand-in is, with the files that tell it what to do.
     bin: PathBuf,
     ide: Ide,
+    /// The last operation [`Fixture::ended`] told about.
+    told: u64,
 }
 
 fn fixture() -> Fixture {
@@ -85,6 +87,7 @@ fn fixture() -> Fixture {
         base,
         bin,
         ide,
+        told: 0,
     };
     f.says("version.out", VERSION);
     f
@@ -142,10 +145,14 @@ impl Fixture {
     }
 
     fn allow(&mut self, c: ServiceConnectionId) -> String {
+        self.allow_to(c, &[])
+    }
+
+    /// Look, and do these too.
+    fn allow_to(&mut self, c: ServiceConnectionId, more: &[ServiceClass]) -> String {
         let (request, endpoint) = self.asked(c).unwrap();
-        self.ide
-            .service_allow(request, &[ServiceClass::Inspect].into())
-            .unwrap();
+        let classes = more.iter().copied().chain([ServiceClass::Inspect]);
+        self.ide.service_allow(request, &classes.collect()).unwrap();
         endpoint
     }
 
@@ -690,4 +697,488 @@ fn a_list_that_cannot_be_read_says_why() {
                 .is_some_and(|e| e.contains(why))
         });
     }
+}
+
+// ---- DS-009: what can be done with a container ---------------------------
+
+use std::time::UNIX_EPOCH;
+
+use ide_core::contracts::{ContractError, DetailSection};
+use ide_core::output::OutputLine;
+use ide_core::services::{DetailView, Invoked, OperationState, StreamState};
+
+const EVERYTHING: [ServiceClass; 3] = [
+    ServiceClass::Operate,
+    ServiceClass::Destroy,
+    ServiceClass::Execute,
+];
+
+/// What `container inspect` says about one that has nothing unusual.
+fn described(id: &str, name: &str, host: &str) -> String {
+    format!(r#"[{{"Id":"{id}","Name":"/{name}","HostConfig":{host},"Mounts":[]}}]"#)
+}
+
+impl Fixture {
+    /// A connection that may do everything, with these containers shown.
+    fn with(&mut self, containers: &str) -> (Engine, ServiceConnectionId) {
+        self.says("container.out", containers);
+        let (engine, c) = self.open();
+        self.allow_to(c, &EVERYTHING);
+        self.connected(c);
+        let count = containers.lines().count();
+        self.wait("the containers", |ide| {
+            ide.service_expand(c, None);
+            rows(ide, c, "containers").len() == count
+        });
+        (engine, c)
+    }
+
+    /// Agree to what is asked, and return the question.
+    fn agree(&mut self) -> String {
+        self.wait("the question", |ide| ide.service_confirmation().is_some());
+        let q = self.ide.service_confirmation().unwrap().clone();
+        self.ide.service_confirm(q.id).unwrap();
+        format!(
+            "{} {}",
+            q.text.unwrap_or_default(),
+            q.elevated.unwrap_or_default()
+        )
+    }
+
+    /// How the operation asked for last ended, once what it touched was
+    /// read again.
+    fn ended(&mut self, c: ServiceConnectionId) -> OperationState {
+        let told = self.told;
+        self.wait("an end", |ide| {
+            let all = ide.service_operations(c);
+            all.iter()
+                .any(|o| o.id > told && !o.state.is_live() && o.reconciled)
+        });
+        let all = self.ide.service_operations(c);
+        let last = all.into_iter().max_by_key(|o| o.id).unwrap();
+        self.told = last.id;
+        last.state
+    }
+
+    /// The arguments after `container` of every call of this kind.
+    fn did(&self, word: &str) -> Vec<Vec<String>> {
+        let at = |c: &Vec<String>| {
+            let i = c.iter().position(|a| a == "container")?;
+            (c.get(i + 1)? == word).then(|| {
+                c[i + 2..]
+                    .iter()
+                    .filter(|a| !a.starts_with("env "))
+                    .cloned()
+                    .collect()
+            })
+        };
+        self.calls().iter().filter_map(at).collect()
+    }
+}
+
+#[test]
+fn a_container_offers_what_fits_its_state_and_each_action_does_one_thing() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    f.says("container-inspect.out", &described("a1", "api", "{}"));
+    let api = [node("c:a1")];
+    // Action, state before, state after, command, options, asked.
+    type Step = (
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        &'static str,
+        bool,
+    );
+    let all: [Step; 9] = [
+        ("stop", "running", Some("exited"), "stop", "", false),
+        ("start", "exited", Some("running"), "start", "", false),
+        ("restart", "running", Some("running"), "restart", "", false),
+        ("pause", "running", Some("paused"), "pause", "", false),
+        ("resume", "paused", Some("running"), "unpause", "", false),
+        ("stop", "paused", Some("exited"), "stop", "", false),
+        ("kill", "running", Some("exited"), "kill", "", true),
+        ("remove", "exited", None, "rm", "", true),
+        ("remove-running", "paused", None, "rm", "--force", true),
+    ];
+    let fits: [(&str, &[&str]); 9] = [
+        ("start", &["exited"]),
+        ("stop", &["running", "paused"]),
+        ("restart", &["running"]),
+        ("pause", &["running"]),
+        ("resume", &["paused"]),
+        ("kill", &["running"]),
+        ("remove", &["exited"]),
+        ("remove-running", &["running", "paused"]),
+        ("terminal", &["running"]),
+    ];
+    for (action, before, after, command, option, asks) in all {
+        f.says("container.out", &container("a1", "api", before, ""));
+        f.ide.service_refresh(c);
+        f.wait(before, |ide| {
+            rows(ide, c, "containers")
+                .first()
+                .is_some_and(|r| r.to_lowercase().starts_with(&format!("api {before}")))
+                && ide.service_action_check(c, action, &api).is_ok()
+        });
+        for (other, states) in fits {
+            let offered = f.ide.service_action_check(c, other, &api);
+            assert_eq!(
+                offered.is_ok(),
+                states.contains(&before),
+                "{other} while {before}: {offered:?}"
+            );
+        }
+        let then = after.map_or_else(String::new, |s| container("a1", "api", s, ""));
+        f.says(&format!("container-{command}.then"), &then);
+        let ran = f.did(command).len();
+        f.ide.service_invoke(c, action, &api).unwrap();
+        if asks {
+            f.wait("the question", |ide| ide.service_confirmation().is_some());
+            assert_eq!(f.did(command).len(), ran, "not before the person agrees");
+            let said = f.agree();
+            let what = if action == "kill" {
+                "cannot save"
+            } else {
+                "Volumes and the image stay"
+            };
+            assert!(said.contains(what), "{said}");
+        }
+        let end = f.ended(c);
+        assert!(
+            matches!(end, OperationState::Completed(_)),
+            "{action}: {end:?}"
+        );
+        let did = f.did(command);
+        let want: Vec<&str> = [option, "a1"]
+            .into_iter()
+            .filter(|a| !a.is_empty())
+            .collect();
+        assert_eq!(did[ran..], [want], "{action}");
+    }
+}
+
+/// A command that ends well may still have done less, and one that ends
+/// badly more, than it was asked.
+#[test]
+fn an_action_reports_what_the_engine_shows_afterwards() {
+    let mut f = fixture();
+    let two = |a: &str, b: &str| container("a1", "api", a, "") + &container("b1", "db", b, "");
+    let (_engine, c) = f.with(&two("running", "running"));
+    let both = [node("c:a1"), node("c:b1")];
+    let status = |text: &str| {
+        container("a1", "api", "exited", "")
+            .replace(r#""status":"exited""#, &format!(r#""status":"{text}""#))
+    };
+
+    f.says("container-stop.then", &two("exited", "running"));
+    f.says("container-stop.code", "1");
+    f.says("container-stop.err", "cannot stop container b1: tired\n");
+    f.ide.service_invoke(c, "stop", &both).unwrap();
+    let end = f.ended(c);
+    let OperationState::Failed(why) = &end else {
+        panic!("{end:?}");
+    };
+    assert!(why.contains("1 of 2") && why.contains("tired"), "{why}");
+    f.shows(c, "containers", &["api Exited", "db Running"]);
+
+    // It ends well, but nothing changed.
+    std::fs::remove_file(f.bin.join("container-stop.code")).unwrap();
+    f.ide.service_invoke(c, "stop", &both[1..]).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Failed(_)));
+
+    // By force, after the time it had.
+    f.says(
+        "container-stop.then",
+        &(container("a1", "api", "exited", "")
+            + &container("b1", "db", "exited", "")
+                .replace(r#""status":"exited""#, r#""status":"Exited (137) now""#)),
+    );
+    f.ide.service_invoke(c, "stop", &both[1..]).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Completed(m) if m.contains("by force")));
+
+    // Started, and gone again with an error of its own.
+    f.says("container-inspect.out", &described("a1", "api", "{}"));
+    f.says("container-start.then", &status("Exited (3) now"));
+    f.ide.service_invoke(c, "start", &both[..1]).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Completed(m) if m.contains("exit code 3")));
+
+    // The engine could not start it: that it is `exited` says nothing.
+    f.says("container-start.code", "1");
+    f.says("container-start.err", "port is already allocated\n");
+    f.ide.service_invoke(c, "start", &both[..1]).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Failed(m) if m.contains("already allocated")));
+}
+
+/// Nobody knows what an engine did that no longer answers, or that a
+/// person stopped waiting for. What is there is read again.
+#[test]
+fn an_interrupted_action_is_uncertain_and_read_again() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    let api = [node("c:a1")];
+    f.says("container-stop.then", &container("a1", "api", "exited", ""));
+    f.says("container-stop.hold", "");
+    f.ide.service_invoke(c, "stop", &api).unwrap();
+    let then = f.bin.join("container-stop.then");
+    f.wait("what it does", |_| !then.exists());
+    let id = f.ide.service_operations(c).last().unwrap().id;
+    f.ide.service_cancel_operation(id);
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Uncertain(_)), "{end:?}");
+    f.shows(c, "containers", &["api Exited"]);
+    std::fs::remove_file(f.bin.join("container-stop.hold")).unwrap();
+
+    f.says("container.out", &container("a1", "api", "running", ""));
+    f.ide.service_refresh(c);
+    f.shows(c, "containers", &["api Running"]);
+    f.says("container.code", "1");
+    f.says("container-stop.code", "1");
+    f.says(
+        "container-stop.err",
+        "Cannot connect to the Docker daemon\n",
+    );
+    f.ide.service_invoke(c, "stop", &api).unwrap();
+    // Reading again fails too, so it stays unsure.
+    f.wait("an end", |ide| {
+        let all = ide.service_operations(c);
+        all.len() == 2 && all.iter().all(|o| !o.state.is_live())
+    });
+    let all = f.ide.service_operations(c);
+    let last = &all.iter().max_by_key(|o| o.id).unwrap().state;
+    assert!(
+        matches!(last, OperationState::Uncertain(m) if m.contains("Cannot connect")),
+        "{last:?}"
+    );
+}
+
+/// Starting a container that reaches outside itself runs code with those
+/// rights.
+#[test]
+fn starting_with_unusual_rights_needs_execute_and_is_asked_about() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "exited", ""));
+    let api = [node("c:a1")];
+    f.says(
+        "container-inspect.out",
+        &described("a1", "api", r#"{"Privileged":true,"NetworkMode":"host"}"#),
+    );
+    f.says(
+        "container-start.then",
+        &container("a1", "api", "running", ""),
+    );
+    f.ide.service_invoke(c, "start", &api).unwrap();
+    f.wait("the question", |ide| ide.service_confirmation().is_some());
+    assert!(f.did("start").is_empty());
+    let q = f.ide.service_confirmation().unwrap();
+    assert!(q.classes.contains(&ServiceClass::Execute));
+    let said = f.agree();
+    assert!(
+        said.contains("api is privileged") && said.contains("network"),
+        "{said}"
+    );
+    assert!(matches!(f.ended(c), OperationState::Completed(_)));
+
+    // A volume that is a folder of the computer in disguise.
+    f.says("container.out", &container("a1", "api", "exited", ""));
+    f.ide.service_refresh(c);
+    f.shows(c, "containers", &["api Exited"]);
+    let ran = f.did("start").len();
+    let volume = r#""Mounts":[{"Type":"volume","Name":"data","Source":"/x","RW":true}]"#;
+    f.says(
+        "container-inspect.out",
+        &described("a1", "api", "{}").replace(r#""Mounts":[]"#, volume),
+    );
+    f.says(
+        "volume-inspect.out",
+        r#"{"name":"data","options":{"type":"none","o":"bind","device":"/etc"}}"#,
+    );
+    f.ide.service_invoke(c, "start", &api).unwrap();
+    f.wait("the question", |ide| ide.service_confirmation().is_some());
+    let why = f.ide.service_confirmation().unwrap().elevated.clone();
+    assert_eq!(why.as_deref(), Some("api can change /etc."));
+    f.ide.service_decline();
+    // Nobody could tell what it is: it does not start.
+    f.says("volume-inspect.code", "1");
+    f.ide.service_invoke(c, "start", &api).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Failed(m) if m.contains("volumes")));
+    assert_eq!(f.did("start").len(), ran);
+    f.says(
+        "container-inspect.out",
+        &described("a1", "api", r#"{"Privileged":true}"#),
+    );
+
+    // It got more rights between the question and the answer.
+    f.says("container.out", &container("a1", "api", "exited", ""));
+    f.ide.service_refresh(c);
+    f.shows(c, "containers", &["api Exited"]);
+    let ran = f.did("start").len();
+    f.ide.service_invoke(c, "start", &api).unwrap();
+    f.wait("the question", |ide| ide.service_confirmation().is_some());
+    f.says(
+        "container-inspect.out",
+        &described("a1", "api", r#"{"Privileged":true,"PidMode":"host"}"#),
+    );
+    f.agree();
+    assert!(matches!(f.ended(c), OperationState::Failed(_)));
+    assert_eq!(f.did("start").len(), ran);
+
+    // Somebody who allowed only to operate cannot start it at all.
+    f.allow_to(c, &[ServiceClass::Operate]);
+    f.connected(c);
+    f.shows(c, "containers", &["api Exited"]);
+    f.ide.service_invoke(c, "start", &api).unwrap();
+    assert!(matches!(f.ended(c), OperationState::Failed(m) if m.contains("execute")));
+    assert_eq!(f.did("start").len(), ran);
+    // One without them needs no question.
+    f.says("container-inspect.out", &described("a1", "api", "{}"));
+    f.says(
+        "container-start.then",
+        &container("a1", "api", "running", ""),
+    );
+    assert!(matches!(
+        f.ide.service_invoke(c, "start", &api),
+        Ok(Invoked::Preparing)
+    ));
+    assert!(matches!(f.ended(c), OperationState::Completed(_)));
+}
+
+/// Every value of the details as a person sees it. `Debug` hides more.
+fn values(ide: &Ide, c: ServiceConnectionId, node: &NodeId) -> String {
+    let Some(DetailView::Ready(detail)) = ide.service_detail(c, node) else {
+        return String::new();
+    };
+    let one = |s: &DetailSection| match s {
+        DetailSection::Fields { rows, .. } => rows
+            .iter()
+            .map(|r| format!("{}={}\n", r.key, r.value))
+            .collect(),
+        other => format!("{other:?}\n"),
+    };
+    detail.sections.iter().map(one).collect()
+}
+
+#[test]
+fn details_hide_what_may_be_secret_until_it_is_asked_for() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    f.says(
+        "container-inspect.out",
+        r#"[{"Id":"a1","Name":"/api","Path":"serve","Args":["--token=planted"],
+            "State":{"Status":"running","StartedAt":"2026-12-26T15:24:41.5Z"},
+            "Config":{"Image":"shop:1","Env":["MODE=planted"],"Labels":{"team":"shop"}},
+            "Mounts":[{"Type":"volume","Name":"data","Destination":"/data","RW":true}],
+            "NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}]}}}]"#,
+    );
+    let api = node("c:a1");
+    f.ide.service_open_detail(c, &api);
+    let said = |ide: &Ide| values(ide, c, &api);
+    f.wait("the details", |ide| said(ide).contains("127.0.0.1:8080"));
+    let text = said(&f.ide);
+    for part in ["2026-12-26 15:24:41 UTC", "/data", "MODE", "team"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("planted"), "{text}");
+    // How it runs comes after its state.
+    f.ide.service_reveal(c, &api, 1, 0, true);
+    let text = said(&f.ide);
+    assert!(text.contains("Command=serve --token=planted"), "{text}");
+    assert!(!text.contains("MODE=planted"), "the others stay hidden");
+    // Nor does it get into what Sorite says elsewhere.
+    for channel in f.ide.output_channels() {
+        let page = f.ide.output_since(&channel.id, 0, 500).unwrap();
+        assert!(!format!("{page:?}").contains("planted"), "{}", channel.id);
+    }
+}
+
+#[test]
+fn logs_are_followed_with_their_times_and_their_end_is_told() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    let api = node("c:a1");
+    f.says(
+        "logs.out",
+        "2026-12-26T15:25:06.585044456Z hello\n2026-12-26T15:25:07Z \u{1b}[31mred\u{1b}[0m\n",
+    );
+    f.says("logs.err", "2026-12-26T15:25:08Z oh no\n");
+    let id = f.ide.service_open_stream(c, &api, "logs").unwrap();
+    f.ide.service_streams_shown(&[id].into());
+    let lines = |ide: &Ide| {
+        let channel = &ide.service_stream(id).unwrap().channel;
+        let page = ide.output_since(channel, 0, 100);
+        page.map(|p| p.lines).unwrap_or_default()
+    };
+    f.wait("the lines", |ide| lines(ide).len() == 3);
+    let got = lines(&f.ide);
+    let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["hello", "red", "oh no"]);
+    // The times are those Docker gave.
+    let second = |l: &OutputLine| l.at.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let hello = got.iter().find(|l| l.text == "hello").unwrap();
+    assert_eq!(second(hello), 1_798_298_706);
+    let args = &f.did("logs")[0];
+    assert!(args.contains(&"--follow".into()) && args.contains(&"--tail=2000".into()));
+    f.says("logs.end", "");
+    f.wait("its end", |ide| {
+        ide.service_stream(id).unwrap().state == StreamState::Ended
+    });
+
+    // A container whose logs go elsewhere.
+    f.says("container-logs.code", "1");
+    f.says(
+        "container-logs.err",
+        "Error response from daemon: configured logging driver does not support reading\n",
+    );
+    f.ide.service_restart_stream(id).unwrap();
+    f.wait("the reason", |ide| {
+        format!("{:?}", ide.service_stream(id).unwrap().state).contains("does not support reading")
+    });
+}
+
+#[test]
+fn a_terminal_uses_the_best_shell_the_container_has() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", ""));
+    let api = [node("c:a1")];
+    f.ide.service_invoke(c, "terminal", &api).unwrap();
+    f.agree();
+    let end = f.ended(c);
+    assert!(
+        matches!(&end, OperationState::Failed(m) if m.contains("no shell")),
+        "{end:?}"
+    );
+    assert!(f.ide.terminals().is_empty());
+
+    f.says("shells", "ash\nsh\n");
+    f.ide.service_invoke(c, "terminal", &api).unwrap();
+    f.agree();
+    f.wait("the terminal", |ide| !ide.terminals().is_empty());
+    let t = f.ide.terminals()[0].0;
+    f.wait("its shell", |ide| {
+        ide.terminal(t).unwrap().contents().contains("this is sh")
+    });
+    let last = f.did("exec").pop().unwrap();
+    assert_eq!(
+        last,
+        [
+            "--interactive",
+            "--tty",
+            "--env",
+            "TERM=xterm-256color",
+            "a1",
+            "sh"
+        ]
+    );
+    f.ide.close_terminal(t);
+    // Without the permission there is none.
+    f.allow_to(c, &[ServiceClass::Operate]);
+    f.connected(c);
+    f.wait("the containers", |ide| {
+        rows(ide, c, "containers").len() == 1
+    });
+    assert!(matches!(
+        f.ide.service_invoke(c, "terminal", &api),
+        Err(ContractError::Denied { .. })
+    ));
 }

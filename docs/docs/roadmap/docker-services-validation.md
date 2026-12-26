@@ -618,3 +618,73 @@ Session 27 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 - An image's use is what the engine counts; an engine that does not count shows only images without a name as unused.
 - Environment variables, ports in detail, mounts and labels are not in the details yet: they need `docker inspect` and its hiding of secrets (DS-009).
 - Docker Desktop, and any engine on macOS or Windows: not tried. There the stand-in is used.
+
+
+## DS-009: containers: actions, details, logs and terminals {#ds-009}
+
+Done on 2026-12-26 on Linux, with the same engine and tools as [DS-007](#ds-007). What people see is in the [Docker guide](../guides/docker.md#work-with-containers).
+
+![The Services window in the light theme with the logs of a container. A line of its error output is red.](/img/docs/guides/services/logs-light.png)
+
+### What changed {#ds-009-changes}
+
+| Where | What |
+|---|---|
+| `extensions/services/docker` | `actions.rs`: nine actions and the choice of a shell. `inspect.rs`: details, what may be secret, rights outside the container. `logs.rs`: following, times and order. The manifest declares the actions, the stream and eleven more commands |
+| `crates/ide-terminal`, `crates/ide-core/src/terminals.rs` | A terminal inside a service is told its size again for a few seconds ([why](#ds-009-found)) |
+| `crates/ide-services/tests` | Seven tests with the stand-in, four with the real engine |
+| `tools/docs/services-demo.sh` | Its containers write lines and have a shell |
+
+The Services contract stays at 1.4: nothing had to be added to it.
+
+### Decisions {#ds-009-decisions}
+
+- **A container's kind follows its state** (running, paused, stopped), so only what fits is offered. The id stays the same.
+- **What an action achieved is read, not assumed.** After the command Sorite lists the containers. "Stopped by force", "ended at once with exit code 3" and "1 of 2" come from there. A cancelled command, or an engine that no longer answers, is "outcome unknown".
+- **Unusual rights need Run code and a question that names them**: privileged mode, folders of the computer, devices, added capabilities, shared namespaces, switched-off protections, Docker's own socket. They are looked up twice, before the question and just before the start. If they changed in between, nothing starts. A restart is treated like a start.
+- **Removing never forces a running container** unless the person chose **Stop and Remove**. Volumes are never removed with it.
+- **Every environment value is hidden**, whatever its name. Commands, labels and messages are hidden when their words suggest a secret.
+- **A shell is found by starting it** without input, where it ends at once. There is no list of images.
+- **`exec --privileged` is refused** by the manifest, besides the options that lead elsewhere.
+
+### Requirements {#ds-009-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Start, stop, restart, pause, resume, kill, remove | Done | `a_container_offers_what_fits_its_state_and_each_action_does_one_thing`; with the engine `a_container_is_operated_and_the_engine_agrees` |
+| Report what happened; interrupted is uncertain and read again | Done | `an_action_reports_what_the_engine_shows_afterwards`, `an_interrupted_action_is_uncertain_and_read_again` |
+| Unusual rights need Execute and an elevated question | Done | `starting_with_unusual_rights_needs_execute_and_is_asked_about`, `what_a_container_reaches_outside_itself_is_said`; a mounted folder with the engine |
+| Details with hidden values | Done | `details_hide_what_may_be_secret_until_it_is_asked_for`, `values_that_can_be_secrets_are_hidden_and_never_printed` |
+| Planted secrets not in logs, notifications or diagnostics | Done | `a_planted_secret_stays_in_the_details` (engine): not in operations, connections, notifications, output channels or files Sorite keeps |
+| Logs: follow, tail, times | Done | `logs_are_followed_with_their_times_and_their_end_is_told`; `a_flood_of_logs_is_followed_and_bounded` (engine) |
+| Terminal: shell by probing, size, exit | Done | `a_terminal_uses_the_best_shell_the_container_has`; `a_terminal_in_a_container_has_a_size_and_ends_with_its_shell` (engine) |
+
+### Measurements {#ds-009-measurements}
+
+One run each on the Linux VM (4 cores), debug build, Docker Engine 29.9.3. Each time runs from the request until the row was read again.
+
+| What | Time |
+|---|---|
+| Pause, resume | 61 ms, 60 ms |
+| Start, stop, restart | 152 ms, 109 ms, 223 ms |
+| Kill, remove | 96 ms, 72 ms |
+| Terminal until it is open | 171 ms |
+| 300,000 log lines until the last was there | 1.04 s, session busy for at most 2.8 ms at once, 2,000 lines kept |
+
+### Found on the way {#ds-009-found}
+
+- **A terminal could keep the wrong size.** Docker's program reads the size when it connects and listens for changes 20 to 40 ms later. The window gives a terminal its size in just that time, so programs in the container could go on with 24 by 80. This showed with the real engine only. Sorite now tells the size again after 0.25, 1, 3 and 8 s. Only terminals inside services do this. `a_size_missed_while_connecting_is_told_again` covers it without Docker.
+- **Lines of the two outputs were mixed.** They come through two pipes. Sorite holds lines for 50 ms and sorts them by Docker's times. A flood is not held.
+- **A volume can be a folder of the computer under another name** (`--opt type=none --opt o=bind --opt device=/etc`). The first version did not ask about it before a start. Sorite now looks up how each volume was made; when Docker cannot say, the container does not start. Covered with the stand-in and with the engine.
+- **Two buttons had the same picture** in the first screenshots: refresh and restart. Restart is in the context menu only.
+
+### Used with Sorite itself {#ds-009-dogfooding}
+
+Session 28 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the change before it was finished: 6 calls, 1 refused, 92 s waiting, of which 90 s while rust-analyzer loaded. The question was which other places start a terminal that passes its size on. Before the server was ready one question was refused and one was answered "No references found", marked as incomplete; both were asked again. Then two answers in 0.7 and 0.4 s named all three places that start a terminal. The third starts run configurations: a container run interactively (DS-015) will need the same treatment. No saving of time or tokens is claimed.
+
+### Limits {#ds-009-limits}
+
+- **Not tried:** Docker Desktop, Windows containers, and any engine on macOS or Windows. There the stand-in is used. The shells `powershell.exe` and `cmd.exe` are looked for but were never started.
+- **A secret with an ordinary name can show** in a command, a label or a log line. Logs get the host's general hiding only.
+- `docker exec` leaves a program running in the container when its terminal is closed. Sorite does not look for it.
+- Actions on a whole Compose project come with DS-011.

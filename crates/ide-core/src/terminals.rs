@@ -97,6 +97,7 @@ impl TerminalState {
         spec.args = args;
         spec.env = tool.env.clone();
         spec.clean = true;
+        spec.relays = true;
         let terminal =
             Terminal::spawn(spec, std::sync::Arc::clone(cx.waker)).map_err(|e| e.to_string())?;
         self.next += 1;
