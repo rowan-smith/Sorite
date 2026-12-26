@@ -1662,6 +1662,7 @@ impl ResolveJob {
             cancel: &self.cancel,
             owner: format!("dependencies:{}", self.provider.id()),
             operation: 0,
+            holder: ide_process::Holder::Person,
             deadline: RESOLVE_TIME,
             limit: MAX_RESOLVE_OUTPUT,
             stderr_lines: 12,

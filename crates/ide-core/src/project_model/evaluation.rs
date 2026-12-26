@@ -470,6 +470,7 @@ impl Job {
                 cancel: &self.cancel,
                 owner: format!("project-model:{}", self.provider.id()),
                 operation: 0,
+                holder: ide_process::Holder::Person,
                 deadline: STEP_TIME,
                 limit: MAX_EVALUATION_OUTPUT,
                 stderr_lines: STDERR_LINES,

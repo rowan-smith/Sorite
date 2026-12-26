@@ -5,9 +5,9 @@ sidebar_label: Agentic operation validation
 
 # Agentic operation validation
 
-:::info[In progress]
+:::info[Final checkpoint reported]
 
-Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/agentic/`, AG-001 to AG-019), which runs in Phase 4 after P4-001 ([Phase 4 validation](./phase-4-validation.md)). A package is marked done only with the evidence in its section below. Performance figures are advisory and never a CI, merge or release gate (AGENTS.md). **The AI debugger-control exclusion stays in force until the AG-006 access-policy decision**, and agentic debugging reaches normal sessions only after AG-011 validation and the owner's acceptance at AG-012.
+Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/agentic/`, AG-001 to AG-019). A package is marked done only with the evidence in its section below; the older sections say what was true when they were written. Performance figures are advisory and never a CI, merge or release gate (AGENTS.md). Agentic debugging has been available in normal sessions on verified Linux and Windows configurations since 2026-12-22; macOS refuses every agent operation. The whole queue is traced in [AG-019](#ag-019).
 
 :::
 
@@ -26,7 +26,14 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-009 | Evidence model, prediction comparison, diagnosis and verification | Done ([below](#ag-009)); verification runs carried to AG-013 |
 | AG-010 | Native agent session views | Done ([below](#ag-010)) |
 | AG-011 | Security review and adversarial validation | Done ([below](#ag-011)) |
-| AG-012 to AG-019 | Stage B checkpoint, Stage C and the final checkpoint | Not started; placement in [the plan](./agentic-operation.md#placement-in-the-programme) |
+| AG-012 | Checkpoint B: containment and normal sessions (STOP) | Closed 2026-12-22 ([below](#ag-012-normal-sessions)) |
+| AG-013 | Testing and coverage | Done ([below](#ag-013)) |
+| AG-014 | Profiling, compiler listings and artifacts | Done ([below](#ag-014)) |
+| AG-015 | Language intelligence, version control and package proposals | Done ([below](#ag-015)) |
+| AG-016 | Docker Services orchestration | **Not built**: waits for DS-016 ([deferral](#ag-019-deferred)) |
+| AG-017 | HTTP client | Done ([below](#ag-017)) |
+| AG-018 | Database tooling | **Not built**: database tooling is not approved ([deferral](#ag-019-deferred)) |
+| AG-019 | Final checkpoint (STOP) | Reported, waiting for the owner ([below](#ag-019)) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -1233,3 +1240,99 @@ The test waited for evidence by calling `agent_test_results` in a loop. Each cal
 - Load: 8 runs of `agent_tests` beside 3 parallel copies looping 5 times each: no failures.
 - Windows, macOS and physical-machine verification remain outstanding as recorded elsewhere; this correction does not change them.
 
+## AG-019: Final checkpoint {#ag-019}
+
+Date: 2026-12-26. Every package that could be built is built. Two wait for work outside this queue. **The queue stops here for the owner's review.**
+
+### The plan, requirement by requirement {#ag-019-plan}
+
+| Requirement ([plan, section 1](./agentic-operation.md)) | Result |
+|---|---|
+| The exclusion stays until a proposed record is approved | Kept until AG-006; replaced by operation classes on 2026-12-18, in normal sessions since 2026-12-22 (owner decisions) |
+| Launch approved configurations | [AG-007](#ag-007): only configurations the charter names, unchanged since approval. A configuration that builds first, runs steps first, attaches, opens a page or starts a module by name is refused |
+| Agent breakpoints | [AG-007](#ag-007): a layer of their own, never saved, never sent to the person's sessions |
+| Execution control, inspection by capability | [AG-008](#ag-008), [AG-011](#ag-011-adapters): lldb-dap 18 on Linux and 22 on Windows; every other adapter is refused |
+| Read-only disassembly | Built and tested with the test adapter. **Refused with every real adapter**: `disassemble` is in no real adapter's verified list |
+| Prediction compared with observation | [AG-009](#ag-009) |
+| Controlled termination, takeover, cleanup | [AG-005](#ag-005), [ADR 0102](../adr/0102-agent-process-containment.md) |
+| Diagnosis from evidence, reviewed changes | [AG-009](#ag-009): claims cite evidence; a fix is a proposal the person applies |
+| Verification tests | [AG-013](#ag-013) |
+| Observed, predicted and hypothesis kept apart | [AG-009](#ag-009), [AG-010](#ag-010) |
+| Tests, coverage, profiling, listings, artifacts, language intelligence, version control, packages, HTTP | [AG-013](#ag-013), [AG-014](#ag-014), [AG-015](#ag-015), [AG-017](#ag-017) |
+| Docker Services, databases | **Not built** ([deferral](#ag-019-deferred)) |
+| Evaluation, attach, sensitive memory | Not built, no class exists; each needs its own record and approval |
+| Memory modification | Cannot be expressed: no class, no request on the agent path |
+| No interface automation, no free command dispatch, no backend of its own | Agent operations are registered capabilities over the person's own subsystems; commands reach an agent only with a descriptor (`commands_reach_agents_only_through_their_descriptor_and_ownership`) |
+| Sorite with AI off is complete and pays nothing | `with_ai_off_*` tests; [AW-013](./agentic-workbench-validation.md#aw-013): start-up, idle memory, threads and CPU are the same with AI off and on |
+
+### Owner decisions and security amendments {#ag-019-decisions}
+
+| Decision | State |
+|---|---|
+| D1 placement, D2 and D3 records | Followed; ADRs 0076 and 0077 accepted at AG-006 |
+| D4 one live agent debug session in all | `a_child_session_counts_against_the_one_live_agent_debug_session`, `aggregate_limits_hold_across_sessions` |
+| D5 a removed breakpoint stays removed | `agent_debug` (AG-007) |
+| D6 audit kept 30 days, 256 sessions, no values by default | [AG-003](#ag-003); values only by a choice in the request dialog; export from the Agents window |
+| D7 the person's session is read only with permission for it | `the_persons_session_is_read_only_with_a_grant_and_never_controlled` |
+| D8 takeover | [ADR 0102](../adr/0102-agent-process-containment.md); a program that a takeover reaches keeps running for the person |
+| D9 budgets | Provisional defaults unchanged; accepted at AG-012 |
+| D10 no standing charters | None exists |
+| D11 external agents | Development adapter only (P4-034A, P4-034B, owner acceptance); no production adapter |
+| D12 Stage C scope | As delivered above |
+
+| Amendment | Evidence |
+|---|---|
+| 1 breakpoint expressions | Security tests 11 and 17 |
+| 2 policy versus availability | Test 18; product builds are checked on three systems (`tools/ci/agent_product.py`) |
+| 3 authorisation through nested calls | Tests 1, 2, 12 and 13 |
+| 4 adapter inspection | Test 17: a table of verified adapters, everything else refused |
+| 5 interruption and takeover | Tests 5, 6 and 14 |
+| 6 aggregate limits and audit | Tests 8, 15 and 16 |
+| 7 broader orchestration | [AG-013](#ag-013) to [AG-017](#ag-017): "never touches the person's" tests in each |
+
+The [18 mandatory security tests](./agentic-operation-security.md#mandatory-tests-before-the-access-rule-changes) are all covered. Test 7's open part, hostile test names, closed with [AG-013](#ag-013): results reach the model as counts and ids, as data. Tests that were renamed since their section was written: `product_builds_allow_agents_no_operation_class` became the product checks of `ide-agent-product`, `no_operation_class_is_allowed_to_agents_before_the_owner_decides` ended with the owner's decision, `prediction_is_refused_outside_the_charter_and_test_runs_stay_out` is `…_and_tasks_stay_out`, and `an_inherited_descriptor_refuses_the_agent_tree` is `inherited_descriptors_never_reach_the_agent_tree` (E-07).
+
+### Found and fixed at this checkpoint {#ag-019-fix}
+
+**Product defect (containment).** Everything an agent starts must run as its session's, under the session's limits. The converter of a recording did not: when an agent profiled a Java or Python program, `jfr` or `memray` turned the recording into a profile as a process of the person. It read a file the agent's program had written, with a time limit but without the session's memory, process and CPU limits. It now runs under the session that answers for the recording (`an_agents_capture_is_converted_under_its_sessions_limits`). When the session has ended first, the recording is the person's, and so is its conversion.
+
+It was found by listing who marks a process as an agent's, with Sorite itself: session 20 of the [persistent CLI](./phase-4-validation.md#persistent-cli), 4 calls, none refused, 107.4 s, of which 105.8 s for rust-analyzer to load. The 11 references to `held_by` in 1.6 s showed tasks, listings and debug adapters; the shared function that runs providers' tools was missing from them. A text search finds the same lines in this case.
+
+### Platforms {#ag-019-platforms}
+
+Extended run 51855299547 on `8e62eea4` (CI runners):
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Agent tests in the core (15 files, 143 tests) | 143 passed | 141 passed; 2 are for Linux and macOS only | 143 passed |
+| Product build checks | 6, and 7 of 7 with the real lldb-dap | 6 | 6 (every agent operation refused) |
+| Kernel limits on real systemd | All passed | Not applicable | Not applicable |
+| Real lldb-dap agent session | Passed in this run | Last passed 2026-12-22 (run 50997213900, 7 of 7); not part of this run | Off |
+
+Later run 51860618296 on `acb2c886`: Rust passed on Linux and macOS and debug acceptance passed; Windows was still running when this was written, and the four macOS dev builds were cancelled (**not verified**). The fix below was tested on Linux only so far (38 core suites); the extended run on its commit is to be recorded here.
+
+Physical machines, Wayland and other distributions: not exercised (FINAL-000, ADR 0098).
+
+### Deferred, with the owner's agreement asked {#ag-019-deferred}
+
+| Package | Why | Proposed |
+|---|---|---|
+| AG-016 Docker Services | Needs the Docker provider (DS-007 to DS-016), which waits for the runtime decision ([ADR 0116](../adr/0116-executable-extension-runtime.md)) | Behind P4-043, after DS-016. AI has no service operation until then |
+| AG-018 Databases | Database tooling (P4-028, P4-029) is not approved | Behind P4-043, only if it is approved |
+
+### Limits that remain {#ag-019-limits}
+
+1. **An agent cannot build before it debugs.** It may debug only a program that exists. After the person applies its fix it can run the tests, which build what they need, but it cannot rebuild and debug the program again: the person builds first. Whether a program is older than its sources is not checked. Tasks were kept out of agent sessions at AG-006; allowing one build step of a chartered configuration is a decision for the owner.
+2. **One debug adapter.** Rust, C and C++ only. debugpy and netcoredbg may run code while they show a value, js-debug and the Java adapter are not verified. Agents are refused with all four.
+3. **macOS** has no agent operation: there is no complete containment ([ADR 0102](../adr/0102-agent-process-containment.md)).
+4. **Containment is not a sandbox.** An approved program runs with the person's rights. Without a systemd user session, limits on Linux are watched rather than enforced by the kernel.
+5. An HTTP request in flight when the session ends is not cancelled; the agent can no longer read its answer.
+6. The audit file on Windows has the permissions of the per-user folder it is in, no list of its own.
+7. No comparison of an agent with and without Sorite has been made: model runs need the owner's consent and a cost limit (P4H-018). Nothing here says that agents work better.
+
+### Decisions left to the owner {#ag-019-open}
+
+- Accept the queue as complete, with AG-016 and AG-018 deferred as above.
+- A build step for agents (limit 1).
+- Expression evaluation, attach, sensitive memory and database queries: nothing is proposed. Each needs its own record.
+- Removing the queue folder: it stays until AG-016 and AG-018 are placed or dropped.

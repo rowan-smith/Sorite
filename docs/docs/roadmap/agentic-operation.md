@@ -5,9 +5,9 @@ sidebar_label: Agentic operation plan
 
 # Agentic IDE operation and debugging: plan
 
-:::caution[Status: approved 2026-12-12, not implemented]
+:::info[Status: implemented, final checkpoint reported]
 
-Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). Nothing is implemented and no implementation begins before the approved placement (start of Phase 4). Phase 3 036 is unchanged and the current queues are not interrupted. **AI control of the debugger stays excluded** until the access-policy decision at AG-006, and agentic debugging reaches normal sessions only after AG-011 validation, the owner's acceptance of containment at AG-012 and a **separate** owner decision authorising normal sessions. Containment was accepted on 2026-12-21; normal-session use is not yet authorised ([AG-012 acceptance](./agentic-operation-validation.md#ag-012-acceptance)).
+Requested by the owner on 2026-12-11 and **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). ADRs 0076 and 0077 were accepted at AG-006 on 2026-12-18. Agentic debugging has been available in normal sessions on verified Linux and Windows configurations since 2026-12-22, and stays off on macOS. Everything but Docker Services (AG-016) and databases (AG-018) is built; the plan is traced in [AG-019](./agentic-operation-validation.md#ag-019). The text below is the plan as approved.
 
 :::
 

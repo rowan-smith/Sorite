@@ -313,7 +313,7 @@ On Linux and Windows an agent can debug a program to gather evidence: it launche
 3. While the session runs, the status bar shows "Agent session N" with **Interrupt**, **Take Over** and **End**. The agent's breakpoints are diamonds in the gutter, and its debug session is labelled "(agent session N)". Your own breakpoints and sessions are never touched.
 4. **Take Over** hands the debug session to you. **End** stops what the agent started and removes its breakpoints.
 
-**What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
+**What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. The program must be built already: a configuration that builds first is refused, so build it yourself after you accept a change. See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
 
 **Limits.** Each session has limits on minutes, operations, breakpoints, launches and stops, which you can narrow in the dialog. The agent's processes run under process limits set under `[ai.agent.limits]` (`memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`). The session card says whether each limit is enforced by the kernel, monitored by Sorite or unavailable. This is resource containment, not a security sandbox: approve only configurations you would run yourself.
 

@@ -502,6 +502,7 @@ impl Job {
             cancel: &self.cancel,
             owner: format!("template:{}", p.template),
             operation: self.operation,
+            holder: ide_process::Holder::Person,
             deadline: GENERATOR_DEADLINE,
             limit: GENERATOR_OUTPUT,
             stderr_lines: 40,

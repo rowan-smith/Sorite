@@ -5,9 +5,9 @@ sidebar_label: Agentic operation security
 
 # Agentic operation security assessment
 
-:::caution[Status: approved plan, not implemented]
+:::info[Status: implemented and reviewed]
 
-Updated 2026-12-12 with the owner's decisions and security amendments 1 to 7 (threats T17 to T23, tests 11 to 18). Threat model for [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](../adr/0077-controlled-agentic-debugging.md), prepared 2026-12-11 for the owner's review. Specification: [Agentic operation](../architecture/platform/agentic-operation.md). Nothing is built; the AI debugger-control exclusion stays in force until the AG-006 policy decision, and agentic debugging reaches normal sessions only after AG-011 and the owner's acceptance at AG-012.
+Threat model for [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](../adr/0077-controlled-agentic-debugging.md), prepared 2026-12-11 and updated 2026-12-12 with the owner's decisions and security amendments 1 to 7 (threats T17 to T23, tests 11 to 18). The [18 mandatory tests](#mandatory-tests-before-the-access-rule-changes) exist and pass; results, the independent review and what remains are in the ledger ([AG-011](./agentic-operation-validation.md#ag-011), [AG-019](./agentic-operation-validation.md#ag-019)). Process containment was added by [ADR 0102](../adr/0102-agent-process-containment.md). Specification: [Agentic operation](../architecture/platform/agentic-operation.md).
 
 :::
 

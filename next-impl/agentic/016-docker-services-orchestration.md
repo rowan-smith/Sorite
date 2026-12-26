@@ -2,6 +2,8 @@
 
 **Task identifier:** AG-016. **Queue:** agentic operation, Stage C. **Priority:** P3.
 
+**Blocked:** needs the Docker provider (DS-016), which waits for the runtime decision (ADR 0116). AG-019 asks the owner to move it behind P4-043.
+
 ## Objective
 
 Lifecycle of services created by agent-launched approved configurations, and bounded reads.

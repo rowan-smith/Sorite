@@ -17,7 +17,9 @@ use ide_core::config::ConfigPaths;
 use ide_core::debug::Holder;
 use ide_core::languages::LanguageId;
 use ide_core::languages::profiling::ProfileKind;
-use ide_core::languages::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
+use ide_core::languages::profiling::{
+    CAPTURE_PLACEHOLDER, CaptureFormat, ProfileConversion, ProfilePlan, ProfileRequest,
+};
 use ide_core::languages::provider::{
     CancelToken as ProviderCancel, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
     ProviderRole, WorkspaceSnapshot,
@@ -109,7 +111,17 @@ impl LanguageProvider for Prof {
             format: CaptureFormat::Folded,
             capture_on_stop: false,
             requires: "nothing".into(),
-            convert: None,
+            // Its converter prints the capture after a while.
+            convert: (project.root.join(".convert").exists()).then(|| ProfileConversion {
+                program: self.proc.display().to_string(),
+                args: vec![
+                    "script".into(),
+                    "sleep:500".into(),
+                    format!("cat:{CAPTURE_PLACEHOLDER}"),
+                ],
+                requires: "nothing".into(),
+                output: None,
+            }),
         })
     }
 }
@@ -337,6 +349,27 @@ fn a_capture_of_an_agent_launch_is_read_as_evidence() {
         report.evidence,
         "recorded once"
     );
+}
+
+/// The converter reads what a program wrote under the session's limits, so
+/// it runs under them too, not as a process of the person.
+#[test]
+fn an_agents_capture_is_converted_under_its_sessions_limits() {
+    let mut f = fixture();
+    fs::write(f.root.join("a/.convert"), "").unwrap();
+    let cx = approve(&mut f, &["profa"], &["profile.capture"]);
+    let holder = Holder::AgentSession(session_of(&cx).0);
+    let capture = f.ide.agent_profile_run(&cx, "profa", 30).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.ide.conversions_held(holder) == 0 {
+        assert_eq!(f.ide.conversions_held(Holder::Person), 0);
+        assert!(Instant::now() < deadline, "no conversion of the session's");
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(finished(&mut f, capture), ProfileState::Ready);
+    let report = f.ide.agent_profile_read(&cx, capture).unwrap();
+    assert_eq!(report.total, Some(10));
 }
 
 #[test]

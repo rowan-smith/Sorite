@@ -880,6 +880,7 @@ impl OperationJob {
                 cancel: &self.cancel,
                 owner: format!("packages:{}", self.provider.id()),
                 operation: self.id,
+                holder: ide_process::Holder::Person,
                 deadline: OPERATION_TIME,
                 limit: MAX_OPERATION_OUTPUT,
                 stderr_lines: if self.plan.answer_on_stderr {

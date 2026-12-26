@@ -89,6 +89,7 @@ impl Tool {
             cancel,
             owner: self.owner.clone(),
             operation: 0,
+            holder: ide_process::Holder::Person,
             deadline: COMMAND_TIME,
             limit: COMMAND_OUTPUT,
             stderr_lines: 40,
@@ -454,7 +455,7 @@ impl Ide {
         let job = written.clone().map(|path| ReadJob {
             convert: (recording.plan.convert.as_ref())
                 .zip(origin.as_ref())
-                .map(|(c, o)| self.conversion(c, o, &path, cancel)),
+                .map(|(c, o)| self.conversion(c, o, &path, cancel, Holder::Person)),
             path,
             origin,
             located: Vec::new(),

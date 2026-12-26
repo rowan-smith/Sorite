@@ -35,6 +35,9 @@ pub(crate) struct ToolRun<'a> {
     pub owner: String,
     /// The owner's operation (a package run's id; 0 for a resolution).
     pub operation: u64,
+    /// Who answers for the process: an agent session's runs under that
+    /// session's limits (ADR 0102).
+    pub holder: ide_process::Holder,
     pub deadline: Duration,
     pub limit: usize,
     pub stderr_lines: usize,
@@ -105,7 +108,9 @@ pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, Too
         provider: run.owner.clone(),
         operation: run.operation,
     };
-    let mut spec = ide_process::ProcessSpec::new(&program, &cwd, owner).args(&invocation.args);
+    let mut spec = ide_process::ProcessSpec::new(&program, &cwd, owner)
+        .args(&invocation.args)
+        .held_by(run.holder);
     spec.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
     spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
     spec.stdin = ide_process::Input::Null;

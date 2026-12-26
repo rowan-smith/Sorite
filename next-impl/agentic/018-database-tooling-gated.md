@@ -2,6 +2,8 @@
 
 **Task identifier:** AG-018. **Queue:** agentic operation, Stage C. **Priority:** P3.
 
+**Blocked:** database tooling (P4-028, P4-029) is not approved. AG-019 asks the owner to move it behind P4-043.
+
 ## Objective
 
 Metadata only: schema and metadata of approved connections. Query execution needs its own ADR and the owner's separate approval.

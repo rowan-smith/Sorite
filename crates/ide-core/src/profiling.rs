@@ -261,6 +261,9 @@ struct Conversion {
     supervisor: ide_process::Supervisor,
     cancel: CancelToken,
     owner: String,
+    /// Who answers for the capture: what a program wrote under an agent
+    /// session's limits is converted under them too.
+    holder: ide_process::Holder,
 }
 
 struct BenchEntry {
@@ -461,6 +464,7 @@ fn convert(c: &Conversion, capture: &Path) -> Result<Vec<u8>, String> {
         cancel: &c.cancel,
         owner: c.owner.clone(),
         operation: 0,
+        holder: c.holder,
         deadline: CONVERSION_TIME,
         limit: ide_profiling::MAX_CAPTURE_BYTES,
         stderr_lines: CONVERSION_ERROR_LINES,
@@ -1344,6 +1348,12 @@ impl Ide {
 
     // ---- the owner turn -------------------------------------------------------------
 
+    /// Conversions running now that `holder` answers for (tests).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn conversions_held(&self, holder: ide_process::Holder) -> usize {
+        self.dependency_supervisor().held(holder).len()
+    }
+
     /// How to run a plan's conversion of `capture`: in its folder, with the
     /// project's tools on the PATH, under the dependency supervisor.
     fn conversion(
@@ -1352,6 +1362,7 @@ impl Ide {
         origin: &Origin,
         capture: &Path,
         cancel: CancelToken,
+        holder: ide_process::Holder,
     ) -> Conversion {
         let environment = self.task_environment(Some(&origin.project));
         Conversion {
@@ -1372,6 +1383,7 @@ impl Ide {
             supervisor: self.dependency_supervisor(),
             cancel,
             owner: format!("profiling:{}", origin.provider.id()),
+            holder,
         }
     }
 
@@ -1407,6 +1419,7 @@ impl Ide {
             let plan = entry.plan.clone();
             let origin = entry.origin.clone();
             let cancel = entry.cancel.clone();
+            let holder = entry.view.holder;
             let found = plan
                 .as_ref()
                 .and_then(|p| fresh_capture(&p.capture, entry.view.started));
@@ -1427,7 +1440,7 @@ impl Ide {
                         .convert
                         .as_ref()
                         .zip(origin.as_ref())
-                        .map(|(c, o)| self.conversion(c, o, path, cancel)),
+                        .map(|(c, o)| self.conversion(c, o, path, cancel, holder)),
                     origin,
                     located: Vec::new(),
                     waker: Arc::clone(&self.waker),

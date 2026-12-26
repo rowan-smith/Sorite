@@ -5,13 +5,13 @@ sidebar_label: Agentic operation
 
 # Agentic IDE operation and controlled agentic debugging
 
-:::info[Status: Stages A and B implemented; normal sessions on Linux and Windows]
+:::info[Status: implemented; normal sessions on Linux and Windows]
 
 The owner approved the plan on 2026-12-12: placement option A, decisions D1 to D12 and security amendments 1 to 7 ([plan, owner decision](../../roadmap/agentic-operation.md#owner-decision-2026-12-12)). ADRs [0076](../../adr/0076-bounded-agent-sessions.md) and [0077](../../adr/0077-controlled-agentic-debugging.md) were accepted at AG-006 (2026-12-18).
 
 Stages A and B (AG-001 to AG-012) are built. Agentic debugging has been available in normal sessions on Linux and Windows since 2026-12-22 ([authorisation](../../adr/0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)). macOS product builds stay without it. Containment is [ADR 0102](../../adr/0102-agent-process-containment.md).
 
-Stage C (AG-013 to AG-019) is authorised at its scheduled positions. Evidence: [validation ledger](../../roadmap/agentic-operation-validation.md). Threat model: [security assessment](../../roadmap/agentic-operation-security.md). Queue: `/next-impl/agentic/`.
+Stage C is built except for Docker Services (AG-016) and databases (AG-018), which wait for work outside this queue ([final checkpoint](../../roadmap/agentic-operation-validation.md#ag-019)). Evidence: [validation ledger](../../roadmap/agentic-operation-validation.md). Threat model: [security assessment](../../roadmap/agentic-operation-security.md). Queue: `/next-impl/agentic/`.
 
 :::
 
