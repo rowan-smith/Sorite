@@ -4184,7 +4184,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 | Rust (Windows) | **Failed**: `a_running_program_is_recorded_and_goes_on`, `a_cancelled_recording_is_ended_in_the_program_and_its_file_deleted`, `a_recording_is_refused_with_the_tools_reason_and_never_leaves_its_folder` |
 | Preview host (macOS) | **Cancelled, not verified** |
 
-**Product defect, Windows only, since P4-037A part 3.** Windows reports the processes of a job by number, without a name, and Sorite left the name empty. A profiler is offered for a program it recognises by name, so **Record CPU** and **Record Allocations** never appeared there. The first process of each tree now carries the name of the program it was started with (`ide_process::TreeUsage::program`), checked on every system by `job_trees_count_cpu_once_and_never_sum_partial_memory`. Before a recording starts, the process is still read again and refused when it is not that program. The three tests pass on Windows only once CI has run them there.
+**Product defect, Windows only, since P4-037A part 3.** Windows reports the processes of a job by number, without a name, and Sorite left the name empty. A profiler is offered for a program it recognises by name, so **Record CPU** and **Record Allocations** never appeared there. The first process of each tree now carries the name of the program it was started with (`ide_process::TreeUsage::program`), checked on every system by `job_trees_count_cpu_once_and_never_sum_partial_memory`. Before a recording starts, the process is still read again and refused when it is not that program. **Confirmed on Windows** by run 51867096018 on `c1210dd5`, where all three tests passed.
 
 **What stays open:** the processes below the first have no name on Windows, so a Java program that Maven or Gradle started is not offered. Reading their names needs one more Windows call in `ide-sys`, which the [unsafe policy](../adr/0064-unsafe-rust-exception-policy.md) leaves to the owner.
 
@@ -4207,3 +4207,18 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 **Interface.** None: nothing a person can choose exists yet.
 
 **Not verified.** No WSL, SSH or container was used. The comparison rests on this code, the synthetic target and the documentation of other editors.
+
+## P4-040: reliability and recovery {#p4-040}
+
+Started on 2026-12-26 with a finding of CI. The package itself is open.
+
+### A reviewed commit was refused for no reason {#p4-040-reviewed-plans}
+
+**Product defect, all systems.** `the_version_control_tool_window_stages_and_commits` failed now and then on Windows. Run 51867096018 (`c1210dd5`) printed the reason for the first time: "the repositories changed since this was reviewed; review it again". Nothing had changed. Sorite looks for repositories again on its own, for example after files change, and a plan reviewed before that was refused whatever the search found. Anybody could meet it by pressing **Run** at that moment, on any system; a slow machine makes it likelier.
+
+Now the repository itself is compared, with its branch, and Git still has to plan exactly what was reviewed. An unrelated repository that appears beside it no longer matters. A branch switched in the meantime is still refused.
+
+| Test (`crates/ide-core/tests/vcs_ops.rs`) | Shows |
+|---|---|
+| `a_reviewed_plan_survives_finding_the_same_repository_again` | Fails with the old rule, with the message of the CI run |
+| `unsaved_buffers_and_stale_plans_are_protected` | A plan reviewed on another branch is refused. Before, this test used an unrelated new repository, which was the mistaken rule |

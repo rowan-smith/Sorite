@@ -140,7 +140,7 @@ Exercise the development pilot's same-dispatch parity, stale replies, cancellati
 
 Source: ledger extension-management-validation.md#em-016-owner. Resolve, or record evidence for the owner on:
 
-- `the_version_control_tool_window_stages_and_commits` timed out once on Windows (run 51578090424). Not explained. The test now prints a refusal reason.
+- `the_version_control_tool_window_stages_and_commits` timed out once on Windows (run 51578090424). **Explained and fixed 2026-12-26** (ledger /docs/docs/roadmap/phase-4-validation.md#p4-040-reviewed-plans): a product defect.
 - `the_branch_selector_follows_the_repository` failed once on Windows (run 51850957076): the test's own `git checkout -b` was refused while Sorite may have been reading the repository. Git's message was not kept, so the cause is not known. A product cause is possible: someone's own Git command being refused because Sorite reads at that moment. The test now prints the message.
 - `search_targets::results_follow_edits_and_file_changes` failed once on Linux (run 51521567528): folders reported again when watching starts count as changed files.
 - The Linux WebView window check ended with status 1 at the close step once (push run on `bcf9c15`). Not investigated.

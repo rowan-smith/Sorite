@@ -348,15 +348,25 @@ fn unsaved_buffers_and_stale_plans_are_protected() {
     f.ide.save(doc).unwrap();
     f.settle("the saved file", |_| true);
 
-    // A plan reviewed before the repositories changed is refused.
+    // A plan reviewed on another branch is refused.
     let plan = f.ide.vcs_plan_operation(&target, switch()).unwrap();
-    fs::create_dir_all(f.root.join("new-depot/.synthetic")).unwrap();
-    f.ide.vcs_refresh();
-    f.settle("rediscovery", |ide| {
-        ide.vcs_repositories().len() == 4 && !ide.vcs_discovering()
-    });
+    let on = |f: &mut Fixture, branch: &str| {
+        f.ide.vcs_refresh();
+        f.settle("rediscovery", |ide| {
+            !ide.vcs_discovering()
+                && ide
+                    .vcs_repositories()
+                    .iter()
+                    .any(|r| r.root.ends_with("app") && r.revision.as_deref() == Some(branch))
+        });
+    };
+    git(&app, &["branch", "elsewhere"]);
+    git(&app, &["symbolic-ref", "HEAD", "refs/heads/elsewhere"]);
+    on(&mut f, "elsewhere");
     let err = f.ide.vcs_run_operation(plan.id, false).unwrap_err();
     assert!(err.contains("review it again"), "{err}");
+    git(&app, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    on(&mut f, "main");
 
     // Commit the saved change; the switch then runs and the document
     // follows the file on disk.
@@ -386,6 +396,42 @@ fn unsaved_buffers_and_stale_plans_are_protected() {
     f.settle("the document reloaded", |ide| {
         ide.document(doc).unwrap().text.text() == "one\n"
     });
+}
+
+/// Sorite looks for repositories again on its own, for example when files
+/// change. That alone used to refuse what the person had just reviewed.
+#[test]
+fn a_reviewed_plan_survives_finding_the_same_repository_again() {
+    let mut f = fixture();
+    f.ide.set_workspace_trust(true).unwrap();
+    f.ready();
+    let app = f.root.join("app");
+    fs::write(app.join("a.txt"), "changed\n").unwrap();
+    let target = f.target(&app, "git");
+    let commit = OperationRequest::new("git.commit")
+        .arg("message", "edit")
+        .arg("all", "true");
+    // While it is looking, and after it found another one beside it.
+    for found in [false, true] {
+        let plan = f.ide.vcs_plan_operation(&target, commit.clone()).unwrap();
+        f.ide.vcs_refresh();
+        if found {
+            fs::write(app.join("a.txt"), "again\n").unwrap();
+            fs::create_dir_all(f.root.join("new-depot/.synthetic")).unwrap();
+            f.ide.vcs_refresh();
+            f.settle("rediscovery", |ide| {
+                ide.vcs_repositories().len() == 4 && !ide.vcs_discovering()
+            });
+        }
+        let run = f.ide.vcs_run_operation(plan.id, false).unwrap();
+        assert!(
+            matches!(f.finish(run), RunState::Done(_)),
+            "{:?}",
+            f.ide.vcs_operation_runs()
+        );
+        f.ready_again();
+    }
+    assert_eq!(git(&app, &["rev-list", "--count", "HEAD"]), "3");
 }
 
 impl Fixture {

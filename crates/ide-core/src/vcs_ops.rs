@@ -118,7 +118,8 @@ enum Message {
 struct StoredPlan {
     view: PlanView,
     request: OperationRequest,
-    generation: u64,
+    /// What it was reviewed for: the repository with its branch.
+    repo: Option<Repository>,
 }
 
 pub(crate) struct OpsState {
@@ -506,7 +507,7 @@ impl Ide {
         self.vcs.ops.plans.push_back(StoredPlan {
             view: view.clone(),
             request,
-            generation: self.vcs.generation,
+            repo,
         });
         Ok(view)
     }
@@ -591,8 +592,10 @@ impl Ide {
             .ok_or("review the operation again")?;
         let stored = self.vcs.ops.plans.remove(index).expect("found");
         let view = stored.view;
-        if stored.generation != self.vcs.generation {
-            return Err("the repositories changed since this was reviewed; review it again".into());
+        // Only what the person saw counts: finding the same repository
+        // again, as every refresh does, changes nothing.
+        if self.vcs_resolve_target(&view.target)?.1 != stored.repo {
+            return Err("the repository changed since this was reviewed; review it again".into());
         }
         if view.needs_confirmation && confirmation.is_none() {
             return Err(format!("{} needs confirmation", view.plan.label));

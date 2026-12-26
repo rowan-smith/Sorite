@@ -884,7 +884,7 @@ Extended run 51855299547 on `8e62eea4` (CI runners), the core tests of this queu
 | External agent adapter (19) | 19 | 19 | 19 |
 | Conversations before AW-013 (12) | 12 | 12 | 10; two are for Unix only |
 
-**Not yet verified outside Linux:** the four tests AW-013 added or replaced (saving and searching in the background). They came after that run; the extended run on `3a7a6443` is to be recorded here. Physical machines, Wayland, a GPU and a real screen reader were not exercised (ADR 0098). No hosted AI service was contacted in any of this: the tests use local stand-ins.
+The four tests AW-013 added or replaced (saving and searching in the background) came after that run. They passed on all three systems in run 51867096018 on `c1210dd5`. Physical machines, Wayland, a GPU and a real screen reader were not exercised (ADR 0098). No hosted AI service was contacted in any of this: the tests use local stand-ins.
 
 ### Limits, and where each goes {#aw-014-limits}
 
