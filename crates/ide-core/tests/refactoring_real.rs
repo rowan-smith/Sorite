@@ -700,14 +700,7 @@ fn typescript_refactorings_across_three_packages() {
         "packages/app/src/main.ts",
         "import { total } from \"../../core/src/pricing\";\nimport { twice } from \"../../mid/src/twice\";\n\nconsole.log(total(3, 4), twice());\n",
     );
-    fs::create_dir_all(f.root.join("node_modules")).unwrap();
-    let typescript = ts5.join("node_modules/typescript");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&typescript, f.root.join("node_modules/typescript")).unwrap();
-    // Elsewhere the fixture's TypeScript must be installed by hand (this
-    // test runs only where SORITE_TS5 names one).
-    #[cfg(not(unix))]
-    let _ = typescript;
+    install_typescript(&f.root, &ts5);
     let mut ide = f.ide();
     let pricing = open(&mut ide, &f.root.join("packages/core/src/pricing.ts"));
     open(&mut ide, &f.root.join("packages/mid/src/twice.ts"));
@@ -821,6 +814,31 @@ fn pyright_first_rename_after_opening_is_complete() {
     first_rename_is_complete(&mut ide, core, "helper", "assist", USERS);
 }
 
+/// The project's own TypeScript: a link to the one in `ts5`, or a copy on
+/// Windows, where links need a privilege.
+fn install_typescript(root: &Path, ts5: &Path) {
+    let from = ts5.join("node_modules/typescript");
+    let to = root.join("node_modules/typescript");
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&from, &to).unwrap();
+    #[cfg(not(unix))]
+    copy_folder(&from, &to);
+}
+
+#[cfg(not(unix))]
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn typescript_fixture(f: &Fixture, tsconfig: bool) {
     let ts5 = PathBuf::from(std::env::var("SORITE_TS5").expect("SORITE_TS5"));
     f.write(
@@ -843,12 +861,7 @@ fn typescript_fixture(f: &Fixture, tsconfig: bool) {
             &format!("import {{ helper }} from \"./core\";\nexport const use{i} = (): number => helper({i});\n"),
         );
     }
-    fs::create_dir_all(f.root.join("node_modules")).unwrap();
-    let typescript = ts5.join("node_modules/typescript");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&typescript, f.root.join("node_modules/typescript")).unwrap();
-    #[cfg(not(unix))]
-    let _ = typescript;
+    install_typescript(&f.root, &ts5);
 }
 
 #[test]

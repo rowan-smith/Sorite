@@ -1310,7 +1310,7 @@ Extended run 51855299547 on `8e62eea4` (CI runners):
 | Kernel limits on real systemd | All passed | Not applicable | Not applicable |
 | Real lldb-dap agent session | Passed in this run | Last passed 2026-12-22 (run 50997213900, 7 of 7); not part of this run | Off |
 
-Later run 51860618296 on `acb2c886`: Rust passed on Linux and macOS and debug acceptance passed; Windows was still running when this was written, and the four macOS dev builds were cancelled (**not verified**). The fix below was tested on Linux only so far (38 core suites); the extended run on its commit is to be recorded here.
+Later run 51860618296 on `acb2c886`: Rust passed on Linux and macOS and debug acceptance passed; Windows was still running when this was written, and the four macOS dev builds were cancelled (**not verified**). The fix below had been tested on Linux only then (38 core suites); the next run has it.
 
 Run 51869629369 on `3a7a6443`, which has the fix: Rust passed on Linux and macOS, and `an_agents_capture_is_converted_under_its_sessions_limits` passed on Windows too. Windows failed in one other test, a click in the Agents window that missed ([cause](./phase-4-validation.md#p4-040-missed-click)). The macOS dev build for Intel was cancelled (**not verified**).
 

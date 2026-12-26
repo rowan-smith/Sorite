@@ -117,6 +117,10 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 The **Dogfooding corpus (manual)** jobs run only in a manual run of `ci.yml` with `corpus` ticked, on Linux, macOS and Windows. Each builds `sorite-perf`, fetches the CI tier of the pinned corpus and runs it restricted (no language server or workspace program starts), uploading the JSON as an artifact. Not part of **CI result**; the figures are advisory evidence ([dogfooding corpus](../development/dogfooding.md)).
 
+### Compare the language tables with real runs
+
+`python3 tools/docs/matrix_evidence.py linux=<log> macos=<log> windows=<log> …` reads the logs of finished jobs and says, for every cell of the [language tables](../roadmap/language-compatibility.md), on which systems its evidence tests passed, which tests are in no log, and which platforms are claimed without a pass. Use it after an extended run and a manual run with real tools, before a cell's platforms are changed. Fetch a log with `gh api repos/<owner>/<repository>/actions/jobs/<job>/logs`.
+
 ### WebView development builds (manual)
 
 The **WebView dev build** and **Native dev build** jobs run after **CI result** passes, in a manual run of `ci.yml` with `dev_builds` ticked (at each checkpoint), or after a push whose head commit message ends with `[dev-build]` and that touched either desktop frontend. The branch's next push run waits until those builds finish. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).

@@ -691,6 +691,13 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test python_real -- --ignored
           cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
+      - name: Django, FastAPI, Flask and Axum accept the fixtures, and their servers start
+        if: ${{ !cancelled() && matrix.slice == 'python' }}
+        run: |
+          cargo test --locked -p ide-core --features testing --test frameworks_python_rust -- --ignored --test-threads=1
+          python -m venv "$RUNNER_TEMP/web-venv"
+          "$RUNNER_TEMP/web-venv/bin/python" -m pip install --quiet Django==6.1.4 flask==3.1.3
+          SORITE_WEB_VENV="$RUNNER_TEMP/web-venv" cargo test --locked -p ide-core --features testing --test framework_runs -- --ignored real_python_servers_start
       - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'java' }}
@@ -699,6 +706,9 @@ jobs:
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
           cargo test --locked -p ide-lang-java --test predict_real -- --ignored
           cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
+      - name: Spring Boot 3 and 4 accept the fixture
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
+        run: cargo test --locked -p ide-core --features testing --test frameworks_jvm_js -- --ignored spring_fixture
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         run: |
@@ -708,6 +718,9 @@ jobs:
           xvfb-run -a cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
           cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
+      - name: The JavaScript frameworks accept the fixture
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        run: cargo test --locked -p ide-core --features testing --test frameworks_jvm_js -- --ignored javascript_fixture
       - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
         if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         env:
@@ -850,6 +863,16 @@ jobs:
           export SORITE_TS5="$(dirname "$(npm root --global)")"
           test -f "$SORITE_TS5/node_modules/typescript/lib/tsserver.js"
           cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 first_rename_after_opening without_a
+      - name: Refactorings across three projects with rust-analyzer, csharp-ls, Pyright and TypeScript
+        # The evidence the language tables name for refactoring (P4-042).
+        # The Roslyn server has its own run (csharp_providers).
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          export SORITE_TS5="$(dirname "$(npm root --global)")"
+          cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 --skip roslyn across_three rename_while_indexing
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() && matrix.slice == 'core' }}
@@ -960,6 +983,15 @@ jobs:
           save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored --skip roslyn_language_server
+      - name: A web project's launch profile reaches the program
+        if: ${{ !cancelled() }}
+        env:
+          SORITE_TEST_TFM: net${{ matrix.sdk }}
+        run: cargo test --locked -p ide-core --features testing --test framework_runs -- --ignored a_real_program_gets_the_profile
+      - name: ASP.NET Core 8 to 11 accept the fixture
+        # One SDK builds all four; only 11 knows them all.
+        if: ${{ !cancelled() && matrix.sdk == '11.0' }}
+        run: cargo test --locked -p ide-core --features testing --test frameworks -- --ignored the_fixture_builds_for_every_supported_version
 
   csharp-providers:
     # Manual only (input csharp_providers), never part of CI result: the
@@ -1187,6 +1219,19 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test python_real -- --ignored
           cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
+      - name: Refactorings across three projects with rust-analyzer, csharp-ls and Pyright
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
+        shell: bash
+        run: cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 --skip roslyn --skip typescript --skip clangd
+      - name: Django, FastAPI, Flask, Axum and .NET projects build and start
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --features testing --test frameworks_python_rust -- --ignored --test-threads=1
+          python -m venv "$RUNNER_TEMP/web-venv"
+          bin=bin; [ "$RUNNER_OS" = Windows ] && bin=Scripts
+          "$RUNNER_TEMP/web-venv/$bin/python" -m pip install --quiet Django==6.1.4 flask==3.1.3
+          SORITE_WEB_VENV="$RUNNER_TEMP/web-venv" cargo test --locked -p ide-core --features testing --test framework_runs -- --ignored --test-threads=1
       - name: Managed installs from the bundled catalogue (macOS; Unix-only test)
         if: ${{ !cancelled() && matrix.slice == 'langs' && runner.os == 'macOS' }}
         run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
@@ -1209,6 +1254,9 @@ jobs:
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
           cargo test --locked -p ide-lang-java --test predict_real -- --ignored
           cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
+      - name: Spring Boot 3 and 4 accept the fixture
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
+        run: cargo test --locked -p ide-core --features testing --test frameworks_jvm_js -- --ignored spring_fixture
       - name: JavaScript and TypeScript against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         shell: bash
@@ -1216,6 +1264,13 @@ jobs:
           cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
           cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
+      - name: TypeScript refactorings across three packages, and the frameworks accept the fixture
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        shell: bash
+        run: |
+          export SORITE_TS5="$(dirname "$(npm root --global)")"
+          cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 typescript
+          cargo test --locked -p ide-core --features testing --test frameworks_jvm_js -- --ignored javascript_fixture
       - name: Run configurations against .NET and Node.js
         if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
@@ -1226,6 +1281,10 @@ jobs:
           cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
           # Windows: PREDICT_CC/PREDICT_CXX name Clang 22 (real-tools action).
           cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: The first rename with clangd is complete, or refused without a compile database
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        shell: bash
+        run: cargo test --locked -p ide-core --features testing --test refactoring_real -- --ignored --test-threads=1 clangd
       - name: Native artifacts of a real build
         if: ${{ !cancelled() && matrix.slice == 'cpp' }}
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored

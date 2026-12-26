@@ -4412,6 +4412,9 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `a_build_past_its_time_limit_is_stopped` (Windows, run 51910540461) | Harness fault: the limit of 8 s was spent on compiling the build script, so the script the test waits for never ran | The script is built first; then a file it looks for makes it wait. The limit is unchanged |
 | `names_that_came_and_went…` once more (Windows, runs 51910540461 with the fix above in it) | Not explained. Likely the names of the last save had not left the queue yet when the test counted | The test waits up to 10 s for them. The budget of 6 is unchanged, and work is held meanwhile, so a real pile-up stays. **To be confirmed by the next Windows run** |
 | `rust_tests_through_cargo` (Linux, real toolchains, run 51910540461) | Product defect of AG-020: the run before wrote a lock file, so the projects were being found again while the agent session was approved. What was approved could not be read in that moment, and every test run of the session failed with "the project is no longer available". A build asked for then was refused with the same words | The last known project is used to find out what would run; the start still waits for the new report and compares. Tests that fail without the fix: `tests_can_be_approved_while_the_projects_are_found_again`, `a_build_can_be_asked_for_while_the_projects_are_found_again` |
+| `an_agents_build_is_approved_from_the_agents_window` (Windows, run 51915383901) | **Unresolved.** The build had ended, and the window did not say "built, 0 errors, 0 warnings" for 15 s. Which part differed is not in the log | The test now compares the build's own report first and prints it with its problems, so the next failure tells whether the build, its record or the window is at fault. No wait was made longer |
+
+Extended run 51915383901 on `ee58a1e9` (AW-015): 3 tests failed on Windows, `a_build_past_its_time_limit_is_stopped`, `names_that_came_and_went…` and the last one above. Rust on macOS was cancelled without a runner (**not verified**). Every other job passed. The push run 51915385397 on the same commit passed on Linux and Windows, and its macOS job was cancelled too.
 
 Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux and Windows with the tests above. The native build for Apple silicon was cancelled (**not verified**). Extended run 51900909715 on `02244adb`: Rust on Linux passed, macOS and Windows failed with the tests above; every other job passed.
 
@@ -4498,5 +4501,22 @@ On the Linux development machine, before the push: the CI steps, Clippy for Linu
 
 Two tests of the Git provider could not be judged there: `reading_status_runs_nothing_the_repository_configures` and `ignore_explanations_match_git_check_ignore` compare with plain `git`, which that machine replaces by a guarded version that runs with a changed configuration. Both fail in the part that runs plain `git`. They count when CI has run them.
 
+Longer fuzzing on the same machine, release build, all from seed 1798273198: 4 million damaged manifests (379 s), 20 million images of which 2.3 million were accepted (268 s, the slowest took 22 ms), and 20 million messages of the preview channel (157 s). No crash, no hang, nothing accepted that should not be.
+
 CI: to be recorded.
 
+## P4-042: cross-platform validation {#p4-042}
+
+Begun on 2026-12-26. All results are from hosted CI runners unless a line says otherwise. Physical machines stay with FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+### Tests that no run had carried out {#p4-042-unrun}
+
+`tools/docs/matrix_evidence.py` reads the logs of finished jobs and compares them with the evidence each cell of the [language tables](./language-compatibility.md) names. The first comparison (extended run 51915383901, and macOS from run 51897257932) found no platform claimed without a passing test. It did find nine tests that were **in no log at all**: they need real tools and were only ever run by hand on the development machine.
+
+| Tests | Were named as evidence for | On the development machine, 2026-12-26 | From now on in CI |
+|---|---|---|---|
+| `rust_analyzer_…`, `csharp_ls_…`, `typescript_refactorings_across_three_…`, `pyright_renames_across_three_packages` | Refactoring operations, "verified" for Rust, C# and TypeScript | Pass | Linux in every extended run; Windows and macOS in the manual run with real tools |
+| `the_spring_fixture_builds_…`, `the_javascript_fixture_…`, `the_python_fixtures_…`, `the_axum_fixture_builds` | Framework intelligence | Pass | The same |
+| `the_fixture_builds_for_every_supported_version` (ASP.NET Core 8 to 11) | Framework intelligence | Cannot run: it needs .NET SDK 11, that machine has 10 | Linux, with SDK 11 |
+
+Three more that no table names, `rust_analyzer_rename_while_indexing_is_refused_never_partial`, `a_real_program_gets_the_profile` and `real_python_servers_start` (the development servers of .NET, Flask and Django), pass here too and run in the same places. The last had the path of a virtual environment written for Unix only, and the TypeScript fixture could not be made on Windows; both are repaired.

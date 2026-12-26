@@ -6671,6 +6671,21 @@ fn an_agents_build_is_approved_from_the_agents_window() {
     wait_until(&mut h, "the build", |app| {
         app.ide.agent_build_settled(session, build)
     });
+    // What the build came to, before how the window words it.
+    let report = h
+        .state_mut()
+        .ide
+        .agent_build_report(session, build)
+        .unwrap_or_else(|err| panic!("{err:?}: {:#?}", h.state().ide.agent_session(session)));
+    assert_eq!(
+        (report.state.as_str(), report.errors, report.warnings),
+        ("built", 0, 0),
+        "{report:#?}\n{}",
+        h.state()
+            .ide
+            .task_run(ide_core::tasks::RunId(build))
+            .map_or_else(String::new, |v| format!("{:#?}", v.problems))
+    );
     wait_for_label_containing(&mut h, "Build of Shop: built, 0 errors, 0 warnings");
     h.get_by_label_contains("The program is up to date");
     assert!(h.query_by_label("Stop Build").is_none());

@@ -337,7 +337,13 @@ fn real_python_servers_start() {
             "import os, sys\nfrom django.core.management import execute_from_command_line\nos.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"conf\")\nif __name__ == \"__main__\":\n    execute_from_command_line(sys.argv)\n",
         ),
     ]);
-    let python = Path::new(&venv).join("bin");
+    let python = Path::new(&venv).join(if cfg!(windows) { "Scripts" } else { "bin" });
+    let path = std::env::join_paths(
+        std::iter::once(python).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap()
+    .into_string()
+    .unwrap();
     for (_, mut config) in f.offered("web/app.py") {
         // The servers pick a free port; output is not held back.
         match config.module.as_deref() {
@@ -346,10 +352,7 @@ fn real_python_servers_start() {
         }
         config.env = vec![
             EnvEntry::text("PYTHONUNBUFFERED", "1"),
-            EnvEntry::text(
-                "PATH",
-                format!("{}:{}", python.display(), std::env::var("PATH").unwrap()),
-            ),
+            EnvEntry::text("PATH", path.clone()),
             EnvEntry::text("VIRTUAL_ENV", Path::new(&venv).display().to_string()),
         ];
         let name = config.name.clone();
