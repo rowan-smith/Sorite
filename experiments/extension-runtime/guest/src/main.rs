@@ -99,6 +99,16 @@ fn misbehave(link: &mut Link, how: &str) -> Result<String, String> {
         "loop" => loop {
             std::hint::black_box(0);
         },
+        // No misbehaviour, only much to compute.
+        "compute" => {
+            let mut x = std::hint::black_box(1_u32);
+            for _ in 0..50_000_000 {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+            }
+            Ok(x.to_string())
+        }
         "memory" => {
             let mut held: Vec<Vec<u8>> = Vec::new();
             loop {

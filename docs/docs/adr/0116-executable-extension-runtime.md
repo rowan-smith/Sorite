@@ -1,6 +1,6 @@
 # 0116: Executable extension runtime
 
-- Status: **Accepted as the direction** by the owner on 2026-12-26 ([decision](#owner-decision-2026-12-26)): WebAssembly components in a process of their own, with Wasmtime as the preferred candidate. Nothing is adopted in the product. The licence and `unsafe` exceptions still need separate approval.
+- Status: **Accepted as the direction** by the owner on 2026-12-26 ([decision](#owner-decision-2026-12-26)): WebAssembly components in a process of their own, with Wasmtime as the preferred candidate. Nothing is adopted in the product. The licence and `unsafe` exceptions still need separate approval; the [plan](../roadmap/extension-runtime-plan.md) (EM-016A) presents them, and an interpreter that needs none of them.
 - Date: 2026-12-25
 - Builds on [0005](./0005-extension-execution-model.md), [0055](./0055-extension-platform.md), [0064](./0064-unsafe-rust-exception-policy.md), [0069](./0069-hosting-first-party-executable-providers.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md). Evidence: [measured prototypes](../roadmap/extension-runtime-prototypes.md); comparison: [written evaluation](../roadmap/extension-runtime-evaluation.md).
 
@@ -37,7 +37,7 @@ Extensions can declare data and adapters. Code of their own (Tier 2) has no runt
 ## Questions put to the owner
 
 1. **Direction**: accept points 1 to 6, choose another, or leave Tier 2 closed for now.
-2. **Licence**: an exception for Apache-2.0 WITH LLVM-exception. The runtime's cache also brings one MPL-2.0 crate; point 5 can avoid it.
+2. **Licence**: an exception for Apache-2.0 WITH LLVM-exception. (*Correction, 2026-12-26: it is on the allow list already, so only the decision is open.*) The runtime's cache also brings one MPL-2.0 crate; point 5 can avoid it.
 3. **`unsafe` in generated bindings.** An SDK with typed bindings expands `unsafe` code into each extension. Allow that for code that runs only inside a component, or keep the message protocol of the prototype.
 4. **Loading compiled code is an `unsafe` call** in the runtime's interface. Point 5 needs a registered exception for it, or it uses the runtime's own cache.
 5. **Pass criteria.** Proposed: at most 32 MiB for one active extension, 10 ms to start one that is already compiled, 1 ms at the 95th percentile for 64 KiB, no change to typing, nothing kept after turning off.

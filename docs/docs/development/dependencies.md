@@ -92,7 +92,7 @@ The executable-extension evaluation looked at these crates on 2026-12-09. **None
 
 | Crate | Version | Licence (crates.io) | Fits the allow list? | Role it would have |
 |---|---|---|---|---|
-| `wasmtime` | 51.0.1 | Apache-2.0 WITH LLVM-exception | No: needs an exception (licensing question 4) | WebAssembly component runtime; also `tree-sitter`'s `wasm` feature |
+| `wasmtime` | 51.0.1 | Apache-2.0 WITH LLVM-exception | Yes (corrected 2026-12-26); the owner still decides about it ([plan](../roadmap/extension-runtime-plan.md#exceptions)) | WebAssembly component runtime; also `tree-sitter`'s `wasm` feature |
 | `wasmer` | 7.6.0 | MIT | Yes | Alternative WebAssembly runtime |
 | `wasmi` | 2.0.5 | MIT/Apache-2.0 | Yes | WebAssembly interpreter |
 | `wit-bindgen` | 0.64.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Yes (under MIT or Apache-2.0) | Guest bindings (extension side, not Sorite) |

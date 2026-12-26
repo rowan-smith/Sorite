@@ -35,12 +35,25 @@ enum Kind {
     Both,
     /// The component in a restricted process (Linux).
     BothConfined,
+    /// An interpreter in a process: no compiled code.
+    Interpreter,
+    /// The interpreter in a restricted process (Linux).
+    InterpreterConfined,
 }
 
 fn kinds() -> Vec<Kind> {
-    let mut all = vec![Kind::Process, Kind::Component, Kind::Both];
+    let mut all = vec![
+        Kind::Process,
+        Kind::Component,
+        Kind::Both,
+        Kind::Interpreter,
+    ];
     if cfg!(target_os = "linux") {
-        all.extend([Kind::Confined, Kind::BothConfined]);
+        all.extend([
+            Kind::Confined,
+            Kind::BothConfined,
+            Kind::InterpreterConfined,
+        ]);
     }
     all
 }
@@ -76,6 +89,14 @@ fn case_with(kind: Kind, idle: Duration) -> Case {
             confined,
         }) as Box<dyn Carrier>
     };
+    let interpreter = |confined| {
+        Box::new(Process {
+            supervisor: supervisor.clone(),
+            program: ert_host::built("interpreter-host"),
+            args: vec![ert_host::module().display().to_string()],
+            confined,
+        }) as Box<dyn Carrier>
+    };
     let carrier = match kind {
         Kind::Process => guest(None),
         Kind::Confined => guest(Some(Vec::<PathBuf>::new())),
@@ -87,6 +108,8 @@ fn case_with(kind: Kind, idle: Duration) -> Case {
         }),
         Kind::Both => both(None),
         Kind::BothConfined => both(Some(vec![ert_host::component()])),
+        Kind::Interpreter => interpreter(None),
+        Kind::InterpreterConfined => interpreter(Some(vec![ert_host::module()])),
     };
     Case {
         name: match kind {
@@ -95,6 +118,8 @@ fn case_with(kind: Kind, idle: Duration) -> Case {
             Kind::Component => "component",
             Kind::Both => "component in a process",
             Kind::BothConfined => "component in a confined process",
+            Kind::Interpreter => "interpreter in a process",
+            Kind::InterpreterConfined => "interpreter in a confined process",
         },
         extension: Extension::new(
             carrier,

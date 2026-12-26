@@ -2,18 +2,18 @@
 //! M-5, as one JSON line each. `bench [CARRIER...]`; Linux only, because
 //! memory is the proportional share from `/proc`.
 
-#[cfg(all(target_os = "linux", feature = "wasm"))]
+#[cfg(all(target_os = "linux", feature = "wasm", feature = "interpreter"))]
 fn main() {
     linux::main();
 }
 
-#[cfg(not(all(target_os = "linux", feature = "wasm")))]
+#[cfg(not(all(target_os = "linux", feature = "wasm", feature = "interpreter")))]
 fn main() {
     eprintln!("only on Linux, with the runtime");
     std::process::exit(2);
 }
 
-#[cfg(all(target_os = "linux", feature = "wasm"))]
+#[cfg(all(target_os = "linux", feature = "wasm", feature = "interpreter"))]
 mod linux {
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -37,6 +37,8 @@ mod linux {
             "component-cached",
             "both-cached",
             "both-confined",
+            "interpreter",
+            "interpreter-confined",
         ];
         let wanted: Vec<String> = std::env::args().skip(1).collect();
         if let [one, "--"] = &wanted.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -92,6 +94,12 @@ mod linux {
                 vec![component().display().to_string()],
                 Some(vec![component()]),
             ),
+            "interpreter" | "interpreter-confined" => {
+                let module = ert_host::module();
+                let args = vec![module.display().to_string()];
+                let confined = name.ends_with("confined").then(|| vec![module]);
+                process(built("interpreter-host"), args, confined)
+            }
             other => panic!("no carrier {other}"),
         }
     }
@@ -174,6 +182,32 @@ mod linux {
         let tiny = trips(1);
         let large = trips(64 * 1024);
 
+        // Work inside the extension: the marks of a large text.
+        let much = "    let value = compute(); // TODO look at this again\n".repeat(10_000);
+        let mut work: Vec<f64> = (0..20)
+            .map(|_| {
+                let call = Call::Decorate {
+                    first_line: 0,
+                    text: much.clone(),
+                };
+                let asked = Instant::now();
+                e.call(call, SOON).expect("an answer");
+                ms(asked.elapsed())
+            })
+            .collect();
+
+        // Nothing but computing: 50 million rounds.
+        let mut compute: Vec<f64> = (0..5)
+            .map(|_| {
+                let call = Call::Misbehave {
+                    how: "compute".into(),
+                };
+                let asked = Instant::now();
+                e.call(call, SOON).expect("an answer");
+                ms(asked.elapsed())
+            })
+            .collect();
+
         // M-5: a key 60 times a second for 5 s; each asks for the
         // decorations of 60 visible lines and takes what has arrived.
         let visible = "    let value = compute(); // TODO look at this again\n".repeat(60);
@@ -211,6 +245,8 @@ mod linux {
                 "after_idle_ms": spread(&mut again),
                 "small_us": tiny,
                 "64k_us": large,
+                "large_text_ms": spread(&mut work),
+                "compute_ms": spread(&mut compute),
                 "owner_us": spread(&mut owner),
                 "answer_seen_ms": spread(&mut late),
             })

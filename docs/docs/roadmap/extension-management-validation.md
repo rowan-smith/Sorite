@@ -1029,3 +1029,26 @@ Same machine (4 CPUs, Xvfb for the window), same harness, release builds of 83eb
 ### CI {#modularisation-ci}
 
 Extended run [48922569458](https://github.com/rowan-smith/Sorite/actions/runs/48922569458) on f0982a0, with dev builds: **all jobs passed**. That covers Rust and the WebView candidate on Linux, macOS and Windows, real toolchains (including every `tests_real` slice and the Jest test debugged through js-debug), .NET SDK 10.0 and 11.0, documentation, licences and advisories, the unsafe boundary check, and the four WebView dev builds. The macOS fake language server timeout seen in the 026 run did not recur.
+
+## EM-016A: plan of the extension runtime {#em-016a}
+
+2026-12-26. Result: the [plan with its two routes and four exceptions](extension-runtime-plan.md). Nothing entered the product.
+
+**Work that needed no exception.** The prototypes gained an interpreter (`wasmi` 2.0.6, MIT or Apache-2.0), with and without the restriction by the system. It is in `experiments/extension-runtime/`, outside the product and its lockfile.
+
+| Check | Result |
+|---|---|
+| Hostile suite, all carriers, Linux VM | 13 of 13 passed |
+| Clippy and format of the experiment | Clean |
+| Measurements | `target/release/bench`, 3 runs, in the [plan](extension-runtime-plan.md#routes) |
+| Licences | Read from `cargo metadata` against the list in `deny.toml`: only `option-ext` is outside it. `cargo deny` itself was not run on the experiment |
+| Advisories | RustSec and OSV on 2026-12-26: none open for `wasmi` 2.0.6 or Wasmtime 51.0.2 |
+
+**Found on the way**
+
+- The suite's "never reads again" case first failed with the interpreter, because its shim could not wait. The shim now has waiting, and nothing else to wait for than time.
+- Three pages said that Wasmtime's licence is not on the allow list. It is. They are corrected, with the date.
+
+### Platforms {#em-016a-platforms}
+
+The interpreter ran on the Linux VM only. Windows and macOS: **not verified yet**; the manual CI job `extension_runtime` covers them.

@@ -8,6 +8,8 @@
 //! activation dropped. A carrier only starts something that reads and
 //! writes bytes, says how much memory it uses, and ends it.
 
+#[cfg(feature = "interpreter")]
+pub mod interpreter;
 pub mod process;
 #[cfg(feature = "wasm")]
 pub mod wasm;
@@ -526,4 +528,9 @@ pub fn built(name: &str) -> PathBuf {
 /// The component, built by `build.sh`.
 pub fn component() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/wasm32-wasip2/release/ert-guest.wasm")
+}
+
+/// The same extension without the component around it, for the interpreter.
+pub fn module() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/wasm32-wasip1/release/ert-guest.wasm")
 }

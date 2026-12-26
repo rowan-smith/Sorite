@@ -19,7 +19,7 @@ The owner approved the Docker services plan (/docs/docs/roadmap/docker-services.
 
 ## Extension management queue (owner approval 2026-12-11)
 
-The owner approved the extension management plan (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072). Stage A runs in Phase 3 (between 025 and 026). Stages B and C (`../extension-management/` EM-007 to EM-016) run here before P4-035, at the point marked "EM", lowest remaining EM file first, with owner stops at EM-013 and EM-016. Stage D (EM-017, EM-018) follows the runtime direction the owner chose on 2026-12-26 (ADR 0116): EM-016A plans it, and EM-017 waits for the approval of its exceptions. Commits use `em(NNN): …`.
+The owner approved the extension management plan (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072). Stage A runs in Phase 3 (between 025 and 026). Stages B and C (`../extension-management/` EM-007 to EM-016) run here before P4-035, at the point marked "EM", lowest remaining EM file first, with owner stops at EM-013 and EM-016. Stage D (EM-017, EM-018) follows the runtime direction the owner chose on 2026-12-26 (ADR 0116): its plan is /docs/docs/roadmap/extension-runtime-plan.md (EM-016A, done), and EM-017 waits for the owner's choice of a route. Commits use `em(NNN): …`.
 
 ## Checks
 
@@ -60,7 +60,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 037: Toolchain and environment maturity: done 2026-12-25 (ledger #p4-037).
 - 037A: Launched application monitor and profiler integration: done 2026-12-25 (ledger #p4-037a).
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037). **Recognition and assessments done 2026-12-25; build and start blocked by DS-007**
-- EM-016A: `../extension-management/`, plan of the extension runtime and its exceptions (after DS-010, while its checkpoint is open)
 - 039: Remote, SSH and WSL development: done, ADR 0117 accepted 2026-12-26 (ledger #p4-039).
 - 039A: Experimental workspace host in WSL (`039A-wsl-workspace-host-prototype.md`; after DS-010, while a checkpoint is open; moves behind P4-043 if unfinished when P4-040 can start)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)

@@ -10,10 +10,13 @@ publish = false
 workspace = true
 
 [features]
-default = ["wasm"]
+default = ["wasm", "interpreter"]
 # The embedded WebAssembly runtime. Without it, what the process carrier
 # costs in program size can be seen.
 wasm = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:tokio", "dep:tokio-util"]
+# An interpreter instead: no compiled code, and nothing of WASI but the
+# standard input and output.
+interpreter = ["dep:wasmi"]
 
 [dependencies]
 ert-contract = { path = "../contract" }
@@ -24,6 +27,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 51: the last that this repository's Rust (1.97) can build.
 wasmtime = { version = "51.0.2", optional = true, default-features = false, features = ["runtime", "std", "cranelift", "component-model", "async", "cache"] }
 wasmtime-wasi = { version = "51.0.2", optional = true, default-features = false, features = ["p2"] }
+wasmi = { version = "2.0.6", optional = true, default-features = false, features = ["std", "stable", "auto-dispatch", "validate"] }
 tokio = { version = "1", optional = true, features = ["rt", "io-util"] }
 tokio-util = { version = "0.7", optional = true, features = ["io-util"] }
 
@@ -32,4 +36,4 @@ tempfile = "3"
 
 [[test]]
 name = "runtimes"
-required-features = ["wasm"]
+required-features = ["wasm", "interpreter"]

@@ -7,7 +7,7 @@ sidebar_label: Extension runtime prototypes
 
 :::info[Status]
 
-Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product.** The prototypes follow the measurement plan of the [written evaluation](./extension-runtime-evaluation.md#measurement-plan-for-p4-036). The owner accepted the recommended direction on 2026-12-26 ([ADR 0116](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-26)); the exceptions it needs are still to be approved.
+Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product.** The prototypes follow the measurement plan of the [written evaluation](./extension-runtime-evaluation.md#measurement-plan-for-p4-036). The owner accepted the recommended direction on 2026-12-26 ([ADR 0116](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-26)); what it still needs is in the [plan](./extension-runtime-plan.md), which also measures an interpreter.
 
 :::
 
@@ -16,7 +16,7 @@ Phase 4 package P4-036, 2026-12-25. **Nothing here is in the product.** The prot
 - **Recommended for third-party code: a WebAssembly component in a process of its own.** The runtime keeps files and network away on every platform, and the process gives back all memory and survives a fault in the runtime. Sorite's own program does not grow.
 - **A process alone is faster and smaller, but it is not a sandbox.** In the test it read a file it was never given, wrote one, and opened connections. Only Linux has a restriction that was tried here.
 - **A component inside Sorite's process is not recommended.** It adds about 15 MiB to the program for everyone, keeps 40 to 55 MiB after its extensions are turned off, and puts a compiler into the process that holds the person's documents.
-- **It needs three owner decisions first**: a licence exception, how `unsafe` in generated bindings is treated, and which limits count as good enough. See [ADR 0116](../adr/0116-executable-extension-runtime.md#questions-put-to-the-owner).
+- **It needs three owner decisions first**: the licence, how `unsafe` in generated bindings is treated, and which limits count as good enough. See [ADR 0116](../adr/0116-executable-extension-runtime.md#questions-put-to-the-owner).
 
 ## What was built
 
@@ -113,7 +113,7 @@ This is a model of typing, not typing in Sorite's editor, because the prototypes
 | Crates in the tree | 39 | 168 |
 
 - `wasm-host` alone is 17.5 MiB. The extension is 0.5 MiB as a program and 0.3 MiB as a component.
-- **Licences not on the allow list:** 27 crates have only Apache-2.0 WITH LLVM-exception. One has MPL-2.0 (`option-ext`, through the runtime's cache).
+- **Licences:** 27 crates have only Apache-2.0 WITH LLVM-exception. One has MPL-2.0 (`option-ext`, through the runtime's cache). *Corrected on 2026-12-26:* this page said that the first is not on the allow list. `deny.toml` has had it since the first commit, and it has an exception for `option-ext` from another use.
 - Wasmtime 51.0.2 was used, the last that Rust 1.97 of this repository builds. 52 needs Rust 1.98.
 
 ## What it does not show {#limits}
