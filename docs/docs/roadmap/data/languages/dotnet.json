@@ -26,6 +26,10 @@
       "evidence": [
         "test:crates/ide-core/tests/dotnet_real.rs::nested_global_json_is_resolved_by_the_dotnet_that_runs",
         "test:extensions/languages/dotnet/src/project_facts_tests.rs::the_c_sharp_version_is_stated_or_the_frameworks_default_and_never_guessed"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     },
     "sdk-versions": {
@@ -38,7 +42,8 @@
         "test:crates/ide-core/tests/project_requirements.rs::editing_a_version_file_is_picked_up_and_conflicts_are_reported"
       ],
       "platforms": [
-        "Linux x86_64 (CI runner)"
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     },
     "targets-runtimes": {
@@ -47,6 +52,11 @@
       "evidence": [
         "test:crates/ide-core/tests/dotnet_real.rs::msbuild_evaluates_each_target_framework_only_when_trusted",
         "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "project-build": {
@@ -59,7 +69,12 @@
         "test:crates/ide-core/tests/dotnet_real.rs::solutions_are_discovered_statically_in_both_formats",
         "doc:docs/docs/roadmap/phase-4-validation.md#p4-008"
       ],
-      "detail": "Evaluation asks for properties and items only (-getProperty, -getItem): no target runs, nothing is restored or written. F# and VB projects are not modelled. Real-SDK evidence so far from the Linux x86_64 development VM (SDK 10.0.405)."
+      "detail": "Evaluation asks for properties and items only (-getProperty, -getItem): no target runs, nothing is restored or written. F# and VB projects are not modelled. Real-SDK evidence so far from the Linux x86_64 development VM (SDK 10.0.405).",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "semantic": {
       "status": "verified",
@@ -70,7 +85,8 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)"
       ]
     },
     "navigation": {
@@ -81,7 +97,10 @@
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "hierarchies": {
@@ -95,7 +114,10 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "refactoring-operations": {
@@ -117,7 +139,12 @@
         "test:crates/ide-core/tests/cross_language.rs::build_references_link_projects_both_ways"
       ],
       "detail": "Dogfooding corpus (P4-015): 21 ProjectReference edges, all reviewed correct (a small sample). References built from MSBuild properties ($(...)) are skipped; Directory.Build.props imports are not followed.",
-      "package": "P4-015"
+      "package": "P4-015",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "refactoring-inspections": {
       "status": "implemented",
@@ -128,6 +155,11 @@
         "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings",
         "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "inspections": {
@@ -138,7 +170,12 @@
         "test:crates/ide-core/tests/dotnet_real.rs::workspace_analysis_builds_with_the_roslyn_rule_codes",
         "test:crates/ide-core/tests/semantics.rs::suppressions_are_written_the_tools_way_as_reviewed_edits"
       ],
-      "package": "P4-016"
+      "package": "P4-016",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "unused-code": {
       "status": "partial",
@@ -149,7 +186,10 @@
         "test:crates/ide-core/tests/unused_code.rs::the_scan_labels_test_only_use_and_keeps_reexported_and_gated_code"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-017"
     },
@@ -163,7 +203,10 @@
         "doc:docs/docs/guides/search-and-problems.md#structural-search"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-019"
     },
@@ -178,7 +221,8 @@
         "test:extensions/languages/dotnet/src/providers/tests.rs::testing_platform_tests_run_as_programs"
       ],
       "platforms": [
-        "Linux x86_64 (CI runner)"
+        "Linux x86_64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "profiling-coverage": {
@@ -248,7 +292,8 @@
         "doc:docs/docs/roadmap/phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition"
       ],
       "platforms": [
-        "Linux x86_64 (CI runner)"
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     }
   }

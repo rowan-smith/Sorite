@@ -27,6 +27,11 @@
         "test:extensions/languages/rust/src/providers.rs::toolchain_selection_is_read_not_run",
         "test:extensions/languages/rust/src/providers.rs::package_facts_features_and_their_tasks",
         "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "sdk-versions": {
@@ -40,7 +45,8 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)"
       ]
     },
     "targets-runtimes": {
@@ -54,7 +60,10 @@
       ],
       "detail": "Select Build Configuration sets cargo.features for rust-analyzer and restarts only that project's server; code behind a disabled feature is faded from rust-analyzer's pulled inactive-code hints.",
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-022"
     },
@@ -68,7 +77,12 @@
         "test:extensions/languages/rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions",
         "doc:docs/docs/roadmap/phase-4-validation.md#p4-008"
       ],
-      "detail": "Evaluation runs `cargo metadata --format-version 1 --no-deps --offline` and `rustc --print cfg`: nothing is built and no build script runs. Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs it at the P4-010 checkpoint."
+      "detail": "Evaluation runs `cargo metadata --format-version 1 --no-deps --offline` and `rustc --print cfg`: nothing is built and no build script runs. Real-tool evidence so far from the Linux x86_64 development VM; the real-toolchains CI job runs it at the P4-010 checkpoint.",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "semantic": {
       "status": "verified",
@@ -82,7 +96,9 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "navigation": {
@@ -91,6 +107,11 @@
       "detail": "rust-analyzer serves a Cargo workspace with one server, which answers for every member itself; crates joined only by path dependencies each have their own server and are asked through the project graph (P4-011). A run with rust-analyzer across separately served crates is still to do.",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "hierarchies": {
@@ -104,7 +125,10 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "refactoring-operations": {
@@ -128,7 +152,12 @@
         "test:crates/ide-core/tests/cross_language.rs::moving_a_project_folder_rewrites_the_build_references_to_it"
       ],
       "detail": "Dogfooding corpus (P4-015): 124 Cargo edges, 122 confirmed by cargo metadata, the other 2 (test fixtures Cargo refuses to parse) reviewed correct. Globs and paths built from variables are skipped. Generated declarations match contract names: approximate, navigation only.",
-      "package": "P4-015"
+      "package": "P4-015",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "refactoring-inspections": {
       "status": "implemented",
@@ -139,6 +168,11 @@
         "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings",
         "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "inspections": {
@@ -149,7 +183,12 @@
         "test:crates/ide-core/tests/rust_real.rs::workspace_analysis_runs_cargo_check_with_rule_codes",
         "test:crates/ide-core/tests/semantics.rs::suppressions_are_written_the_tools_way_as_reviewed_edits"
       ],
-      "package": "P4-016"
+      "package": "P4-016",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "unused-code": {
       "status": "implemented",
@@ -162,7 +201,8 @@
         "test:crates/ide-core/tests/semantics.rs::unused_code_findings_in_conditional_files_are_heuristic"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-017"
     },
@@ -178,7 +218,10 @@
         "test:crates/ide-core/tests/rust_real.rs::rust_analyzer_structural_search_and_replace_by_meaning"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-019"
     },
@@ -193,7 +236,9 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "profiling-coverage": {
@@ -263,7 +308,8 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)"
       ]
     }
   }

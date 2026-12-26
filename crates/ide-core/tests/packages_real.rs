@@ -18,6 +18,10 @@ use ide_core::languages::packages::{PackageAnswer, PackageRequest, Preview};
 use ide_core::package_ops::{PackageConsent, PackageRunState};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
+#[path = "tests_support/tool_name.rs"]
+mod tool_name;
+use tool_name::tool;
+
 const ALL: PackageConsent = PackageConsent {
     network: true,
     code: true,
@@ -44,7 +48,7 @@ impl Fixture {
             fs::write(path, text).unwrap();
         }
         for (program, args) in setup {
-            let out = std::process::Command::new(program)
+            let out = std::process::Command::new(tool(program))
                 .args(*args)
                 .current_dir(&root)
                 .env_remove("CARGO_TARGET_DIR")
@@ -129,7 +133,9 @@ fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&mut Ide) 
 
 /// Whether `program args` runs; when not, the slice stops (or fails in CI).
 fn have(program: &str, args: &[&str]) -> bool {
-    let out = std::process::Command::new(program).args(args).output();
+    let out = std::process::Command::new(tool(program))
+        .args(args)
+        .output();
     let ok = out.as_ref().is_ok_and(|o| o.status.success());
     if !ok {
         // What it said, so a missing tool and a failing one differ.
@@ -410,7 +416,7 @@ fn pnpm_changes_touch_only_the_manifest_and_lockfile() {
 #[ignore = "real tool: Yarn 1 and the npm registry"]
 fn yarn_classic_changes_are_previewed_and_audits_answer() {
     if !have("yarn", &["--version"])
-        || !std::process::Command::new("yarn")
+        || !std::process::Command::new(tool("yarn"))
             .arg("--version")
             .output()
             .is_ok_and(|o| o.stdout.starts_with(b"1."))
@@ -868,7 +874,7 @@ impl Fixture {
 
     /// `program args` succeeds in the project.
     fn builds(&self, program: &str, args: &[&str]) {
-        let out = std::process::Command::new(program)
+        let out = std::process::Command::new(tool(program))
             .args(args)
             .current_dir(&self.root)
             .env_remove("CARGO_TARGET_DIR")

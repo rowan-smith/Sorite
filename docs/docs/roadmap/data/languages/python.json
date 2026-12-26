@@ -23,6 +23,11 @@
       "summary": "requires-python and .python-version are read as requirements; the language level is the chosen interpreter's.",
       "evidence": [
         "test:extensions/languages/python/src/providers/tests.rs::environments_are_read_from_their_files_and_broken_ones_reported"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "sdk-versions": {
@@ -37,7 +42,9 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "targets-runtimes": {
@@ -46,6 +53,11 @@
       "evidence": [
         "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
         "test:crates/ide-core/tests/python_real.rs::pyright_follows_the_chosen_interpreter"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "project-build": {
@@ -58,7 +70,12 @@
         "test:extensions/languages/python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
         "test:extensions/languages/python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
       ],
-      "detail": "Project model (P4-009): src or flat layout, namespace packages, test roots, uv workspace group, path and workspace dependency edges, environments as project contexts; the environment's interpreter is run on request in trusted folders for its version and editable roots."
+      "detail": "Project model (P4-009): src or flat layout, namespace packages, test roots, uv workspace group, path and workspace dependency edges, environments as project contexts; the environment's interpreter is run on request in trusted folders for its version and editable roots.",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "semantic": {
       "status": "verified",
@@ -69,7 +86,8 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)"
       ]
     },
     "navigation": {
@@ -78,6 +96,11 @@
       "detail": "The core asks the running servers of dependent projects too and never starts one for a query (P4-011). Checked with the fake server; a multi-project run with this ecosystem's real server is still to do.",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "hierarchies": {
@@ -91,7 +114,10 @@
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "refactoring-operations": {
@@ -113,7 +139,12 @@
         "test:crates/ide-core/tests/cross_language.rs::contracts_link_to_generated_code_and_ambiguity_is_said"
       ],
       "detail": "Contract bindings are name matches inside a file whose generator names the contract: approximate, navigation only.",
-      "package": "P4-015"
+      "package": "P4-015",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "refactoring-inspections": {
       "status": "implemented",
@@ -124,6 +155,11 @@
         "test:crates/ide-core/tests/semantics.rs::inspection_levels_profiles_and_suppressions_follow_the_settings",
         "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "inspections": {
@@ -133,7 +169,12 @@
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::suppressions_are_written_the_tools_way_as_reviewed_edits"
       ],
-      "package": "P4-016"
+      "package": "P4-016",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "unused-code": {
       "status": "implemented",
@@ -145,7 +186,8 @@
         "test:crates/ide-core/tests/packages_real.rs::deptry_reports_unused_requirements_and_removing_one_keeps_the_import"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-017"
     },
@@ -158,7 +200,10 @@
         "doc:docs/docs/guides/search-and-problems.md#structural-search"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-019"
     },
@@ -176,7 +221,9 @@
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "profiling-coverage": {
@@ -247,7 +294,9 @@
         "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     }
   }

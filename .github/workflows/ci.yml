@@ -1154,7 +1154,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        slice: [langs, java, javascript, cpp, tests-debug]
+        slice: [langs, java, javascript, cpp, tests-debug, packages, coverage-profiling]
         include:
           - slice: langs
             tools: ' ra dotnet python '
@@ -1166,6 +1166,10 @@ jobs:
             tools: ' cpp '
           - slice: tests-debug
             tools: ' ra dotnet python node java cpp debug '
+          - slice: packages
+            tools: ' dotnet python node java audit unused '
+          - slice: coverage-profiling
+            tools: ' dotnet python node java cpp llvmcov trace '
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -1288,6 +1292,59 @@ jobs:
       - name: Native artifacts of a real build
         if: ${{ !cancelled() && matrix.slice == 'cpp' }}
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
+      - name: Dependency graphs and package operations against each ecosystem's tool (P4-042)
+        # As the Linux slice dependencies-packages. The macOS image has no
+        # vcpkg: named here, not skipped silently.
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
+        shell: bash
+        env:
+          DEPENDENCIES_REAL_REQUIRED: "1"
+          PACKAGES_REAL_REQUIRED: "1"
+        run: |
+          conan profile detect --exist-ok
+          skip=""
+          if [ -n "${VCPKG_INSTALLATION_ROOT:-}" ]; then
+            export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+            root="$VCPKG_ROOT"; [ "$RUNNER_OS" = Windows ] && root="$(cygpath -u "$VCPKG_ROOT")"
+            export PATH="$root:$PATH"
+            vcpkg version
+          else
+            skip="--skip vcpkg"; echo "::notice::vcpkg: not on this image, not run"
+          fi
+          code=0
+          cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1 $skip || code=1
+          cargo test --locked -p ide-core --test packages_real -- --ignored --test-threads=1 $skip || code=1
+          exit $code
+      - name: Coverage against each ecosystem's coverage tool (P4-042)
+        # C++ coverage reads GCC's or Clang's gcov files; the compiler CMake
+        # takes on Windows is MSVC, which writes none.
+        if: ${{ !cancelled() && matrix.slice == 'coverage-profiling' }}
+        shell: bash
+        env:
+          TESTS_GRADLE_JDK: "17"
+          COVERAGE_REAL_REQUIRED: "1"
+        run: |
+          skip=""
+          if [ "$RUNNER_OS" = Windows ]; then skip="--skip cpp_coverage"; echo "::notice::C++ coverage: needs GCC or Clang, not run"; fi
+          cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1 $skip
+      - name: Profiles taken with Node's V8 profiler, Java Flight Recorder, dotnet-trace, py-spy and Memray (P4-042)
+        # perf and Valgrind are Linux tools. On macOS py-spy needs root,
+        # which Sorite never asks for. Memray has no Windows build (its test
+        # is not compiled there).
+        if: ${{ !cancelled() && matrix.slice == 'coverage-profiling' }}
+        shell: bash
+        env:
+          PROFILING_REAL_REQUIRED: "1"
+        run: |
+          skip="--skip _perf_ --skip massif"
+          echo "::notice::perf and Valgrind: Linux only, not run"
+          if [ "$RUNNER_OS" = macOS ]; then
+            skip="$skip --skip py_spy"; echo "::notice::py-spy: needs root on macOS, not run"
+            python -m venv "$RUNNER_TEMP/memray-venv"
+            "$RUNNER_TEMP/memray-venv/bin/pip" install --quiet memray==1.21.0
+            export SORITE_MEMRAY_PYTHON="$RUNNER_TEMP/memray-venv/bin/python"
+          fi
+          cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1 $skip
       - name: Debugging with real adapters (all ecosystems)
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
         shell: bash

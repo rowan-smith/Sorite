@@ -27,6 +27,11 @@
       "evidence": [
         "test:extensions/languages/java/src/providers/tests.rs::jdtls_compiles_the_project_with_its_own_jdk_not_the_servers",
         "test:extensions/languages/java/src/model.rs::a_pom_with_a_doctype_or_property_release_is_not_guessed"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "sdk-versions": {
@@ -38,7 +43,10 @@
         "test:extensions/languages/java/src/providers/tests.rs::a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused"
       ],
       "platforms": [
-        "Linux x86_64 (container, OpenJDK 21 and 25)"
+        "Linux x86_64 (container, OpenJDK 21 and 25)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "targets-runtimes": {
@@ -47,6 +55,11 @@
       "detail": "No test matrix across JDKs.",
       "evidence": [
         "test:extensions/languages/java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "project-build": {
@@ -64,7 +77,10 @@
         "test:extensions/languages/java/src/providers/tests.rs::a_gradle_build_follows_its_settings_and_application_plugin"
       ],
       "platforms": [
-        "Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3)"
+        "Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "semantic": {
@@ -75,7 +91,10 @@
         "test:extensions/languages/java/src/lib.rs::jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace"
       ],
       "platforms": [
-        "Linux x86_64 (container)"
+        "Linux x86_64 (container)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "detail": "Its Java 25 runtime is a service requirement resolved apart from the project's JDK."
     },
@@ -85,6 +104,11 @@
       "detail": "The core asks the running servers of dependent projects too and never starts one for a query (P4-011). Checked with the fake server; a multi-project run with this ecosystem's real server is still to do.",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "hierarchies": {
@@ -95,6 +119,11 @@
         "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
         "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "refactoring-operations": {
@@ -104,7 +133,12 @@
         "test:crates/ide-core/tests/refactoring_ops.rs::availability_follows_the_table_and_the_running_server"
       ],
       "detail": "Per operation: Rename: partial; Move or rename files: partial; Move symbol: unsupported; Extract variable: partial; Extract constant: partial; Extract function: partial; Extract type: unsupported; Introduce parameter: partial; Inline: partial; Change signature: unsupported; Safe delete: unsupported; Organize imports: partial; Convert: partial. Safe delete needs an analysis host, not adopted. Each operation is offered only where the provider table and the running server allow it (P4-014).",
-      "package": "P4-014"
+      "package": "P4-014",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "cross-language": {
       "status": "implemented",
@@ -113,7 +147,12 @@
         "test:crates/ide-core/tests/cross_language.rs::build_references_link_projects_both_ways"
       ],
       "detail": "Dogfooding corpus (P4-015): 9 Maven module edges, all reviewed correct (a small sample). Gradle settings scripts are code and are not read.",
-      "package": "P4-015"
+      "package": "P4-015",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "refactoring-inspections": {
       "status": "implemented",
@@ -123,6 +162,11 @@
         "test:crates/ide-core/tests/java_real.rs::jdt_ls_understands_the_reactor_across_modules",
         "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "inspections": {
@@ -132,7 +176,12 @@
       "evidence": [
         "test:crates/ide-core/tests/workspace_analysis.rs::projects_are_analysed_with_the_current_settings_and_paged"
       ],
-      "package": "P4-016"
+      "package": "P4-016",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "unused-code": {
       "status": "partial",
@@ -144,7 +193,8 @@
         "test:crates/ide-core/tests/packages_real.rs::maven_analyze_reports_unused_artifacts_and_removing_one_keeps_the_build"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-017"
     },
@@ -157,7 +207,10 @@
         "doc:docs/docs/guides/search-and-problems.md#structural-search"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-019"
     },
@@ -172,7 +225,12 @@
         "test:crates/ide-core/tests/java_real.rs::java_debug_stops_inspects_and_passes_arguments_through_jdt_ls"
       ],
       "package": "P4-026",
-      "detail": "No real Java debug session has run in Phase 3: no java-debug release has the token handshake yet. Real Java debugging and stepped Java prediction are an approved deferral to P4-026 (owner decision 2026-12-16)."
+      "detail": "No real Java debug session has run in Phase 3: no java-debug release has the token handshake yet. Real Java debugging and stepped Java prediction are an approved deferral to P4-026 (owner decision 2026-12-16).",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "profiling-coverage": {
       "status": "verified",
@@ -245,6 +303,10 @@
         "doc:docs/docs/roadmap/phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment",
         "doc:docs/docs/roadmap/phase-3-validation.md#013b--project-requirement-detection-and-version-resolution",
         "doc:docs/docs/roadmap/phase-3-validation.md#014--java-bundled-vertical-slice"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     }
   }

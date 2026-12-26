@@ -17,6 +17,10 @@ use ide_core::config::ConfigPaths;
 use ide_core::dependencies::{DependencyView, Facts, ReadState, ResolveState};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
+#[path = "tests_support/tool_name.rs"]
+mod tool_name;
+use tool_name::tool;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -81,7 +85,7 @@ fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&Ide) -> b
 
 /// Whether `program args` runs; when not, the slice stops (or fails in CI).
 fn have(program: &str, args: &[&str]) -> bool {
-    let ok = std::process::Command::new(program)
+    let ok = std::process::Command::new(tool(program))
         .args(args)
         .output()
         .is_ok_and(|o| o.status.success());
@@ -101,7 +105,7 @@ fn run(program: &str, args: &[&str], cwd: &Path) {
 }
 
 fn run_with(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) {
-    let out = std::process::Command::new(program)
+    let out = std::process::Command::new(tool(program))
         .args(args)
         .envs(env.iter().copied())
         .current_dir(cwd)

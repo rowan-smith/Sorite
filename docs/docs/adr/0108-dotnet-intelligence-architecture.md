@@ -300,7 +300,7 @@ The measurement reads memory and processor time from `/proc`, so it has them on 
 
 **Not confirmed on macOS:** the rename changed the right three files, but the test compared their real paths with the temporary folder's linked path and stopped there. The corrected test passes on Windows, and on Linux with a linked temporary folder. GitHub had no macOS runner for the second run.
 
-**Unresolved:** on Windows, csharp-ls returned 182 references to `ReflectionUtils` in both runs. On Linux and macOS it returned 191, as the Roslyn server did on all three. The missing nine were not examined. The four-way comparison, whose references are written by hand, found no difference on Windows.
+**Explained on 2026-12-26** ([count](../roadmap/phase-4-validation.md#p4-042-csharp-ls)): it answers for one target framework there. On Windows, csharp-ls returned 182 references to `ReflectionUtils` in both runs. On Linux and macOS it returned 191, as the Roslyn server did on all three. The missing nine are in code that only older frameworks compile. The four-way comparison, whose references are written by hand, found no difference on Windows.
 
 ### Native promotion candidates {#stage-2-promotion}
 
@@ -331,7 +331,7 @@ Before stage 3 is decided, two things are worth settling: whether Roslyn's exten
 
 The owner accepted stage 2 with these limits on record.
 
-- csharp-ls returned 182 references on Windows where every other run returned 191. The cause is unknown ([platforms](#stage-2-platforms)).
+- csharp-ls returned 182 references on Windows where every other run returned 191. It answered for .NET 10 only and left out code that only older frameworks compile ([platforms](#stage-2-platforms)).
 - The corrected rename and refactoring test has not run on macOS. It has to pass there before the final Phase 4 acceptance.
 - The fixture is small and written for this purpose. It shows that the facts are right for the constructs it holds, not for all C#.
 - **Version compatibility:** the extension answers for one server build only. Each server update needs the extension rebuilt and the comparison run again.

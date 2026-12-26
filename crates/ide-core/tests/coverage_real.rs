@@ -19,6 +19,10 @@ use ide_core::languages::testing::TestSelection;
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
+#[path = "tests_support/tool_name.rs"]
+mod tool_name;
+use tool_name::tool;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -72,7 +76,7 @@ fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&Ide) -> b
 
 /// Whether `program args` runs; when not, the slice stops (or fails in CI).
 fn have(program: &str, args: &[&str]) -> bool {
-    let ok = std::process::Command::new(program)
+    let ok = std::process::Command::new(tool(program))
         .args(args)
         .output()
         .is_ok_and(|o| o.status.success());
@@ -365,7 +369,7 @@ test {{ useJUnitPlatform() }}
 #[test]
 #[ignore = "needs Node.js, npm and the registry (Jest is installed into the fixture)"]
 fn javascript_coverage_through_jest() {
-    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let npm = &tool("npm");
     if !have("node", &["--version"]) || !have(npm, &["--version"]) {
         return;
     }

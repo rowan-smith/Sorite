@@ -4419,9 +4419,9 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `the_scheduler_queues_bounds_and_enforces_the_total_deadline` (Linux, run 51920928082) | Harness race: a request that the test before had cancelled still held its place for a moment, so the first request waited and the second found the queue full | Every test of the file waits until no request of another one runs |
 | `a_hidden_monitor_takes_no_samples` (Linux, run 51921431044) | Harness race: while a process of another test ends, its memory cannot be read, and the monitor then gives no total, as it should | The test waits for a sample with a total |
 
-Run 51921431044 on `5a874494`, with real tools on Windows and macOS: C# providers and the corpus passed on all three systems, and so did Rust on Windows. Rust on Linux failed with the last test above. Extended run 51920928082 on the same commit: Rust failed on Linux and Windows with the three tests before it. The push run 51920905977 passed on Linux and Windows.
+Run 51921431044 on `5a874494`, with real tools on Windows and macOS: C# providers and the corpus passed on all three systems. Rust on Linux failed with the last test above. Extended run 51920928082 on the same commit: Rust failed on Linux and Windows with the three tests before it. It passed on macOS. The push run 51920905977 passed on Linux; on Windows it [only compiled and checked](#p4-042-tiers).
 
-Extended run 51915383901 on `ee58a1e9` (AW-015): 3 tests failed on Windows, `a_build_past_its_time_limit_is_stopped`, `names_that_came_and_went…` and the last one above. Rust on macOS was cancelled without a runner (**not verified**). Every other job passed. The push run 51915385397 on the same commit passed on Linux and Windows, and its macOS job was cancelled too.
+Extended run 51915383901 on `ee58a1e9` (AW-015): 3 tests failed on Windows, `a_build_past_its_time_limit_is_stopped`, `names_that_came_and_went…` and the last one above. Rust on macOS was cancelled without a runner (**not verified**). Every other job passed. The push run 51915385397 on the same commit passed on Linux, [only compiled and checked](#p4-042-tiers) on Windows, and its macOS job was cancelled too.
 
 Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux and Windows with the tests above. The native build for Apple silicon was cancelled (**not verified**). Extended run 51900909715 on `02244adb`: Rust on Linux passed, macOS and Windows failed with the tests above; every other job passed.
 
@@ -4510,11 +4510,51 @@ Two tests of the Git provider could not be judged there: `reading_status_runs_no
 
 Longer fuzzing on the same machine, release build, all from seed 1798273198: 4 million damaged manifests (379 s), 20 million images of which 2.3 million were accepted (268 s, the slowest took 22 ms), and 20 million messages of the preview channel (157 s). No crash, no hang, nothing accepted that should not be.
 
-CI: to be recorded.
+CI on `5a874494` (this package) and on `bbb2ded6` (the independent review's first fixes):
+
+| Run | Result |
+|---|---|
+| 51920905977 (push) | Tests passed on Linux. On Windows the code was compiled and checked by Clippy; [no test ran](#p4-042-tiers) |
+| 51920928082 (extended) | Tests passed on macOS and failed on Linux and Windows with three of them, explained in [the list](#p4-040-ci); two macOS development builds and the macOS preview host were cancelled without a runner (**not verified** by this run). Everything else passed |
+| 51921431044 (real tools on Windows and macOS) | The Rust tests ran on Linux only here and failed with one harness race, explained in the same list. The two tests of [blocked threads](#p4-037-threads) failed on both systems and are fixed since. Everything else passed |
+| 51922515433 (push, `bbb2ded6`) | Tests passed on Linux, with both Git tests named above, and the preview host on all three systems. Windows was compiled and checked. The same on macOS was cancelled without a runner, which is why GitHub calls the run failed |
 
 ## P4-042: cross-platform validation {#p4-042}
 
 Begun on 2026-12-26. All results are from hosted CI runners unless a line says otherwise. Physical machines stay with FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+### Real tools on Windows and macOS {#p4-042-tools}
+
+Run 51921431044 on `5a874494`, on hosted runners (Windows x64, macOS arm64):
+
+| Area | Windows | macOS |
+|---|---|---|
+| Rust, .NET, Python, Java, JavaScript and TypeScript, C and C++ in the core | Pass | Pass |
+| The native window with C#, Python, Rust, C++, Java, TypeScript, SQL and a mixed workspace | Pass | Pass |
+| Debugging with real adapters, with the inspection that runs no getter | Pass, except the threads view | Pass, except the threads view. .NET debugging: not available on arm64 |
+| **A web page in a real browser**, attaching to Node.js, a Release run | Pass | Pass |
+| Tests of all six languages | Pass | Pass |
+| C# providers compared with the reviewed fixture, and Roslyn's refactorings across three projects | Pass | Pass |
+| The dogfooding corpus | Pass | Pass |
+| An agent debugging with a real LLDB in a product build | Pass, 7 checks | Refused, as designed |
+
+The threads view failed because newer LLDB answers its first question about threads with the list from before the program ran. It is [fixed](#p4-037-threads); a run with the fix has yet to confirm the names shown.
+
+**Never run with real tools on Windows and macOS until now:** dependency graphs, package operations, coverage and profiling. The comparison below showed it. The manual run has two slices for them from this package on. What they cannot do there is named in the job and not counted as passed: perf and Valgrind exist on Linux only, py-spy needs root on macOS, Memray has no Windows build, vcpkg is not on the macOS image, and C++ coverage needs GCC or Clang.
+
+### Language tables {#p4-042-tables}
+
+All 120 cells were compared with the logs of runs 51897257932, 51915383901, 51920928082 and 51921431044 (nine evidence tests that had [never run in CI](#p4-042-unrun) wait for the next one). A cell now names each system on which **all** of its evidence tests passed there. 88 of them gained at least one system, 233 entries in all. No cell claimed a system without evidence. A name of a system says where the tests ran, not that everything in the cell's status is complete; "partial" stays partial.
+
+### Why csharp-ls found fewer references on Windows {#p4-042-csharp-ls}
+
+182 references to `ReflectionUtils` on Windows, 191 everywhere else, again in run 51921431044. The project builds for eight target frameworks and its tests for six. Counting the name in the source with each framework's conditional code switched on gives exactly **182 for .NET 10 alone and 191 for all frameworks together**. The nine are in code compiled only for .NET Framework and .NET Standard, for instance in `JsonArrayContract.cs` lines 266 and 270. So on Windows csharp-ls answered for one framework. Why it loads only one there was not looked for in its source. Its answers on Windows took 28 ms instead of 390 to 610 ms, which fits.
+
+Microsoft's Roslyn server found all 191 on all three systems. Sorite shows what csharp-ls answers and cannot tell that a part is missing. [Known limitations](./limitations.md) says so.
+
+### What a passed push run says {#p4-042-tiers}
+
+A push run runs the tests on Linux only. Its jobs called "Rust (windows-latest)" and "Rust (macos-latest)" compile everything and run Clippy; their test step is skipped. The same holds for a manual run that does not ask for the extended tier. **Only extended runs test on Windows and macOS.** This is by design ([testing](../development/testing.md)), but some records of this project read as if tests had passed there: the push runs named under the reliability and security packages above (corrected on 2026-12-26), and those of the third run and after the fifth run in [extension management](./extension-management-validation.md). Read those as "compiles there". No row of the language tables rests on one, because the comparison counts only tests a log shows as passed.
 
 ### Tests that no run had carried out {#p4-042-unrun}
 

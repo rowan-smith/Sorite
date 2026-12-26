@@ -28,6 +28,11 @@
       "evidence": [
         "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
         "test:extensions/languages/javascript/src/providers/tests.rs::declared_but_missing_typescript_is_explained"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "sdk-versions": {
@@ -36,6 +41,11 @@
       "evidence": [
         "test:extensions/languages/javascript/src/providers/tests.rs::node_is_selected_validated_and_reported_missing",
         "test:crates/ide-core/tests/javascript_real.rs::untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "targets-runtimes": {
@@ -44,6 +54,11 @@
       "evidence": [
         "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
         "test:extensions/languages/javascript/src/providers/tests.rs::loose_sources_and_broken_manifests_are_reported_not_guessed"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "project-build": {
@@ -59,7 +74,10 @@
         "test:extensions/languages/javascript/src/tasks/tests.rs::workspace_tasks_use_its_package_manager_and_installed_tools"
       ],
       "platforms": [
-        "Linux x86_64 (container, Node.js 22, pnpm 10, TypeScript 5.9.3)"
+        "Linux x86_64 (container, Node.js 22, pnpm 10, TypeScript 5.9.3)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "semantic": {
@@ -71,7 +89,10 @@
         "test:extensions/languages/javascript/src/lib.rs::the_server_needs_node_and_speaks_stdio"
       ],
       "platforms": [
-        "Linux x86_64 (container, typescript-language-server 5.3.0)"
+        "Linux x86_64 (container, typescript-language-server 5.3.0)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "navigation": {
@@ -80,6 +101,11 @@
       "detail": "The core asks the running servers of dependent projects too and never starts one for a query (P4-011). Checked with the fake server; a multi-project run with this ecosystem's real server is still to do.",
       "evidence": [
         "test:crates/ide-core/tests/semantics.rs::references_reach_dependent_projects_with_running_servers"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "hierarchies": {
@@ -90,6 +116,11 @@
         "test:crates/ide-core/tests/semantics.rs::hierarchy_trees_expand_level_by_level_from_the_server",
         "test:crates/ide-core/tests/project_model.rs::generated_dependency_and_test_sources_are_told_apart",
         "test:crates/ide-core/tests/symbol_index.rs::related_symbols_list_every_declaration_with_the_name"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "refactoring-operations": {
@@ -112,7 +143,12 @@
         "test:crates/ide-core/tests/cross_language.rs::a_reference_from_an_unmeasured_provider_is_listed_not_rewritten"
       ],
       "detail": "Dogfooding corpus (P4-015): no file: or link: dependencies; 4 workspace: edges, all ambiguous (several test-fixture packages share a name), so shown as approximate with the nearest package first.",
-      "package": "P4-015"
+      "package": "P4-015",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "refactoring-inspections": {
       "status": "partial",
@@ -122,6 +158,11 @@
         "test:extensions/languages/javascript/src/tasks/tests.rs::tsc_and_eslint_problems",
         "test:crates/ide-core/tests/refactoring.rs::a_crash_between_file_writes_is_recovered_by_one_action",
         "test:crates/ide-core/tests/semantics.rs::semantic_refactorings_refuse_an_unapplied_selection"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "inspections": {
@@ -131,7 +172,12 @@
       "evidence": [
         "test:extensions/languages/javascript/src/tasks/tests.rs::only_checking_scripts_are_analysis_tasks"
       ],
-      "package": "P4-016"
+      "package": "P4-016",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "unused-code": {
       "status": "implemented",
@@ -143,7 +189,8 @@
         "test:crates/ide-core/tests/packages_real.rs::knip_reports_unused_and_unlisted_packages_and_removal_keeps_the_require"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)"
       ],
       "package": "P4-017"
     },
@@ -156,7 +203,10 @@
         "doc:docs/docs/guides/search-and-problems.md#structural-search"
       ],
       "platforms": [
-        "Linux x86_64 (development VM)"
+        "Linux x86_64 (development VM)",
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ],
       "package": "P4-019"
     },
@@ -173,7 +223,12 @@
         "test:crates/ide-core/tests/javascript_real.rs::js_debug_stops_in_a_page_of_a_real_browser",
         "test:crates/ide-core/tests/javascript_real.rs::node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug"
       ],
-      "package": "026"
+      "package": "026",
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
+      ]
     },
     "profiling-coverage": {
       "status": "verified",
@@ -246,6 +301,10 @@
         "test:crates/ide-languages/tests/toolchain_probes.rs::nested_nvmrc_files_resolve_per_project",
         "test:crates/ide-core/tests/managed_toolchains.rs::real_installs_from_the_bundled_catalogue",
         "doc:docs/docs/roadmap/phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)"
       ]
     }
   }

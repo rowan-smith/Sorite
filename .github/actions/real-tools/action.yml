@@ -8,7 +8,7 @@ inputs:
   tools:
     description: >-
       Space-separated with a space at each end, like the Linux job:
-      ra dotnet python node java cpp debug
+      ra dotnet python node java cpp debug audit unused llvmcov trace
     required: true
 runs:
   using: composite
@@ -68,7 +68,7 @@ runs:
         if [ "$RUNNER_OS" = Windows ]; then
           for py in /c/hostedtoolcache/windows/Python/3.*/x64/python.exe; do
             [ -x "$py" ] || continue
-            "$py" -m pip install --quiet pytest==9.1.1 debugpy==1.8.22 || echo "pip failed for $py"
+            "$py" -m pip install --quiet pytest==9.1.1 debugpy==1.8.22 coverage==7.18.0 || echo "pip failed for $py"
             "$py" -c 'import debugpy, pytest, sys; print(sys.executable, debugpy.__version__, pytest.__version__)' || true
           done
         fi
@@ -76,10 +76,39 @@ runs:
           for py in /opt/homebrew/opt/python@3.*/bin/python3.*; do
             case "$py" in *-config) continue ;; esac
             [ -x "$py" ] || continue
-            "$py" -m pip install --quiet --break-system-packages pytest==9.1.1 debugpy==1.8.22
+            "$py" -m pip install --quiet --break-system-packages pytest==9.1.1 debugpy==1.8.22 coverage==7.18.0
             "$py" -c 'import debugpy, pytest, sys; print(sys.executable, debugpy.__version__, pytest.__version__)'
           done
         fi
+
+    # Audits, unused dependencies, coverage and profiles (P4-042), at the
+    # versions the Linux job pins.
+    - name: cargo-audit, pip-audit and Conan
+      if: ${{ contains(inputs.tools, ' audit ') }}
+      shell: bash
+      run: |
+        cargo install cargo-audit --version 0.23.0 --locked
+        python -m pip install --quiet pip-audit==2.10.1 conan==2.32.0
+    - name: cargo-machete, deptry and knip
+      if: ${{ contains(inputs.tools, ' unused ') }}
+      shell: bash
+      run: |
+        cargo install cargo-machete --version 0.9.1 --locked
+        python -m pip install --quiet deptry==0.25.1
+        npm install --global knip@6.57.0
+    - name: cargo-llvm-cov and gcovr
+      if: ${{ contains(inputs.tools, ' llvmcov ') }}
+      shell: bash
+      run: |
+        rustup component add llvm-tools
+        cargo install cargo-llvm-cov --version 0.9.4 --locked
+        python -m pip install --quiet gcovr==8.9
+    - name: dotnet-trace and py-spy
+      if: ${{ contains(inputs.tools, ' trace ') }}
+      shell: bash
+      run: |
+        dotnet tool install --global dotnet-trace --version 10.0.750501
+        python -m pip install --quiet py-spy==0.4.1
 
     # Java
     - if: ${{ contains(inputs.tools, ' java ') }}
