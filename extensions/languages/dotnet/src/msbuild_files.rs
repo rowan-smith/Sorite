@@ -533,8 +533,11 @@ impl Files<'_> {
                 Err(why) => unknown = Some(why),
             }
         }
-        // Every variable of the environment is a property.
+        // Every variable of the environment is a property, and a property is
+        // found by its name in any case: NuGet writes `$(UserProfile)`, and
+        // Windows calls it `USERPROFILE`.
         out.extend(self.variables.get(name));
+        out.extend(self.variables.get(&name.to_uppercase()));
         match (out.is_empty(), unknown) {
             (false, None | Some(Without::Tools)) => Ok(out),
             (_, Some(why)) => Err(why),
@@ -1020,6 +1023,36 @@ mod tests {
             ),
         ]);
         assert!(c.found().unwrap_err().contains("cannot work out"));
+    }
+
+    /// NuGet on Windows names its folder by `$(UserProfile)` (CI 51934386120).
+    #[test]
+    fn a_variable_is_found_in_any_case() {
+        let c = Case::new(&[
+            ("w/App.csproj", "<Project/>"),
+            (
+                "w/obj/App.csproj.nuget.g.props",
+                r#"<Project>
+  <PropertyGroup><NuGetPackageRoot Condition=" '$(NuGetPackageRoot)' == '' ">$(UserProfile)/packages/</NuGetPackageRoot></PropertyGroup>
+  <Import Project="$(NuGetPackageRoot)lib/1.0/build/lib.props" />
+</Project>"#,
+            ),
+            (
+                "packages/lib/1.0/build/lib.props",
+                r#"<Project><Import Project="$(_Lib_Chosen)" /></Project>"#,
+            ),
+        ]);
+        assert!(c.found().unwrap_err().contains("cannot work out"));
+        let home = c.base.display().to_string();
+        let mut definition = BuildDefinition::default();
+        crate::testing::build_files(
+            &c.base.join("w"),
+            &BuildVariables(&|name| (name == "USERPROFILE").then(|| home.clone())),
+            &mut definition,
+        )
+        .unwrap();
+        let props = c.base.join("packages/lib/1.0/build/lib.props");
+        assert!(definition.files.contains(&props), "{definition:?}");
     }
 
     #[test]

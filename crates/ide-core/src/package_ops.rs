@@ -1177,15 +1177,26 @@ fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<C
         if before.as_ref().map(|(b, _)| b) == after.as_ref() {
             continue;
         }
-        let text =
-            |b: Vec<u8>| String::from_utf8(b).map_err(|_| format!("{} is not text", rel.display()));
+        // As the editor holds it: line endings and a byte order mark are
+        // the file's own and stay, so they are no part of the change. The
+        // tools rewrite lock files with the system's endings.
+        let text = |b: Vec<u8>| {
+            ide_text::Document::from_bytes(&b)
+                .map(|d| d.text())
+                .map_err(|e| format!("{}: {e}", rel.display()))
+        };
+        let before = match before {
+            Some((b, v)) => Some((text(b)?, v)),
+            None => None,
+        };
+        let after = after.map(text).transpose()?;
+        if before.as_ref().map(|(b, _)| b) == after.as_ref() {
+            continue;
+        }
         changes.push(Changed {
             path: original,
-            before: match before {
-                Some((b, v)) => Some((text(b)?, v)),
-                None => None,
-            },
-            after: after.map(text).transpose()?,
+            before,
+            after,
         });
     }
     Ok(changes)

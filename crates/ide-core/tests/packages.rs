@@ -569,6 +569,34 @@ fn a_change_runs_in_a_copy_and_comes_back_for_review() {
     assert_eq!(fs::read_to_string(&manifest).unwrap(), "left 1\n");
 }
 
+/// Windows CI 51934386120: tools write lock files with the system's line
+/// endings there, and every change to one was refused.
+#[test]
+fn a_change_keeps_a_files_line_endings_and_byte_order_mark() {
+    let mut f = fixture(true);
+    let lock = f.root.join("app/pkgs.lock");
+    fs::write(f.root.join("app/pkgs.txt"), "left 1\r\n").unwrap();
+    fs::write(&lock, "\u{feff}left 1\r\nold 1\r\n").unwrap();
+    let PackageRunState::Proposed(proposal) = run(&mut f, add("right"), ALL) else {
+        panic!("a proposal")
+    };
+    let previews = f.ide.preview_proposal(&proposal).unwrap();
+    f.ide
+        .apply_reviewed(&proposal, &|_, _| true, &previews)
+        .unwrap();
+    let doc = f.ide.documents().find(|d| d.path == lock).unwrap().id;
+    let text = f.ide.document(doc).unwrap().text.text();
+    assert_eq!(text, "left 1\nright 2\n");
+    f.ide.save(doc).unwrap();
+    wait(&mut f.ide, "the save", |ide| {
+        !ide.document(doc).unwrap().text.is_dirty()
+    });
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        "\u{feff}left 1\r\nright 2\r\n"
+    );
+}
+
 #[test]
 fn a_file_changed_after_the_preview_is_not_overwritten() {
     let mut f = fixture(true);

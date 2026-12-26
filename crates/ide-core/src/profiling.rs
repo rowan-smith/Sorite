@@ -278,6 +278,21 @@ struct BenchEntry {
     started: SystemTime,
 }
 
+/// The capture folder of a cancelled run. Windows deletes no file a program
+/// has open, so there the folder goes once the run has ended.
+struct Leaving {
+    run: RunId,
+    folder: tempfile::TempDir,
+}
+
+impl Leaving {
+    /// Delete what can be deleted. Whether something is left.
+    fn remove(&self) -> bool {
+        let _ = std::fs::remove_dir_all(self.folder.path());
+        self.folder.path().exists()
+    }
+}
+
 /// What a kept-profile file operation did, from its worker.
 enum KeptDone {
     Kept(ProfileId, Result<PathBuf, String>),
@@ -290,6 +305,7 @@ enum KeptDone {
 pub(crate) struct ProfilingState {
     entries: Vec<Entry>,
     benchmarks: Vec<BenchEntry>,
+    leaving: Vec<Leaving>,
     next: u64,
     /// Kept-profile file operations in flight.
     kept_ops: Vec<Receiver<KeptDone>>,
@@ -304,6 +320,7 @@ impl ProfilingState {
         Self {
             entries: Vec::new(),
             benchmarks: Vec::new(),
+            leaving: Vec::new(),
             next: 1,
             kept_ops: Vec::new(),
             restored: false,
@@ -360,6 +377,7 @@ impl Subsystem for ProfilingState {
         // their bytes and end on their own.
         self.entries.clear();
         self.benchmarks.clear();
+        self.leaving.clear();
     }
 }
 
@@ -899,11 +917,16 @@ impl Ide {
         entry.cancel.cancel();
         entry.reading = None;
         entry.profile = None;
+        entry.capture = None;
         let folder = entry.folder.take();
         if let Some(recording) = entry.recording.take() {
             live::discard(recording, folder);
+        } else if let (Some(run), Some(folder)) = (run, folder) {
+            let leaving = Leaving { run, folder };
+            if leaving.remove() {
+                self.profiling.leaving.push(leaving);
+            }
         } // else dropping the folder deletes the capture
-        entry.capture = None;
         if let Some(run) = run {
             self.cancel_task(run);
         }
@@ -1390,6 +1413,10 @@ impl Ide {
     /// Owner turn: finished profiled runs move to reading, readings
     /// arrive, benchmark sessions that ended have their results read.
     pub(crate) fn profiling_tick(&mut self) {
+        let tasks = &self.tasks;
+        self.profiling
+            .leaving
+            .retain(|l| tasks.is_active(l.run) || l.remove());
         if !self.profiling.has_pending() {
             return;
         }
@@ -1790,5 +1817,29 @@ mod tests {
         assert_eq!(file_url_path("src/a.js").as_deref(), Some("src/a.js"));
         assert_eq!(file_url_path("node:internal/main"), None);
         assert_eq!(file_url_path("https://example.com/a.js"), None);
+    }
+
+    /// A capture a program still writes is deleted once it is closed
+    /// (Windows CI 51934386120: the capture of a cancelled .NET trace stayed).
+    #[test]
+    #[cfg(windows)]
+    fn a_capture_that_is_open_is_deleted_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_path_buf();
+        let open = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(path.join("trace.nettrace"))
+            .unwrap();
+        let leaving = super::Leaving {
+            run: super::RunId(1),
+            folder,
+        };
+        assert!(leaving.remove());
+        drop(open);
+        assert!(!leaving.remove());
+        assert!(!path.exists());
     }
 }

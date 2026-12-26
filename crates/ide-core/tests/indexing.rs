@@ -357,6 +357,35 @@ fn a_killed_session_resumes_without_redoing_committed_work() {
     assert_eq!(indexed_files(&f), expected(&f.root));
 }
 
+/// Whether a file can be read changes without the file changing.
+#[test]
+#[cfg(unix)]
+fn an_unreadable_file_is_tried_again_in_the_next_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = fixture(3);
+    let secret = f.root.join("d1/f1.txt");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&secret).is_ok() {
+        return; // root reads everything
+    }
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "indexing", idle);
+    assert_eq!(lines_of(&f.ide, &secret), None);
+    f.ide.shutdown();
+    let base = f.root.parent().unwrap().to_path_buf();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    drop(std::mem::replace(
+        &mut f.ide,
+        Ide::new(IdeOptions::new(ConfigPaths::at(base.join("unused")))),
+    ));
+    f.indexer = LineCounter::new();
+    f.ide = ide_with(&base, &f.indexer);
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "the next session", idle);
+    assert_eq!(f.indexer.calls(), ["d1/f1.txt"]);
+    assert_eq!(indexed_files(&f), expected(&f.root));
+}
+
 #[test]
 fn a_folder_removed_mid_run_stops_its_work() {
     let dir = tempfile::tempdir().unwrap();

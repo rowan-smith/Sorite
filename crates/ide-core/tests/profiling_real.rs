@@ -566,13 +566,15 @@ fn a_cancelled_dotnet_trace_leaves_nothing() {
     std::thread::sleep(Duration::from_millis(1500));
     ide.cancel_profile(id).unwrap();
     assert_eq!(state(&ide, id), ProfileState::Cancelled);
-    assert!(!folder.exists());
+    // Windows deletes no file a program has open: there it goes with the run.
+    assert!(cfg!(windows) || !folder.exists());
     let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
         unreachable!()
     };
     wait(&mut ide, "the cancelled run", 30, |ide| {
         ide.task_run(run).is_none_or(|r| !r.state.is_active())
     });
+    wait(&mut ide, "the capture to go", 10, |_| !folder.exists());
 }
 
 // ---- py-spy (033) ----------------------------------------------------------------

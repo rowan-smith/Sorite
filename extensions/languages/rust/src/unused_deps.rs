@@ -110,11 +110,13 @@ pub(crate) fn read(text: &str, success: bool) -> Result<UnusedReport, ProviderEr
 
 /// `./member/Cargo.toml` as `member/Cargo.toml`, when it stays inside.
 fn relative(path: &str) -> Option<String> {
-    let path = path.strip_prefix("./").unwrap_or(path);
+    // Windows: `.\Cargo.toml`.
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("./").unwrap_or(&path);
     let p = Path::new(path);
     (p.components().all(|c| matches!(c, Component::Normal(_)))
         && p.file_name().is_some_and(|n| n == "Cargo.toml"))
-    .then(|| path.replace('\\', "/"))
+    .then(|| path.to_owned())
 }
 
 fn plain(name: &str) -> bool {
@@ -169,6 +171,13 @@ Done!
                 .all(|f| f.issue == DependencyIssue::Unused)
         );
         assert!(!r.limits.is_empty());
+        // Windows writes the paths its way.
+        let windows = REPORT.replace("./Cargo.toml", ".\\Cargo.toml").replace(
+            "./crates/member/Cargo.toml",
+            ".\\crates\\member\\Cargo.toml",
+        );
+        assert_ne!(windows, REPORT);
+        assert_eq!(read(&windows, false).unwrap(), r);
     }
 
     #[test]

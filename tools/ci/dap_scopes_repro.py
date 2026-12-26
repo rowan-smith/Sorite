@@ -10,7 +10,10 @@ Used by CI to tell whether a debug adapter (for example lldb-dap on a
 Rust program on Windows) fails on its own, which makes the failure an
 upstream defect and not Sorite's.
 
-Usage: dap_scopes_repro.py ADAPTER PROGRAM SOURCE LINE
+With `threads` as the last argument it asks for the call stack of every
+thread instead of the variables, as the call stacks view does.
+
+Usage: dap_scopes_repro.py ADAPTER PROGRAM SOURCE LINE [threads]
 Exit 0: every request answered. Exit 1: the adapter exited or did not
 answer within the timeout.
 """
@@ -111,6 +114,20 @@ def main() -> int:
     threads = request("threads", {})
     if threads is None:
         return 1
+    if sys.argv[5:] == ["threads"]:
+        # The list of the first answer can be from before the program ran.
+        threads = request("threads", {})
+        if threads is None:
+            return 1
+        for t in threads["body"]["threads"]:
+            trace = request("stackTrace", {"threadId": t["id"], "startFrame": 0, "levels": 20})
+            if trace is None:
+                print(f"  thread {t['id']} ({t.get('name')})")
+                return 1
+            names = [f.get("name") for f in trace.get("body", {}).get("stackFrames", [])]
+            print(f"  {t.get('name')}: {names}")
+        request("disconnect", {"terminateDebuggee": True})
+        return 0
     thread = threads["body"]["threads"][0]["id"]
     stopped = [t["id"] for t in threads["body"]["threads"] if t.get("name") == "main"]
     thread = stopped[0] if stopped else thread

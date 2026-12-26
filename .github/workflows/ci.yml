@@ -1399,6 +1399,19 @@ jobs:
           echo "== image LLVM: $("/c/Program Files/LLVM/bin/lldb.exe" --version | head -1)"
           code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "C:/Program Files/LLVM/bin/lldb-dap.exe" "$exe" "$src" 3 || code=$?
           echo "image lldb-dap without Sorite: exit $code"
+          # The call stacks of blocked threads end the pinned 22.1.8 too
+          # (run 51934386120): the program of the failing test, read from it.
+          waits="$d/waits"; mkdir -p "$waits/src"
+          printf '[package]\nname = "waits"\nversion = "0.1.0"\nedition = "2024"\n' > "$waits/Cargo.toml"
+          python -I -c "
+          import re, sys
+          text = open('crates/ide-core/tests/debug_real.rs', encoding='utf-8').read()
+          body = re.search(r'const RUST_WAITS: &str = \"\\\\\n(.*?)\n\";', text, re.S).group(1)
+          open(sys.argv[1], 'w', encoding='utf-8').write(body.replace('\\\\\"', '\"') + '\n')
+          " "$waits/src/main.rs"
+          (cd "$waits" && cargo build -q)
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "$(cygpath -m "$(command -v lldb-dap)")" "$(cygpath -m "$waits/target/debug/waits.exe")" "$(cygpath -m "$waits/src/main.rs")" 23 threads || code=$?
+          echo "pinned lldb-dap, call stacks of blocked threads, without Sorite: exit $code"
           # The newest stable LLVM release (diagnosis only; pinned in the
           # real-tools action if it is used for verification).
           # The newest stable release that has a Windows x64 installer (the

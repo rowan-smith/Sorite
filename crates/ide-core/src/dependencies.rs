@@ -1748,7 +1748,12 @@ impl ResolveJob {
 const MAX_REASON: usize = 500;
 
 fn first_line(lines: &[String]) -> String {
-    lines
+    // Gradle says that it failed first, and why below its own heading.
+    let start = lines
+        .iter()
+        .position(|l| l.trim() == "* What went wrong:")
+        .map_or(0, |i| i + 1);
+    lines[start..]
         .iter()
         .map(|l| l.trim())
         .find(|l| !l.is_empty())
@@ -1816,6 +1821,12 @@ mod tests {
             "[ERROR] Failed to execute goal: status code: 429"
         );
         assert_eq!(reason(&["".into(), "bad".into()], maven), "bad");
+        let gradle = "\nFAILURE: Build failed with an exception.\n\n* What went wrong:\nDirectory '/w' does not contain a Gradle build.\n\n* Try:\n> Run gradle init";
+        let gradle: Vec<String> = gradle.lines().map(String::from).collect();
+        assert_eq!(
+            first_line(&gradle),
+            "Directory '/w' does not contain a Gradle build."
+        );
         assert_eq!(reason(&[], b"[INFO] nothing wrong\n"), "no message");
         let long = format!("Error: {}", "x".repeat(5000));
         assert_eq!(reason(&[], long.as_bytes()).chars().count(), MAX_REASON);

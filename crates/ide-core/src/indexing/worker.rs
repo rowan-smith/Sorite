@@ -18,7 +18,7 @@
 //! channel. While work waits behind typing or a pause it wakes on commands
 //! or a short timer only; nothing is polled while idle.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -47,6 +47,8 @@ const RACY: Duration = Duration::from_secs(2);
 
 /// Racy files remembered for confirmation at most.
 const MAX_RACY_FILES: usize = 10_000;
+/// Unreadable files tried again per session.
+const MAX_RETRIED: usize = 10_000;
 
 /// What an indexer reads and writes. Invalidation is derived from it:
 /// a file is indexed when its stamp or an indexer's schema changed, or
@@ -666,6 +668,8 @@ pub(crate) struct Coordinator {
     gaps: bool,
     /// Racy files to confirm after [`RACY`], and when the last was noted.
     racy_files: Vec<PathBuf>,
+    /// Files recorded as unreadable that were tried again this session.
+    retried: HashSet<PathBuf>,
     passing: Passing,
     /// New files wait that were not looked at again since.
     look_again: bool,
@@ -718,6 +722,7 @@ impl Coordinator {
             listed: false,
             gaps: false,
             racy_files: Vec::new(),
+            retried: HashSet::new(),
             passing: Passing::default(),
             look_again: false,
             racy_since: None,
@@ -1341,6 +1346,15 @@ impl Coordinator {
                 old.indexers.iter().map(|(i, _)| i.as_str()).eq(ids) || old.indexers.is_empty()
             }
         };
+        // Whether a file can be read changes without the file changing, so
+        // each session tries once.
+        if same
+            && old.state == FileState::Unreadable
+            && self.retried.len() < MAX_RETRIED
+            && self.retried.insert(abs_of(&self.roots[ri], rel))
+        {
+            return false;
+        }
         if same {
             self.status.unchanged += 1;
             match old.state {
@@ -1461,7 +1475,12 @@ impl Coordinator {
                         let Some(item) = items.get(i) else {
                             return;
                         };
-                        let (outcome, hits) = index_one(roots, indexers, limits, shared, item);
+                        let Some((outcome, hits)) =
+                            index_one(roots, indexers, limits, shared, item)
+                        else {
+                            stop.store(true, Ordering::Relaxed);
+                            return;
+                        };
                         if let Outcome::Indexed { outputs, .. } = &outcome {
                             let bytes: usize = outputs
                                 .iter()
@@ -1802,13 +1821,14 @@ impl Coordinator {
 }
 
 /// Read one file and run the indexers that read it.
+/// `None`: the session ends and the file was not read.
 fn index_one(
     roots: &[Root],
     indexers: &[Arc<dyn Indexer>],
     limits: &IndexLimits,
     shared: &Shared,
     item: &Item,
-) -> (Outcome, Vec<LimitHit>) {
+) -> Option<(Outcome, Vec<LimitHit>)> {
     let mut hits = Vec::new();
     let reading: Vec<usize> = indexers
         .iter()
@@ -1817,14 +1837,14 @@ fn index_one(
         .map(|(n, _)| n)
         .collect();
     if reading.is_empty() {
-        return (
+        return Some((
             Outcome::Indexed {
                 outputs: Vec::new(),
                 indexers: Vec::new(),
                 hash: 0,
             },
             hits,
-        );
+        ));
     }
     let limit = reading
         .iter()
@@ -1833,19 +1853,21 @@ fn index_one(
         .unwrap_or(0);
     let root = &roots[item.root];
     let Ok(rel) = root.fs.relative(&abs_of(root, &item.rel)) else {
-        return (Outcome::Gone, hits);
+        return Some((Outcome::Gone, hits));
     };
     let cancel = || shared.cancel.load(Ordering::Relaxed);
     let bytes = match root.fs.read(&rel, limit, &cancel) {
         Ok(b) => b,
         Err(AccessError::TooLarge { .. }) => {
             hits.push(LimitHit::FileTooLarge);
-            return (Outcome::Skipped(FileState::TooLarge), hits);
+            return Some((Outcome::Skipped(FileState::TooLarge), hits));
         }
-        Err(AccessError::NotFound) => return (Outcome::Gone, hits),
+        Err(AccessError::NotFound) => return Some((Outcome::Gone, hits)),
+        // Nothing is known about the file: it is still to do.
+        Err(AccessError::Cancelled) => return None,
         Err(_) => {
             hits.push(LimitHit::Unreadable);
-            return (Outcome::Skipped(FileState::Unreadable), hits);
+            return Some((Outcome::Skipped(FileState::Unreadable), hits));
         }
     };
     let mut outputs = Vec::new();
@@ -1887,16 +1909,16 @@ fn index_one(
         }
     }
     if failed && ran.is_empty() {
-        return (Outcome::Skipped(FileState::Failed), hits);
+        return Some((Outcome::Skipped(FileState::Failed), hits));
     }
-    (
+    Some((
         Outcome::Indexed {
             outputs,
             indexers: ran,
             hash: content_hash(&bytes),
         },
         hits,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -1921,6 +1943,56 @@ mod tests {
         ));
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["a.rs", "b c.txt"]);
         assert_eq!(dirs.into_iter().collect::<Vec<_>>(), ["src"]);
+    }
+
+    /// macOS CI 51934386120: a file whose reading the end of a session
+    /// interrupted was recorded as unreadable and never indexed.
+    #[test]
+    fn a_read_the_end_of_a_session_interrupts_says_nothing_about_the_file() {
+        #[derive(Debug)]
+        struct Any(IndexerSpec);
+        impl Indexer for Any {
+            fn spec(&self) -> &IndexerSpec {
+                &self.0
+            }
+            fn index(
+                &self,
+                _: &str,
+                _: &[u8],
+                _: &mut Vec<(Vec<u8>, Vec<u8>)>,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::workspace::canonicalize(dir.path()).unwrap();
+        std::fs::write(path.join("a.txt"), "x").unwrap();
+        let roots = [Root {
+            id: root_id(&path),
+            fs: Arc::new(WorkspaceFs::open(&path).unwrap()),
+            path,
+        }];
+        let indexers: [Arc<dyn Indexer>; 1] = [Arc::new(Any(IndexerSpec {
+            id: "test.any",
+            family: FamilySpec {
+                name: "test.any",
+                schema: 1,
+            },
+            extensions: &["txt"],
+            manifests: &[],
+            max_file_bytes: 1024,
+            postings: None,
+        }))];
+        let shared = Shared::new(Signals::default(), Arc::new(|| {}));
+        let item = Item {
+            root: 0,
+            rel: "a.txt".into(),
+            stamp: (1, (0, 0)),
+        };
+        let one = || index_one(&roots, &indexers, &IndexLimits::default(), &shared, &item);
+        assert!(matches!(one(), Some((Outcome::Indexed { .. }, _))));
+        shared.cancel.store(true, Ordering::Relaxed);
+        assert!(one().is_none());
     }
 
     #[test]

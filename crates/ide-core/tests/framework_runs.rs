@@ -338,12 +338,18 @@ fn real_python_servers_start() {
         ),
     ]);
     let python = Path::new(&venv).join(if cfg!(windows) { "Scripts" } else { "bin" });
-    let path = std::env::join_paths(
-        std::iter::once(python).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap()
-    .into_string()
-    .unwrap();
+    // The system's folders and not all of PATH: a hosted Windows machine's is
+    // longer than a run configuration holds (CI 51934386120).
+    let system = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .filter(|p| {
+            let p = p.to_string_lossy().to_lowercase();
+            ["/usr/bin", "/bin", r"c:\windows\system32", r"c:\windows"].contains(&&*p)
+        })
+        .collect::<Vec<_>>();
+    let path = std::env::join_paths(std::iter::once(python).chain(system))
+        .unwrap()
+        .into_string()
+        .unwrap();
     for (_, mut config) in f.offered("web/app.py") {
         // The servers pick a free port; output is not held back.
         match config.module.as_deref() {
