@@ -98,9 +98,13 @@ settings_transfer.rs disk
 startup.rs disk
 # tasks.rs makes the folders and the empty CMake question file a task's
 # program expects (TaskPlan::prepare), right before that task starts, inside
-# the workspace or the temporary folder (P4-037); not an agent operation of
+# the workspace or Sorite's private temporary folder (P4-037); not an agent operation of
 # its own: starting a task needs the task's permission.
 tasks.rs disk
+# tool_runs.rs makes a private folder in Sorite's cache for a tool to run
+# in and deletes there what a crashed Sorite left behind (P4-041); never the
+# workspace, and not an operation of its own.
+tool_runs.rs disk
 transaction.rs text
 transaction_save.rs disk
 trust.rs disk

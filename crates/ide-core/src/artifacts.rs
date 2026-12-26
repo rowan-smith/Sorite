@@ -244,6 +244,8 @@ pub(crate) struct ArtifactState {
     calls: Arc<AtomicUsize>,
     /// External tools (decompilers) run here.
     supervisor: ide_process::Supervisor,
+    /// Sorite's cache folder, where they get a folder of their own.
+    cache_folder: PathBuf,
     /// Listing providers, asked in order.
     listings: Vec<ListingSource>,
     /// Modules (extensions) that are disabled: their inspectors and
@@ -264,7 +266,7 @@ impl std::fmt::Debug for ArtifactState {
 }
 
 impl ArtifactState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(cache_folder: PathBuf) -> Self {
         let (registry, listings) = Self::registrations(&Default::default());
         Self {
             registry,
@@ -278,6 +280,7 @@ impl ArtifactState {
             last_stale_check: None,
             calls: Arc::new(AtomicUsize::new(0)),
             supervisor: ide_process::Supervisor::new(),
+            cache_folder,
             listings,
             disabled: Default::default(),
             registered: Vec::new(),
@@ -685,6 +688,7 @@ impl ArtifactState {
                 cache: Arc::clone(&self.cache),
                 calls: Arc::clone(&self.calls),
                 supervisor: self.supervisor.clone(),
+                cache_folder: self.cache_folder.clone(),
             };
             let waker = Arc::clone(cx.waker);
             let live = Arc::clone(&self.live);
@@ -946,6 +950,7 @@ struct Spec {
     cache: Arc<Mutex<Cache>>,
     calls: Arc<AtomicUsize>,
     supervisor: ide_process::Supervisor,
+    cache_folder: PathBuf,
 }
 
 /// Read the artifact and run the provider. Runs on a worker thread.
@@ -1076,6 +1081,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 return Ok(Done::Changed);
             }
             let tool = ToolRun {
+                cache_folder: &spec.cache_folder,
                 supervisor: &spec.supervisor,
                 root: &spec.root,
                 limits: &spec.limits,
@@ -1115,11 +1121,10 @@ fn compile_listing(spec: &Spec, compile: &Compile, budget: &Budget) -> Result<Do
         .filter(std::fs::Metadata::is_file)
         .map(|m| (m.len(), m.modified().ok()))
         .ok_or_else(|| ArtifactError::NotFound(spec.path.display().to_string()))?;
-    let dir = tempfile::Builder::new()
-        .prefix("sorite-listing-")
-        .tempdir()
+    let dir = crate::tool_runs::private_folder(&spec.cache_folder, "sorite-listing-")
         .map_err(|e| ArtifactError::Provider(format!("could not make a temporary folder: {e}")))?;
     let tool = ToolRun {
+        cache_folder: &spec.cache_folder,
         supervisor: &spec.supervisor,
         root: &spec.root,
         limits: &spec.limits,
@@ -1268,6 +1273,7 @@ fn companions(
 
 /// An external tool run on a private copy of the artifact.
 struct ToolRun<'a> {
+    cache_folder: &'a Path,
     supervisor: &'a ide_process::Supervisor,
     root: &'a Path,
     limits: &'a Limits,
@@ -1288,9 +1294,7 @@ impl ToolRun<'_> {
             ArtifactError::Provider(format!("{}: {what}: {e}", request.tool))
         };
         // The tool sees a copy in a private folder, never the workspace.
-        let dir = tempfile::Builder::new()
-            .prefix("sorite-artifact-")
-            .tempdir()
+        let dir = crate::tool_runs::private_folder(self.cache_folder, "sorite-artifact-")
             .map_err(|e| failed("could not make a temporary folder", e))?;
         let name = safe_file_name(&input.name);
         let copy = dir.path().join(&name);

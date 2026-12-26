@@ -21,6 +21,7 @@ pub mod context;
 pub mod conversation;
 pub mod edit;
 mod endpoint;
+mod framing;
 pub mod host;
 mod http;
 pub mod inline;

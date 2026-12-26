@@ -843,13 +843,8 @@ pub fn scan_edges(
         let path = rel
             .split('/')
             .fold(root.to_path_buf(), |p, part| p.join(part));
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if meta.len() as usize > MAX_RELATION_FILE {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = ide_languages::support::read_small_file(&path, MAX_RELATION_FILE as u64)
+        else {
             continue;
         };
         for anchor in indexer.anchors_of(rel, &text) {

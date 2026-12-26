@@ -138,7 +138,7 @@ fn arguments(args: &[String], secrets: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut names_secret = false;
     for arg in args.iter().take(MAX_ARGS) {
-        if names_secret && !arg.starts_with('-') {
+        if names_secret {
             out.push("[redacted]".into());
             names_secret = false;
             continue;
@@ -225,6 +225,12 @@ mod tests {
                 .starts_with("http://h/")
         );
         assert_eq!(r.args[3], "--verbose");
+    }
+
+    #[test]
+    fn a_password_that_looks_like_an_option_is_hidden_too() {
+        let r = record(&["--password", "-hunter-2", "--port", "80"], vec![], &[]);
+        assert_eq!(r.args, ["--password", "[redacted]", "--port", "80"]);
     }
 
     #[test]

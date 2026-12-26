@@ -892,7 +892,7 @@ pub(crate) fn standalone_output(root: &Path, file: &str, sanitize: bool) -> Path
         if sanitize { "-asan" } else { "" },
         std::env::consts::EXE_SUFFIX
     );
-    std::env::temp_dir()
+    ide_language_api::support::private_temp_dir()
         .join("sorite-cc")
         .join(format!("{:016x}", hasher.finish()))
         .join(name)
@@ -905,7 +905,7 @@ pub(crate) fn report_path(tool: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    std::env::temp_dir().join(format!(
+    ide_language_api::support::private_temp_dir().join(format!(
         "sorite-{tool}-{}-{stamp}-{n}.xml",
         std::process::id()
     ))

@@ -662,9 +662,10 @@ fn ask_host(
         .filter(|l| !l.is_empty())
         .collect();
     lines.extend(
-        stdout
+        ide_process::redaction::redact(&stdout, ide_process::redaction::Profile::Log)
+            .0
             .lines()
-            .map(|l| ide_process::redact(l.trim()))
+            .map(|l| l.trim().to_owned())
             .filter(|l| !l.is_empty()),
     );
     lines.truncate(24);

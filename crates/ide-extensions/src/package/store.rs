@@ -56,10 +56,20 @@ const MAX_NAMES: u32 = 10_000;
 /// Sorites from cleaning it up.
 struct Work {
     dir: PathBuf,
-    _lock: File,
+    _lock: Locked,
 }
 
-fn lock(folders: &Folders) -> Result<File, PackageError> {
+/// The locked file. Unlocked by hand when dropped: a program started at the
+/// same moment has a copy of it until it runs, which would keep the lock.
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(folders: &Folders) -> Result<Locked, PackageError> {
     fs::create_dir_all(&folders.work)
         .map_err(|e| PackageError::io("could not create the work folder", &e))?;
     let file = File::options()
@@ -69,7 +79,7 @@ fn lock(folders: &Folders) -> Result<File, PackageError> {
         .open(folders.work.join(LOCK))
         .map_err(|e| PackageError::io("could not lock the extension folder", &e))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Locked(file)),
         Err(fs::TryLockError::WouldBlock) => Err(PackageError::Refused(
             "another Sorite window is changing extensions; try again when it has finished".into(),
         )),

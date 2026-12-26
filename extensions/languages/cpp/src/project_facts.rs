@@ -169,7 +169,8 @@ pub(crate) fn private_build(project: &ProjectDescriptor) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     project.root.hash(&mut h);
-    std::env::temp_dir().join(format!("sorite-cpp-model-{:016x}", h.finish()))
+    ide_language_api::support::private_temp_dir()
+        .join(format!("sorite-cpp-model-{:016x}", h.finish()))
 }
 
 pub(crate) fn consent(project: &ProjectDescriptor) -> Option<String> {

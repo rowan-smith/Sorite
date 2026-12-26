@@ -87,7 +87,7 @@ sequenceDiagram
 | Rust | `cargo metadata --format-version 1 --no-deps --offline`, `rustc --print cfg` | resolve or download dependencies, build, run build scripts |
 | .NET | `dotnet msbuild <project> -getProperty:… -getItem:…`, again per target framework of a multi-targeted project; the SDK `global.json` selects | run targets, restore, write files |
 | Java (Maven) | `mvn -B -o help:effective-pom`, the wrapper when present | go online, build, write into the project |
-| Java (Gradle) | `gradle --offline --no-daemon -q help` with an init script that prints the model; project cache in the temporary folder | go online, build, keep a daemon, write `.gradle/` into the project |
+| Java (Gradle) | `gradle --offline --no-daemon -q help` with an init script that prints the model; project cache in Sorite's [private temporary folder](./security.md#shared-temporary-folder) | go online, build, keep a daemon, write `.gradle/` into the project |
 | JavaScript and TypeScript | the project's own `tsc --showConfig -p <tsconfig>` (with Node), per tsconfig | compile, emit, install |
 | Python | the project's environment's interpreter (else `python3`) with `-E -B -c` to print its version and `sys.path` | run a build backend, install, write bytecode |
 | C and C++ (CMake) | `cmake [--preset <first>] -S <project> -B <private folder>` with File API queries; the folder is outside the workspace and removed afterwards | build, touch the project's own build folders |

@@ -225,10 +225,9 @@ impl Ide {
             })
             .ok_or("that process is not one of the program's that can be recorded")?;
         self.authorize_in(Permission::WorkspaceExecution, &project.root)?;
-        let folder = tempfile::Builder::new()
-            .prefix("sorite-profile-")
-            .tempdir()
-            .map_err(|e| format!("could not make a private folder for the capture: {e}"))?;
+        let folder =
+            crate::tool_runs::private_folder(&self.config_paths().cache_base(), "sorite-profile-")
+                .map_err(|e| format!("could not make a private folder for the capture: {e}"))?;
         let plan = provider
             .attach_profile(
                 &project,

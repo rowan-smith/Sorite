@@ -433,7 +433,7 @@ pub fn frame_external(adapter: &str, tool: &str, output: &str) -> String {
     format!(
         "<external-output adapter=\"{adapter}\" tool=\"{tool}\"{}>\n{}\n</external-output>",
         if truncated { " truncated=\"true\"" } else { "" },
-        text.replace("</external-output", "<\\/external-output")
+        crate::framing::unframed(&text)
     )
 }
 

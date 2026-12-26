@@ -674,10 +674,9 @@ impl Ide {
             .cwd
             .as_deref()
             .map_or_else(|| project.root.clone(), |c| home.join(c));
-        let folder = tempfile::Builder::new()
-            .prefix("sorite-profile-")
-            .tempdir()
-            .map_err(|e| format!("could not make a private folder for the capture: {e}"))?;
+        let folder =
+            crate::tool_runs::private_folder(&self.config_paths().cache_base(), "sorite-profile-")
+                .map_err(|e| format!("could not make a private folder for the capture: {e}"))?;
         let request = ProfileRequest {
             target: config.target.clone().or(config.program.clone()),
             args: config.args.clone(),

@@ -124,8 +124,7 @@ pub(crate) struct PageProfile(PathBuf);
 
 impl PageProfile {
     pub(crate) fn new() -> Result<Self, String> {
-        tempfile::Builder::new()
-            .prefix("sorite-page-")
+        crate::tool_runs::owner_only(tempfile::Builder::new().prefix("sorite-page-"))
             .tempdir()
             .map(|dir| Self(dir.keep()))
             .map_err(|e| format!("no folder for the browser's profile could be made: {e}"))

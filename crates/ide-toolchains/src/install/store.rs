@@ -284,7 +284,15 @@ pub(crate) fn entries(layout: &Layout) -> Vec<(PathBuf, Option<JournalEntry>)> {
 /// when the process dies).
 #[derive(Debug)]
 pub struct InstallLock {
-    _file: File,
+    file: File,
+}
+
+/// Closing the file is not enough on Unix: a program started at the same
+/// moment has a copy of it until it runs, and would keep the lock so long.
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 pub(crate) enum LockAttempt {
@@ -300,7 +308,7 @@ pub(crate) fn try_lock(layout: &Layout, stem: &str) -> io::Result<LockAttempt> {
         .write(true)
         .open(layout.locks().join(format!("{stem}.lock")))?;
     match file.try_lock() {
-        Ok(()) => Ok(LockAttempt::Held(InstallLock { _file: file })),
+        Ok(()) => Ok(LockAttempt::Held(InstallLock { file })),
         Err(fs::TryLockError::WouldBlock) => Ok(LockAttempt::Busy),
         Err(fs::TryLockError::Error(e)) => Err(e),
     }

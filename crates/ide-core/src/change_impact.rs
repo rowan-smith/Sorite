@@ -36,6 +36,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ide_languages::GrammarId;
 use ide_languages::declarations::{Declaration, DeclarationLimits, Visibility, declarations};
+use ide_languages::support::read_small_file;
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
@@ -316,6 +317,16 @@ pub(crate) struct ImpactStore {
     job: Option<(Receiver<Answer>, Arc<AtomicBool>)>,
 }
 
+/// The text of a changed file, never through a link. Of a file over
+/// [`MAX_IMPACT_FILE`] only as much as shows that it is.
+fn read_changed(path: &Path) -> Option<String> {
+    let (bytes, size) = crate::fsio::read_prefix(path, MAX_IMPACT_FILE + 1).ok()?;
+    if size > MAX_IMPACT_FILE as u64 {
+        return Some(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// One changed file as compared: its text before and after (`None`: did
 /// not exist on that side).
 #[derive(Debug, Clone)]
@@ -440,7 +451,7 @@ impl Ide {
                             .values()
                             .find(|d| d.path == p)
                             .map(|d| d.text.text())
-                            .or_else(|| std::fs::read_to_string(&p).ok())
+                            .or_else(|| read_changed(&p))
                     });
                     let accepted = |c: usize, e: usize| session.is_included(c, e);
                     if let Ok((path, after)) = self.proposed_text(&proposal, &accepted, index) {
@@ -945,7 +956,7 @@ impl ImpactJob {
             {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = read_small_file(&path, MAX_SEARCHED_FILE) else {
                 continue;
             };
             if let Some(found) = mentions(&text, &names) {
@@ -998,7 +1009,7 @@ impl ImpactJob {
             if !scope.iter().any(|r| path.starts_with(r)) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = read_small_file(&path, MAX_SEARCHED_FILE) else {
                 continue;
             };
             let Some((line, preview_text)) = imports(&text, patterns) else {
@@ -1066,10 +1077,7 @@ impl ImpactJob {
                         .as_ref()
                         .filter(|r| path.starts_with(r.root()))
                         .and_then(|r| r.read(path, "HEAD"));
-                    let after = unsaved
-                        .get(path)
-                        .cloned()
-                        .or_else(|| std::fs::read_to_string(path).ok());
+                    let after = unsaved.get(path).cloned().or_else(|| read_changed(path));
                     pairs.push(FilePair {
                         path: path.clone(),
                         before,
@@ -1298,6 +1306,24 @@ mod tests {
             path: "lib.rs".into(),
             before: Some(before.into()),
             after: Some(after.into()),
+        }
+    }
+
+    #[test]
+    fn a_changed_file_is_read_within_its_bound_and_never_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (small, large) = (dir.path().join("a.rs"), dir.path().join("b.rs"));
+        std::fs::write(&small, "fn a() {}").unwrap();
+        // One byte more than the bound, however large the file is.
+        std::fs::write(&large, "x".repeat(3 * MAX_IMPACT_FILE)).unwrap();
+        assert_eq!(read_changed(&small).as_deref(), Some("fn a() {}"));
+        assert_eq!(read_changed(&large).unwrap().len(), MAX_IMPACT_FILE + 1);
+        assert_eq!(read_changed(&dir.path().join("gone.rs")), None);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.rs");
+            std::os::unix::fs::symlink(&small, &link).unwrap();
+            assert_eq!(read_changed(&link), None);
         }
     }
 

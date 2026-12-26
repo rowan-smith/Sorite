@@ -1,7 +1,9 @@
-//! Small helpers shared by the ecosystem crates: bounded file reads and a
-//! provider that only names a language server.
+//! Small helpers shared by the ecosystem crates: bounded file reads, the
+//! private temporary folder and a provider that only names a language
+//! server.
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::capability::{Capability, CapabilitySet};
 use crate::provider::{
@@ -22,7 +24,101 @@ pub fn read_small_file(path: &Path, max_bytes: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
-    std::fs::read_to_string(path).ok()
+    // The file may have grown since: never more than the bound is read.
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(max_bytes + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= max_bytes).then_some(text)
+}
+
+/// The first `max_bytes` of a regular file; `None` for a link, a folder or a
+/// read error. For what a file of any size says at its beginning.
+pub fn read_file_start(path: &Path, max_bytes: u64) -> Option<String> {
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(max_bytes)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Sorite's folder inside the system's temporary folder, for scripts, built
+/// programs and reports whose names are known beforehand.
+///
+/// On Linux every user of a machine shares `/tmp`. A name that can be
+/// guessed could be made there first by somebody else, who then owns the
+/// file and can change it after Sorite looked: a script a build runs, or a
+/// program that is started. So these names are used only below a folder that
+/// belongs to this user and that nobody else can enter. If its usual place
+/// is taken by something else, one with a new name is used until Sorite
+/// ends.
+pub fn private_temp_dir() -> PathBuf {
+    private_dir_in(&std::env::temp_dir())
+}
+
+#[cfg(unix)]
+fn private_dir_in(base: &Path) -> PathBuf {
+    use std::collections::HashMap;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::sync::{Mutex, PoisonError};
+
+    static OWN: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
+
+    /// Makes a folder that did not exist; never follows a link.
+    fn make(path: &Path) -> bool {
+        std::fs::DirBuilder::new().mode(0o700).create(path).is_ok()
+    }
+    /// The owner of a folder only its owner can enter.
+    fn owner(path: &Path) -> Option<u32> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        (meta.is_dir() && meta.mode() & 0o077 == 0).then(|| meta.uid())
+    }
+
+    let mut own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let own = own.get_or_insert_default();
+    // Looked at each time: a machine may tidy its temporary folder.
+    if let Some(path) = own.get(base)
+        && owner(path).is_some()
+    {
+        return path.clone();
+    }
+    // A folder that was made just now tells who this user is.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let fresh = base.join(format!("sorite-{}-{stamp:x}", std::process::id()));
+    if !make(&fresh) {
+        // The temporary folder cannot be written: whatever uses the path
+        // says so.
+        return fresh;
+    }
+    let Some(user) = owner(&fresh) else {
+        return fresh;
+    };
+    let usual = base.join(format!("sorite-{user}"));
+    let path = if make(&usual) || owner(&usual) == Some(user) {
+        let _ = std::fs::remove_dir(&fresh);
+        usual
+    } else {
+        fresh
+    };
+    own.insert(base.to_path_buf(), path.clone());
+    path
+}
+
+/// Elsewhere each user has a temporary folder of their own.
+#[cfg(not(unix))]
+fn private_dir_in(base: &Path) -> PathBuf {
+    let path = base.join("sorite");
+    let _ = std::fs::create_dir(&path);
+    path
 }
 
 /// Names the language server for a language, with what the LSP client
@@ -192,5 +288,63 @@ impl LanguageProvider for ServerProvider {
                 .with(Capability::Diagnostics)
                 .with(Capability::Definition),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_over_the_bound_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, "12345").unwrap();
+        assert_eq!(read_small_file(&file, 5).as_deref(), Some("12345"));
+        assert_eq!(read_small_file(&file, 4), None);
+        assert_eq!(read_small_file(dir.path(), 5), None);
+        assert_eq!(read_file_start(&file, 2).as_deref(), Some("12"));
+        assert_eq!(read_file_start(dir.path(), 2), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_private_folder_is_never_one_that_others_can_change() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().mode() & 0o777;
+        let base = |name: &str| {
+            let dir = tempfile::Builder::new().prefix(name).tempdir().unwrap();
+            let user = std::fs::metadata(dir.path()).unwrap().uid();
+            let usual = dir.path().join(format!("sorite-{user}"));
+            (dir, usual)
+        };
+
+        // Made for this user only, and the same each time.
+        let (dir, usual) = base("plain");
+        assert_eq!(private_dir_in(dir.path()), usual);
+        assert_eq!(mode(&usual), 0o700);
+        assert_eq!(private_dir_in(dir.path()), usual);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // Made again when it was tidied away.
+        std::fs::remove_dir(&usual).unwrap();
+        assert_eq!(private_dir_in(dir.path()), usual);
+        assert_eq!(mode(&usual), 0o700);
+
+        // Not used once others may enter it.
+        std::fs::set_permissions(&usual, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let other = private_dir_in(dir.path());
+        assert_ne!(other, usual);
+        assert_eq!(mode(&other), 0o700);
+        assert_eq!(private_dir_in(dir.path()), other);
+
+        // A link to a folder somebody else prepared is not followed.
+        let (dir, usual) = base("link");
+        let prepared = tempfile::tempdir().unwrap();
+        symlink(prepared.path(), &usual).unwrap();
+        let other = private_dir_in(dir.path());
+        assert_ne!(other, usual);
+        assert_eq!(mode(&other), 0o700);
+        assert_eq!(std::fs::read_dir(prepared.path()).unwrap().count(), 0);
     }
 }

@@ -20,6 +20,47 @@ pub(crate) fn on_service_path(
     ide_toolchains::find_on_path(program, path)
 }
 
+/// How long a folder of [`private_folder`] can be there before it counts as
+/// left behind by a Sorite that was ended.
+const LEFT_BEHIND: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// A new folder, deleted when dropped, for a tool to run in: a copy of a
+/// project, a copy of a file, a capture to convert.
+///
+/// It is in Sorite's own cache folder (`cache`), not in the system's
+/// temporary folder. Many tools look for their settings in every folder
+/// above the one they run in (`rust-toolchain.toml`, `.cargo/config.toml`,
+/// `.yarnrc.yml`, `Directory.Build.props`), and those settings can name
+/// programs to run. On Linux every user of a machine can put such a file in
+/// `/tmp`.
+pub(crate) fn private_folder(cache: &Path, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let base = cache.join("runs");
+    crate::recovery::create_private_dir(&base)?;
+    for entry in std::fs::read_dir(&base)?.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > LEFT_BEHIND));
+        if old && entry.file_name().to_string_lossy().starts_with("sorite-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    owner_only(tempfile::Builder::new().prefix(prefix)).tempdir_in(&base)
+}
+
+/// Folders of `builder` can be opened by this user only: without this,
+/// everybody on the machine can read what is in one.
+pub(crate) fn owner_only<'b, 'p, 's>(
+    builder: &'b mut tempfile::Builder<'p, 's>,
+) -> &'b mut tempfile::Builder<'p, 's> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+}
+
 /// One supervised command of a provider (a resolution or a package
 /// operation).
 pub(crate) struct ToolRun<'a> {
@@ -138,5 +179,45 @@ pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, Too
         ide_process::ExitReason::Killed => Err(ToolError::Cancelled),
         ide_process::ExitReason::LimitExceeded => Err(ToolError::Failed(report.status)),
         ide_process::ExitReason::Exited => Ok(report),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_for_a_tool_is_in_the_cache_and_old_ones_go() {
+        let cache = tempfile::tempdir().unwrap();
+        let runs = cache.path().join("runs");
+        let (old, other) = (runs.join("sorite-old-1"), runs.join("notes"));
+        for dir in [&old, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+            let when = std::time::SystemTime::now() - LEFT_BEHIND - Duration::from_secs(60);
+            // A folder is opened as a file only on Unix.
+            #[cfg(unix)]
+            std::fs::File::open(dir)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            let _ = when;
+        }
+        let one = private_folder(cache.path(), "sorite-packages-").unwrap();
+        let two = private_folder(cache.path(), "sorite-packages-").unwrap();
+        assert!(one.path().starts_with(&runs) && two.path().starts_with(&runs));
+        assert_ne!(one.path(), two.path());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            for dir in [&runs, one.path()] {
+                assert_eq!(std::fs::metadata(dir).unwrap().mode() & 0o077, 0);
+            }
+            assert!(!old.exists());
+        }
+        // Only Sorite's own folders are deleted.
+        assert!(other.exists());
+        let path = one.path().to_owned();
+        drop(one);
+        assert!(!path.exists());
     }
 }

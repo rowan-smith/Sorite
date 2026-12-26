@@ -117,6 +117,7 @@ Model output and everything a model reads are untrusted text.
 | A contributed tool's **output** carries instructions | Framed and bounded like repository content; attributed in the transcript |
 | A tool with a misleading name shadows a built-in | Ids are qualified by publisher; `sorite.*` is reserved; the plan shows the origin |
 | A model asks for a more powerful tool | A tool's class is assigned by the host from registration; approval prompts show the class and origin |
+| A file or a tool's answer imitates the marks Sorite puts around context, tool output or reviewed project files | Those marks are made harmless wherever they occur in such text, however they are written (`ide_ai::framing`, P4-041) |
 | An external agent over an adapter | Same access check, limits and approvals as the built-in loop |
 
 ## Data exfiltration
@@ -134,7 +135,7 @@ Model output and everything a model reads are untrusted text.
 | A remote host | Receives only what a call needs; never standing permissions or stored secrets |
 
 :::warning Redaction is not a guarantee
-Redaction matches patterns: private key blocks, URL user information, `Authorization` and bearer values, well-known token formats and values assigned to secret-named keys. A secret in an unknown format, split across lines or encoded is not found, and a private key arriving one line at a time (process output) is masked only on its first line. It reduces accidental exposure; the sharing permission and the sealed preview remain the controls for what leaves the machine.
+Redaction matches patterns: private key blocks, URL user information, `Authorization` and bearer values, well-known token formats and values assigned to secret-named keys. A secret in an unknown format, split across lines or encoded is not found. A private key is removed whole, also when it arrives one line at a time or its first or last line was cut off; a piece from its middle alone is not recognised. It reduces accidental exposure; the sharing permission and the sealed preview remain the controls for what leaves the machine.
 :::
 
 ## Frontends

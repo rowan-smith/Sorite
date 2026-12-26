@@ -84,6 +84,17 @@ fn create_private(folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir(folder)
 }
 
+#[cfg(unix)]
+fn is_private(folder: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    folder.mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn is_private(_: &std::fs::Metadata) -> bool {
+    true
+}
+
 /// Create the folder, or take over one whose session ended, and lock it.
 fn claim(folder: &Path) -> Result<std::fs::File, String> {
     let shown = folder.display();
@@ -93,8 +104,11 @@ fn claim(folder: &Path) -> Result<std::fs::File, String> {
     match create_private(folder) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let ours = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir())
-                && folder.join(LOCK).is_file();
+            // Only a folder nobody else can enter: another user who made it
+            // first could ask in it, and read the answers.
+            let ours = std::fs::symlink_metadata(folder)
+                .is_ok_and(|m| m.is_dir() && is_private(&m))
+                && std::fs::symlink_metadata(folder.join(LOCK)).is_ok_and(|m| m.is_file());
             if !ours {
                 return Err(format!(
                     "{shown} exists and is not a session folder; name a new one"
@@ -482,6 +496,17 @@ mod tests {
                 .unwrap_err()
                 .contains("closed on request")
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open_to = |mode| {
+                std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            // Another user may have made it: they could ask in it.
+            open_to(0o777);
+            assert!(claim(&f.0).unwrap_err().contains("not a session folder"));
+            open_to(0o700);
+        }
         let _again = claim(&f.0).unwrap();
         assert!(requests(&f.0).is_empty(), "nothing is left from before");
 

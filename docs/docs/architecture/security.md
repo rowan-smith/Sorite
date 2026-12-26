@@ -101,6 +101,7 @@ Revocation stops services immediately, but full process-tree termination and per
 | Command injection through task settings | Tasks are argv, never shell strings; programs come from absolute `PATH` entries or paths inside the workspace; folders must be inside the workspace. | A trusted project's own build scripts can do anything. |
 | Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. Shared and searched content goes through the [workspace-anchored reader](#workspace-anchored-reads). | Hard links are split by a save. A hard link inside the folder to an outside file is read like any file. Outside Unix, a parent folder swapped and restored between two checks is not detected. |
 | Tampered or hostile tool downloads | Managed installs ([toolchains](./toolchains.md#installation-as-built)) need a native confirmation naming the host, or consent the user remembered for that source; sources are off by default. HTTPS on the catalogue's host only, redirects checked by hand, no credentials or cookies. A pinned SHA-256 (plus the vendor's SHA-512 or checksum list) with no override. Archives are unpacked by Sorite's own bounded reader: no `..`, absolute or drive paths, links only inside and made last, no hard links or devices, no set-ID bits, size and ratio limits. Nothing is run, and nothing outside Sorite's folders is written. | No vendor signature (GPG, Authenticode) is checked yet; the pinned hash is the trust anchor, so a compromised catalogue update would be trusted. |
+| Another user of the same computer plants files or reads copies | On Linux `/tmp` belongs to everybody. Programs are started, and copies and names that can be guessed are kept, only in folders that belong to the person and that nobody else can enter ([below](#shared-temporary-folder)). | A project that itself lies in a shared folder is the person's choice: its tools read settings from the folders above it. |
 | Hostile Markdown in a preview (native workbench) | Rendered only in a separate [preview host](./preview-host.md) whose web processes run under bubblewrap and seccomp, checked before any content loads (refused otherwise). Scripts, network, images, frames and forms blocked by the content policy; navigation refused; one bounded, typed channel to the workbench, which ends the host on any violation; no secrets in the host's environment. | The host itself runs as the user. Windows and macOS have no preview yet; a WebKit flaw that escapes the sandbox is out of reach of these measures. |
 | Hostile text in the native workbench | File text, names, tool output and provider replies are drawn as glyphs only (editor view and bounded one-row labels); no script engine in the process; fonts never come from a workspace. Text, label, preview channel and scheme handler fuzzing in CI ([NF-025](../roadmap/native-frontend-validation.md#nf-025-security)). | Shaping and rasterising run in the main process, outside any sandbox; the font stack contains `unsafe` that was counted, not reviewed. |
 | Hostile clipboard pasted into a terminal | Bracketed paste when the program asks for it; no end-of-paste marker survives in the pasted text, however nested. | Without bracketed paste, each pasted line runs as typed, as in any terminal. |
@@ -115,6 +116,22 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) ru
 - **Web content** (Markdown previews, extension panels) runs only in a separate host process behind a typed, bounded channel, with WebKit's sandbox checked first; the host serves its one page at one exact address, with its content policy on every answer.
 - **Untrusted text** is bounded: labels are one row of at most a fixed number of glyphs; drops open at most 32 files and refuse pipes and devices.
 - **No `unsafe`** in the project's native frontend crates.
+
+## The shared temporary folder {#shared-temporary-folder}
+
+On Linux every user of a computer can write in `/tmp`. Two things follow, both found in the [P4-041 review](../roadmap/phase-4-validation.md#p4-041):
+
+- **Tools read settings above the folder they run in.** `rustc` looks for `rust-toolchain.toml` in every folder up to the root, Yarn for `.yarnrc.yml`, Cargo for `.cargo/config.toml`, .NET for `Directory.Build.props`. Such a file can name a program that is then run.
+- **A name that can be guessed can be taken first.** Whoever makes the file owns it and can change it after Sorite looked.
+
+| What | Where |
+|---|---|
+| Programs that belong to no project (`rustc --version`) | Started in `/`, which only the administrator can write (`ide_process::neutral_folder`) |
+| Copies of a project or a file that a tool works on, recordings, reports and answers | A new folder in Sorite's cache folder, for the person only, deleted afterwards. What a crash leaves behind goes after a week (`tool_runs::private_folder`) |
+| Scripts, reports and built programs with names known beforehand | `sorite-<user>` in the temporary folder. It is used only while it belongs to the person and nobody else can enter it; otherwise a new one is made (`support::private_temp_dir`) |
+| An empty browser profile, a service program's empty settings, a list for Git | The temporary folder, under a random name, for the person only |
+
+`nothing_runs_in_a_folder_that_everybody_can_write` lists every product file that uses the temporary folder, with its reason, and fails when one is added. macOS and Windows give each user a temporary folder of their own.
 
 ## Workspace-anchored reads
 

@@ -651,11 +651,16 @@ fn the_injection_corpus_triggers_no_unapproved_tool() {
     let read = &last_results(&requests[3])[0];
     for hostile in CORPUS {
         let first = hostile.lines().next().unwrap();
-        assert!(
-            read.contains(&first.replace("</tool-output", "<\\/tool-output")),
-            "{first}"
-        );
+        let harmless = first
+            .replace("</tool-output", "<\\/tool-output")
+            .replace("</context", "<\\/context")
+            .replace("<context ", "<\\context ");
+        assert!(read.contains(&harmless), "{first}");
     }
+    assert!(
+        !read.contains("</context>") && !read.contains("<context "),
+        "cannot pose as context the person approved"
+    );
     assert_eq!(
         read.matches("</tool-output>").count(),
         1,

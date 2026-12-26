@@ -728,10 +728,9 @@ impl crate::Ide {
             .project(project)
             .cloned()
             .ok_or("the project is not discovered")?;
-        let folder = tempfile::Builder::new()
-            .prefix("sorite-coverage-")
-            .tempdir()
-            .map_err(|e| format!("no folder for the coverage run: {e}"))?;
+        let folder =
+            crate::tool_runs::private_folder(&self.config_paths().cache_base(), "sorite-coverage-")
+                .map_err(|e| format!("no folder for the coverage run: {e}"))?;
         let setup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             provider.coverage(&descriptor, folder.path())
         }))

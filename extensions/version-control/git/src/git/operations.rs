@@ -2028,8 +2028,15 @@ impl GitProvider {
                 "the commits after {base} changed; the plan"
             )));
         }
-        let dir = tempfile::Builder::new()
-            .prefix("sorite-rebase-")
+        let mut folder = tempfile::Builder::new();
+        folder.prefix("sorite-rebase-");
+        // The messages are the person's until the commits are made.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            folder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let dir = folder
             .tempdir()
             .map_err(|e| VcsError::Failed(e.to_string()))?;
         let mut lines = String::new();

@@ -444,11 +444,9 @@ impl ScanJob {
         if let Some(t) = self.open.get(path) {
             return Ok(t.clone());
         }
-        let bytes = std::fs::read(path).map_err(|_| ())?;
-        if bytes.len() as u64 > MAX_SCAN_FILE || bytes.contains(&0) {
-            return Err(());
-        }
-        String::from_utf8(bytes).map_err(|_| ())
+        ide_languages::support::read_small_file(path, MAX_SCAN_FILE)
+            .filter(|t| !t.contains('\0'))
+            .ok_or(())
     }
 
     fn public_api(&self, path: &Path) -> bool {

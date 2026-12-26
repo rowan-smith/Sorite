@@ -33,6 +33,7 @@ use std::time::Duration;
 use ide_contracts::CallContext;
 use ide_contracts::wire::{AgentSessionId, ContractError, EvidenceId, OperationClass};
 use ide_languages::provider::{BuildBlocked, OutputStream, TaskAction, TaskSeverity};
+use ide_process::redaction::{Profile, redact};
 use serde::Serialize;
 
 use crate::Ide;
@@ -1063,7 +1064,7 @@ impl Ide {
                     line: (file.is_some() && d.line > 0).then_some(d.line),
                     file,
                     message: clip(
-                        &self.without_paths(&ide_process::redact(&d.message)),
+                        &self.without_paths(&redact(&d.message, Profile::ModelContext).0),
                         MAX_MESSAGE,
                     ),
                 })
@@ -1073,11 +1074,9 @@ impl Ide {
     }
 
     fn agent_output_tail(&self, text: &str) -> String {
-        let redacted: Vec<String> = text
-            .lines()
-            .map(|l| self.without_paths(&ide_process::redact(l)))
-            .collect();
-        let text = redacted.join("\n");
+        // As a whole: a private key is several lines.
+        let (text, _) = redact(text, Profile::ModelContext);
+        let text = self.without_paths(&text);
         let mut start = text.len().saturating_sub(ERROR_TAIL);
         while !text.is_char_boundary(start) {
             start += 1;

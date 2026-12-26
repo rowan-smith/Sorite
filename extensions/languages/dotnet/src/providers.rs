@@ -1087,7 +1087,7 @@ static RESULTS: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh folder for one run's TRX files, outside the workspace.
 pub(crate) fn results_dir() -> PathBuf {
-    std::env::temp_dir().join(format!(
+    ide_language_api::support::private_temp_dir().join(format!(
         "sorite-trx-{}-{}",
         std::process::id(),
         RESULTS.fetch_add(1, Ordering::Relaxed)

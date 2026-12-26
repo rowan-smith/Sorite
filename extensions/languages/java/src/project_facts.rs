@@ -17,7 +17,7 @@
 //!   --no-daemon -q` and a Sorite init script that prints each project's
 //!   source sets, generated-source folder, language level and project
 //!   dependencies after configuration. No build task runs (only `help`);
-//!   Gradle's project cache goes to the temporary folder
+//!   Gradle's project cache goes to Sorite's private temporary folder
 //!   (`--project-cache-dir`), so nothing is written into the project. The
 //!   build scripts themselves run, which is why it needs the permission.
 
@@ -30,6 +30,7 @@ use ide_language_api::project_model::{
     MAX_VARIANTS, ProjectFacts, ProjectGroup, REPORTED_TOOLCHAIN, ReferenceKind, SourceSet,
     SourceSetKind, Variant,
 };
+use ide_language_api::support::private_temp_dir;
 use serde_json::Value;
 
 use crate::providers::BuildKind;
@@ -253,13 +254,14 @@ fn wrapper(root: &Path, unix: &str, windows: &str, fallback: &str) -> PathBuf {
     }
 }
 
-/// A per-build folder for Gradle's project cache, in the temporary folder.
+/// A per-build folder for Gradle's project cache, in Sorite's private
+/// temporary folder.
 fn project_cache(root: &Path) -> PathBuf {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in root.to_string_lossy().bytes() {
         hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
     }
-    long_path(&std::env::temp_dir()).join(format!("sorite-gradle-cache-{hash:016x}"))
+    long_path(&private_temp_dir()).join(format!("sorite-gradle-cache-{hash:016x}"))
 }
 
 /// `path` with links and Windows 8.3 short names resolved (the temporary
@@ -281,7 +283,7 @@ fn long_path(path: &Path) -> PathBuf {
 }
 
 fn init_script() -> Option<PathBuf> {
-    let path = std::env::temp_dir().join(INIT_SCRIPT_NAME);
+    let path = private_temp_dir().join(INIT_SCRIPT_NAME);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(INIT_SCRIPT) {
         let aside = path.with_extension(format!("{}.tmp", std::process::id()));
         std::fs::write(&aside, INIT_SCRIPT).ok()?;

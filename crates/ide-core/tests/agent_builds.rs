@@ -83,6 +83,16 @@ impl Fixture {
     }
 
     fn for_run(run: u64, change: impl FnOnce(&Path)) -> Self {
+        Self::chartered(run, change, |_| Vec::new())
+    }
+
+    /// With more configurations of the project (its id is passed), all of
+    /// them in the approved charter.
+    fn chartered(
+        run: u64,
+        change: impl FnOnce(&Path),
+        more: impl FnOnce(&str) -> Vec<RunConfiguration>,
+    ) -> Self {
         ide_core::containment::use_test_supervisor();
         let dir = tempfile::tempdir().unwrap();
         let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
@@ -121,17 +131,23 @@ impl Fixture {
                 .clone(),
             _ => unreachable!(),
         };
+        let more = more(&project);
         let mut c = RunConfiguration::new("app", "app", RunKind::Launch);
         c.project = Some(project);
         c.program = Some(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX));
         ide.save_run_configuration(c, Scope::Private, None).unwrap();
+        let mut configurations = vec!["app".to_owned()];
+        for c in more {
+            configurations.push(c.id.clone());
+            ide.save_run_configuration(c, Scope::Private, None).unwrap();
+        }
         let request = CharterRequest {
             roots: ide
                 .roots()
                 .iter()
                 .map(|w| ide_contracts::wire::RootId(w.id().0))
                 .collect(),
-            configurations: vec!["app".into()],
+            configurations,
             tests: Vec::new(),
             classes: vec!["build.run".into(), "debug.launch".into()],
             budgets: Some(CharterBudgets {
@@ -395,8 +411,30 @@ fn each_changed_part_of_the_build_definition_asks_again() {
     assert_eq!(f.program(), "first 43 elsewhere");
 }
 
+/// A package registry on this computer that counts who connects, and the
+/// Cargo configuration that makes it the source of every package.
+fn registry() -> (std::sync::Arc<std::sync::atomic::AtomicUsize>, String) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            count.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    let config = format!(
+        "[source.crates-io]\nreplace-with = \"near\"\n[source.near]\nregistry = \"sparse+http://127.0.0.1:{port}/\"\n[net]\nretry = 0\n"
+    );
+    (seen, config)
+}
+
 #[test]
 fn a_missing_dependency_ends_with_that_and_changes_nothing() {
+    use std::sync::atomic::Ordering;
+    let (connections, cargo_config) = registry();
     let lock = format!(
         "{}\n[[package]]\nname = \"sorite-does-not-exist\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{}\"\n",
         LOCK.replace(
@@ -407,6 +445,8 @@ fn a_missing_dependency_ends_with_that_and_changes_nothing() {
     );
     let mut f = Fixture::new(|root| {
         fs::write(root.join("Cargo.lock"), &lock).unwrap();
+        fs::create_dir_all(root.join(".cargo")).unwrap();
+        fs::write(root.join(".cargo/config.toml"), &cargo_config).unwrap();
         let manifest = root.join("app/Cargo.toml");
         let text = fs::read_to_string(&manifest).unwrap();
         fs::write(
@@ -429,6 +469,20 @@ fn a_missing_dependency_ends_with_that_and_changes_nothing() {
     assert!(report.contains("restore"), "{report}");
     assert_eq!(fs::read_to_string(f.root.join("Cargo.lock")).unwrap(), lock);
     assert!(!f.root.join("target/debug/app").exists());
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        0,
+        "Cargo stayed offline"
+    );
+
+    // The same command without the flags that hold Cargo back does connect:
+    // the registry is really the one that would be asked.
+    let _ = std::process::Command::new(env!("CARGO"))
+        .args(["build", "--quiet"])
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    assert_ne!(connections.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -476,8 +530,12 @@ fn slow_script(mark: &Path) -> String {
 }
 
 fn gone(pid: &str) -> bool {
-    if !cfg!(target_os = "linux") {
-        return true;
+    if cfg!(windows) {
+        let out = std::process::Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        return !String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""));
     }
     fs::read_to_string(format!("/proc/{pid}/status")).map_or(true, |s| s.contains("zombie"))
 }
@@ -565,6 +623,55 @@ fn what_a_build_script_leaves_running_ends_with_the_build() {
     wait(&mut f.ide, "the process to end", |_| gone(&pid));
 }
 
+/// The same on Windows, for a process that asked for a group of its own and
+/// no console.
+#[test]
+#[cfg(windows)]
+fn what_a_build_script_leaves_running_ends_with_the_build() {
+    let mut f = Fixture::new(|_| ());
+    let mark = f.root.join("left");
+    f.write(
+        "app/build.rs",
+        &format!(
+            "use std::os::windows::process::CommandExt;\nfn main() {{\n    let child = std::process::Command::new(\"ping\").args([\"-n\", \"600\", \"127.0.0.1\"]).creation_flags(0x0000_0208).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();\n    std::fs::write({mark:?}, child.id().to_string()).unwrap();\n    std::mem::forget(child);\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"
+        ),
+    );
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    let pid = fs::read_to_string(&mark).unwrap();
+    wait(&mut f.ide, "the process to end", |_| gone(&pid));
+}
+
+/// A file that decides what runs changes in the moment between the last
+/// look at it and the start: what was started is ended, and nothing it
+/// made counts.
+#[test]
+fn a_definition_that_changes_right_before_the_start_ends_the_build() {
+    let mut f = Fixture::new(|_| ());
+    let mark = f.root.join("ran");
+    f.approve();
+    let script = f.root.join("app/build.rs");
+    let other = slow_script(&mark);
+    ide_core::tasks::before_agent_start_for_test(&f.root, move || {
+        fs::write(script, other).unwrap();
+    });
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    assert_ne!(state(&report), ProgramState::Current);
+    assert!(report.evidence.is_none() || report.includes.is_empty());
+    // The script that nobody approved is not left running, if Cargo got
+    // as far as starting it.
+    if let Ok(pid) = fs::read_to_string(&mark) {
+        wait(&mut f.ide, "the script's end", |_| gone(&pid));
+    }
+    // The next one is compared before anything starts, and asks.
+    let _ = fs::remove_file(&mark);
+    let next = f.build();
+    assert_eq!(next.state, "changed", "{next:?}");
+    assert!(next.approval.is_some());
+    assert!(!mark.exists(), "it did not run");
+}
+
 /// Files that decide what runs can change after they were compared. That
 /// is noticed, and the program is not called up to date.
 #[test]
@@ -599,6 +706,126 @@ fn other_kinds_of_configuration_are_refused() {
     // The configuration is not the approved one any more.
     refusal(f.call());
     assert!(!f.root.join("target").exists());
+}
+
+/// Every kind ADR 0118 leaves out, each named by the approved charter.
+#[test]
+fn a_chartered_configuration_that_launches_no_built_program_is_refused() {
+    let base = |id: &str, project: &str| {
+        let mut c = RunConfiguration::new(id, id, RunKind::Launch);
+        c.project = Some(project.to_owned());
+        c.program = Some(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX));
+        c
+    };
+    type Change = fn(&mut RunConfiguration);
+    let kinds: [(&str, Change); 7] = [
+        ("module", |c| {
+            c.program = None;
+            c.module = Some("app".into());
+        }),
+        ("steps", |c| c.before = vec!["app".into()]),
+        // A target alone does not say which file is launched.
+        ("no-program", |c| {
+            c.program = None;
+            c.target = Some("app".into());
+        }),
+        ("no-project", |c| c.project = None),
+        ("build", |c| c.kind = RunKind::Build),
+        ("test", |c| c.kind = RunKind::Test),
+        ("attach", |c| {
+            c.kind = RunKind::Attach;
+            c.program = None;
+            c.process = Some(1);
+        }),
+    ];
+    let mut names = Vec::new();
+    let mut f = Fixture::chartered(
+        7,
+        |_| (),
+        |project| {
+            kinds
+                .iter()
+                .map(|(id, change)| {
+                    let mut c = base(id, project);
+                    change(&mut c);
+                    names.push((*id).to_owned());
+                    c
+                })
+                .collect()
+        },
+    );
+    for name in names {
+        let why = refusal(f.ide.agent_build_run(&f.cx, &name));
+        println!("{name}: {why}");
+    }
+    // A program outside the folder cannot even be configured.
+    let app = f.ide.run_configuration("app").unwrap().config.clone();
+    for program in ["../elsewhere/app".into(), std::env::temp_dir().join("app")] {
+        let mut c: RunConfiguration = app.clone();
+        let program: PathBuf = program;
+        c.program = Some(program.display().to_string());
+        assert!(
+            f.ide
+                .save_run_configuration(c, Scope::Private, None)
+                .is_err()
+        );
+    }
+    assert!(f.ide.task_runs().is_empty(), "nothing was started");
+    assert!(!f.root.join("target").exists());
+}
+
+/// A program Cargo does not make, for all its configuration says.
+#[test]
+fn a_program_the_project_does_not_make_is_never_up_to_date() {
+    let mut f = Fixture::chartered(
+        7,
+        |_| (),
+        |project| {
+            let mut c = RunConfiguration::new("strange", "strange", RunKind::Launch);
+            c.project = Some(project.to_owned());
+            c.program = Some("target/x86_64-unknown-none/debug/app".into());
+            vec![c]
+        },
+    );
+    let id = match f.ide.agent_build_run(&f.cx, "strange") {
+        Err(why) => {
+            println!("refused at once: {why:?}");
+            return;
+        }
+        Ok(AgentBuildStart::Reading { approval } | AgentBuildStart::Waiting { approval }) => {
+            approval
+        }
+        Ok(started) => panic!("not asked: {started:?}"),
+    };
+    let approval = f.read(id);
+    assert_eq!(approval.state, BuildApprovalState::Refused, "{approval:?}");
+    assert!(!f.root.join("target").exists());
+}
+
+/// Secrets a build prints reach neither the answer nor the evidence.
+#[test]
+fn secrets_a_build_prints_are_not_in_its_result() {
+    let mut f = Fixture::new(|_| ());
+    let token = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    f.write(
+        "app/build.rs",
+        &format!(
+            "fn main() {{\n    for line in [\"token {token}\", \"-----BEGIN PRIVATE KEY-----\", \"MIIEplanted\", \"-----END PRIVATE KEY-----\", \"said last\"] {{\n        eprintln!(\"{{line}}\");\n    }}\n    std::process::exit(1);\n}}\n"
+        ),
+    );
+    f.approve();
+    let report = f.build();
+    assert_eq!(report.state, "failed", "{report:?}");
+    let said = serde_json::to_string(&report).unwrap();
+    assert!(said.contains("said last"), "{said}");
+    for secret in [token, "MIIEplanted"] {
+        assert!(!said.contains(secret), "{said}");
+    }
+    let home = f.root.display().to_string();
+    assert!(!said.contains(&home), "no full paths: {said}");
+    let session = f.session();
+    let kept = format!("{:?}", f.ide.agent_evidence(session).0);
+    assert!(!kept.contains(token) && !kept.contains("MIIEplanted"));
 }
 
 /// The agent's build waits for the person's own work, and says so.
@@ -694,10 +921,24 @@ fn an_approval_does_not_outlive_its_session() {
 #[test]
 fn a_build_past_its_time_limit_is_stopped() {
     let mut f = Fixture::new(|_| ());
-    let mark = f.root.join("running");
-    f.write("app/build.rs", &slow_script(&mark));
+    let (mark, go) = (f.root.join("running"), f.root.join("go"));
+    // Built once without waiting, so that the limit is spent by the script
+    // and not by compiling it on a busy machine.
+    let slow = slow_script(&mark);
+    let body = slow.trim_start_matches("fn main() {\n");
+    f.write(
+        "app/build.rs",
+        &format!("fn main() {{\n    println!(\"cargo:rerun-if-changed={{}}\", {go:?});\n    println!(\"cargo:rustc-env=MADE=x\");\n    if !std::path::Path::new({go:?}).exists() {{\n        return;\n    }}\n{body}"),
+    );
     f.approve();
+    assert_eq!(f.build().state, "built");
+    fs::write(&go, "").unwrap();
+    // The script named that file, so its change asks again.
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    let id = f.read(report.approval.unwrap()).id;
     let session = f.session();
+    assert!(f.ide.approve_agent_build(session, id, 5, 10));
     f.ide
         .limit_agent_builds_for_test(session, Duration::from_secs(8));
     let build = f.start();

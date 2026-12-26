@@ -1382,20 +1382,20 @@ Found while reading the code for it: an agent's test run compiles code under an 
 
 | Test | State |
 |---|---|
-| 19 Only an approved configuration | Passes for a configuration outside the charter, one that does not exist and one that was changed. The other excluded kinds are refused in code (`agent_build_target`) and **have no test of their own yet** |
-| 20 Each part of the plan | Passes. The check right after the start has unit tests of what it compares, **not a test that hits that moment** |
+| 19 Only an approved configuration | Passes for a configuration outside the charter, one that does not exist and one that was changed. The other excluded kinds are refused too: `a_chartered_configuration_that_launches_no_built_program_is_refused` |
+| 20 Each part of the plan | Passes. The moment right before the start is hit by `a_definition_that_changes_right_before_the_start_ends_the_build` |
 | 21 Proposals | Passes |
-| 22 Missing dependency | Passes: typed result, unchanged lock file. Cargo is held to `--frozen`; **no local registry watches for connections**. A missing toolchain is refused before anything runs (`ide-lang-rust`) |
-| 23 What a script leaves behind | Passes on Linux, also for a process that left its group. **Windows has no such test yet** |
-| 24 Other, missing, linked and replaced programs | Passes for links, replaced and missing programs. **Another target has no test** |
+| 22 Missing dependency | Passes: typed result, unchanged lock file. Cargo is held to `--frozen`; a local registry counts connections and sees none, while a control run without the protection does connect. A missing toolchain is refused before anything runs (`ide-lang-rust`) |
+| 23 What a script leaves behind | Passes on Linux, also for a process that left its group. The Windows version of the test looks with `tasklist`; it runs in CI |
+| 24 Other, missing, linked and replaced programs | Passes for links, replaced and missing programs. Another target: `a_program_the_project_does_not_make_is_never_up_to_date` |
 | 25 States of a program | Passes |
 | 26 Evidence | Passes |
-| 27 The person's work | Passes for unsaved files, a running build and the reverse case. **Debugging and focus have no test** |
+| 27 The person's work | Passes for unsaved files, a running build and the reverse case. Debugging: `an_agents_build_is_refused_while_the_person_debugs_and_disturbs_nothing` |
 | 28 Everything that ends it | Passes: interrupt, take over, end, permission withdrawn, folder closed, AI off, time limit |
-| 29 One call | Passes: one operation, bounded output. **Planted secrets have no test here**; the redaction is the existing one |
+| 29 One call | Passes: one operation, bounded output. Planted secrets, a private key of several lines among them: `secrets_a_build_prints_are_not_in_its_result`. It found a defect ([finding 1](./phase-4-validation.md#p4-041-findings)) |
 | 30 Not after its run, not elsewhere | Passes; macOS and product builds are refused (`agent_access`, `agent_product.py`) |
 
-The gaps in bold are for the independent review in P4-041 to close or accept. None is claimed as done.
+The gaps this table named at first were closed in [P4-041](./phase-4-validation.md#p4-041), with seven more tests. An independent review is still open.
 
 **Defects found by these tests, all fixed before the first push:** a program counted as up to date after its manifest changed; a missing dependency was reported as an ordinary failure, because Cargo words it in several ways; Interrupt left a build running.
 

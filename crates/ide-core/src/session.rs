@@ -1067,7 +1067,7 @@ impl Ide {
                 settings.appearance.clone(),
                 &base_languages,
             ),
-            artifacts: crate::artifacts::ArtifactState::new(),
+            artifacts: crate::artifacts::ArtifactState::new(paths.cache_base()),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),

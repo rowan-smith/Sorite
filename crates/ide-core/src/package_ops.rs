@@ -415,10 +415,9 @@ impl Ide {
         request: PackageRequest,
     ) -> Result<PackagePlanView, String> {
         let (descriptor, provider) = self.dependency_provider(project)?;
-        let folder = tempfile::Builder::new()
-            .prefix("sorite-packages-")
-            .tempdir()
-            .map_err(|e| format!("could not make a temporary folder: {e}"))?;
+        let folder =
+            crate::tool_runs::private_folder(&self.config_paths().cache_base(), "sorite-packages-")
+                .map_err(|e| format!("could not make a temporary folder: {e}"))?;
         let texts = crate::dependencies::project_sources(
             &descriptor,
             provider.as_ref(),

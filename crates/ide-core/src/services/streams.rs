@@ -22,6 +22,8 @@ use ide_contracts::{
     service_line,
 };
 
+use ide_process::redaction::{LineRedactor, Profile};
+
 use super::{ConnectionState, Follows, IDLE_GRACE, ServicesState};
 use crate::Ide;
 use crate::invalidations::{Invalidation, RegistryKind};
@@ -205,21 +207,13 @@ fn plain(text: &str) -> String {
 fn cleaner() -> LineCleaner {
     /// Longest line looked at; the rest is not kept.
     const LOOKED_AT: usize = 16 * 1024;
-    let mut in_key = false;
+    let mut redactor = LineRedactor::new(Profile::Log);
     Box::new(move |text| {
         let mut end = text.len().min(LOOKED_AT);
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        let line = plain(&text[..end]);
-        if in_key {
-            in_key = !line.contains("-----END");
-            return None;
-        }
-        in_key = line.contains("-----BEGIN")
-            && line.contains("PRIVATE KEY")
-            && !line.contains("-----END");
-        let mut line = ide_process::redaction::redact_log_line(&line);
+        let mut line = redactor.line(&plain(&text[..end]))?;
         if line.len() > MAX_LINE || end < text.len() {
             let mut end = line.len().min(MAX_LINE - '…'.len_utf8());
             while !line.is_char_boundary(end) {

@@ -1783,11 +1783,9 @@ impl Ide {
     pub fn task_result_snapshot(&self, run: RunId) -> Option<TaskResultSnapshot> {
         let shared = self.tasks.run(run)?;
         let inner = lock(&shared.inner);
+        // As a whole, not line by line: a private key is several lines.
         let redact = |text: String| {
-            text.lines()
-                .map(ide_process::redact)
-                .collect::<Vec<_>>()
-                .join("\n")
+            ide_process::redaction::redact(&text, ide_process::redaction::Profile::ModelContext).0
         };
         let count = |o: TestOutcome| inner.tests.iter().filter(|t| t.result.outcome == o).count();
         Some(TaskResultSnapshot {
@@ -2577,6 +2575,35 @@ fn prepare(
     })
 }
 
+/// What a test does between the last look at an agent's plan and the start,
+/// by the folder of the run.
+#[cfg(any(test, feature = "testing"))]
+type BeforeStart = (PathBuf, Box<dyn FnOnce() + Send>);
+#[cfg(any(test, feature = "testing"))]
+static BEFORE_AGENT_START: Mutex<Vec<BeforeStart>> = Mutex::new(Vec::new());
+
+/// Have `act` happen once, right before the next agent run in `root`
+/// starts and after everything it would run was compared.
+#[cfg(any(test, feature = "testing"))]
+pub fn before_agent_start_for_test(root: &Path, act: impl FnOnce() + Send + 'static) {
+    lock(&BEFORE_AGENT_START).push((root.to_path_buf(), Box::new(act)));
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn before_agent_start(run: &RunShared) {
+    if run.agent.is_none() {
+        return;
+    }
+    let act = {
+        let mut acts = lock(&BEFORE_AGENT_START);
+        let at = acts.iter().position(|(root, _)| *root == run.root);
+        at.map(|at| acts.remove(at).1)
+    };
+    if let Some(act) = act {
+        act();
+    }
+}
+
 /// Compare an agent's run with what the person approved, right before it
 /// starts. `Err` is how the run ends instead.
 fn admit(run: &RunShared, form: &AgentForm, prepared: &Prepared) -> Result<AgentPlan, RunState> {
@@ -2659,7 +2686,8 @@ fn record_programs(
 fn make(root: &Path, step: &Preparation) -> Result<(), String> {
     let (Preparation::Folder(path) | Preparation::EmptyFile(path)) = step;
     // The project's own folders, or a private output folder.
-    let known = path.starts_with(root) || path.starts_with(std::env::temp_dir());
+    let known =
+        path.starts_with(root) || path.starts_with(ide_languages::support::private_temp_dir());
     if !known || path.components().any(|c| c == Component::ParentDir) {
         return Err(format!("{} is outside the workspace", path.display()));
     }
@@ -2850,6 +2878,8 @@ fn launch(
         return notify(run);
     }
     let started_at = std::time::SystemTime::now();
+    #[cfg(any(test, feature = "testing"))]
+    before_agent_start(run);
     let mut handle = match supervisor.spawn(spec, None) {
         Ok(handle) => handle,
         Err(err) => return finish(run, RunState::Failed(err.to_string())),

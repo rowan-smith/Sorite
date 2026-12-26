@@ -4409,6 +4409,8 @@ User interface: the report, the interrupted save and refused settings use the ex
 | `names_that_came_and_went_do_not_pile_up_while_work_is_held` (Windows, runs 51897257932 and 51900909715) | Product defect, small: a file that was queued while it existed and was gone when its turn came stayed in the queue. "7 paths wait after 60 saves" against the budget of 6, which is unchanged | The queue forgets a file that is gone and was never indexed. Test: `a_file_that_went_is_forgotten_and_nothing_else` |
 | `workspace_boundary` (Windows, run 51897257932) | Harness race: the test failed the next reply of any kind, and another one than the save's could come first | It drops the reply to the save by kind |
 | `a_check_still_running_at_the_bound_is_said_to_be_running` (macOS, run 51900909715) | Harness fault: with a bound of 60 ms, comparing the files with disk alone took it on a busy machine, and the tool said so correctly | The test asks again, as the tool says. The check it waits for outlasts every such answer |
+| `a_build_past_its_time_limit_is_stopped` (Windows, run 51910540461) | Harness fault: the limit of 8 s was spent on compiling the build script, so the script the test waits for never ran | The script is built first; then a file it looks for makes it wait. The limit is unchanged |
+| `names_that_came_and_went…` once more (Windows, runs 51910540461 with the fix above in it) | Not explained. Likely the names of the last save had not left the queue yet when the test counted | The test waits up to 10 s for them. The budget of 6 is unchanged, and work is held meanwhile, so a real pile-up stays. **To be confirmed by the next Windows run** |
 | `rust_tests_through_cargo` (Linux, real toolchains, run 51910540461) | Product defect of AG-020: the run before wrote a lock file, so the projects were being found again while the agent session was approved. What was approved could not be read in that moment, and every test run of the session failed with "the project is no longer available". A build asked for then was refused with the same words | The last known project is used to find out what would run; the start still waits for the new report and compares. Tests that fail without the fix: `tests_can_be_approved_while_the_projects_are_found_again`, `a_build_can_be_asked_for_while_the_projects_are_found_again` |
 
 Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux and Windows with the tests above. The native build for Apple silicon was cancelled (**not verified**). Extended run 51900909715 on `02244adb`: Rust on Linux passed, macOS and Windows failed with the tests above; every other job passed.
@@ -4416,3 +4418,85 @@ Extended run 51897257932 on `c73cbe2d`: Rust passed on macOS and failed on Linux
 Extended run 51891251635 on `faa65ba7`: 30 jobs passed. Rust on Windows and the fuzz slice failed with the two tests above. Rust on macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).
 
 Extended run 51882690152 on `98fddec8`: everything that ran passed except the first test above. The native build for Intel macOS and the WebView build for Apple silicon were cancelled without a runner (**not verified**).
+
+## P4-041: security and privacy review {#p4-041}
+
+Begun on 2026-12-26. The review was done by the development agent that also wrote most of the code: [what that means](#p4-041-independent). Rules that came out of it: [security](../architecture/security.md#shared-temporary-folder).
+
+### Findings {#p4-041-findings}
+
+| # | Finding | Weight | State and test |
+|---|---|---|---|
+| 1 | **A private key of several lines was hidden only in its first line** wherever output is cleaned line by line: builds, tasks, Git, services. For an agent the rest went to the model | High | Fixed: one `LineRedactor` for all of them, which also removes a key whose first or last line was cut off. `a_key_of_several_lines_goes_whole_however_it_arrives` |
+| 2 | **Text an agent reads could pose as reviewed instructions**: a file or a tool's answer could contain the marks Sorite puts around project files the person reviewed. It gave no authority, since tools and approvals never read such text | Medium | Fixed: `ide_ai::framing` makes the marks harmless in every spelling. Three tests, one with 200,000 random mixtures, and `a_file_the_agent_reads_cannot_pose_as_a_reviewed_one` |
+| 3 | **Programs ran below `/tmp`** on Linux: version checks of tools, before any folder is trusted, and tools working on copies. Another user of the same computer could put `/tmp/rust-toolchain.toml` or `/tmp/.yarnrc.yml` there. Tried by hand: `rustc --version` and `yarn --version` in a folder below ran the planted program | High on shared computers, none elsewhere | Fixed. `a_program_is_never_started_below_a_folder_everybody_can_write`, `nothing_runs_in_a_folder_that_everybody_can_write` |
+| 4 | **Names in `/tmp` that can be guessed**: the script Gradle runs, programs built from single C and C++ files, build folders and reports. Another user could own them first and change them after Sorite looked | High on shared computers | Fixed: a folder of the person's own, checked at each use. `the_private_folder_is_never_one_that_others_can_change` |
+| 5 | **Copies in `/tmp` could be read by other users**: copies of projects for package changes, recordings, coverage reports, a debugged browser's profile. The documentation said they were private | Medium on shared computers | Fixed: owner only. `a_folder_for_a_tool_is_in_the_cache_and_old_ones_go` |
+| 6 | **Settings and trust from the current folder** for a user without a home folder, as in some containers: `.sorite-config` in a cloned repository would have been read, with its trust decisions | High where it applies, which is rare | Fixed. `without_a_home_folder_no_settings_come_from_the_current_folder` |
+| 7 | Files of a workspace read without a limit, or through a link, in change impact, unused code and two build tools | Low: memory, and a wait on a very large file | Fixed: bounded, regular files only. `a_changed_file_is_read_within_its_bound_and_never_through_a_link`, `a_file_over_the_bound_is_not_read` |
+| 8 | In a program's launch details, a password that begins with a dash and follows `--password` was shown | Low | Fixed: whatever follows such a name is hidden. `a_password_that_looks_like_an_option_is_hidden_too` |
+| 9 | The development MCP adapter's command line took over a session folder that others could write in | Low, development only | Fixed: refused. `a_folder_serves_one_session_and_a_strangers_folder_is_left_alone` |
+| 10 | 14 dependency alerts | Low | 10 fixed: `css-what`, `domutils` and `parse5` of the documentation site, whose built pages are the same to the byte. 4 remain, [below](#p4-041-residual) |
+
+Found on the way, not a security problem: a lock of a tool installation could look taken for a moment after it was given back, because a program started at that moment has a copy of the lock file until it runs. "It is being changed by another window" was then wrong. The new test for finding 3 made it visible (3 of 30 runs). The lock is now given back by hand: none of 35.
+
+### Subsystems {#p4-041-subsystems}
+
+What was looked at, and the tests that hold it. "Read" means that this review read the code; the others rest on the tests and on earlier reviews.
+
+| Subsystem | Looked at | Held by |
+|---|---|---|
+| Files and paths | Read: every place in the core and the extensions that opens a file by path (findings 3 to 7) | `workspace_fs`, `links_are_never_followed`, `undo_leaves_changed_results_alone_and_links_are_not_followed` |
+| Index stores | Damage and size | `no_damaged_store_stops_the_work_or_is_written_over`, `a_full_disk_loses_nothing_that_was_stored`, `exclusions.rs` |
+| Evaluation, analysis hosts and leases | Where scripts and folders are (finding 4) | `trust_and_sharing_are_needed_and_withdrawing_either_closes_the_files`, `leases_are_bounded_in_number_and_size`, `a_file_has_one_identity_whatever_it_is_called`, `an_experimental_server_is_opt_in_and_never_runs_beside_the_one_it_replaces` |
+| Hybrid intelligence | Tests | `a_majority_decides_nothing`, `an_answer_computed_while_the_server_started_indexing_again_is_not_proposed`, `a_server_without_a_readiness_signal_gets_no_project_wide_refactoring` |
+| Refactoring transactions | Tests | `transactions.rs`, `a_disk_change_during_review_is_refused`, `nothing_is_overwritten_unsaved_buffers_are_protected_and_paths_checked` |
+| Extension packages | Read: package reader, installing | `what_cannot_be_used_is_refused_before_anything_is_written`, `permissions_are_never_inherited_by_name_and_kept_by_the_same_package`, manifest fuzzing |
+| Extension profiles and suggestions | Tests | `a_repositorys_advice_changes_nothing_by_itself`, `advice_behind_a_link_is_not_read`, `a_cloned_repository_cannot_enable_anything`, `no_preference_overrides_a_restriction` |
+| Declared adapters | Tests | `any_change_to_the_approved_program_or_launch_asks_again`, `programs_in_the_workspace_or_the_extension_and_missing_ones_are_refused` |
+| Appearance packs | Tests and fuzzing | `links_out_of_the_extension_are_not_followed`, `a_pack_with_a_mistake_is_not_used_in_part`, `svg_fuzz` |
+| Tool downloads | Read: unpacking, store, locks | `ide-toolchains` install tests (links in chains, bombs, names), `disabled_sources_and_guided_tools_are_never_downloaded` |
+| Services and Docker | Read: how programs are started | [DS-007](./docker-services-validation.md#ds-007), `another_installation_of_the_extension_does_not_inherit_the_permission`, `a_connection_that_leads_elsewhere_is_asked_about_again`, `secrets_go_to_one_call_and_nowhere_else` |
+| Development containers, remote | Nothing is started or connected; recognition only | `ide-languages` `dev_container` tests; a process for another target is refused |
+| AI context and tools | Read: marks around text (finding 2), stream limits | `ai_privacy.rs`, `personal_folders_are_opt_in_known_paths_only_and_never_sent`, `hostile_text_changes_no_tool_permission_or_setting` |
+| Agents (T1 to T31) | Read: agent builds and files in runs again, gaps closed | [Threats and tests](./agentic-operation-validation.md#ag-019-decisions), [AG-020](./agentic-operation-validation.md#ag-020-built) |
+| Bridge of the WebView window | The generated contract and the number of commands are those of Phase 3: Phase 4 added none, so there is nothing new to fuzz | The contract test and the IPC fuzzing of Phase 3 |
+| Agentic workbench (W1 to W14), stored conversations | Tests | [Threats and tests](./agentic-workbench-validation.md#aw-014-security) |
+| Development MCP adapter | Read: session folder, trial folder, requests (finding 9) | `only_the_marked_folder_of_the_named_trial_is_opened`, `links_are_refused_where_they_leave_the_folder`, `protocol.rs`. Not in any product build (`agent_product.py`) |
+| Run configuration secrets | Read: launch details (finding 8) | `a_configuration_runs_through_the_task_lifecycle_with_its_secret_masked_in_the_preview`, `an_old_secrets_file_moves_into_the_credential_store_once`, `a_secret_is_in_no_part_of_a_record`, `a_compound_starts_in_order_waits_for_readiness_and_stops_only_its_own_runs` |
+| Debugger transports, attach | Tests | `an_endpoint_from_a_shared_file_waits_for_confirmation_and_never_leaves_this_computer`, `debugging_needs_trust_and_attach_never_joins_this_process_or_process_0`, `attach` tests (other users, reused numbers) |
+| Programs watched and recorded | Read: records, converters | `a_recording_is_refused_with_the_tools_reason_and_never_leaves_its_folder`, `an_agents_capture_is_converted_under_its_sessions_limits` |
+
+**A recording's converter.** While the session lives, the converter runs in it, with its limits, and ends with it. When the session has ended first, the recording is the person's, and the converter runs like every other tool of the person: supervised, with a time limit and a bound on what is read, without a memory limit. It reads a file that an agent's program wrote. That is the same as opening a recording from elsewhere, and is accepted.
+
+### Is this an independent review? {#p4-041-independent}
+
+No. It was done with a fresh look at each boundary, but by the same agent, and has the same blind spots. For agent builds and project files in runs the owner asked for an independent review: that one is separate, and both stay in test builds until it is done and the owner has decided.
+
+### Sorite used on itself {#p4-041-cli}
+
+Persistent CLI, session 25, on the uncommitted code. Question: which product code uses the system's temporary folder, and for what? `references` of `std::env::temp_dir` from one use answered in 2.5 s with 71 places, by file and line. Three of them started a program there. That was finding 3; the search before, for files with guessable names, had not shown it. A text search finds the same lines here, and its list had been read once without noticing. The finding came from reading each use for its purpose.
+
+7 calls, one refused (a file that was not open), and five of them were the wait until the project was loaded (45 s at the longest). **What failed:** folders made by the `tempfile` library were not in the answer, and the question about them needed a second file to be opened, so they were found with a text search. The MCP adapter was not used.
+
+### Left as it is {#p4-041-residual}
+
+| Risk | Why |
+|---|---|
+| 4 alerts: `glib` in two experimental window hosts, `rsa` and `cookie` in one | Experiments that are not built by CI and never shipped. Removing them is the owner's choice |
+| On Windows the audit of agent sessions and stored conversations have the permissions of the person's settings folder, and no list of their own | That folder is the person's own by default. An own list needs the Windows calls the [unsafe policy](../adr/0064-unsafe-rust-exception-policy.md) reserves |
+| Who owns a named pipe is not checked on Windows; child processes have no names there | The same calls |
+| A project in a folder others can write, such as `/tmp/shop` | Its tools read what lies above it. That is where the person put it |
+| A user without a home folder keeps settings and caches in the private temporary folder, so tools run below `/tmp` for them | Such users exist in containers, which nobody shares |
+| A process that changes something in the moment between the last check of a build and its start may run for a moment | It is noticed right after the start and the build is ended |
+| A new `.gitignore` rule written outside Sorite is seen late when nothing watches that folder | Before each request of an agent run the file itself is checked again |
+| Redaction recognises patterns, not every secret | The preview and the sharing permission decide what leaves the computer |
+
+### Checks {#p4-041-checks}
+
+On the Linux development machine, before the push: the CI steps, Clippy for Linux and Windows, every test of the core, the languages, the workbench and the native window, the small crates, the WebView host's check, the documentation build and the rule checks. Two tests failed at first and were brought up to date: the list of modules that write files (`tool_runs.rs` is new), and the corpus of injected text, which now also expects the marks of attached context to be harmless.
+
+Two tests of the Git provider could not be judged there: `reading_status_runs_nothing_the_repository_configures` and `ignore_explanations_match_git_check_ignore` compare with plain `git`, which that machine replaces by a guarded version that runs with a changed configuration. Both fail in the part that runs plain `git`. They count when CI has run them.
+
+CI: to be recorded.
+

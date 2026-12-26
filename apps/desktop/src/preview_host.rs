@@ -146,7 +146,7 @@ impl PreviewHost {
             provider: "sorite.preview-host".into(),
             operation: 0,
         };
-        let mut spec = ProcessSpec::new(program, std::env::temp_dir(), owner).args(args);
+        let mut spec = ProcessSpec::new(program, ide_process::neutral_folder(), owner).args(args);
         // A window needs the display variables; secrets never reach it.
         spec.env_policy = EnvPolicy::InheritWithoutSecrets;
         // The X authority file's path is named like a secret and so is

@@ -82,7 +82,7 @@ Two runs are compared only when framework, workload, environment and configurati
 A capture holds function names, file paths and sometimes arguments of the person's code.
 :::
 
-- Captures are written to an owner-only temporary folder made for each profile.
+- Captures are written to an owner-only folder made for each profile in Sorite's cache folder ([why there](./security.md#shared-temporary-folder)).
 - Sorite keeps 16 profiles and 32 benchmark runs for the session; the oldest finished one goes first.
 - Deleting a profile, or closing Sorite, deletes its capture. An imported file is the person's and is left alone.
 - Nothing is uploaded. **Export Profile** copies a capture to a file the person picks, and never replaces an existing file.

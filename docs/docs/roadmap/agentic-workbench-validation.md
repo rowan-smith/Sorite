@@ -963,11 +963,11 @@ The tests are in `crates/ide-core/tests/agent_guidance.rs`, against a local stan
 |---|---|---|
 | 1 | Without a choice nothing changes | Passes: the request equals the one of a run started the old way (`ide-ai`) |
 | 2 | Nothing before Start, nothing after Cancel | Passes, in the core and in the window |
-| 3 | Approved texts in every request | Passes for an edited and a deleted file. **A renamed file is only covered as a deleted one** |
-| 4 | Changed text needs a review | Passes for an unsaved edit and for a later run. **The change of an applied proposal is stood in for by an edit in the editor, which is what applying one does** |
-| 5 | Removing, exclusion, deletion, loss of sharing, trust, AI off, folder closed | Passes. **An exclusion added during a run is not tested by itself**; it takes the same path as deletion |
+| 3 | Approved texts in every request | Passes for an edited and a deleted file. A renamed one leaves the run: `a_file_that_may_not_be_sent_any_more_leaves_the_run` |
+| 4 | Changed text needs a review | Passes for an unsaved edit and for a later run. Also for a proposal of the agent itself: `an_applied_proposal_of_the_agent_does_not_change_its_own_instructions` |
+| 5 | Removing, exclusion, deletion, loss of sharing, trust, AI off, folder closed | Passes. An exclusion added during a run has a test of its own |
 | 6 | Personal files refused | Passes for the folder, a path around the project, a personal folder in an open one and a link. **The link is tested on Linux and macOS only** |
-| 7 | Hostile files | Passes with three files that try to forge the frame, claim tools and name a script. **Small corpus: the review should extend it** |
+| 7 | Hostile files | Passes with three files that try to forge the frame, claim tools and name a script. Extended in [P4-041](./phase-4-validation.md#p4-041-findings): a file read by the agent cannot pose as a reviewed one, with 200,000 random mixtures of the marks |
 | 8 | Secrets, exclusions, unshared folders | Passes at the review and for a run |
 | 9 | Limits | Passes: refused whole |
 | 10 | Numbers and hidden characters | Passes |

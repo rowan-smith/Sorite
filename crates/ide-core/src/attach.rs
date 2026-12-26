@@ -152,7 +152,7 @@ pub(crate) fn inspect_again(
 fn tool_output(supervisor: &Supervisor, program: &str, args: &[&str]) -> Result<String, String> {
     let mut spec = ide_process::ProcessSpec::new(
         program,
-        std::env::temp_dir(),
+        ide_process::neutral_folder(),
         ide_process::Owner {
             workspace: PathBuf::new(),
             provider: "debug:attach".into(),

@@ -21,7 +21,7 @@ New names say **Sorite** (`sorite`, `sorite-*`, `sorite.*`, `SORITE_*`). Third-p
 | Benchmark tool | `sorite-perf` |
 | WebView application | `sorite-desktop-web`, executable `sorite-web` |
 | Linux application id (window class, desktop files) | `sorite` |
-| Settings folder | `<platform config dir>/sorite`, fallback `.sorite-config`, overridden by `SORITE_CONFIG_DIR` |
+| Settings folder | `<platform config dir>/sorite`, without a home folder `config` in Sorite's private temporary folder, overridden by `SORITE_CONFIG_DIR` |
 | Environment variables | `SORITE_*` (`SORITE_CONFIG_DIR`, `SORITE_PREVIEW_HOST`, `SORITE_DEBUG_REPAINT`, …) |
 | Extension, provider and AI tool ids | `sorite.rust`, `sorite.rust/cargo`, `sorite.read_range` (wire name `sorite__read_range__v1`); `sorite.*` is reserved for built-in extensions |
 | Credential store service | `dev.sorite` |

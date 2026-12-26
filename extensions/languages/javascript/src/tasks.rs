@@ -450,7 +450,7 @@ pub(crate) fn report_path(runner: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let ext = if runner == "vitest" { "xml" } else { "json" };
-    std::env::temp_dir().join(format!(
+    ide_language_api::support::private_temp_dir().join(format!(
         "sorite-{runner}-{}-{stamp}-{n}.{ext}",
         std::process::id()
     ))

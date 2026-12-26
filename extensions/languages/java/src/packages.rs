@@ -732,7 +732,7 @@ fn gradle_audit(root: &Path, files: &[DependencySource<'_>]) -> Result<PackagePl
         .any(|f| f.path.starts_with("settings.gradle") && f.text.contains("include"))
         || ["settings.gradle", "settings.gradle.kts"]
             .iter()
-            .any(|n| std::fs::read_to_string(root.join(n)).is_ok_and(|t| t.contains("include")));
+            .any(|n| crate::read_small(&root.join(n)).is_some_and(|t| t.contains("include")));
     let task = if multi {
         "dependencyCheckAggregate"
     } else {

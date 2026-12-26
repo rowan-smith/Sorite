@@ -802,7 +802,7 @@ impl PythonTasks {
 static RESULTS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn results_file() -> PathBuf {
-    std::env::temp_dir().join(format!(
+    ide_language_api::support::private_temp_dir().join(format!(
         "sorite-junit-{}-{}.xml",
         std::process::id(),
         RESULTS.fetch_add(1, Ordering::Relaxed)

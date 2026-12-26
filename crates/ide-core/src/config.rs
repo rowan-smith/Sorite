@@ -62,21 +62,26 @@ pub struct ConfigPaths {
 
 impl ConfigPaths {
     /// `$SORITE_CONFIG_DIR`, else the platform config dir + `sorite`,
-    /// else a relative `.sorite-config` as a last resort. Folders of the
+    /// else a folder in Sorite's private temporary folder: never one in the
+    /// current folder, where a cloned repository could bring its own
+    /// settings and trust decisions. Folders of the
     /// earlier working name are neither read nor changed: see the naming
     /// page's transition notes.
     pub fn discover() -> Self {
         if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV).filter(|d| !d.is_empty()) {
             return Self { dir: dir.into() };
         }
-        match dirs::config_dir() {
-            Some(base) => Self {
-                dir: base.join(CONFIG_DIR_NAME),
-            },
-            None => Self {
-                dir: PathBuf::from(".sorite-config"),
-            },
-        }
+        Self::in_base(dirs::config_dir())
+    }
+
+    /// `base` is `None` for a user without a home folder, as in some
+    /// containers. Settings then last until the machine tidies up.
+    fn in_base(base: Option<PathBuf>) -> Self {
+        let dir = match base {
+            Some(base) => base.join(CONFIG_DIR_NAME),
+            None => ide_languages::support::private_temp_dir().join("config"),
+        };
+        Self { dir }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
@@ -1763,6 +1768,22 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_home_folder_no_settings_come_from_the_current_folder() {
+        assert_eq!(
+            ConfigPaths::in_base(Some("/home/ann/.config".into())).dir,
+            Path::new("/home/ann/.config").join(CONFIG_DIR_NAME)
+        );
+        let paths = ConfigPaths::in_base(None);
+        assert!(paths.dir.is_absolute(), "{:?}", paths.dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let above = std::fs::symlink_metadata(paths.dir.parent().unwrap()).unwrap();
+            assert_eq!(above.mode() & 0o077, 0);
+        }
+    }
 
     #[test]
     fn agent_limits_load_and_map_to_the_process_budget() {

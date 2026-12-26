@@ -433,7 +433,7 @@ static OUTPUTS: AtomicU64 = AtomicU64::new(0);
 /// A fresh folder for a standalone build's classes, outside the
 /// workspace.
 fn output_dir() -> PathBuf {
-    std::env::temp_dir().join(format!(
+    ide_language_api::support::private_temp_dir().join(format!(
         "sorite-javac-{}-{}",
         std::process::id(),
         OUTPUTS.fetch_add(1, Ordering::Relaxed)

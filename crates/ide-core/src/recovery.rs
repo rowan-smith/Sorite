@@ -240,7 +240,7 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => {
             return Err(std::io::Error::other(
-                "the recovery folder is a link or a file; refusing to use it",
+                "a private folder of Sorite is a link or a file; refusing to use it",
             ));
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(dir)?,

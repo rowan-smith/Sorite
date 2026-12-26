@@ -23,9 +23,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
+use ide_process::redaction::{LineRedactor, Profile};
 use ide_vcs::{
     Cancel, Capability, Choice, Consent, OperationContext, OperationOutcome, OperationPlan,
     OperationRequest, OperationSpec, Repository, Target, VcsError, VcsProvider,
@@ -684,14 +685,19 @@ impl Ide {
         let waker = self.vcs.waker.clone();
         let progress_tx = tx.clone();
         let progress_waker = waker.clone();
+        let redactor = Mutex::new(LineRedactor::new(Profile::Log));
         let ctx = OperationContext {
             status,
             consent,
             progress: Arc::new(move |line: &str| {
-                let _ = progress_tx.send(Message::Progress {
-                    run,
-                    line: ide_process::redact(line),
-                });
+                let Some(line) = redactor
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .line(line)
+                else {
+                    return;
+                };
+                let _ = progress_tx.send(Message::Progress { run, line });
                 progress_waker();
             }),
         };

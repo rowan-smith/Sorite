@@ -162,14 +162,19 @@ pub(crate) fn drain_lines(source: impl Read, tail: &Mutex<Tail>, keep: usize, ma
     let mut line: Vec<u8> = Vec::new();
     let mut truncated = false;
     let mut after_cr = false;
-    let push = |line: &mut Vec<u8>, truncated: &mut bool| {
+    let mut redactor = crate::redaction::LineRedactor::new(crate::redaction::Profile::Log);
+    let mut push = |line: &mut Vec<u8>, truncated: &mut bool| {
         let mut text = String::from_utf8_lossy(line)
             .trim_end_matches('\r')
             .to_owned();
         if *truncated {
             text.push('…');
         }
-        let text = crate::redaction::redact_log_line(&text);
+        line.clear();
+        *truncated = false;
+        let Some(text) = redactor.line(&text) else {
+            return;
+        };
         log::debug!(target: "process-stderr", "{text}");
         if keep > 0 {
             let mut tail = crate::lock(tail);
@@ -179,8 +184,6 @@ pub(crate) fn drain_lines(source: impl Read, tail: &Mutex<Tail>, keep: usize, ma
             tail.lines.push_back(text);
             tail.total += 1;
         }
-        line.clear();
-        *truncated = false;
     };
     loop {
         let buf = match reader.fill_buf() {

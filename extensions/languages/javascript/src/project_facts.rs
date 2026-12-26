@@ -379,8 +379,7 @@ pub(crate) fn read_evaluation(
         // `--showConfig` drops `extends`, so the chain's files (those
         // named by a relative path; packages are under node_modules)
         // are read from the file as written, to watch them.
-        let written = std::fs::read_to_string(config)
-            .ok()
+        let written = crate::read_small(config)
             .and_then(|t| crate::model::parse_tsconfig(&t).ok())
             .unwrap_or_default();
         for base in written.extends.iter().filter(|b| b.starts_with('.')) {

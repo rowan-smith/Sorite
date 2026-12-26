@@ -5,6 +5,7 @@
 //! and a subsystem module never imports another subsystem module (every
 //! subsystem is checked; shared vocabulary only as listed with a reason).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -542,4 +543,99 @@ fn every_subsystem_is_checked() {
         "{unlisted:?} implement Subsystem but are not in SUBSYSTEMS: add them so the isolation \
          check covers them (ADR 0054)"
     );
+}
+
+/// Product files that may use the system's temporary folder, and why. Many
+/// tools look for settings in every folder above the one they run in, and on
+/// Linux everybody can write in `/tmp`: a program is started in a folder of
+/// `tool_runs::private_folder` or in `ide_process::neutral_folder`, and a
+/// name that can be guessed is used only in `support::private_temp_dir`.
+const TEMPORARY: &[(&str, &str)] = &[
+    (
+        "crates/ide-core/src/run_pages.rs",
+        "a browser's profile, named by its path",
+    ),
+    (
+        "crates/ide-core/src/services/exec.rs",
+        "a program's empty settings, named by path",
+    ),
+    (
+        "crates/ide-language-api/src/support.rs",
+        "makes the private folder",
+    ),
+    (
+        "crates/ide-process/src/lib.rs",
+        "Windows, where it is each user's own",
+    ),
+    (
+        "extensions/languages/dotnet/src/providers.rs",
+        "checks a report's place",
+    ),
+    (
+        "extensions/languages/dotnet/src/testing.rs",
+        "checks a report's place",
+    ),
+    (
+        "extensions/languages/python/src/providers.rs",
+        "checks a report's place",
+    ),
+    (
+        "extensions/languages/python/src/testing.rs",
+        "checks a report's place",
+    ),
+    (
+        "extensions/version-control/git/src/git/operations.rs",
+        "a list for Git, named by its path",
+    ),
+];
+
+/// Source files with nothing but tests, and the code only they use.
+const TEST_FILES: [&str; 3] = ["tests.rs", "docs_screenshots.rs", "ui_kit.rs"];
+
+#[test]
+fn nothing_runs_in_a_folder_that_everybody_can_write() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found = BTreeSet::new();
+    let mut folders = vec![
+        root.join("crates"),
+        root.join("extensions"),
+        root.join("apps/desktop/src"),
+    ];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["tests", "examples", "bin", "target"].contains(&name.as_str()) {
+                    folders.push(path);
+                }
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !name.ends_with(".rs")
+                || TEST_FILES.iter().any(|t| name.ends_with(t))
+                || !rel.contains("/src/")
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            let product = text
+                .split("#[cfg(test)]\nmod ")
+                .next()
+                .and_then(|t| t.split("#[cfg(all(test,").next())
+                .unwrap();
+            if [".tempdir()", "tempfile::tempdir", "env::temp_dir()"]
+                .iter()
+                .any(|call| product.contains(call))
+            {
+                found.insert(rel);
+            }
+        }
+    }
+    let known: BTreeSet<String> = TEMPORARY.iter().map(|(f, _)| (*f).to_owned()).collect();
+    assert_eq!(found, known);
 }

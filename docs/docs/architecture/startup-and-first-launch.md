@@ -24,7 +24,7 @@ flowchart LR
 |---|---|
 | 1 | `SORITE_CONFIG_DIR` |
 | 2 | `<platform config dir>/sorite` (Linux `~/.config/sorite`, macOS `~/Library/Application Support/sorite`, Windows `%APPDATA%\sorite`) |
-| 3 | `.sorite-config` in the current folder, if the platform has no config directory |
+| 3 | `config` in Sorite's private temporary folder, if the user has no home folder (some containers). Settings then last until the system tidies that folder. Before P4-041 this was `.sorite-config` in the current folder, which a cloned repository could contain |
 
 Folders and variables of the earlier working name are not read, copied or changed (hard rename, 2026-12-17). Settings from a pre-rename build are moved by hand: see [Moving from a pre-rename build](../development/naming.md#moving-from-a-pre-rename-build).
 

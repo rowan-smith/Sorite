@@ -174,7 +174,8 @@ pub trait Runner: Send + Sync {
 
 /// The real runner: `ide-process` supervision (process tree owned and
 /// killed at the deadline, minimal environment, null input, output
-/// captured up to the limit), started in the temporary folder.
+/// captured up to the limit), started where nobody else can put settings
+/// for it ([`ide_process::neutral_folder`]).
 #[derive(Debug, Clone)]
 pub struct SupervisedRunner {
     supervisor: Arc<ide_process::Supervisor>,
@@ -190,7 +191,7 @@ impl Runner for SupervisedRunner {
     fn run(&self, program: &Path, args: &[String], limits: RunLimits) -> RunOutcome {
         let mut spec = ide_process::ProcessSpec::new(
             program,
-            std::env::temp_dir(),
+            ide_process::neutral_folder(),
             ide_process::Owner {
                 workspace: PathBuf::new(),
                 provider: "toolchains".into(),
@@ -461,6 +462,29 @@ mod tests {
         timeout: Duration::from_secs(1),
         max_bytes: 1024,
     };
+
+    /// A file such as `/tmp/rust-toolchain.toml` or `/tmp/.yarnrc.yml` names
+    /// a program that `rustc --version` or `yarn --version` then starts.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_never_started_below_a_folder_everybody_can_write() {
+        use std::os::unix::fs::MetadataExt;
+        let runner = SupervisedRunner::new(Arc::new(ide_process::Supervisor::new()));
+        let args = ["-c".to_owned(), "pwd -P".to_owned()];
+        let limits = RunLimits {
+            timeout: Duration::from_secs(20),
+            ..LIMITS
+        };
+        let RunOutcome::Done { stdout, .. } = runner.run(Path::new("/bin/sh"), &args, limits)
+        else {
+            panic!("the shell did not run");
+        };
+        let folder = PathBuf::from(String::from_utf8(stdout).unwrap().trim());
+        for above in folder.ancestors() {
+            let mode = std::fs::metadata(above).unwrap().mode();
+            assert_eq!(mode & 0o002, 0, "{} is open to all", above.display());
+        }
+    }
 
     #[test]
     fn cached_runs_are_reused_until_the_program_changes_or_invalidation() {

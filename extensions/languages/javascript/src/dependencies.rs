@@ -80,9 +80,10 @@ impl LanguageProvider for NodeDependencies {
         _folder: &Path,
     ) -> Result<ResolveCommand, ProviderError> {
         let manager = crate::tasks::manager(project);
+        // Yarn 2 and later name their format above the packages.
         let berry = manager == Manager::Yarn
-            && std::fs::read_to_string(project.root.join("yarn.lock"))
-                .is_ok_and(|t| t.contains("__metadata:"));
+            && ide_language_api::support::read_file_start(&project.root.join("yarn.lock"), 4096)
+                .is_some_and(|t| t.contains("__metadata:"));
         let args: &[&str] = match manager {
             Manager::Npm => &["ls", "--all", "--json"],
             Manager::Pnpm => &["list", "--recursive", "--depth", "Infinity", "--json"],

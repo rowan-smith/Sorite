@@ -71,14 +71,9 @@ impl Eq for SettingsFolder {}
 
 impl SettingsFolder {
     fn new() -> std::io::Result<Self> {
-        let mut folder = tempfile::Builder::new();
-        folder.prefix("sorite-service-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            folder.permissions(std::fs::Permissions::from_mode(0o700));
-        }
-        folder.tempdir().map(Self)
+        crate::tool_runs::owner_only(tempfile::Builder::new().prefix("sorite-service-"))
+            .tempdir()
+            .map(Self)
     }
 }
 

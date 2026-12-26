@@ -56,32 +56,89 @@ impl Profile {
 pub fn redact(text: &str, profile: Profile) -> (String, usize) {
     let mut count = 0;
     let mut out = String::with_capacity(text.len());
-    let mut in_key = false;
+    let mut lines = LineRedactor::new(profile);
+    // Where the unbroken run of lines that could be a key's began in `out`.
+    let mut encoded: Option<usize> = None;
     for line in text.split_inclusive('\n') {
         let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
         let body = &line[..line.len() - ending.len()];
-        if in_key {
-            if body.contains("-----END") {
-                in_key = false;
+        // The last part of an output can begin in the middle of a key.
+        if !lines.in_key && ends_key(body) && !body.contains(KEY_BEGIN) {
+            if let Some(start) = encoded.take() {
+                out.truncate(start);
             }
-            continue;
-        }
-        if body.contains("-----BEGIN") && body.contains("PRIVATE KEY") {
             out.push_str(profile.key_marker());
             out.push_str(ending);
             count += 1;
-            in_key = !body.contains("-----END");
             continue;
         }
-        let (line, n) = redact_line(body, profile.marker());
-        count += n;
-        out.push_str(&line);
-        out.push_str(ending);
+        if !looks_encoded(body) {
+            encoded = None;
+        } else if encoded.is_none() {
+            encoded = Some(out.len());
+        }
+        if let Some((line, n)) = lines.step(body) {
+            count += n;
+            out.push_str(&line);
+            out.push_str(ending);
+        }
     }
     (out, count)
 }
 
-/// Redact one line for a log (the marker `[redacted]`).
+const KEY_BEGIN: &str = "-----BEGIN";
+const KEY_END: &str = "-----END";
+
+fn ends_key(line: &str) -> bool {
+    line.contains(KEY_END) && line.contains("PRIVATE KEY")
+}
+
+/// Whether `line` can be a line of a key's text: one word of base64, or
+/// nothing.
+fn looks_encoded(line: &str) -> bool {
+    line.trim()
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+/// Redacts lines that arrive one at a time. It knows when it is inside a
+/// private key, which [`redact_log_line`] cannot.
+#[derive(Debug, Clone)]
+pub struct LineRedactor {
+    profile: Profile,
+    in_key: bool,
+}
+
+impl LineRedactor {
+    pub fn new(profile: Profile) -> Self {
+        Self {
+            profile,
+            in_key: false,
+        }
+    }
+
+    /// The next line as it may be kept; `None` for a line inside a key,
+    /// whose first line stands for all of them.
+    pub fn line(&mut self, line: &str) -> Option<String> {
+        self.step(line).map(|(line, _)| line)
+    }
+
+    fn step(&mut self, line: &str) -> Option<(String, usize)> {
+        if self.in_key {
+            self.in_key = !line.contains(KEY_END);
+            return None;
+        }
+        if line.contains(KEY_BEGIN) && line.contains("PRIVATE KEY") {
+            self.in_key = !line.contains(KEY_END);
+            return Some((self.profile.key_marker().to_owned(), 1));
+        }
+        Some(redact_line(line, self.profile.marker()))
+    }
+}
+
+/// Redact one line for a log (the marker `[redacted]`). Lines of a longer
+/// text go through [`redact`] or a [`LineRedactor`]: a private key is
+/// several lines.
 pub fn redact_log_line(line: &str) -> String {
     redact(line, Profile::Log).0
 }
@@ -369,6 +426,24 @@ mod tests {
         // Everything the old log rules masked stays masked.
         assert_eq!(log("secret: Hunter2"), "secret: [redacted]");
         assert_eq!(log("token=x"), "token=[redacted]");
+    }
+
+    #[test]
+    fn a_key_of_several_lines_goes_whole_however_it_arrives() {
+        let key = "-----BEGIN PRIVATE KEY-----\nMIIEaaaa\nbbbb+/==\n-----END PRIVATE KEY-----";
+        let text = format!("before it\n{key}\nafter it");
+        let mut lines = LineRedactor::new(Profile::Log);
+        let kept: Vec<String> = text.lines().filter_map(|l| lines.line(l)).collect();
+        assert_eq!(kept, ["before it", "[redacted private key]", "after it"]);
+        assert_eq!(kept.join("\n"), log(&text));
+
+        // The end of an output, cut in the middle of a key.
+        let (out, n) = model("Eaaaa\nbbbb+/==\n-----END PRIVATE KEY-----\nafter it");
+        assert_eq!((out.as_str(), n), ("[REDACTED PRIVATE KEY]\nafter it", 1));
+        let (out, _) = model("a normal line\nbbbb\n-----END PRIVATE KEY-----\n");
+        assert_eq!(out, "a normal line\n[REDACTED PRIVATE KEY]\n");
+        // Words on lines of their own stay when no key follows.
+        assert_eq!(log("one\ntwo\n\nthree"), "one\ntwo\n\nthree");
     }
 
     #[test]

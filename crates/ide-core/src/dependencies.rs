@@ -1193,10 +1193,11 @@ impl Ide {
             }
         }
         self.launch_toolchain(&descriptor)?;
-        let folder = tempfile::Builder::new()
-            .prefix("sorite-dependencies-")
-            .tempdir()
-            .map_err(|e| format!("could not make a temporary folder: {e}"))?;
+        let folder = crate::tool_runs::private_folder(
+            &self.config_paths().cache_base(),
+            "sorite-dependencies-",
+        )
+        .map_err(|e| format!("could not make a temporary folder: {e}"))?;
         let command = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             provider.resolve_dependencies(&descriptor, folder.path())
         }))

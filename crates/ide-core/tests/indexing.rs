@@ -462,7 +462,16 @@ fn names_that_came_and_went_do_not_pile_up_while_work_is_held() {
     until(&mut f.ide, "the changes to be queued", |ide| {
         status(ide).is_some_and(|s| s.queued >= 2)
     });
-    let queued = status(&f.ide).unwrap().queued;
+    // The last save's names may still be on their way: a file that is there
+    // when the first report is read goes with the report that it went. All
+    // work is held, so what piles up stays, however long this waits.
+    let settled = Instant::now() + Duration::from_secs(10);
+    let mut queued = usize::MAX;
+    while queued > 6 && Instant::now() < settled {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+        queued = status(&f.ide).unwrap().queued;
+    }
     assert!(
         queued <= 6,
         "{queued} paths wait after 60 saves of one file"

@@ -234,6 +234,14 @@ fn route() -> RouteBinding {
 /// Approve a charter for the open folder, `script` and the two AG-007
 /// classes.
 fn approve(ide: &mut Ide, budgets: Option<CharterBudgets>) -> CallContext {
+    approve_classes(ide, budgets, &["debug.launch", "debug.breakpoints"])
+}
+
+fn approve_classes(
+    ide: &mut Ide,
+    budgets: Option<CharterBudgets>,
+    classes: &[&str],
+) -> CallContext {
     let request = CharterRequest {
         roots: ide
             .roots()
@@ -242,7 +250,7 @@ fn approve(ide: &mut Ide, budgets: Option<CharterBudgets>) -> CallContext {
             .collect(),
         configurations: vec!["script".into()],
         tests: Vec::new(),
-        classes: vec!["debug.launch".into(), "debug.breakpoints".into()],
+        classes: classes.iter().map(|c| (*c).to_owned()).collect(),
         budgets,
         purpose: "find the bug".into(),
     };
@@ -783,6 +791,35 @@ fn ending_the_session_removes_its_breakpoints_and_stops_only_its_own_debug_sessi
     resume(&mut f.ide, person);
     assert_eq!(stops(&mut f.ide, person), [4]);
     assert_eq!(fs::read(f.config.join("breakpoints.toml")).unwrap(), saved);
+}
+
+/// AG-020, test 27: a build would replace the program the person debugs.
+#[test]
+fn an_agents_build_is_refused_while_the_person_debugs_and_disturbs_nothing() {
+    let mut f = fixture();
+    person_breakpoints(&mut f);
+    let run = f
+        .ide
+        .start_run_configuration("other", RunMode::Debug)
+        .unwrap();
+    let person = f.ide.run_session(&run).unwrap().components[0]
+        .debug
+        .unwrap();
+    wait(&mut f.ide, "the person's stop", |ide| {
+        line_of(ide, person) == Some(2)
+    });
+    let shown = f.ide.debug_session().map(|s| s.adapter_pid());
+    let open: Vec<PathBuf> = f.ide.documents().map(|d| d.path.clone()).collect();
+    let cx = approve_classes(&mut f.ide, None, &["build.run"]);
+    let why = reason(f.ide.agent_build_run(&cx, "script"));
+    assert!(why.contains("being debugged"), "{why}");
+    assert_eq!(line_of(&f.ide, person), Some(2));
+    assert_eq!(f.ide.debug_session().map(|s| s.adapter_pid()), shown);
+    let now: Vec<PathBuf> = f.ide.documents().map(|d| d.path.clone()).collect();
+    assert_eq!(now, open);
+    assert!(f.ide.task_runs().is_empty());
+    resume(&mut f.ide, person);
+    assert_eq!(stops(&mut f.ide, person), [4]);
 }
 
 #[test]

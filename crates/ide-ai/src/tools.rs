@@ -652,12 +652,7 @@ pub fn frame_output(def: &ToolDef, output: &ToolOutput) -> String {
     );
     // Neither a closing nor an opening frame can be forged from inside:
     // a forged opening frame could claim another tool's name.
-    text.push_str(
-        &output
-            .content
-            .replace("</tool-output", "<\\/tool-output")
-            .replace("<tool-output", "<\\tool-output"),
-    );
+    text.push_str(&crate::framing::unframed(&output.content));
     if !text.ends_with('\n') {
         text.push('\n');
     }

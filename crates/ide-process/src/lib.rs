@@ -227,6 +227,21 @@ impl ProcessSpec {
     }
 }
 
+/// Where to start a program that belongs to no folder, such as
+/// `rustc --version`. Many programs read settings from the folder they start
+/// in and every one above it, and some of those settings name code to run
+/// (`rust-toolchain.toml`, `.yarnrc.yml`). On Linux every user of a machine
+/// can put such a file in the temporary folder, so it is the root folder,
+/// which only the system's administrator can write. On Windows it is the
+/// temporary folder, which is each user's own.
+pub fn neutral_folder() -> PathBuf {
+    if cfg!(unix) {
+        PathBuf::from("/")
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 /// Synthetic targets whose processes run on this machine (tests only).
 static EMULATED: Mutex<Vec<ExecutionTarget>> = Mutex::new(Vec::new());
 

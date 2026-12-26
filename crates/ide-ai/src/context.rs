@@ -305,12 +305,7 @@ impl ContextBundle {
             // Neither a closing nor an opening element can be forged from
             // inside: a forged opening element could claim another source
             // or class.
-            out.push_str(
-                &piece
-                    .text
-                    .replace("</context", "<\\/context")
-                    .replace("<context", "<\\context"),
-            );
+            out.push_str(&crate::framing::unframed(&piece.text));
             if !piece.text.ends_with('\n') {
                 out.push('\n');
             }

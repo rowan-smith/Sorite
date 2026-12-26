@@ -293,16 +293,21 @@ pub struct OperationOutcome {
 
 /// Keep the last [`MAX_OUTPUT_LINES`] non-empty lines, redacted.
 pub fn bounded_output<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    use ide_process::redaction;
     let mut kept: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut redactor = redaction::LineRedactor::new(redaction::Profile::Log);
     for line in lines {
         let line = line.trim_end();
         if line.is_empty() {
             continue;
         }
+        let Some(line) = redactor.line(line) else {
+            continue;
+        };
         if kept.len() == MAX_OUTPUT_LINES {
             kept.pop_front();
         }
-        kept.push_back(ide_process::redact(line));
+        kept.push_back(line);
     }
     kept.into()
 }

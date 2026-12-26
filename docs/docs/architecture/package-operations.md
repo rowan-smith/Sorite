@@ -84,7 +84,7 @@ Resolved versions and transitive packages are known only when the project has a 
 ## Safety
 
 :::warning The copy isolates changes; it is not a sandbox
-Changes are made in a temporary copy so that the project's files stay as they are until you apply the reviewed change. That is change isolation, not a security boundary: the package manager, build scripts and lifecycle hooks it runs can still reach files, the network and credentials outside the copy. That is why running code needs its own consent, and why workspace trust, process supervision, credential protection and cancellation on trust revocation all still apply. Every change plan and proposal says this.
+Changes are made in a temporary copy, in a [folder only you can open](./security.md#shared-temporary-folder), so that the project's files stay as they are until you apply the reviewed change. That is change isolation, not a security boundary: the package manager, build scripts and lifecycle hooks it runs can still reach files, the network and credentials outside the copy. That is why running code needs its own consent, and why workspace trust, process supervision, credential protection and cancellation on trust revocation all still apply. Every change plan and proposal says this.
 :::
 
 - **Credentials.** Sorite never reads or passes registry credentials. Tools use their own configuration. Secrets are kept out of the environment, and output is redacted before it is kept or shown. Output is not shared with AI features.
