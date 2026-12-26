@@ -840,19 +840,29 @@ fn no_problems_is_only_said_once_the_servers_check_covers_the_text() {
 #[test]
 fn a_check_still_running_at_the_bound_is_said_to_be_running() {
     let mut f = fixture_with(
-        &["--semantic", "--save-check", "--delay", "save-check=600"],
+        &["--semantic", "--save-check", "--delay", "save-check=60000"],
         ServerReadiness::Running,
     );
     let cx = agent(1);
     f.open(&cx, "src/lib.rs");
     f.ide.set_tool_wait_bound(Duration::from_millis(60));
-    let answer = f
-        .call(
+    // Within the same bound the files are compared with disk first. On a
+    // busy machine that alone can take it, and the tool says to ask again;
+    // the check outlasts every such answer.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let answer = loop {
+        let asked = f.call(
             &cx,
             "sorite.diagnostics",
             json!({"path": "src/lib.rs", "wait": true}),
-        )
-        .unwrap();
+        );
+        match asked {
+            Err(e) if e.message.contains("compared with disk in time") => {
+                assert!(Instant::now() < deadline, "{e:?}");
+            }
+            other => break other.unwrap(),
+        }
+    };
     assert!(answer.contains("still running"), "{answer}");
     assert!(!answer.contains("No problems."), "{answer}");
 }

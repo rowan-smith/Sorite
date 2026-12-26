@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_core::config::{ConfigPaths, WorkbenchLayout};
-use ide_core::contracts::{ContractError, Place};
+use ide_core::contracts::Place;
 use ide_core::documents::DocumentId;
-use ide_core::testing::TestTarget;
+use ide_core::testing::{ReplyKind, TestTarget};
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 use ide_workbench::model::events;
@@ -142,7 +142,9 @@ fn a_lost_connection_keeps_unsaved_text_and_reconnection_resynchronises() {
 #[test]
 fn a_failed_reply_is_an_error_and_an_edit_makes_a_result_stale() {
     let mut r = rig();
-    r.remote.fail_replies(1, ContractError::Interrupted);
+    // The save's reply: a listing or a file check still on its way must
+    // not take the fault.
+    r.remote.drop_replies_of(ReplyKind::Save, 1);
     let mut saves = Saves::default();
     saves.save(&mut r.ide, r.doc, Instant::now());
     pump(&mut r.ide, &mut saves, Duration::from_secs(5), |s| {

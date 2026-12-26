@@ -276,6 +276,15 @@ impl Scheduler {
         });
     }
 
+    /// Drop the waiting work for one file: it is gone, and nothing about
+    /// it was recorded.
+    pub fn forget_file(&mut self, path: &Path) {
+        let Some(at) = self.queued.remove(&Key::File(path.to_path_buf())) else {
+            return;
+        };
+        self.classes[at.index()].retain(|w| !matches!(w, Work::File(p) if p == path));
+    }
+
     pub fn clear(&mut self) {
         for class in &mut self.classes {
             class.clear();
@@ -312,6 +321,28 @@ mod tests {
         assert_eq!(s.next(all), Some((file("b.rs"), Priority::Active)));
         assert_eq!(s.next(all), Some((file("a.rs"), Priority::Visible)));
         assert_eq!(s.next(all), None);
+    }
+
+    #[test]
+    fn a_file_that_went_is_forgotten_and_nothing_else() {
+        let mut s = Scheduler::new(100);
+        s.push(file("a.tmp"), Priority::Background);
+        s.push(file("a.tmp.keep"), Priority::Background);
+        let folder = Work::Reconcile {
+            folder: PathBuf::from("/w/a.tmp"),
+            force: BTreeSet::new(),
+        };
+        s.push(folder.clone(), Priority::Background);
+        s.forget_file(Path::new("/w/a.tmp"));
+        s.forget_file(Path::new("/w/other"));
+        assert_eq!(s.len(), 2);
+        assert_eq!(
+            s.next(all),
+            Some((file("a.tmp.keep"), Priority::Background))
+        );
+        assert_eq!(s.next(all), Some((folder, Priority::Background)));
+        s.push(file("a.tmp"), Priority::Background);
+        assert_eq!(s.len(), 1);
     }
 
     #[test]

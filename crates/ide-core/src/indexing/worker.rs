@@ -985,10 +985,14 @@ impl Coordinator {
             // folder is found by its parent's reconciliation). A file that
             // came and went unseen, as every save's temporary file does,
             // leaves nothing to forget: queued, such names would pile up
-            // for as long as background work is held back.
+            // for as long as background work is held back. One that was
+            // still there when its first report was read is queued, and
+            // forgotten with the report that it went.
             if !gone || self.recorded(&path) {
                 self.sched
                     .push(Work::File(path.clone()), Priority::Background);
+            } else {
+                self.sched.forget_file(&path);
             }
             if let Some(parent) = path.parent()
                 && !parent.exists()
