@@ -389,6 +389,14 @@ pub(crate) fn named(text: &str) -> Named {
                     out.unknown = true;
                 }
             }
+            // `use m as vec`: what `vec!` does is no longer known.
+            Token::Word(word)
+                if word == "as"
+                    && matches!(tokens.get(at + 1), Some(Token::Word(name))
+                        if VALUES.contains(&name.as_str())) =>
+            {
+                out.unknown = true;
+            }
             // Assembly can include files by its own directives.
             Token::Word(word)
                 if matches!(word.as_str(), "asm" | "global_asm" | "naked_asm")
@@ -522,6 +530,7 @@ mod tests {
             "macro_rules! m { ($i:ident) => { $i!(\"a.rs\"); } } m! { x, [ include ] }",
             "macro_rules! m { ($d:tt) => { use core::include as $d; } }",
             "macro_rules! println { ($i:ident) => { $i!(\"a.rs\"); } } println!(include);",
+            "macro_rules! m { ($i:ident) => { $i!(\"a.rs\"); } } use m as vec; vec!(include);",
             "core::arch::global_asm!(\".incbin \\\"a\\\"\");",
         ] {
             assert!(named(text).unknown, "{text}");

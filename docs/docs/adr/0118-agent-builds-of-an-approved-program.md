@@ -109,6 +109,7 @@ The approval says what a build runs as far as files show it. These cases it does
 
 - **What lies in `target/`.** Cargo takes what an earlier build left there for its own. If another program exchanges a compiled build script or library there, the next build runs or links it, and Sorite reports the program as up to date. Whoever can write there has the person's rights already; agents have no tool that does, but a test they run could.
 - **Paths a script works out.** A script started with `Command::new("sh").arg(format!(…))`, a file that a build script finds by looking through a folder, and code a procedural macro writes that names a file are not compared. The build script itself is, and the person approves it.
+- **A library of the project that a build script links** (`cargo:rustc-link-search`). When it changes and the script does not say `rerun-if-changed`, Cargo finds nothing to do, and the program is reported as up to date with the old library in it.
 - **The system's own programs, libraries and headers**, and downloaded packages in Cargo's cache.
 
 ## Finding: agent test runs {#finding-test-runs}

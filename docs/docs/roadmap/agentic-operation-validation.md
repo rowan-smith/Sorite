@@ -1436,6 +1436,16 @@ What it confirmed: offline is told apart from isolation, the supervisor, runner,
 
 R2 is about personal files ([record](./agentic-workbench-validation.md#aw-015-review-2)). The reviewer's programs were run against the fixes: each is refused, asks again or no longer names the proposal, except those of R5 and R8.
 
+### Third look {#ag-020-review-3}
+
+By the same reviewer, on `faf216da`, on Linux. No serious finding is open. R1, R2, R3, R6 and R7 are closed, R5 and R8 confirmed as [limits](../adr/0118-agent-builds-of-an-approved-program.md#limits). Three smaller ones:
+
+| # | Weight | Finding | Fix and test |
+|---|---|---|---|
+| S1 | P2 | A folder in Cargo's `[env]` was not compared when the variable has a tool's name in it: `CMAKE_PREFIX_PATH`, `PROTOC_INCLUDE`. A changed script there ran without a new approval | Folders are looked at first, whatever the variable is called, and lists of them too. A tool in the project that is not there yet refuses the build. `ordinary_flags_and_folders_are_not_refused`, `a_tool_that_is_not_there_yet_is_refused` |
+| S2 | P3 | `use m as vec; vec!(include)` hid that a file is included | A macro renamed to a name of the standard library makes the files unknown. `included_files_are_worked_out_or_said_to_be_unknown` |
+| S3 | P3 | A library in the project that a build script links can change while the program counts as up to date | Named in the limits |
+
 ### Sorite used on itself {#ag-020-cli}
 
 Persistent CLI, session 23, on the uncommitted code. Question: can an agent's test run start by a way that misses the new check? `references` of `resolve_tests` and of the function that prepares a run gave the answer: one caller each in the product, both behind the check. Following the coverage step from there found a defect: the C++ report starts another program than the tests, which would have looked like a changed build and been refused. Fixed.

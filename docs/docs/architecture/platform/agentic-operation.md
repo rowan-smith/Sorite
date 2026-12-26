@@ -398,7 +398,8 @@ What remains:
 
 - A file that a .NET project imports from a restored package is compared; what that file imports in turn is not. NuGet checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
 - An MSBuild import that cannot be worked out is taken for a compared file whose path ends the same way, if there is one. A Gradle script applied by an expression without a text, such as a variable, is not seen.
-- Libraries and headers in folders of the system are not compared. A folder of the project that a flag or variable names for programs or libraries refuses the build.
+- Libraries and headers in folders of the system are not compared. A folder of the project that a flag names for programs or libraries refuses the build; one that another variable names is compared file by file.
+- A library of the project that a build script links is not compared unless the script says `rerun-if-changed`: Cargo then finds nothing to do, and the program counts as up to date.
 - What an earlier build left in `target/` is not compared: Cargo takes it for its own. Another program that exchanges a compiled build script there has it run in the next build, and Sorite does not notice.
 - A script that a build script starts by a path it works out (`format!`), and files that a procedural macro names in code it writes, are not compared.
 - What an MSBuild `Exec` task starts is compared where the command names a file; a program found by name is not.

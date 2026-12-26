@@ -493,4 +493,42 @@ fn ordinary_flags_and_folders_are_not_refused() {
         "[env]\nASSETS = { value = \"assets\", relative = true }\n",
     );
     assert!(m.files().contains(&"w/assets/deep/gen.sh".into()));
+    // Also when the variable has a tool's name in it, or lists several.
+    for variable in [
+        "CMAKE_PREFIX_PATH = { value = \"assets\", relative = true }",
+        "PROTOC_INCLUDE = \"assets\"",
+        "CMAKE_PREFIX_PATH = \"none;assets\"",
+        "CC_ROOT = { value = \"assets/deep\", relative = true }",
+    ] {
+        write(
+            &m.root(),
+            ".cargo/config.toml",
+            &format!("[env]\n{variable}\n"),
+        );
+        assert!(
+            m.files().contains(&"w/assets/deep/gen.sh".into()),
+            "{variable}"
+        );
+    }
+}
+
+#[test]
+fn a_tool_that_is_not_there_yet_is_refused() {
+    let m = machine();
+    for (variable, refused) in [
+        ("CC = \"tools/cc\"", true),
+        ("CC = \"ccache tools/cc\"", true),
+        ("CMAKE_PREFIX_PATH = \"tools/a;tools/b\"", true),
+        ("CC = \"no-such-compiler -O2\"", false),
+        ("CC = \"/no/such/compiler\"", false),
+        ("NOTE = \"tools/cc\"", false),
+    ] {
+        write(
+            &m.root(),
+            ".cargo/config.toml",
+            &format!("[env]\n{variable}\n"),
+        );
+        let built = m.build("target/debug/app");
+        assert_eq!(built.is_err(), refused, "{variable}: {:?}", built.err());
+    }
 }

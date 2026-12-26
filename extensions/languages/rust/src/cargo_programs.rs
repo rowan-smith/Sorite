@@ -253,19 +253,48 @@ impl Look<'_> {
             )));
         };
         let relative = value.get("relative").and_then(toml::Value::as_bool) == Some(true);
-        let whole = plain(&if relative { base } else { self.root }.join(text));
+        let from = if relative { base } else { self.root };
+        let whole = plain(&from.join(text));
         let role = format!("env.{name}");
         if whole.is_file() {
             self.add(role, whole);
-        } else if upper.contains("FLAGS") {
+            return Ok(());
+        }
+        // Whatever the variable is called: `CMAKE_PREFIX_PATH` has a tool's
+        // name in it and leads to folders all the same.
+        self.folders(&role, from, text)?;
+        if upper.contains("FLAGS") {
             // For the C compiler, which takes what a linker does.
             for word in text.split_whitespace() {
                 self.link(&role, word)?;
             }
         } else if is_tool(&upper) {
             self.tool(&role, Some(text));
-        } else if !text.is_empty() && whole.is_dir() && whole.starts_with(self.root) {
-            self.folder(&role, &whole)?;
+            let words = text.split_whitespace().filter(|w| !w.starts_with('-'));
+            for name in words.flat_map(listed).filter(|_| !whole.exists()) {
+                let path = plain(&from.join(&name));
+                if name.components().count() > 1 && path.starts_with(self.root) && !path.exists() {
+                    return Err(refuse(format!(
+                        "`{}` of {role} is not there, and anything can be put in its place",
+                        name.display()
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The folders of the project a variable names: one, or a list as the
+    /// system or `CMake` writes it.
+    fn folders(&mut self, role: &str, from: &Path, text: &str) -> Result<(), ProviderError> {
+        for name in listed(text).into_iter().chain([PathBuf::from(text)]) {
+            if name.as_os_str().is_empty() {
+                continue;
+            }
+            let folder = plain(&from.join(&name));
+            if folder.starts_with(self.root) && folder.is_dir() {
+                self.folder(role, &folder)?;
+            }
         }
         Ok(())
     }
@@ -509,6 +538,15 @@ impl Look<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// The paths of a list, as `CMake` or the system writes it.
+fn listed(text: &str) -> Vec<PathBuf> {
+    if text.contains(';') {
+        text.split(';').map(PathBuf::from).collect()
+    } else {
+        std::env::split_paths(text).collect()
     }
 }
 
