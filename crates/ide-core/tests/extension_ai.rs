@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 use ide_core::ai::registry::Purpose;
 use ide_core::ai_workbench::{AGENTS_VIEW, ActivationCause, SESSIONS_VIEW};
 use ide_core::config::ConfigPaths;
+use ide_core::conversation_store::TurnKind;
 use ide_core::extension_disable::OperationKind;
 use ide_core::extensions::ExtensionState;
+use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 
 const PROVIDERS: [&str; 4] = [
@@ -396,4 +398,76 @@ fn disabling_a_provider_ends_only_its_requests() {
     assert_eq!(audit[1].outcome, "finished");
     let shown: String = ide.ai().chat.turns.iter().map(|t| t.text.clone()).collect();
     assert!(!shown.contains("late"), "{shown}");
+}
+
+/// P4-040: AI is turned off and on again while an answer streams, turns
+/// are being stored, the text of all conversations is searched and files
+/// are saved. Every turn given to the store is there afterwards, nothing
+/// of AI runs on, and the rest of Sorite does not notice.
+#[test]
+fn turning_ai_off_while_everything_is_busy_loses_nothing() {
+    let (url, requests) = serve();
+    let f = fixture(&format!(
+        "[ai]\n\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{url}/v1\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"local/m\"\n"
+    ));
+    let mut ide = open(&f);
+    let file = ide.open_file(&f.root.join("main.rs")).unwrap();
+    let cause = || ActivationCause::View(AGENTS_VIEW.into());
+    ide.activate_ai_workbench(cause()).unwrap();
+    let mut talks: Vec<(_, Vec<String>)> = Vec::new();
+    for n in 0..8 {
+        let first = format!("conversation {n}");
+        talks.push((ide.conversation_start(&first).unwrap(), vec![first]));
+    }
+    let mut asked = 0;
+    for round in 0..30 {
+        for (n, (id, turns)) in talks.iter_mut().enumerate() {
+            let text = format!("round {round} of {n} {}", "needle ".repeat(300));
+            ide.conversation_append(id, TurnKind::Answer, &text)
+                .unwrap();
+            turns.push(text);
+        }
+        assert!(ide.conversation_search("needle", true, false).is_ok());
+        let id = ide
+            .with_ai(|ai, ide| ai.ask(ide, None, Purpose::Chat, "hello"))
+            .unwrap();
+        ide.with_ai(|ai, ide| ai.send(ide, id)).unwrap();
+        asked += 1;
+        ide.edit(file, EditCommand::Type(format!("// {round}\n")));
+        ide.save_async(file).unwrap();
+        // Off at a different moment each time.
+        for _ in 0..round % 5 {
+            ide.poll(Instant::now());
+            thread::sleep(Duration::from_millis(round % 3));
+        }
+        ide.set_ai_enabled(false);
+        assert!(!ide.ai_enabled(), "round {round}");
+        assert!(ide.conversation_search("needle", true, false).is_err());
+        // The request was cancelled; the next poll delivers its end.
+        ide.poll(Instant::now());
+        assert!(ide.ai().idle(), "round {round}");
+        ide.wait_for_background(Duration::from_secs(10));
+        ide.poll(Instant::now());
+        assert!(!ide.document(file).unwrap().is_dirty(), "round {round}");
+        ide.set_ai_enabled(true);
+        ide.activate_ai_workbench(cause()).unwrap();
+        for (id, turns) in &talks {
+            let stored = ide.conversation_turns(id, 0, 1000).unwrap().turns;
+            let stored: Vec<&str> = stored.iter().map(|t| t.text.as_str()).collect();
+            assert_eq!(&stored, turns, "round {round}");
+        }
+        assert_eq!(ide.conversation_problems(), Vec::<String>::new());
+    }
+    // Nothing was asked behind the person's back.
+    assert!(requests.try_iter().count() <= asked);
+    drop(ide);
+    // And all of it is on the disk.
+    let mut ide = open(&f);
+    ide.activate_ai_workbench(cause()).unwrap();
+    for (id, turns) in &talks {
+        assert_eq!(
+            ide.conversation_turns(id, 0, 1000).unwrap().turns.len(),
+            turns.len()
+        );
+    }
 }

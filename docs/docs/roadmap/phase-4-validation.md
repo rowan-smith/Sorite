@@ -4228,3 +4228,46 @@ Now the repository itself is compared, with its branch, and Git still has to pla
 **Harness race.** `a_proposed_change_set_is_used_from_the_agents_window` failed on Windows in run 51869629369, with an empty commit message after **Use in Commit**, and once on Linux in a full local run on 2026-12-26, where the session dialog did not open. The agent's plan arrives in its own time and puts a line above the buttons. A click aimed before that lands where the button no longer is. Two neighbouring tests already waited for the plan; this one did not. That it is the same cause on Windows is an inference: the run printed no message. The test now waits, and prints Sorite's messages if it fails. It passed 25 of 25 times on Linux with the processor busy; Windows is to be confirmed by the next extended run.
 
 **For the product, open in this package:** a person can miss in the same way when a line appears above a button they are about to press. Buttons that approve something should not move under the pointer.
+
+### A save cut short by a crash {#p4-040-interrupted-saves}
+
+**Product defect, all systems.** A save writes a temporary file beside its target and swaps the two. Killed in between, Sorite left `.<name>.<random>.sorite-save` in the project. Nothing knew of it. Before the swap it could be the only copy of a text the person had just asked to save: the copy kept for recovery is made at most every 2 s.
+
+Found by `crates/ide-core/tests/crash_recovery.rs`: a second process edits, saves, writes conversations, settings, breakpoints, run configurations and the session without pause, and tells what is stored; the test kills it at a random moment, opens the same folder and compares.
+
+**The test was wrong first.** The working process stopped by itself after its first round, because it asked for a theme and a breakpoint line that do not exist. Later "kills" killed nothing, and earlier counts (750 and about 2,400) are void. The test now fails when the process ended by itself, and prints what it said.
+
+Each save is now noted before its temporary file exists ([Safe saving](../architecture/lifecycle.md#safe-saving), `crates/ide-core/src/save_notes.rs`).
+
+| Evidence | Result |
+|---|---|
+| 3 runs of 1,000 kills on Linux (seeds 87109, 174218, 261327), 0 to 0.4 s after the work starts | Nothing that was told as stored was lost. 2 kills left a part of a text: the process died while the system copied it. The person is told where it is |
+| `a_save_cut_short_by_a_crash_is_offered_and_leaves_nothing_behind` | The text is offered, the project is clean, and a folder that is not open keeps its note until it is |
+| `what_an_interrupted_save_left_is_told_apart` | Each case, and a planted note that names another file does nothing |
+
+CI runs 8 kills per system. `SORITE_CRASH_ROUNDS` and `SORITE_CRASH_SEED` run more or repeat a run.
+
+### Damaged files and a full disk {#p4-040-damaged}
+
+`crates/ide-core/tests/store_damage.rs` damages each file of nine kinds of store in five ways (empty, cut in half, noise, zeros, one bit) and then works: opens the folder, uses every store, edits and saves. The work always went on. Three product defects came out:
+
+- **Settings.** One mistyped line made Sorite use the defaults, with a message. The next setting that was changed then wrote those defaults over the file, model providers included. The file is now copied aside first.
+- **Copies of unsaved text.** One that could not be read was skipped without a word. It is now kept under another name and named in a message.
+- **Conversations.** One that could not be written because the disk was full left an empty folder, reported as "file not found" at every later start. Empty folders are now ignored and removed after an hour.
+
+`a_full_disk_loses_nothing_that_was_stored` limits the size of a file (0, 1 and 8 blocks), so that writes stop in the middle as they do on a full disk; it runs on Linux and macOS. With `SORITE_SMALL_DISK=/tmp/smalldisk`, a 2 MiB `tmpfs` filled to the last byte, it passed as well ("No space left on device"). Windows is not covered: it has no such limit. What Sorite does with the error is the same code on all three.
+
+What happens for each file: [Damaged files and a full disk](../architecture/lifecycle.md#damaged-stores).
+
+### AI turned off while everything is busy {#p4-040-ai-off}
+
+`turning_ai_off_while_everything_is_busy_loses_nothing` turns AI off and on 30 times, at different moments, while an answer streams, turns of 8 conversations are stored, their text is searched and a file is saved. Every turn is there after each round and after a restart, no request runs on, and the file is saved. No defect found.
+
+### Requests of an agent whose session ended {#p4-040-agent-http}
+
+A request in flight when its session ends is now cancelled. The cleanup report says that the program may have received it. `ending_the_session_cancels_its_request_in_flight` uses a server that never answers. This closes limit 5 of [AG-019](./agentic-operation-validation.md#ag-019).
+
+### Subsystems that named each other's types {#p4-040-shared-ids}
+
+SI-1 to SI-7 and three later ones are resolved. Ids that several subsystems name are in `shared_ids.rs`; a task to run and what came of it are values in `task_requests.rs`. Neither holds state. `ALLOWED` in `crates/ide-core/tests/subsystems.rs` is empty, and public paths are unchanged. No behaviour changed.
+

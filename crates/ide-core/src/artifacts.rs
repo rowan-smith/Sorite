@@ -46,6 +46,7 @@ use crate::access::CancelToken;
 use crate::artifact_listings::{Compile, ListingSource};
 use crate::contracts::QualifiedId;
 use crate::invalidations::Invalidation;
+pub use crate::shared_ids::ArtifactId;
 use crate::subsystem::{Cx, Subsystem};
 
 /// Artifacts open at once.
@@ -73,9 +74,6 @@ const TOOL_TIME: Duration = Duration::from_secs(30);
 const COMPILE_TIME: Duration = Duration::from_secs(60);
 /// How often open artifacts are checked for changes on disk.
 const STALE_INTERVAL: Duration = Duration::from_secs(1);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ArtifactId(pub u64);
 
 /// The state of one inspection.
 #[derive(Debug, Clone, PartialEq)]

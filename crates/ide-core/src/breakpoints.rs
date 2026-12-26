@@ -109,6 +109,8 @@ impl BreakpointStore {
 
     fn problem(&mut self, text: String) {
         log::warn!("breakpoints: {text}");
+        // The same failure with every change is one problem.
+        self.problems.retain(|p| *p != text);
         self.problems.push(text);
         if self.problems.len() > 8 {
             self.problems.remove(0);

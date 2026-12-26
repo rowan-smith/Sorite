@@ -83,6 +83,10 @@ run_configs.rs disk
 # page the person debugs (P4-037), once the session ends; never the
 # workspace, and not an agent or extension operation.
 run_pages.rs disk
+# save_notes.rs keeps the list of saves that are running (<recovery>/
+# <session>.saves) and, after a crash, deletes only a temporary file such a
+# save made: named after its target, beside it, and with known content.
+save_notes.rs disk
 search.rs text
 # settings_transfer.rs writes a settings export (no secrets) to a new file
 # the person picked (035); it never replaces a file and is not an agent

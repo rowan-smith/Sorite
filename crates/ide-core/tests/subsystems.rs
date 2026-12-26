@@ -339,81 +339,11 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Items one subsystem may name from another, each with its reason
-/// (independent review RC-4). These are shared vocabulary: identifiers,
-/// states and request values that the composition root hands from one
-/// subsystem to the other. None of them reaches the other subsystem's state.
-/// Moving them to a neutral module is in P4-040's findings register
-/// (`next-impl/phase-4/040`); a new entry needs a reason of the same kind.
-const ALLOWED: &[(&str, &str, &[&str], &str)] = &[
-    (
-        "profiling",
-        "resource_monitor",
-        &["ProgramId"],
-        "a recording names the measured program whose process it is of (P4-037A)",
-    ),
-    (
-        "coverage",
-        "tasks",
-        &["RunId", "RunState"],
-        "a coverage run is keyed by the task run the root started and reads its finished state",
-    ),
-    (
-        "coverage",
-        "test_explorer",
-        &["TestRunId", "TestRunKind"],
-        "coverage results name the test run the root handed over",
-    ),
-    (
-        "dependencies",
-        "artifacts",
-        &["ArtifactId"],
-        "a dependency node can point at an artifact by its id",
-    ),
-    (
-        "profiling",
-        "tasks",
-        &[
-            "EnvOverride",
-            "RunId",
-            "RunState",
-            "TaskCommand",
-            "TaskConfig",
-            "TaskId",
-        ],
-        "a profile run is a task request value the root submits, then keyed by its run id",
-    ),
-    (
-        "resource_monitor",
-        "tasks",
-        &["RunId"],
-        "attribution names the task run that owns a process",
-    ),
-    (
-        "resource_monitor",
-        "terminals",
-        &["TerminalId"],
-        "attribution names the terminal that owns a process",
-    ),
-    (
-        "tasks",
-        "terminals",
-        &["TerminalId"],
-        "a run in a terminal names the terminal the root opened for it",
-    ),
-    (
-        "test_explorer",
-        "tasks",
-        &["FinishedTests", "RunId", "RunState"],
-        "a test run is a task run the root started; its results come back as values",
-    ),
-    (
-        "services",
-        "tasks",
-        &["RunId"],
-        "a run in a service is keyed by the task run the root started for it",
-    ),
-];
+/// Items one subsystem may name from another, each with its reason:
+/// `(from, to, items, reason)`. Empty since P4-040: ids that several
+/// subsystems name are in `shared_ids.rs`, and tasks to run and their
+/// results in `task_requests.rs`. Neither file holds state.
+const ALLOWED: &[(&str, &str, &[&str], &str)] = &[];
 
 /// `text` without comment lines and without `impl Ide` blocks: those
 /// blocks are the composition root, which may use every subsystem.

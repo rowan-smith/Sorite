@@ -1507,9 +1507,44 @@ impl Settings {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?;
+        Self::keep_unreadable(path)?;
         write_config_file(path, &text)
     }
+
+    /// Copy a settings file that could not be read, for example because of
+    /// one mistyped line, before the settings in use replace it. Without
+    /// the copy nothing is replaced.
+    fn keep_unreadable(path: &Path) -> Result<(), ConfigError> {
+        if Self::load(path).is_ok() {
+            return Ok(());
+        }
+        let failed = |source| ConfigError::Write {
+            path: path.to_path_buf(),
+            source,
+        };
+        let bytes = fs::read(path).map_err(failed)?;
+        for n in 1..=MAX_DAMAGED_COPIES {
+            let aside = path.with_extension(match n {
+                1 => "toml.damaged".to_owned(),
+                n => format!("toml.damaged-{n}"),
+            });
+            match fs::read(&aside) {
+                Ok(there) if there == bytes => return Ok(()),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return crate::fsio::replace_owned_file(&aside, &bytes).map_err(failed);
+                }
+                _ => {}
+            }
+        }
+        Err(failed(io::Error::other(format!(
+            "it cannot be read, and there are already {MAX_DAMAGED_COPIES} copies of earlier \
+             ones beside it; repair or remove it"
+        ))))
+    }
 }
+
+/// Most copies of settings files that could not be read.
+const MAX_DAMAGED_COPIES: usize = 20;
 
 /// Bounds on stored conversation history.
 pub const AI_HISTORY_TURNS: usize = 50;

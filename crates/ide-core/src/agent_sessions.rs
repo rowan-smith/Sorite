@@ -2321,6 +2321,8 @@ impl Ide {
         let mut gone: Vec<OwnedResource> = Vec::new();
         let mut stop_asked: Vec<u64> = Vec::new();
 
+        // 1. Requests it is still sending: nobody would read the answers.
+        lines.extend(self.agent_end_http(id));
         // 2. Agent breakpoints (never a person's: those are not in the
         // ledger, and agent breakpoints live apart from the person's).
         for r in &ledger {

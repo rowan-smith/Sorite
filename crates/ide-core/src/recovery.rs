@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use super::{Ide, Notice, PendingJob};
 use crate::background::Job;
 use crate::documents::{DocumentId, read_document};
+use crate::save_notes::{self, SaveNotes};
 
 /// Bounds of the recovery store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,8 @@ impl Default for RecoveryLimits {
 const LEGACY_FORMAT: u32 = 1;
 /// Format 2: one `<key>.rec` record.
 const FORMAT: u32 = 2;
+/// Extension of a copy that could not be read.
+const DAMAGED: &str = "damaged";
 const MAGIC: &str = "sorite-recovery 2\n";
 /// Metadata never exceeds this; only this much is read when listing.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -193,6 +196,25 @@ fn decode_header(bytes: &[u8]) -> Option<(Meta, usize)> {
     (meta.version == FORMAT).then_some((meta, start + len))
 }
 
+/// Whether a record's first bytes are no record at all. One a newer
+/// Sorite wrote is not damaged: it is left for that version.
+fn is_damaged(head: &[u8]) -> bool {
+    if decode_header(head).is_some() {
+        return false;
+    }
+    let newer = || {
+        let rest = head.strip_prefix(MAGIC.as_bytes())?;
+        let newline = rest.iter().take(16).position(|b| *b == b'\n')?;
+        let len: usize = std::str::from_utf8(&rest[..newline]).ok()?.parse().ok()?;
+        let start = newline + 1;
+        let meta = std::str::from_utf8(rest.get(start..start.checked_add(len)?)?).ok()?;
+        let version = toml::from_str::<toml::Table>(meta).ok()?;
+        let version = version.get("version")?.as_integer()?;
+        Some(version > i64::from(FORMAT))
+    };
+    !newer().unwrap_or(false)
+}
+
 /// The whole record, validated: the text must match its length and hash.
 fn decode(bytes: &[u8]) -> Option<(Meta, &[u8])> {
     let (meta, start) = decode_header(bytes)?;
@@ -281,6 +303,10 @@ pub(crate) struct RecoveryState {
     limits: RecoveryLimits,
     /// Distinguishes this instance's records from other instances'.
     session: String,
+    /// Copies that could not be read at the start, under their new names.
+    damaged: Vec<PathBuf>,
+    /// The saves this instance is making, for a start after a crash.
+    saves: SaveNotes,
     /// Held while this instance runs (`<session>.lock`).
     lock: Option<fs::File>,
     tracked: HashMap<DocumentId, Tracked>,
@@ -302,7 +328,8 @@ impl RecoveryState {
                 .to_le_bytes(),
         ]);
         let lock = Self::take_lock(&dir, &session);
-        let state = Self {
+        let mut state = Self {
+            saves: SaveNotes::new(&dir, &session),
             dir,
             limits,
             session,
@@ -311,7 +338,9 @@ impl RecoveryState {
             in_flight: HashSet::new(),
             pending_remove: HashSet::new(),
             available: Vec::new(),
+            damaged: Vec::new(),
         };
+        state.set_aside_damaged();
         state.prune();
         state
     }
@@ -399,6 +428,42 @@ impl RecoveryState {
     /// byte limits (oldest first), legacy text files without metadata and
     /// lock files of instances that are gone. Records of running instances
     /// are never touched.
+    /// Rename copies that are no longer copies, so that the person is told
+    /// once and the bytes stay for as long as a copy would.
+    fn set_aside_damaged(&mut self) {
+        let Ok(read) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in read.take(MAX_SCAN_ENTRIES).flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "rec") {
+                continue;
+            }
+            if let Ok((head, _)) = crate::fsio::read_prefix(&path, MAX_HEADER_BYTES)
+                && is_damaged(&head)
+            {
+                let aside = path.with_extension(DAMAGED);
+                match fs::rename(&path, &aside) {
+                    Ok(()) => self.damaged.push(aside),
+                    Err(err) => log::warn!("{} is damaged: {err}", path.display()),
+                }
+            }
+        }
+    }
+
+    /// What to tell the person about copies that could not be read.
+    pub(super) fn damaged_notice(&self) -> Option<Notice> {
+        let first = self.damaged.first()?;
+        let more = match self.damaged.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more beside it"),
+        };
+        Some(Notice::Warning(format!(
+            "a copy of unsaved text was damaged and cannot be recovered; it was kept as {}{more}",
+            first.display()
+        )))
+    }
+
     fn prune(&self) {
         let mut entries: Vec<Entry> = self
             .entries()
@@ -417,6 +482,7 @@ impl RecoveryState {
                 remove_entry(&self.dir, &entry.key);
             }
         }
+        save_notes::sweep(&self.dir);
         let Ok(read) = fs::read_dir(&self.dir) else {
             return;
         };
@@ -432,10 +498,81 @@ impl RecoveryState {
                         let _ = fs::remove_file(path);
                     }
                 }
+                Some(DAMAGED) => {
+                    let old = dir_entry.metadata().is_ok_and(|m| {
+                        (m.modified().ok().and_then(|t| t.elapsed().ok()))
+                            .is_some_and(|age| age > self.limits.max_age)
+                    });
+                    if old {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+                // Notes of an interrupted save wait for its folder to be
+                // opened, for as long as a copy would.
+                Some(save_notes::EXTENSION) => {
+                    let owner = path.file_stem().and_then(|s| s.to_str());
+                    let done = dir_entry.metadata().is_ok_and(|m| {
+                        let age = m.modified().ok().and_then(|t| t.elapsed().ok());
+                        m.len() == 0 || age.is_some_and(|age| age > self.limits.max_age)
+                    });
+                    if done && !self.is_live(owner) {
+                        let _ = fs::remove_file(path);
+                    }
+                }
                 _ => {}
             }
         }
     }
+}
+
+impl RecoveryState {
+    /// Keep `text`, which `session` was saving when it ended, as a copy to
+    /// recover. It replaces that session's own older copy of the file; one
+    /// made while or after the save began may be newer, so both stay.
+    fn adopt(
+        &self,
+        session: &str,
+        root: &Path,
+        note: &save_notes::Note,
+        text: &[u8],
+    ) -> Result<(), String> {
+        let own = record_key(session, Some(root), &note.target);
+        let mut key = own.clone();
+        let record = self.dir.join(format!("{own}.rec"));
+        let limit = self.limits.max_entry_bytes.saturating_add(MAX_HEADER_BYTES);
+        if let Ok((bytes, _)) = crate::fsio::read_bounded(&record, limit)
+            && let Some((meta, copy)) = decode(&bytes)
+        {
+            if copy == text {
+                return Ok(());
+            }
+            if meta.saved_at >= note.at {
+                key.push_str("-save");
+            }
+        }
+        let draft = MetaDraft {
+            owner: session.to_owned(),
+            workspace: Some(root.to_path_buf()),
+            path: note.target.clone(),
+            untitled: false,
+            base: note.old.map(|(len, hash)| (len, format!("{hash:016x}"))),
+            saved_at: note.at,
+        };
+        crate::fsio::replace_owned_file(
+            &self.dir.join(format!("{key}.rec")),
+            &encode(&draft, text)?,
+        )
+        .map_err(|e| crate::fsio::describe(&e))
+    }
+}
+
+/// The record of a file that belongs to `root`, written by `session`.
+fn record_key(session: &str, root: Option<&Path>, path: &Path) -> String {
+    hash_hex(&[
+        session.as_bytes(),
+        root.unwrap_or(Path::new("")).as_os_str().as_encoded_bytes(),
+        path.as_os_str().as_encoded_bytes(),
+    ])
 }
 
 /// A record read back for recovery.
@@ -476,8 +613,64 @@ impl Ide {
         self.recovery.is_live(Some(session))
     }
 
+    /// The saves this instance is making.
+    pub(crate) fn save_notes(&self) -> &SaveNotes {
+        &self.recovery.saves
+    }
+
+    /// Settle the saves a crashed instance was making in the open folders:
+    /// a text that never reached its file becomes a copy to recover.
+    fn settle_interrupted_saves(&mut self) {
+        let Ok(read) = fs::read_dir(&self.recovery.dir) else {
+            return;
+        };
+        let left: Vec<PathBuf> = (read.take(MAX_SCAN_ENTRIES).flatten().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == save_notes::EXTENSION))
+            .filter(|p| {
+                !self
+                    .recovery
+                    .is_live(p.file_stem().and_then(|s| s.to_str()))
+            })
+            .collect();
+        for path in left {
+            let session = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let mut later = Vec::new();
+            let mut settled = 0;
+            for note in save_notes::read(&path) {
+                let Some(root) = self
+                    .owner_root(&note.target)
+                    .map(|w| w.root().to_path_buf())
+                else {
+                    later.push(note);
+                    continue;
+                };
+                settled += 1;
+                match save_notes::settle(&note, self.max_document_bytes) {
+                    save_notes::Settled::Clean => {}
+                    save_notes::Settled::Kept(why) => self.notices.push(Notice::Warning(why)),
+                    save_notes::Settled::Unsaved(text) => {
+                        match self.recovery.adopt(session, &root, &note, &text) {
+                            Ok(()) => save_notes::forget(&note),
+                            Err(why) => self.notices.push(Notice::Warning(format!(
+                                "a save of {} was interrupted; the text is at {} ({why})",
+                                note.target.display(),
+                                note.temp.display()
+                            ))),
+                        }
+                    }
+                }
+            }
+            if later.is_empty() {
+                let _ = fs::remove_file(&path);
+            } else if settled > 0 {
+                save_notes::keep(&path, &later);
+            }
+        }
+    }
+
     /// Re-read the store for the current folder.
     pub(super) fn scan_recovery(&mut self) {
+        self.settle_interrupted_saves();
         // Records of every open root: a record keeps the root its file
         // belonged to when it was written.
         let roots: Vec<PathBuf> = self.roots.iter().map(|w| w.root().to_path_buf()).collect();
@@ -672,14 +865,7 @@ impl Ide {
             let key = match self.recovery.tracked.get(&id) {
                 Some(t) => t.key.clone(),
                 None if doc.untitled => format!("untitled-{}-{}", self.recovery.session, id.0),
-                None => hash_hex(&[
-                    self.recovery.session.as_bytes(),
-                    root.as_deref()
-                        .unwrap_or(Path::new(""))
-                        .as_os_str()
-                        .as_encoded_bytes(),
-                    doc.path.as_os_str().as_encoded_bytes(),
-                ]),
+                None => record_key(&self.recovery.session, root.as_deref(), &doc.path),
             };
             // A removal of this record is still running: write after it.
             if self.recovery.in_flight.contains(&key) {

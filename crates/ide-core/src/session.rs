@@ -832,9 +832,13 @@ impl Ide {
     pub fn new(options: IdeOptions) -> Self {
         let paths = options.config;
         let recovery = recovery::RecoveryState::new(paths.recovery(), options.recovery);
-        let mut notices = Vec::new();
+        let mut notices: Vec<Notice> = recovery.damaged_notice().into_iter().collect();
         let mut settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
-            notices.push(Notice::Error(format!("{err}; using default settings")));
+            notices.push(Notice::Error(format!(
+                "{err}; using default settings. The file stays as it is; if you change a \
+                 setting, it is first copied to {}",
+                paths.settings().with_extension("toml.damaged").display()
+            )));
             Settings::default()
         });
         // In memory only: saved with the next change, and harmless to
@@ -2225,6 +2229,7 @@ impl Ide {
             &bytes,
             &allowed,
             self.max_document_bytes.max(bytes.len()),
+            self.save_notes(),
         );
         let doc = self.documents.get_mut(&id).expect("checked above");
         match result {
@@ -2281,6 +2286,7 @@ impl Ide {
             return Ok(());
         }
         self.apply_editorconfig_before_save(id);
+        let notes = self.save_notes().clone();
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
         };
@@ -2314,6 +2320,7 @@ impl Ide {
             snapshot,
             allowed,
             limit: self.max_document_bytes,
+            notes,
         };
         let path = doc.path.clone();
         let job = self.background.submit(job)?;
@@ -2397,6 +2404,7 @@ impl Ide {
             &bytes,
             &[ExternalVersion::Missing],
             self.max_document_bytes.max(bytes.len()),
+            self.save_notes(),
         )
         .map_err(|err| match err {
             crate::fsio::WriteError::Conflict(_) => {

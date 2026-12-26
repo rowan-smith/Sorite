@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use crate::documents::{DocumentId, ExternalVersion, Fingerprint};
 use crate::fsio::{self, ReadError, WriteError};
 use crate::proposals::{Fault, FaultHook, OpOutcome, write_flushed};
+use crate::save_notes::SaveNotes;
 use crate::transaction::{Conflict, TransactionId};
 use crate::{Ide, IdeEvent, Notice};
 
@@ -171,6 +172,7 @@ pub(crate) struct SaveSetJob {
     cancel: Arc<AtomicBool>,
     hook: Option<FaultHook>,
     limit: usize,
+    notes: SaveNotes,
 }
 
 impl std::fmt::Debug for SaveSetJob {
@@ -277,6 +279,7 @@ fn put(
     target: Option<&[u8]>,
     expect: Version,
     limit: usize,
+    notes: &SaveNotes,
 ) -> Result<Option<Fingerprint>, String> {
     let (now, fp) = current(path, limit)?;
     if now != expect {
@@ -288,7 +291,7 @@ fn put(
                 Some(fp) => ExternalVersion::Present(fp),
                 None => ExternalVersion::Missing,
             };
-            fsio::save_checked(path, bytes, &[allowed], limit.max(bytes.len()))
+            fsio::save_checked(path, bytes, &[allowed], limit.max(bytes.len()), notes)
                 .map(Some)
                 .map_err(|err| match err {
                     WriteError::Conflict(_) => "it changed on disk while being written".into(),
@@ -438,6 +441,7 @@ impl SaveSetJob {
                     Some(&afters[index]),
                     entry.files[index].before,
                     self.limit,
+                    &self.notes,
                 ),
             };
             match result {
@@ -496,6 +500,7 @@ impl SaveSetJob {
                             old.as_deref(),
                             entry.files[index].after,
                             self.limit,
+                            &self.notes,
                         )
                     })
                 }
@@ -560,7 +565,7 @@ impl SaveSetJob {
                     // Already where it should be.
                     Ok((now, fp)) if now == goal => Ok(fp),
                     Ok((now, _)) if file.allowed.contains(&now) => {
-                        put(&file.path, target.as_deref(), now, self.limit)
+                        put(&file.path, target.as_deref(), now, self.limit, &self.notes)
                     }
                     Ok(_) => Err("it is neither the old nor the new version; left as it is".into()),
                 },
@@ -700,6 +705,7 @@ impl Ide {
             cancel: cancel.clone(),
             hook: self.fault_hook(),
             limit: self.max_document_bytes,
+            notes: self.save_notes().journalled(),
         };
         let pending = SavePending {
             txn: Some(id),
@@ -810,6 +816,7 @@ impl Ide {
             cancel: Arc::new(AtomicBool::new(false)),
             hook: self.fault_hook(),
             limit: self.max_document_bytes,
+            notes: self.save_notes().journalled(),
         };
         self.submit_save_set(
             job,

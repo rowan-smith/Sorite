@@ -73,7 +73,7 @@ pub struct PackageFiles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageInspection {
     /// An artifact inspection, as [`Ide::inspect_artifact`] starts it.
-    Artifact(crate::artifacts::ArtifactId),
+    Artifact(crate::shared_ids::ArtifactId),
     /// A folder for the frontend to show (its files open read-only when
     /// outside the open folders).
     Folder(PathBuf),

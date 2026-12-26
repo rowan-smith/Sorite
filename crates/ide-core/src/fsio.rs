@@ -20,11 +20,14 @@
 //!   compare-and-swap: a non-cooperating writer can still slip in between
 //!   the final check and the rename.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::hash::Hasher;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::SystemTime;
+
+use crate::save_notes::SaveNotes;
 
 /// What we know about one version of a file on disk.
 ///
@@ -275,8 +278,9 @@ pub(crate) fn save_checked(
     bytes: &[u8],
     allowed: &[ExternalVersion],
     limit: usize,
+    notes: &SaveNotes,
 ) -> Result<Fingerprint, WriteError> {
-    save_checked_with(path, bytes, allowed, limit, &mut |_, _, _| Ok(()))
+    save_checked_with(path, bytes, allowed, limit, notes, &mut |_, _, _| Ok(()))
 }
 
 /// Points in a save where tests inject failures and competing writers.
@@ -324,6 +328,7 @@ fn save_checked_with(
     bytes: &[u8],
     allowed: &[ExternalVersion],
     limit: usize,
+    notes: &SaveNotes,
     hook: SaveHook<'_>,
 ) -> Result<Fingerprint, WriteError> {
     let parent = check_parent(path)?;
@@ -361,7 +366,26 @@ fn save_checked_with(
     // Exclusive creation with a random name and owner-only permissions:
     // never follows or reuses an existing entry. Removed again on every
     // failure before publishing.
-    let mut temp = dir.create_temp(name)?;
+    //
+    // The name is noted before the file exists and until this function
+    // returns, so that a start after a crash finds the file.
+    let old = match &current {
+        ExternalVersion::Present(old) => Some(old.content_id()),
+        ExternalVersion::Missing => None,
+    };
+    let new = (bytes.len() as u64, content_hash(bytes));
+    let mut attempt = 0;
+    let (mut temp, _noted) = loop {
+        let temp_name = temp_name(name, attempt);
+        let noted = notes.begin(&dir.path_of(&temp_name), path, old, new);
+        match dir.create_temp(temp_name) {
+            Ok(temp) => break (temp, noted),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempt < 16 => {
+                attempt += 1;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    };
     let temp = &mut temp;
     let prepared = (|| -> Result<(), WriteError> {
         temp.file.write_all(bytes)?;
@@ -404,6 +428,26 @@ fn save_checked_with(
     dir.sync();
     let meta = temp.file.metadata()?;
     Ok(Fingerprint::from_metadata(&meta, bytes))
+}
+
+/// A random name beside `target` for the text being saved.
+fn temp_name(target: &OsStr, attempt: u32) -> OsString {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(attempt);
+    hasher.write_u128(
+        SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    let mut name = OsString::from(".");
+    name.push(target);
+    name.push(format!(
+        ".{:016x}{}",
+        hasher.finish(),
+        crate::save_notes::TEMP_SUFFIX
+    ));
+    name
 }
 
 #[cfg(unix)]
@@ -485,43 +529,17 @@ mod publish {
                 .map(|s| id_of(&s))
         }
 
-        pub(super) fn create_temp(&self, target: &OsStr) -> io::Result<Temp> {
-            use std::hash::{BuildHasher, Hasher};
-            let state = std::collections::hash_map::RandomState::new();
-            for attempt in 0u32..16 {
-                let mut hasher = state.build_hasher();
-                hasher.write_u32(attempt);
-                hasher.write_u128(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_nanos()),
-                );
-                let mut name = OsString::from(".");
-                name.push(target);
-                name.push(format!(".{:016x}.sorite-save", hasher.finish()));
-                match rustix::fs::openat(
-                    &self.fd,
-                    name.as_os_str(),
-                    OFlags::RDWR
-                        | OFlags::CREATE
-                        | OFlags::EXCL
-                        | OFlags::NOFOLLOW
-                        | OFlags::CLOEXEC,
-                    Mode::from_raw_mode(0o600),
-                ) {
-                    Ok(fd) => {
-                        let file = File::from(fd);
-                        let id = id_of(&rustix::fs::fstat(&file)?);
-                        return Ok(Temp { file, name, id });
-                    }
-                    Err(Errno::EXIST) => {}
-                    Err(err) => return Err(err.into()),
-                }
-            }
-            Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "could not create a unique temporary file",
-            ))
+        /// Create `name`, which must not exist.
+        pub(super) fn create_temp(&self, name: OsString) -> io::Result<Temp> {
+            let fd = rustix::fs::openat(
+                &self.fd,
+                name.as_os_str(),
+                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(0o600),
+            )?;
+            let file = File::from(fd);
+            let id = id_of(&rustix::fs::fstat(&file)?);
+            Ok(Temp { file, name, id })
         }
 
         /// Remove `name` only if it is still the file with identity `id`.
@@ -788,17 +806,13 @@ mod publish {
             self.path.join(name)
         }
 
-        pub(super) fn create_temp(&self, target: &OsStr) -> io::Result<Temp> {
+        /// Create `name`, which must not exist.
+        pub(super) fn create_temp(&self, name: OsString) -> io::Result<Temp> {
             let named = tempfile::Builder::new()
-                .prefix(&format!(".{}.", target.to_string_lossy()))
-                .suffix(".sorite-save")
-                .rand_bytes(12)
+                .prefix(&name)
+                .rand_bytes(0)
                 .tempfile_in(&self.path)?;
             let (file, path) = named.into_parts();
-            let name = path
-                .file_name()
-                .map(OsStr::to_os_string)
-                .unwrap_or_default();
             Ok(Temp { file, name, path })
         }
 
@@ -853,6 +867,10 @@ mod publish {
     }
 }
 
+/// Names of the temporary files [`replace_owned_file`] makes.
+pub(crate) const OWNED_TEMP_PREFIX: &str = ".sorite-";
+pub(crate) const OWNED_TEMP_SUFFIX: &str = ".tmp";
+
 /// Replace a file the application owns (configuration, trust store) with
 /// an exclusively created temporary file and an atomic rename.
 pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -862,8 +880,8 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::Builder::new()
-        .prefix(".sorite-")
-        .suffix(".tmp")
+        .prefix(OWNED_TEMP_PREFIX)
+        .suffix(OWNED_TEMP_SUFFIX)
         .tempfile_in(parent)?;
     temp.as_file_mut().write_all(bytes)?;
     temp.as_file().sync_all()?;
@@ -886,8 +904,8 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
     };
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::Builder::new()
-        .prefix(".sorite-")
-        .suffix(".tmp")
+        .prefix(OWNED_TEMP_PREFIX)
+        .suffix(OWNED_TEMP_SUFFIX)
         .make_in(parent, |path| {
             fs::OpenOptions::new()
                 .read(true)
@@ -1362,7 +1380,13 @@ mod tests {
         ));
         // A save that expected the old version is refused.
         assert!(matches!(
-            save_checked(&path, b"mine", &[ExternalVersion::Present(known)], LIMIT),
+            save_checked(
+                &path,
+                b"mine",
+                &[ExternalVersion::Present(known)],
+                LIMIT,
+                &SaveNotes::default()
+            ),
             Err(WriteError::Conflict(Some(_)))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "bbbb");
@@ -1374,7 +1398,8 @@ mod tests {
         let path = dir.path().join("a.txt");
         fs::write(&path, "old").unwrap();
         let known = present(&path);
-        let fingerprint = save_checked(&path, b"new", &[known], LIMIT).unwrap();
+        let fingerprint =
+            save_checked(&path, b"new", &[known], LIMIT, &SaveNotes::default()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(entries(dir.path()), ["a.txt"]);
         assert_eq!(
@@ -1388,7 +1413,14 @@ mod tests {
     fn save_creates_missing_files_but_never_clobbers() {
         let dir = canonical_tempdir();
         let path = dir.path().join("new.txt");
-        save_checked(&path, b"created", &[ExternalVersion::Missing], LIMIT).unwrap();
+        save_checked(
+            &path,
+            b"created",
+            &[ExternalVersion::Missing],
+            LIMIT,
+            &SaveNotes::default(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "created");
         // Appears between the check and the publish.
         let path2 = dir.path().join("race.txt");
@@ -1397,6 +1429,7 @@ mod tests {
             b"mine",
             &[ExternalVersion::Missing],
             LIMIT,
+            &SaveNotes::default(),
             &mut at(SaveStage::BeforePublish, |p, _| fs::write(p, "theirs")),
         );
         assert!(matches!(result, Err(WriteError::Conflict(_))), "{result:?}");
@@ -1415,6 +1448,7 @@ mod tests {
             b"mine",
             &[known],
             LIMIT,
+            &SaveNotes::default(),
             &mut at(SaveStage::BeforePublish, |p, _| fs::write(p, "theirs!")),
         );
         assert!(matches!(result, Err(WriteError::Conflict(_))), "{result:?}");
@@ -1440,6 +1474,7 @@ mod tests {
             b"mine",
             &[known],
             LIMIT,
+            &SaveNotes::default(),
             &mut at(SaveStage::BeforePublish, |_, _| {
                 Err(io::Error::other("injected failure"))
             }),
@@ -1457,7 +1492,7 @@ mod tests {
         let v1 = present(&path);
         fs::write(&path, "v2").unwrap();
         assert!(matches!(
-            save_checked(&path, b"mine", &[v1], LIMIT),
+            save_checked(&path, b"mine", &[v1], LIMIT, &SaveNotes::default()),
             Err(WriteError::Conflict(Some(ExternalVersion::Present(_))))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "v2");
@@ -1476,7 +1511,14 @@ mod tests {
             .path()
             .join(format!(".a.txt.sorite-save-{}", std::process::id()));
         std::os::unix::fs::symlink(&sentinel, &planted).unwrap();
-        save_checked(&path, b"mine", &[present(&path)], LIMIT).unwrap();
+        save_checked(
+            &path,
+            b"mine",
+            &[present(&path)],
+            LIMIT,
+            &SaveNotes::default(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
         assert!(fs::symlink_metadata(&planted).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
@@ -1494,7 +1536,7 @@ mod tests {
         fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&sentinel, &path).unwrap();
         assert!(matches!(
-            save_checked(&path, b"mine", &[known], LIMIT),
+            save_checked(&path, b"mine", &[known], LIMIT, &SaveNotes::default()),
             Err(WriteError::Unsafe(_))
         ));
         assert_eq!(fs::read_to_string(&sentinel).unwrap(), "base");
@@ -1517,7 +1559,7 @@ mod tests {
         fs::rename(&project, root.join("moved")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &project).unwrap();
         assert!(matches!(
-            save_checked(&path, b"mine", &[known], LIMIT),
+            save_checked(&path, b"mine", &[known], LIMIT, &SaveNotes::default()),
             Err(WriteError::Unsafe(_))
         ));
         assert_eq!(fs::read_to_string(elsewhere.join("a.txt")).unwrap(), "base");
@@ -1531,14 +1573,28 @@ mod tests {
         let path = dir.path().join("run.sh");
         fs::write(&path, "echo old").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
-        save_checked(&path, b"echo new", &[present(&path)], LIMIT).unwrap();
+        save_checked(
+            &path,
+            b"echo new",
+            &[present(&path)],
+            LIMIT,
+            &SaveNotes::default(),
+        )
+        .unwrap();
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
             0o750
         );
         // New files get the exclusive temp file's owner-only mode.
         let created = dir.path().join("new.txt");
-        save_checked(&created, b"x", &[ExternalVersion::Missing], LIMIT).unwrap();
+        save_checked(
+            &created,
+            b"x",
+            &[ExternalVersion::Missing],
+            LIMIT,
+            &SaveNotes::default(),
+        )
+        .unwrap();
         assert_eq!(
             fs::metadata(&created).unwrap().permissions().mode() & 0o077,
             0
@@ -1590,7 +1646,14 @@ mod tests {
             SaveStage::BeforeRollback => replace_with(target, "version B"),
             _ => Ok(()),
         };
-        let result = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook);
+        let result = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        );
         let message = match result {
             Err(WriteError::Io(err)) => err.to_string(),
             other => panic!("{other:?}"),
@@ -1619,7 +1682,14 @@ mod tests {
                 .write_all(b"MINE"),
             _ => Ok(()),
         };
-        let result = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook);
+        let result = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        );
         assert!(matches!(result, Err(WriteError::Io(_))), "{result:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "version A");
         assert_eq!(kept_versions(dir.path()), ["MINE", "version A"]);
@@ -1635,7 +1705,14 @@ mod tests {
         let mut hook = at(SaveStage::BeforePublish, |target, _| {
             replace_with(target, "version A")
         });
-        let result = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook);
+        let result = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        );
         assert!(
             matches!(result, Err(WriteError::Conflict(Some(_)))),
             "{result:?}"
@@ -1658,7 +1735,15 @@ mod tests {
                 .open(target)?
                 .write_all(b"MINE")
         });
-        let fingerprint = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook).unwrap();
+        let fingerprint = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        )
+        .unwrap();
         // Their later write is on disk and noticed as an external change.
         assert_eq!(fs::read_to_string(&path).unwrap(), "MINE");
         assert!(matches!(
@@ -1685,7 +1770,14 @@ mod tests {
             fs::rename(&project, &moved)?;
             std::os::unix::fs::symlink(&elsewhere, &project)
         });
-        let result = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook);
+        let result = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        );
         assert!(matches!(result, Err(WriteError::Unsafe(_))), "{result:?}");
         assert_eq!(fs::read_to_string(elsewhere.join("a.txt")).unwrap(), "base");
         assert_eq!(fs::read_to_string(moved.join("a.txt")).unwrap(), "base");
@@ -1707,7 +1799,14 @@ mod tests {
                 .open(target)?
                 .set_modified(mtime)
         });
-        let result = save_checked_with(&path, b"mine", &[known], LIMIT, &mut hook);
+        let result = save_checked_with(
+            &path,
+            b"mine",
+            &[known],
+            LIMIT,
+            &SaveNotes::default(),
+            &mut hook,
+        );
         assert!(matches!(result, Err(WriteError::Conflict(_))), "{result:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "bbbb");
         assert_eq!(entries(dir.path()), ["a.txt"]);

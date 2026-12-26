@@ -97,7 +97,8 @@ Headless callers (tests, the benchmark tool) keep synchronous `open_file`, `save
 flowchart LR
   A[Check folder still resolves to itself] --> B[Re-read target, compare content]
   B -->|not an allowed version| C[Conflict]
-  B -->|allowed| D[Exclusive random temp file, 0600]
+  B -->|allowed| N[Note the save and its temp file]
+  N --> D[Exclusive random temp file, 0600]
   D --> E[Write, copy permissions and owner, fsync]
   E --> F[Atomic publish]
   F -->|Linux: displaced file differs| G[Swap back, conflict]
@@ -107,6 +108,7 @@ flowchart LR
 - **Overwrite** and **Keep mine** acknowledge one exact external version. If the file changes again before the save, that is a new conflict.
 - The temporary file is created exclusively with a random name, so a planted file or link is never followed or reused. It is removed on every failure.
 - Publishing is an atomic rename; there is no remove-then-rename fallback. On Linux it is an atomic exchange: the displaced file is checked and, if a writer slipped in, swapped back. Creating a missing file never replaces one that appeared meanwhile.
+- **A crash during a save** ([P4-040](../roadmap/phase-4-validation.md#p4-040-interrupted-saves)). While a save runs, `recovery/<session>.saves` names its temporary file, its target and the two versions. The next start that opens the folder reads the notes of instances that are gone. A complete text that never reached its file becomes a copy to recover; Sorite's own text or the replaced version is deleted; a part of a text, or another program's version, stays where it is and a message names it. Only a file with the name a save gives, beside its target, is ever touched. The notes are not flushed: they serve a process that ends, not a power failure.
 - A document is marked saved only when the write succeeded for the revision that was written.
 
 :::warning[What saving cannot guarantee]
@@ -116,6 +118,23 @@ flowchart LR
 - The content hash detects accidental changes, not deliberate collisions. Durability depends on the filesystem honouring `fsync`; the folder is flushed on Unix only.
 
 :::
+
+## Damaged files and a full disk {#damaged-stores}
+
+Every file Sorite keeps for a person is replaced by one atomic rename, so an interrupted write leaves the old one. When a file is damaged some other way, Sorite opens the folder all the same and says what it could not read:
+
+| File | What happens |
+|---|---|
+| `settings.toml` | Default settings are used. The file stays until a setting is changed; then it is first copied to `settings.toml.damaged` (then `-2` and so on, 20 at most). If the copy fails, nothing is replaced |
+| `trust.toml` | Every folder is restricted, and trust cannot be granted until the file is repaired or removed |
+| `breakpoints.toml`, `run-configurations.toml` | Not written until repaired |
+| `recent-projects.toml` | Set aside as `.damaged`; the list starts again |
+| A conversation | That conversation is not shown, or not opened; the others are not affected, and its files stay |
+| A copy of unsaved text | Kept as `.damaged` |
+| The editors that were open | Not restored; the next change writes the list again |
+| The index | Built again |
+
+On a full disk every write that fails is reported with the system's reason. The text stays in the editor as unsaved, a conversation stays open and is tried again with the next message, and what was stored before is not touched.
 
 ## Creating, renaming and deleting files
 
@@ -136,6 +155,7 @@ While a document has unsaved changes, a copy is written to the user config direc
 - **Ordered per record.** A write or removal starts only after the previous job for that record finished, so a slow worker can never bring back a copy that was discarded later. A failed write is reported once and retried; the copy on disk stays until a newer one is written.
 - Saving, discarding on close, or undoing back to the saved text removes the record. A crash leaves it.
 - Opening the folder again offers **Recover** or **Discard** for its records. Recovering never writes to disk. If the file still has the version the copy was based on, it opens with the recovered text as unsaved changes. If the file changed since, the copy opens as a new untitled buffer with a warning, so both versions can be compared.
+- **Damaged.** A record that cannot be read is renamed to `<key>.damaged`, kept for as long as a record would be, and named once in a message. One written by a newer Sorite is left alone.
 - **Bounded.** 64 records, 16 MiB each, 256 MiB in total and 14 days for earlier sessions' records, pruned at startup (oldest first). When this session's own copies would exceed the total, newer copies are not written and a warning says so; existing copies are kept. Listing reads at most 64 KiB of each record and 4 096 directory entries; recovering one reads at most its size limit.
 
 ### Several windows

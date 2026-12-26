@@ -44,8 +44,11 @@ pub use store::{CoverageRecord, Flaky, MAX_COVERAGE_RECORDS, MAX_RECORDS, TestRe
 
 use crate::debug::Holder;
 use crate::invalidations::Invalidation;
+use crate::shared_ids::RunId;
+pub use crate::shared_ids::TestRunId;
 use crate::subsystem::{Cx, Subsystem};
-use crate::tasks::{FinishedTests, RunId, RunState};
+pub use crate::task_requests::TestRunKind;
+use crate::task_requests::{FinishedTests, RunState};
 
 /// Results kept per test, newest last.
 pub const MAX_TEST_HISTORY: usize = 10;
@@ -420,22 +423,6 @@ impl ProjectTests {
         }
     }
 }
-
-/// Listing tests or running them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TestRunKind {
-    List,
-    Run(TestSelection),
-    /// The build before debugging, then the debug session.
-    Debug(TestSelection),
-    /// A run with the ecosystem's coverage tool (Phase 3 027): results
-    /// as [`TestRunKind::Run`]; the coverage itself is in
-    /// [`crate::coverage`].
-    Coverage(TestSelection),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TestRunId(pub u64);
 
 /// One listing, run or debug of tests.
 #[derive(Debug, Clone, PartialEq, Eq)]

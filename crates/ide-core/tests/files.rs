@@ -210,7 +210,7 @@ fn recovery_files(f: &Fixture) -> Vec<PathBuf> {
         .map(|r| {
             r.filter_map(Result::ok)
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_none_or(|e| e != "lock"))
+                .filter(|p| p.extension().is_none_or(|e| e != "lock" && e != "saves"))
                 .collect()
         })
         .unwrap_or_default()
@@ -257,6 +257,65 @@ fn unsaved_changes_survive_a_crash_and_recover_without_touching_disk() {
     ide.save(id).unwrap();
     settle(&mut ide);
     assert!(recovery_files(&f).is_empty());
+}
+
+/// P4-040: Sorite was killed after it wrote the new text beside the file
+/// and before it swapped the two. The text is offered, and the project has
+/// no hidden file left.
+#[test]
+fn a_save_cut_short_by_a_crash_is_offered_and_leaves_nothing_behind() {
+    #[allow(deprecated)]
+    let version = |text: &str| {
+        use std::hash::Hasher;
+        let mut h = std::hash::SipHasher::new();
+        h.write(text.as_bytes());
+        serde_json::json!([text.len(), h.finish()])
+    };
+    let f = fixture();
+    let store = f.config.join("recovery");
+    fs::create_dir_all(&store).unwrap();
+    let other = f.base.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let old = "fn a() {}\n";
+    let new = "fn a() { saved() }\n";
+    let mut notes = String::new();
+    let mut temps = Vec::new();
+    for (id, target) in [f.root.join("src/a.rs"), other.join("b.rs")]
+        .into_iter()
+        .enumerate()
+    {
+        fs::write(&target, old).unwrap();
+        let name = target.file_name().unwrap().to_string_lossy();
+        let temp = target.with_file_name(format!(".{name}.0123456789abcdef.sorite-save"));
+        fs::write(&temp, new).unwrap();
+        let note = serde_json::json!({ "Began": {
+            "id": id, "temp": temp, "target": target, "old": version(old),
+            "new": version(new), "at": 1, "journalled": false,
+        }});
+        notes.push_str(&format!("{note}\n"));
+        temps.push(temp);
+    }
+    fs::write(store.join("gone.saves"), notes).unwrap();
+
+    let mut ide = ide(&f);
+    let offered = ide.recoverable().to_vec();
+    assert_eq!(offered.len(), 1);
+    assert!(!temps[0].exists());
+    let id = ide.recover(&offered[0].key).unwrap();
+    let doc = ide.document(id).unwrap();
+    assert_eq!(doc.path, f.root.join("src/a.rs"));
+    assert_eq!(doc.text.text(), new);
+    assert!(doc.is_dirty());
+    assert_eq!(fs::read_to_string(f.root.join("src/a.rs")).unwrap(), old);
+    // The other folder is not open: its save waits for it.
+    assert!(temps[1].exists());
+    assert!(store.join("gone.saves").exists());
+    ide.close_document(id, true).unwrap();
+    settle(&mut ide);
+    ide.open_workspace(&other).unwrap();
+    assert_eq!(ide.recoverable().len(), 1);
+    assert!(!temps[1].exists());
+    assert!(!store.join("gone.saves").exists());
 }
 
 #[test]

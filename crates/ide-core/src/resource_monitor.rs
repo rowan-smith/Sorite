@@ -44,9 +44,8 @@ use super::Ide;
 use crate::invalidations::Invalidation;
 use crate::metrics::{self, ProcessSample};
 use crate::program_history::{ProgramHistory, ProgramId, Programs};
+use crate::shared_ids::{RunId, TerminalId};
 use crate::subsystem::{Cx, Subsystem};
-use crate::tasks::RunId;
-use crate::terminals::TerminalId;
 
 /// Time between samples while sampling.
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);

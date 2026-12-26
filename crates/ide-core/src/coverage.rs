@@ -28,9 +28,9 @@ use ide_languages::testing::{
 };
 
 use crate::invalidations::Invalidation;
+use crate::shared_ids::{RunId, TestRunId};
 use crate::subsystem::{Cx, Subsystem};
-use crate::tasks::{RunId, RunState};
-use crate::test_explorer::{TestRunId, TestRunKind};
+use crate::task_requests::{RunState, TestRunKind};
 
 /// Coverage results kept (running ones plus the most recent).
 pub const MAX_COVERAGE_RUNS: usize = 4;
@@ -851,7 +851,7 @@ impl crate::Ide {
     /// while it runs (AG-013: an agent's cancel and cleanup stop it too).
     pub(crate) fn coverage_of_test_run(
         &self,
-        test_run: crate::test_explorer::TestRunId,
+        test_run: TestRunId,
     ) -> Option<(CoverageRunId, Option<RunId>)> {
         let run = &self
             .coverage

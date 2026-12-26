@@ -328,10 +328,19 @@ impl Ide {
             )),
             Next::Send(approval) => {
                 let exchange = self.send_resolved_http(path, resolved).map_err(refused)?;
+                let sending = self.http_sending();
                 self.with_agent_sessions(|a, _| {
                     if let Some(http) = a.http_mut(session) {
-                        if http.exchanges.len() >= MAX_AGENT_EXCHANGES {
-                            http.exchanges.remove(0);
+                        // One still being sent stays listed, because the
+                        // session's end cancels what it finds here. Fewer
+                        // can be sent at once than are kept.
+                        if http.exchanges.len() >= MAX_AGENT_EXCHANGES
+                            && let Some(done) = http
+                                .exchanges
+                                .iter()
+                                .position(|x| !sending.contains(&x.exchange))
+                        {
+                            http.exchanges.remove(done);
                         }
                         http.exchanges.push(AgentExchange {
                             exchange,
@@ -345,6 +354,36 @@ impl Ide {
                 })
             }
         }
+    }
+
+    /// Cancel what the ended session `session` is still sending, once: a
+    /// line for its report each. The program may already have acted on it.
+    pub(crate) fn agent_end_http(&mut self, session: AgentSessionId) -> Vec<String> {
+        let mine: Vec<HttpExchangeId> = self
+            .with_agent_sessions(|a, _| {
+                a.http_mut(session)
+                    .map(|h| h.exchanges.drain(..).map(|x| x.exchange).collect())
+            })
+            .flatten()
+            .unwrap_or_default();
+        let sending = self.http_sending();
+        mine.into_iter()
+            .filter(|x| sending.contains(x) && self.cancel_http_request(*x).is_ok())
+            .map(|x| {
+                format!(
+                    "HTTP request {}: cancelled; the program may have received it",
+                    x.0
+                )
+            })
+            .collect()
+    }
+
+    fn http_sending(&self) -> Vec<HttpExchangeId> {
+        self.http_history()
+            .into_iter()
+            .filter(|e| e.state == HttpState::Sending)
+            .map(|e| e.id)
+            .collect()
     }
 
     /// Whether session `session` holds a live debug session it launched.

@@ -71,11 +71,14 @@ pub mod run_configs;
 pub(crate) mod run_pages;
 pub mod run_sessions;
 pub mod runconfig;
+mod save_notes;
 mod session;
+mod shared_ids;
 pub mod startup;
 pub mod subjects;
 mod subsystem;
 pub mod targets;
+mod task_requests;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod theme;

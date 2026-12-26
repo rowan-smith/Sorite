@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::resource_monitor::{Memory, ProcessFigure};
-use crate::tasks::RunId;
+pub use crate::shared_ids::ProgramId;
 
 /// Samples kept of one program: half an hour at one every 2 s.
 pub const MAX_POINTS: usize = 900;
@@ -24,14 +24,6 @@ pub const MAX_POINTS: usize = 900;
 pub const MAX_ENDED: usize = 8;
 /// Samples of all programs together.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
-
-/// Which program, by its owner's own id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ProgramId {
-    Task(RunId),
-    /// A debug session.
-    Debug(u64),
-}
 
 /// What some processes used at one time. A sum is `None` when any of them
 /// lacks the measure, and measures that count shared memory in every
@@ -264,6 +256,7 @@ impl Programs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_ids::RunId;
 
     fn process(pid: u32, root: bool, pss: Option<u64>, cpu: Option<f64>) -> ProcessFigure {
         ProcessFigure {

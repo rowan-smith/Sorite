@@ -75,6 +75,7 @@ pub(crate) enum Job {
         snapshot: TextSnapshot,
         allowed: Vec<ExternalVersion>,
         limit: usize,
+        notes: crate::save_notes::SaveNotes,
     },
     /// Compare the file with the known (and acknowledged) version.
     Probe {
@@ -498,6 +499,7 @@ fn run(job: Job) -> Outcome {
             snapshot,
             allowed,
             limit,
+            notes,
         } => {
             let bytes = snapshot.to_bytes();
             Outcome::Saved(crate::fsio::save_checked(
@@ -505,6 +507,7 @@ fn run(job: Job) -> Outcome {
                 &bytes,
                 &allowed,
                 limit.max(bytes.len()),
+                &notes,
             ))
         }
         Job::Probe {

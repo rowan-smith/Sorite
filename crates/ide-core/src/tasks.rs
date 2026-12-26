@@ -25,14 +25,19 @@ use std::time::{Duration, Instant};
 use ide_languages::provider::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, LanguageProvider, LaunchPlan,
     OutputParser, OutputStream, ParsedItem, Preparation, ProjectDescriptor, ProviderId,
-    ProviderRole, RawOutput, TaskAction, TaskDescriptor, TaskDiagnostic, TaskOptions, TaskPlan,
-    TaskSeverity, TestOutcome, TestResult, ToolchainRequest, ToolchainStatus,
+    ProviderRole, RawOutput, TaskAction, TaskDescriptor, TaskOptions, TaskPlan, TaskSeverity,
+    TestOutcome, TestResult, ToolchainRequest, ToolchainStatus,
 };
 use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, Supervisor};
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
+pub use crate::shared_ids::RunId;
 use crate::subsystem::{Cx, Subsystem};
+pub(crate) use crate::task_requests::FinishedTests;
+pub use crate::task_requests::{
+    EnvOverride, RunState, TaskCommand, TaskConfig, TaskId, TaskProblem, TaskTest,
+};
 use crate::text::Utf16Position;
 use crate::tool_runs::on_service_path;
 use crate::trust::Permission;
@@ -78,16 +83,6 @@ impl Default for TaskLimits {
 /// Build artifacts kept per run.
 const MAX_ARTIFACTS: usize = 100;
 
-/// Stable identity of a task configuration within a workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TaskId(pub String);
-
-impl fmt::Display for TaskId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// Output read incrementally: the bytes from `start` to `end` of a stream
 /// (counted from the run's first byte), as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,54 +97,6 @@ pub struct OutputChunk {
     pub total: u64,
 }
 
-/// One run of a task.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct RunId(pub u64);
-
-/// Where the command comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskCommand {
-    /// Resolved by the provider when the task starts.
-    Provider {
-        provider: ProviderId,
-        project: String,
-        task: String,
-    },
-    /// A command the user configured: a program (a name looked up on
-    /// `PATH`, or a path) and its arguments.
-    Custom { program: String, args: Vec<String> },
-    /// A service provider's declared command for a run configuration
-    /// (DS-005), checked and complete: nothing is looked up or inherited.
-    Service {
-        connection: ide_contracts::ServiceConnectionId,
-        /// The full id of the service kind.
-        service: String,
-        program: PathBuf,
-        args: Vec<String>,
-        /// What the program's installation needs.
-        env: Vec<(String, String)>,
-    },
-}
-
-/// An environment variable set for a task. Values marked secret are masked
-/// in the UI and never logged or shared.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EnvOverride {
-    pub name: String,
-    pub value: String,
-    pub secret: bool,
-}
-
-impl fmt::Debug for EnvOverride {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EnvOverride")
-            .field("name", &self.name)
-            .field("value", &if self.secret { "***" } else { &self.value })
-            .field("secret", &self.secret)
-            .finish()
-    }
-}
-
 /// What Build or Test starts ([`Ide::task_for_action`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionTask {
@@ -157,159 +104,6 @@ pub enum ActionTask {
     /// Several fit and none was chosen before.
     Choose(Vec<TaskId>),
     None,
-}
-
-/// A runnable task and the user's adjustments to it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskConfig {
-    pub id: TaskId,
-    pub label: String,
-    pub action: TaskAction,
-    /// [`ProjectDescriptor::id`], for provider tasks.
-    pub project: Option<String>,
-    pub target: Option<String>,
-    pub command: TaskCommand,
-    /// Added after the provider's arguments (provider tasks only; a custom
-    /// command has its own arguments).
-    pub extra_args: Vec<String>,
-    /// Working directory relative to the workspace root; `None` uses the
-    /// provider's (or the root, for custom tasks).
-    pub cwd: Option<PathBuf>,
-    pub env: Vec<EnvOverride>,
-    /// The build configuration (provider tasks only); one the project's
-    /// model lists.
-    pub configuration: Option<String>,
-    /// Run in a terminal, where the program can read input. Its output is
-    /// the terminal's: the run keeps none and reads no problems from it.
-    pub terminal: bool,
-}
-
-impl TaskConfig {
-    /// A custom command with no arguments, run in the workspace root.
-    pub fn custom(
-        label: impl Into<String>,
-        action: TaskAction,
-        program: impl Into<String>,
-    ) -> Self {
-        Self {
-            id: TaskId(String::new()),
-            label: label.into(),
-            action,
-            project: None,
-            target: None,
-            command: TaskCommand::Custom {
-                program: program.into(),
-                args: Vec::new(),
-            },
-            extra_args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
-            configuration: None,
-            terminal: false,
-        }
-    }
-
-    pub fn is_custom(&self) -> bool {
-        matches!(self.command, TaskCommand::Custom { .. })
-    }
-
-    /// It belongs to a folder, not to a project.
-    fn is_of_folder(&self) -> bool {
-        !matches!(self.command, TaskCommand::Provider { .. })
-    }
-
-    fn from_descriptor(task: &TaskDescriptor) -> Self {
-        Self {
-            id: TaskId(format!("{}#{}#{}", task.provider, task.project, task.id)),
-            label: task.label.clone(),
-            action: task.action,
-            project: Some(task.project.clone()),
-            target: task.target.clone(),
-            command: TaskCommand::Provider {
-                provider: task.provider.clone(),
-                project: task.project.clone(),
-                task: task.id.clone(),
-            },
-            extra_args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
-            configuration: None,
-            terminal: false,
-        }
-    }
-}
-
-/// Where a run is in its life.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunState {
-    Queued,
-    /// Being resolved, checked and started.
-    Starting,
-    Running,
-    /// Asked to stop; killed after the grace period.
-    Cancelling,
-    Exited {
-        code: Option<i32>,
-        success: bool,
-        /// e.g. "exit code 1" or "signal 9".
-        status: String,
-    },
-    Cancelled,
-    /// Never started, or lost: the reason.
-    Failed(String),
-}
-
-impl RunState {
-    /// The run ended (exited, failed to start or was stopped).
-    pub fn is_finished(&self) -> bool {
-        !self.is_active()
-    }
-
-    pub fn is_active(&self) -> bool {
-        matches!(
-            self,
-            RunState::Queued | RunState::Starting | RunState::Running | RunState::Cancelling
-        )
-    }
-
-    pub fn label(&self) -> String {
-        match self {
-            RunState::Queued => "queued".into(),
-            RunState::Starting => "starting".into(),
-            RunState::Running => "running".into(),
-            RunState::Cancelling => "cancelling".into(),
-            RunState::Exited { status, .. } => status.clone(),
-            RunState::Cancelled => "cancelled".into(),
-            RunState::Failed(reason) => format!("failed: {reason}"),
-        }
-    }
-}
-
-/// A diagnostic from task output, with its path checked against the
-/// workspace. `location` is `None` when the path is outside it (or could
-/// not be resolved); the problem is still listed, but not navigable.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskProblem {
-    pub diagnostic: TaskDiagnostic,
-    pub location: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskTest {
-    pub result: TestResult,
-    pub location: Option<PathBuf>,
-}
-
-/// What a finished test task left (Phase 3 026).
-#[derive(Debug, Clone)]
-pub(crate) struct FinishedTests {
-    pub(crate) state: RunState,
-    pub(crate) results: Vec<TaskTest>,
-    pub(crate) discovered: Vec<ide_languages::testing::TestItem>,
-    pub(crate) dropped: usize,
-    pub(crate) problems: usize,
-    pub(crate) malformed: usize,
-    pub(crate) duration: Option<Duration>,
 }
 
 /// Bounded byte ring keeping the newest output.
@@ -524,7 +318,7 @@ pub struct RunView {
     pub stderr_dropped: u64,
     pub duration: Option<Duration>,
     /// The terminal the program runs in (its output is there).
-    pub terminal: Option<crate::terminals::TerminalId>,
+    pub terminal: Option<crate::shared_ids::TerminalId>,
 }
 
 /// A read-only result for the AI host, with where it came from.
@@ -2428,7 +2222,7 @@ fn finish(run: &RunShared, state: RunState) {
 enum TaskTerminal {
     /// Checked and ready to start.
     Wanted(Box<ProcessSpec>),
-    Open(crate::terminals::TerminalId),
+    Open(crate::shared_ids::TerminalId),
 }
 
 /// Runs on its own thread: prepare, start, read output, wait.

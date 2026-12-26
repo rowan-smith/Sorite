@@ -32,7 +32,7 @@ use crate::Ide;
 use crate::attach::{AttachTarget, inspect, inspect_again};
 use crate::debug::Holder;
 use crate::invalidations::Invalidation;
-use crate::program_history::ProgramId;
+use crate::shared_ids::ProgramId;
 use crate::trust::Permission;
 
 /// How long one command of a plan may run.

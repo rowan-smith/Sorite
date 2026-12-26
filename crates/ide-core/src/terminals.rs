@@ -16,14 +16,12 @@ pub use ide_terminal::{
 
 use super::Ide;
 use crate::invalidations::Invalidation;
+pub use crate::shared_ids::TerminalId;
 use crate::subsystem::{Cx, Subsystem};
 use crate::trust::Permission;
 
 /// Terminals open at once.
 pub const MAX_TERMINALS: usize = 4;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TerminalId(pub u64);
 
 #[derive(Default)]
 pub(crate) struct TerminalState {

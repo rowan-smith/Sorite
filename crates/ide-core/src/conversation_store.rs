@@ -486,6 +486,18 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether a conversation's folder is empty. An old one is deleted: a
+/// young one may be another window's, about to be filled.
+fn holds_nothing(folder: &Path) -> bool {
+    crate::save_notes::sweep(folder);
+    let empty = std::fs::read_dir(folder).is_ok_and(|mut e| e.next().is_none());
+    if empty && crate::save_notes::is_stale(folder) {
+        // Refused by the system if something arrived meanwhile.
+        let _ = std::fs::remove_dir(folder);
+    }
+    empty
+}
+
 #[cfg(not(unix))]
 fn private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)?;
@@ -773,6 +785,11 @@ impl ConversationStore {
                     "more conversations than the store keeps; the rest are not listed".into(),
                 );
                 break;
+            }
+            // Made for a conversation that could not be written (a full
+            // disk): there is nothing in it to tell anybody about.
+            if holds_nothing(&entry.path()) {
+                continue;
             }
             let path = entry.path().join("meta.json");
             let meta = crate::fsio::read_bounded(&path, META_BYTES)

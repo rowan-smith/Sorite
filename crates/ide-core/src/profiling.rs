@@ -47,8 +47,9 @@ use crate::Ide;
 use crate::invalidations::Invalidation;
 use crate::run_sessions::{RunMode, RunSessionId};
 use crate::runconfig::RunKind;
+use crate::shared_ids::RunId;
 use crate::subsystem::{Cx, Subsystem};
-use crate::tasks::{EnvOverride, RunId, RunState, TaskCommand, TaskConfig, TaskId};
+use crate::task_requests::{EnvOverride, RunState, TaskCommand, TaskConfig, TaskId};
 
 #[path = "profiling/kept.rs"]
 pub mod kept;
@@ -102,7 +103,7 @@ pub enum ProfileSource {
     /// A program that ran already, recorded without restarting it
     /// (P4-037A).
     Attached {
-        program: crate::program_history::ProgramId,
+        program: crate::shared_ids::ProgramId,
         pid: u32,
     },
     /// A capture file the person imported.

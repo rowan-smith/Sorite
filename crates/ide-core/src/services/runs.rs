@@ -30,8 +30,8 @@ use super::{
 use crate::Ide;
 use crate::invalidations::Invalidation;
 use crate::runconfig::{EnvEntry, RunConfiguration, ServiceRun, Until};
+use crate::shared_ids::RunId;
 use crate::subsystem::Cx;
-use crate::tasks::RunId;
 
 /// Runs in services going on at once.
 pub const MAX_SERVICE_RUNS: usize = 32;

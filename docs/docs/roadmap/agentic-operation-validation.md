@@ -1211,7 +1211,7 @@ Under load, `coverage_runs_and_verifies_an_applied_proposal` failed 1 time in 9 
 ### Limits
 
 - Loopback only, and only while the agent's own debug launch runs; programs started by agent test runs or profile captures do not count.
-- A request in flight when the session ends is not cancelled. It finishes within its timeout, and the agent can no longer read the answer.
+- A request in flight when the session ended was not cancelled. Since [P4-040](./phase-4-validation.md#p4-040-agent-http) it is.
 - Exercised against a loopback test server on Linux. Windows and macOS were not run locally for this package.
 
 ## Correction: waiting for agent test results (2026-12-24) {#wait-for-test-results}
@@ -1329,7 +1329,7 @@ Physical machines, Wayland and other distributions: not exercised (FINAL-000, AD
 2. **One debug adapter.** Rust, C and C++ only. debugpy and netcoredbg may run code while they show a value, js-debug and the Java adapter are not verified. Agents are refused with all four.
 3. **macOS** has no agent operation: there is no complete containment ([ADR 0102](../adr/0102-agent-process-containment.md)).
 4. **Containment is not a sandbox.** An approved program runs with the person's rights. Without a systemd user session, limits on Linux are watched rather than enforced by the kernel.
-5. An HTTP request in flight when the session ends is not cancelled; the agent can no longer read its answer.
+5. An HTTP request in flight when the session ends is not cancelled; the agent can no longer read its answer. Fixed in [P4-040](./phase-4-validation.md#p4-040-agent-http).
 6. The audit file on Windows has the permissions of the per-user folder it is in, no list of its own.
 7. No comparison of an agent with and without Sorite has been made: model runs need the owner's consent and a cost limit (P4H-018). Nothing here says that agents work better.
 

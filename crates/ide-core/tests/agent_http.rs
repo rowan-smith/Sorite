@@ -20,6 +20,7 @@ use ide_core::agent_http::{AgentHttpStart, HttpApprovalState};
 use ide_core::agent_sessions::RouteBinding;
 use ide_core::config::ConfigPaths;
 use ide_core::debug::SessionState;
+use ide_core::http_client::HttpState;
 use ide_core::languages::LanguageId;
 use ide_core::languages::provider::{
     AdapterTransport, CancelToken as ProviderCancel, DebugConfig, DebugRequest, Invocation,
@@ -185,6 +186,12 @@ fn serve(other_port: u16) -> Server {
                 head.push_str(&String::from_utf8_lossy(&body));
                 h.fetch_add(1, Ordering::SeqCst);
                 s.lock().unwrap().push(head.clone());
+                if path == "/slow" {
+                    // Never answers: ends when the other side hangs up.
+                    let _ = reader.read(&mut [0; 1]);
+                    s.lock().unwrap().push("hung up".into());
+                    return;
+                }
                 let (status, extra, reply) = match path.split('?').next().unwrap_or("") {
                     "/away" => (
                         "302 Found",
@@ -215,7 +222,8 @@ fn http_file(port: u16) -> String {
          ### Away\nGET {{{{base}}}}/away\n\n\
          ### Same\nGET {{{{base}}}}/same\n\n\
          ### Remote\nGET https://example.invalid/x\n\n\
-         ### Other\nGET http://127.0.0.1:{port}/x\n"
+         ### Other\nGET http://127.0.0.1:{port}/x\n\n\
+         ### Slow\nGET {{{{base}}}}/slow\n"
     )
 }
 
@@ -591,6 +599,61 @@ fn a_redirect_ends_the_call() {
     // Neither the other port nor the same origin's target was asked.
     assert_eq!(f.other.hits.load(Ordering::SeqCst), 0);
     assert_eq!(f.server.hits.load(Ordering::SeqCst), 2);
+}
+
+/// P4-040: a request still being sent when its session ends is cancelled;
+/// one of the person's own goes on.
+#[test]
+fn ending_the_session_cancels_its_request_in_flight() {
+    let mut f = fixture();
+    let cx = approve(&mut f, CLASSES);
+    let session = cx.agent_session().unwrap().session;
+    launched(&mut f, &cx);
+    let id = waiting(f.ide.agent_http_send(&cx, "api.http", "Slow").unwrap());
+    assert!(f.ide.approve_agent_http(session, id));
+    let agents = sent(f.ide.agent_http_send(&cx, "api.http", "Slow").unwrap());
+    let doc = f.ide.open_file(&f.root.join("api.http")).unwrap();
+    let view = f.ide.http_requests(doc).unwrap();
+    let slow = (view.requests.iter())
+        .position(|r| r.name.as_deref() == Some("Slow"))
+        .unwrap();
+    let persons = f.ide.send_http_request(doc, slow).unwrap();
+    let hits = Arc::clone(&f.server.hits);
+    wait(&mut f.ide, "both requests to arrive", |_| {
+        hits.load(Ordering::SeqCst) == 2
+    });
+
+    f.ide.end_agent_session(session);
+    let state = |ide: &Ide, id: u64| {
+        ide.http_history()
+            .into_iter()
+            .find(|e| e.id.0 == id)
+            .unwrap()
+            .state
+    };
+    let seen = Arc::clone(&f.server.seen);
+    wait(&mut f.ide, "the connection to close", |ide| {
+        state(ide, agents) == HttpState::Cancelled
+            && seen.lock().unwrap().iter().any(|l| l == "hung up")
+    });
+    wait(&mut f.ide, "the cleanup", |ide| {
+        ide.agent_sessions().iter().all(|s| s.state.is_closed())
+    });
+    let report = format!("{:?}", f.ide.agent_session(session).unwrap());
+    assert!(
+        report.contains(&format!("HTTP request {agents}: cancelled")),
+        "{report}"
+    );
+    assert_eq!(state(&f.ide, persons.0), HttpState::Sending);
+    let hung_up = |s: &Server| {
+        s.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| *l == "hung up")
+            .count()
+    };
+    assert_eq!(hung_up(&f.server), 1);
 }
 
 #[test]
