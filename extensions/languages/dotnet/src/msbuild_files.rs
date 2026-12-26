@@ -110,8 +110,14 @@ fn in_output(path: &Path) -> bool {
 
 /// `base` + `path`, with `..` worked out as MSBuild does: by name.
 fn at(base: &Path, path: &str) -> PathBuf {
+    let path = path.trim();
+    if cfg!(windows)
+        && let Some(path) = verbatim(path)
+    {
+        return PathBuf::from(path);
+    }
     let mut out = PathBuf::new();
-    for part in base.join(path.trim().replace('\\', "/")).components() {
+    for part in base.join(path.replace('\\', "/")).components() {
         match part {
             Component::ParentDir => {
                 out.pop();
@@ -121,6 +127,28 @@ fn at(base: &Path, path: &str) -> PathBuf {
         }
     }
     out
+}
+
+/// A path of Windows' `\\?\` form with `/` and `..` worked out: the system
+/// takes both for names there. A folder in this form with more behind it
+/// comes from `$(MSBuildThisFileDirectory)..\x`.
+fn verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            // Never above the drive.
+            ".." if parts.len() > 1 => {
+                parts.pop();
+            }
+            ".." => {}
+            part => parts.push(part),
+        }
+    }
+    // The root of a drive ends in a separator.
+    let end = if parts.len() == 1 { "\\" } else { "" };
+    Some(format!(r"\\?\{}{end}", parts.join("\\")))
 }
 
 struct Files<'a> {
@@ -775,6 +803,25 @@ fn unescape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_verbatim_path_is_worked_out_by_name() {
+        for (path, is) in [
+            (
+                r"\\?\C:\w\obj/../../packages/a.props",
+                r"\\?\C:\packages\a.props",
+            ),
+            (
+                r"\\?\C:\w\App/..\..\Common\one.any",
+                r"\\?\C:\Common\one.any",
+            ),
+            (r"\\?\C:\w\.\a//b", r"\\?\C:\w\a\b"),
+            (r"\\?\C:\..\..", r"\\?\C:\"),
+        ] {
+            assert_eq!(verbatim(path).as_deref(), Some(is), "{path}");
+        }
+        assert_eq!(verbatim(r"C:\w\a"), None);
+    }
 
     struct Case {
         _dir: tempfile::TempDir,
