@@ -1051,4 +1051,4 @@ Extended run [48922569458](https://github.com/rowan-smith/Sorite/actions/runs/48
 
 ### Platforms {#em-016a-platforms}
 
-The hostile suite passed on Linux and Windows in run [51984312701](https://github.com/rowan-smith/Sorite/actions/runs/51984312701) on `5144bcdf` (manual CI job `extension_runtime`). macOS: **not verified yet**, that job still waits for a machine.
+The hostile suite passed on Linux and Windows in run [51984312701](https://github.com/rowan-smith/Sorite/actions/runs/51984312701) on `5144bcdf` (manual CI job `extension_runtime`). macOS: **not verified**: that job was cancelled for lack of a machine.

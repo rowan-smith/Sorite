@@ -4222,7 +4222,7 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 
 ## P4-039A: experimental workspace host in WSL {#p4-039a}
 
-**State: built as an experiment on 2026-12-26. Not production-ready, in no product build, and not yet tried in WSL itself.** How to try it: [WSL experiment](../development/wsl-experiment.md).
+**State: built as an experiment on 2026-12-26. Not production-ready and in no product build.** It works in a real WSL 2 distribution on a CI machine. How to try it: [WSL experiment](../development/wsl-experiment.md).
 
 | Requirement | Result |
 |---|---|
@@ -4248,18 +4248,22 @@ In that run the Linux and macOS Rust jobs passed. Both native macOS builds were 
 | Protocol over the loopback, 21 tests | Passed, 8 more times without a failure | **Not verified yet** | **Not verified yet** |
 | The window | Passed | Not verified | Not verified |
 | The steps of the WSL test, against the host in an environment as empty as WSL gives it | Passed | | |
-| A real distribution | | **Not verified yet**: manual job `wsl_experiment` | |
+| A real distribution (`wsl_real`) | | Passed in run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51990998517) on `82c3de19`: Ubuntu 24.04, WSL 3.0.5, kernel 6.18 | |
 
 ### Measurements {#p4-039a-measurements}
 
-One run on the Linux VM with an unoptimised build, host and window on the same machine. They say nothing about WSL.
+One run on the Linux VM with an unoptimised build, host and window on the same machine. The WSL column is one run on the CI machine, also unoptimised, with everything started for the first time.
 
-| | |
-|---|---|
-| Connected, folder open | 32 ms |
-| Tasks found; `cargo run` ended | 16 ms; 117 ms |
-| First problem from rust-analyzer, in text that is not saved | 2.7 s after typing, with the server's start |
-| Connected again after the host was killed | 32 ms |
+| | Linux VM | WSL |
+|---|---|---|
+| Connected, folder open | 32 ms | 5.7 s |
+| Tasks found | 16 ms | 3.4 s |
+| `cargo run` ended | 117 ms (already built) | 8.5 s (with its first build) |
+| First problem from rust-analyzer, in text that is not saved | 2.7 s after typing | 6.8 s after typing |
+| Connected again | 32 ms after the host was killed | 3.4 s after the whole distribution was stopped |
+| Text typed while disconnected saved there | 30 ms | 3.7 s |
+
+Why WSL took seconds for steps that take milliseconds on the VM was not examined.
 
 ### Limits {#p4-039a-limits}
 
@@ -4775,7 +4779,7 @@ Delivered means that the requirement is in the product and that its tests passed
 | [P4-037](#p4-037) | 5 of 5 |  |
 | [P4-037A](#p4-037a) | 5 of 6 | Partial: Live recording for Java only; on Windows not for a program Maven or Gradle started. |
 | [P4-038](#p4-038) | 1 of 4 | Partial: Development containers are recognised; building and starting one waits for the Docker packages. Not delivered: Services started together from a Compose file: DS-011. Not delivered: Execution profiles for each environment: assessed, not built. |
-| [P4-039](#p4-039) | 2 of 3 | Deferred: The slice on WSL is P4-039A, approved on 2026-12-26 and built as an [experiment](#p4-039a), not verified in WSL. |
+| [P4-039](#p4-039) | 2 of 3 | Deferred: The slice on WSL is P4-039A, approved on 2026-12-26 and built as an [experiment](#p4-039a). |
 | [P4-040](#p4-040) | 6 of 6 |  |
 | [P4-041](#p4-041) | 6 of 6 |  |
 | [P4-042](#p4-042) | 5 of 5 |  |
