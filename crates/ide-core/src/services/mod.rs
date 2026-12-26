@@ -338,6 +338,9 @@ struct Connection {
     next_changes: Option<Instant>,
     /// A read of changed resources is on its way.
     reading_changes: bool,
+    /// What changed while a list was being read: its answer may be older
+    /// than the change.
+    changed_meanwhile: BTreeSet<NodeId>,
     sampler: Option<streams::Sampler>,
 }
 
@@ -1172,6 +1175,7 @@ impl ServicesState {
             c.unwatched = None;
             c.next_changes = None;
             c.reading_changes = false;
+            c.changed_meanwhile.clear();
             if let Some((ticket, _)) = c.watch.take()
                 && let Some(watch) = self.watches.get(&ticket)
             {
@@ -1542,6 +1546,21 @@ impl ServicesState {
                 return;
             }
         };
+        let ids: Vec<NodeId> = read
+            .nodes
+            .iter()
+            .filter(|n| c.changed_meanwhile.contains(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        if !ids.is_empty()
+            && let Some((_, changes)) = &c.watch
+        {
+            changes.report(ide_contracts::ServiceChange::Nodes { ids });
+        }
+        let reading = |(key, l): (&Option<NodeId>, &List)| *key != parent && l.ticket.is_some();
+        if !c.lists.iter().any(reading) {
+            c.changed_meanwhile.clear();
+        }
         // Make room: what has not been shown for the longest time goes
         // first, and what still does not fit is not kept.
         let kept = if appending {
@@ -1784,6 +1803,9 @@ impl ServicesState {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
+            // A changed resource may now belong in a narrowed list, or no
+            // longer.
+            let narrowed = !self.pushed_filter(id).facets.is_empty();
             let c = self.connections.get_mut(&id).expect("listed above");
             let due = *c.next_changes.get_or_insert(cx.now);
             if c.reading_changes || cx.now < due {
@@ -1793,10 +1815,19 @@ impl ServicesState {
             let Some(changes) = c.watch.as_ref().map(|(_, s)| s.take()) else {
                 continue;
             };
-            if changes.all {
+            if changes.all || narrowed && !changes.nodes.is_empty() {
                 c.all_stale();
                 Self::changed(cx, id, Vec::new());
                 continue;
+            }
+            if c.lists.values().any(|l| l.ticket.is_some()) {
+                c.changed_meanwhile.extend(changes.nodes.iter().cloned());
+                if c.changed_meanwhile.len() > MAX_CHANGED_NODES {
+                    c.changed_meanwhile.clear();
+                    for list in c.lists.values_mut().filter(|l| l.ticket.is_some()) {
+                        list.stale = true;
+                    }
+                }
             }
             let mut told: BTreeSet<NodeId> = BTreeSet::new();
             let mut whole = false;
@@ -2481,6 +2512,15 @@ impl Subsystem for ServicesState {
             w.cancel.cancel();
         }
         self.supervisor.shutdown(Duration::from_secs(2));
+        self.tools.remove_settings();
+    }
+}
+
+/// Also for a session that goes without being shut down: what follows a
+/// service would go on otherwise.
+impl Drop for ServicesState {
+    fn drop(&mut self) {
+        Subsystem::shutdown(self);
     }
 }
 

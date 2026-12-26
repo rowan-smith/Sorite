@@ -37,7 +37,38 @@ api = "^0.1"
 id = "docker"
 title = "Docker"
 access_note = "Somebody who can use this engine can read and change every file on the computer it runs on, as its administrator."
-resource_kinds = [{ id = "engine", title = "Engine", icon = "gear" }]
+filters_text = true
+resource_kinds = [
+  { id = "engine", title = "Engine", icon = "gear" },
+  { id = "projects", title = "Compose projects", icon = "folder" },
+  { id = "project", title = "Compose project", icon = "list" },
+  { id = "compose-service", title = "Compose service", icon = "folder" },
+  { id = "containers", title = "Containers", icon = "folder" },
+  { id = "container", title = "Container", icon = "terminal" },
+  { id = "images", title = "Images", icon = "folder" },
+  { id = "image", title = "Image", icon = "copy" },
+  { id = "volumes", title = "Volumes", icon = "folder" },
+  { id = "volume", title = "Volume", icon = "file" },
+  { id = "networks", title = "Networks", icon = "folder" },
+  { id = "network", title = "Network", icon = "link" },
+]
+
+[[contributes.services.facets]]
+id = "state"
+title = "Containers"
+values = [
+  { id = "running", title = "Running" },
+  { id = "unhealthy", title = "Unhealthy" },
+  { id = "paused", title = "Paused" },
+  { id = "restarting", title = "Restarting" },
+  { id = "exited", title = "Exited" },
+  { id = "created", title = "Created" },
+]
+
+[[contributes.services.facets]]
+id = "use"
+title = "Images, volumes and networks"
+values = [{ id = "unused", title = "Not used by a container" }]
 
 [[contributes.services.connection_kinds]]
 id = "engine"
@@ -69,6 +100,36 @@ refuse_env = ["DOCKER_*", "BUILDX_*", "BUILDKIT_*", "COMPOSE_*", "HTTP_PROXY", "
 [[contributes.services.program.commands]]
 id = "version"
 words = ["version"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "containers"
+words = ["container", "ls", "--all", "--no-trunc"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "images"
+words = ["image", "ls", "--no-trunc"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "volumes"
+words = ["volume", "ls"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "networks"
+words = ["network", "ls", "--no-trunc"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "events"
+words = ["events"]
 classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 

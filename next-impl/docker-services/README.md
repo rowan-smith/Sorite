@@ -29,7 +29,6 @@
 
 ## Order
 
-- 008 — Docker resource discovery and the live tree (`008-docker-inventory.md`)
 - 009 — Container lifecycle, inspection, logs and terminals (`009-container-lifecycle-inspect-logs-terminal.md`)
 - 010 — Checkpoint B: Docker management MVP (`010-checkpoint-b.md`)
   - **Checkpoint: stop for owner review.**

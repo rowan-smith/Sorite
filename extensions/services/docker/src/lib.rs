@@ -1,12 +1,16 @@
 //! The Docker service (DS-007, ADR 0067 to 0069): engines on this computer,
 //! reached through the installed Docker CLI. The provider says where a
 //! connection leads and names commands its manifest declares; the host
-//! checks, runs and stops them. It keeps no state.
+//! checks, runs and stops them. Between two calls it keeps at most the one
+//! list whose pages are being read.
 
+mod events;
 mod place;
+mod tree;
 mod version;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ide_contracts::services::{
     ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, OperationSink, ServiceProvider,
@@ -17,6 +21,7 @@ use ide_contracts::{
 };
 
 use place::Address;
+use tree::{ENGINE, Group, Reading, Target};
 use version::{Side, Versions};
 
 /// The service this provider answers for, declared in `extension.toml`.
@@ -24,12 +29,11 @@ pub const KIND: &str = "sorite.docker/docker";
 /// Where Docker's programs live, read by the toolchain service.
 pub const TOOLCHAIN_PROBES: &str = include_str!("toolchain.toml");
 
-const ENGINE: &str = "engine";
-
 /// Answers for Docker engines.
 #[derive(Debug, Clone)]
 pub struct Docker {
     home: Option<PathBuf>,
+    reading: Arc<Reading>,
 }
 
 impl Default for Docker {
@@ -41,7 +45,10 @@ impl Default for Docker {
 impl Docker {
     /// For the person whose home folder this is.
     pub fn for_home(home: Option<PathBuf>) -> Self {
-        Self { home }
+        Self {
+            home,
+            reading: Arc::default(),
+        }
     }
 
     fn address(&self, to: &ConnectionContext) -> Result<Address, ContractError> {
@@ -100,6 +107,12 @@ impl Docker {
     }
 }
 
+fn gone() -> ContractError {
+    ContractError::Unavailable {
+        reason: "it is not there any more".into(),
+    }
+}
+
 fn name_of(server: &Side) -> String {
     if server.platform.name.is_empty() {
         "Docker Engine".into()
@@ -130,13 +143,18 @@ impl ServiceProvider for Docker {
         to: &ConnectionContext,
         request: &ChildrenRequest,
     ) -> Result<ChildrenPage, ContractError> {
-        if request.parent.is_some() {
-            return Ok(ChildrenPage::default());
+        if let Some(parent) = &request.parent {
+            return match Target::of(parent) {
+                Some(target) => tree::children(to, target, request, &self.reading),
+                None => Ok(ChildrenPage::default()),
+            };
         }
+        let mut nodes = vec![Self::engine(to)?];
+        nodes.extend(Group::ALL.map(Group::node));
         Ok(ChildrenPage {
-            nodes: vec![Self::engine(to)?],
+            total: Some(nodes.len() as u64),
+            nodes,
             next: None,
-            total: Some(1),
         })
     }
 
@@ -146,18 +164,32 @@ impl ServiceProvider for Docker {
         to: &ConnectionContext,
         ids: &[NodeId],
     ) -> Result<Vec<ResourceNode>, ContractError> {
-        if ids.iter().any(|i| i.as_str() == ENGINE) {
-            return Ok(vec![Self::engine(to)?]);
+        let targets: Vec<_> = ids
+            .iter()
+            .filter_map(|id| Some((id, Target::of(id)?)))
+            .collect();
+        let mut found = tree::nodes(to, &targets)?;
+        if targets.iter().any(|(_, t)| *t == Target::Engine) {
+            found.push(Self::engine(to)?);
         }
-        Ok(Vec::new())
+        Ok(found)
     }
 
     fn detail(
         &self,
         _: &CallContext,
         to: &ConnectionContext,
-        _: &NodeId,
+        node: &NodeId,
     ) -> Result<Detail, ContractError> {
+        let target = Target::of(node).ok_or_else(gone)?;
+        if target != Target::Engine {
+            let (title, section) = tree::detail(to, target)?.ok_or_else(gone)?;
+            return Ok(Detail {
+                title,
+                sections: vec![section],
+                truncated: false,
+            });
+        }
         let (all, server) = Self::version(to)?;
         let row = |key: &str, value: &str| DetailField {
             key: key.into(),
@@ -215,10 +247,12 @@ impl ServiceProvider for Docker {
 
     fn watch(
         &self,
-        _: &CallContext,
-        _: &ConnectionContext,
-        _: &ChangeSink,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        changes: &ChangeSink,
     ) -> Result<(), ContractError> {
-        Err(ContractError::Unsupported)
+        events::watch(cx, to, changes, &self.reading, || {
+            Self::version(to).map(|_| ())
+        })
     }
 }

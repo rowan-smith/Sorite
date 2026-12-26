@@ -550,6 +550,71 @@ Session 21 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 - **Contexts only from `~/.docker`**, not from another `DOCKER_CONFIG`.
 - **Windows:** who owns a named pipe is not checked. That needs a system call Sorite does not have.
 - **Not tried:** Docker Desktop, and any engine on macOS or Windows. There the stand-in is used.
-- **Nothing is followed**: the window is refreshed by hand until DS-008.
+- **Nothing is followed**: the window is refreshed by hand. No longer so since [DS-008](#ds-008).
 - `docker context create` with a socket in a folder everybody may write to is refused by Sorite although Docker accepts it.
 
+
+## DS-008: what an engine has, and following it {#ds-008}
+
+Done on 2026-12-26 on Linux, with the same engine and tools as [DS-007](#ds-007). What people see is in the [Docker guide](../guides/docker.md#see-what-is-there).
+
+![The Services window in the light theme with a Compose project open. One of its services is unhealthy; its container is selected and its details are shown.](/img/docs/guides/services/tree-light.png)
+
+### What changed {#ds-008-changes}
+
+| Where | What |
+|---|---|
+| `extensions/services/docker` | `tree.rs`: projects, containers, images, volumes and networks as rows, their details, filters and pages. `events.rs`: one `docker events` for each connection on screen |
+| `crates/ide-core/src/services` | A list narrowed by a facet is read again when something in it changes. A change that comes while a list is being read is not lost. The settings folders of programs are removed when a session ends |
+| `apps/desktop` | A choice beside the filter names what it narrows: "Containers: Unhealthy", not only "Unhealthy" |
+| `tools/docs/services-demo.sh` | The Compose project of the screenshots, made without a registry |
+
+### Decisions {#ds-008-decisions}
+
+- **Compose projects come from the labels** Compose puts on its containers, which is how `docker compose ls` finds them. No plugin runs. A project without a container is therefore not listed.
+- **The format names every field.** `--format json` would also print each container's command line and all labels, and both can hold secrets. They are never read.
+- **`label:` in the filter goes to the engine**; other text is compared by Sorite with names, images, ids, projects and services.
+- **An image is a name with its id.** A name can move to another image, and what a person is asked about later (DS-009) has to be the one they saw.
+- **No time that grows.** A row says "Running", not "Up 3 minutes", which would be wrong a minute later. The details give Docker's own words of the moment they were read.
+- **One list is kept while its pages are read.** The first version listed everything again for each page. The list goes when anything changes, after 30 s, and with its last page.
+
+### Requirements {#ds-008-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| R5.1 to R5.4 in the tree, R3: groups, kinds and states | Done | `tree.rs` tests; stand-in tests in `crates/ide-services/tests/docker.rs`; the real engine in `docker_real.rs` |
+| One watch for each connection on screen, mapped to changed rows | Done | `what_happens_outside_sorite_appears_in_the_tree` (create, start, rename, end, remove, with a real engine) |
+| Restart with growing pauses; a reconnection reads everything again | Done | `a_restarted_engine_is_followed_again` (real engine). Tries after 0.5, 1, 2, 4 and 7.5 s, then the connection says that the engine stopped answering |
+| Filters by text, state, unused and label | Done | Stand-in and real engine; the filter also finds a container on a page nobody read |
+| 5,000 containers | Done | Measurements below |
+| No polling, nothing while hidden | Done | The watch belongs to the window and ends 30 s after it is hidden (core, since DS-002); `the_pages_of_a_long_list_are_read_once` counts the programs |
+| Output has bounds | Done | Lines and answers by the core's limits for programs; at most 256 changed rows at a time, more means reading again |
+
+### Measurements {#ds-008-measurements}
+
+On the Linux VM (4 cores), Docker Engine 29.9.3. The 5,000 containers were created, not started; optimised build.
+
+| | First version | Now |
+|---|---|---|
+| First 500 of 5,000 containers | 2.89 s | 2.41 s |
+| All 5,000 (ten pages) | 36.98 s | 4.79 s |
+| Longest time the session was busy at once | 1.35 ms | 0.68 ms |
+
+The engine alone needs more than 2 s to list 5,000 containers here, which is most of the first page. One run each, so the first and third row are not a claimed improvement; the second is ten lists against one. A change made with `docker` in a terminal was on screen after 18 to 195 ms.
+
+### Found on the way {#ds-008-found}
+
+- **A change could be lost** (core). When something changed after the engine had read its answer and before Sorite had it, the old state stayed on screen. `a_change_during_a_read_is_seen` fails without the fix.
+- **A settings folder stayed behind** when a session ended while a watch was running. It is removed at the end of the session.
+- **The screenshots showed two mistakes in words.** A service with an unhealthy container said "Running", in red: the difference was only a colour. And a chosen filter did not say what it filters.
+
+### Used with Sorite itself {#ds-008-dogfooding}
+
+Session 27 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the finished change: 8 calls, none refused, 224 s, of which 222 s in five calls for rust-analyzer to load, twice as long as before because a full check ran beside it. The question was whether a resource's details can be overtaken by a change as lists could. The references to three fields (0.4 to 0.7 s each) gave every place to read. They cannot: an open detail is marked and read once more. Reading those places showed that remembered changes were kept after a disconnect, which did no harm and is removed. No saving of time or tokens is claimed.
+
+### Limits {#ds-008-limits}
+
+- **It only looks.** Start, stop, logs and terminals are DS-009; images, volumes and networks can be removed from DS-012 on.
+- An image's use is what the engine counts; an engine that does not count shows only images without a name as unused.
+- Environment variables, ports in detail, mounts and labels are not in the details yet: they need `docker inspect` and its hiding of secrets (DS-009).
+- Docker Desktop, and any engine on macOS or Windows: not tried. There the stand-in is used.

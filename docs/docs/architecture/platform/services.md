@@ -7,7 +7,7 @@ sidebar_label: Services
 
 :::info[Status]
 
-**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). DS-005 added the [one way a provider runs a program](#programs), [terminals](#terminals) and [run configurations](#runs). DS-007 added the first product extension, [Docker](../../guides/docker.md). The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Partly built.** DS-002 built resources, actions, filters, details and the tool window ([as built](#as-built)), and DS-003 streams and measurements ([below](#streams)). DS-004 stored the connections and built the [permission for each](#access). DS-005 added the [one way a provider runs a program](#programs), [terminals](#terminals) and [run configurations](#runs). DS-007 added the first product extension, [Docker](../../guides/docker.md), and DS-008 what its engine has. The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -264,6 +264,8 @@ An operation whose result is unknown (the process was killed, the connection dro
 ### Incremental updates
 
 - A shown connection has **one watch** (for Docker, one `docker events` process). A change names nodes; the core invalidates those cache entries and marks `Invalidation::Services { connection }` with the set of changed node ids (coalesced, at most 256, else the subtree or the whole connection).
+- **A change can overtake a list.** While a list is being read, the core remembers which nodes changed (at most 256, else the list is read again) and reads those once more when the list is there. A list narrowed by a facet is read again as a whole, because a change can add a row to it or take one away.
+- **A provider may keep the list whose pages are being read**, so that every page does not ask for everything. Docker's keeps one, for at most 30 seconds and until anything changes.
 - Frontends re-request only expanded nodes that changed. A reconnection or an overflowing event queue is treated as `All` for that connection and advances its epoch, the same way a target resynchronises (ADR 0057).
 - With no Services view shown for a connection, its watch stops after a grace period (30 s). Nothing polls while hidden.
 
@@ -425,8 +427,8 @@ The same contract serves all four: frontends see only pages, details, streams an
 
 | Proposal item | Kind or action | Class | CLI (structured argv, JSON output) |
 |---|---|---|---|
-| Discovery | groups `containers`, `images`, `volumes`, `networks`, `compose-projects` | Inspect | `docker container ls --all --no-trunc --format json`, `docker image ls --format json`, `docker volume ls --format json`, `docker network ls --format json`, `docker compose ls --all --format json` |
-| Updates | watch | Inspect | `docker events --format json` (one process per shown connection) |
+| Discovery (built) | groups `projects`, `containers`, `images`, `volumes`, `networks` | Inspect | `docker container ls --all --no-trunc --format …`, likewise `image ls`, `volume ls`, `network ls`. The format names the fields that are shown, one JSON record on each line, so that other labels and the command line of a container are never read. Projects come from the labels Compose puts on its containers, without its plugin |
+| Updates (built) | watch | Inspect | `docker events --since … --format …` (one process per shown connection) |
 | Inspect | detail | Inspect | `docker inspect --type <kind> <id>`; environment values sensitive by default |
 | Start, stop, restart, pause, resume | container actions | Operate | `docker container start <id>`, likewise `stop`, `restart`, `pause`, `unpause` |
 | Remove container, image, volume, network; prune | actions | Destroy (confirmed) | `docker container rm`, `docker image rm`, … |
@@ -437,4 +439,4 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Compose | project and service kinds | as above | `docker compose --project-name <p> --file <f>… config --format json`, `ps`, `up --detach`, `stop`, `restart`, `build`, `logs --follow` |
 | Build, pull, tag, push | image actions | Execute (build), Operate with network consent (pull, push) | `docker buildx build --progress rawjson …` or `docker build`, `docker image pull`, `tag`, `push` |
 
-Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. Only the engine itself is shown so far; the rest of the table is DS-008 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.
+Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. The two rows marked as built and a detail made from the same lists exist; the rest of the table is DS-009 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.

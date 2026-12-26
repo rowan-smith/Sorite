@@ -238,10 +238,8 @@ fn nothing_runs_before_a_person_allows_it_and_then_only_as_declared() {
             panic!("{call:?}")
         };
         assert_eq!(*config, "--config");
-        assert_eq!(
-            rest,
-            ["--host", &engine.address, "version", "--format", "json"]
-        );
+        assert_eq!(rest[..2], ["--host", &engine.address]);
+        assert!(["version", "events"].contains(&rest[2]), "{rest:?}");
         folders.push(PathBuf::from(folder));
         for changes in ["DOCKER_", "BUILDX_", "BUILDKIT_", "COMPOSE_"] {
             let named = format!("env {changes}");
@@ -395,4 +393,301 @@ fn taking_it_back_and_turning_docker_off_stop_what_runs() {
     f.ide.set_extension_enabled("sorite.docker", true).unwrap();
     f.ide.service_connect(c);
     f.connected(c);
+}
+
+fn node(id: &str) -> NodeId {
+    NodeId::parse(id).unwrap()
+}
+
+/// One line of `docker container ls` as the provider asks for it.
+fn container(id: &str, name: &str, state: &str, project: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","names":"{name}","image":"shop:1","state":"{state}","status":"{state}","ports":"","created":"","networks":"","mounts":"","project":"{project}","service":"web","files":""}}"#
+    ) + "\n"
+}
+
+fn event(kind: &str, action: &str, id: &str, project: &str) -> String {
+    format!(
+        r#"{{"type":"{kind}","action":"{action}","id":"{id}","project":"{project}","service":"web"}}"#
+    ) + "\n"
+}
+
+/// The rows under `parent`, as `label status`, while it is on screen.
+fn rows(ide: &mut Ide, c: ServiceConnectionId, parent: &str) -> Vec<String> {
+    let parent = node(parent);
+    ide.service_expand(c, Some(&parent));
+    let Some(list) = ide.service_children(c, Some(&parent)) else {
+        return Vec::new();
+    };
+    let status = |n: &ide_core::contracts::ResourceNode| {
+        n.status
+            .as_ref()
+            .map(|s| s.label.clone())
+            .unwrap_or_default()
+    };
+    let rows = list.nodes.iter();
+    rows.map(|n| format!("{} {}", n.label, status(n)).trim().to_owned())
+        .collect()
+}
+
+impl Fixture {
+    /// A connection whose groups were read.
+    fn open(&mut self) -> (Engine, ServiceConnectionId) {
+        self.says("events.out", "");
+        let engine = Engine::new(&self.base, "engine");
+        let c = self.add("engine", &[("address", &engine.address)]);
+        self.allow(c);
+        self.connected(c);
+        self.wait("the groups", |ide| {
+            ide.service_expand(c, None);
+            ide.service_children(c, None)
+                .is_some_and(|l| l.nodes.len() == 6)
+        });
+        (engine, c)
+    }
+
+    fn happens(&self, event: &str) {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.bin.join("events.out"))
+            .unwrap();
+        file.write_all(event.as_bytes()).unwrap();
+    }
+
+    fn shows(&mut self, c: ServiceConnectionId, parent: &str, want: &[&str]) {
+        self.wait(&format!("{want:?} under {parent}"), |ide| {
+            rows(ide, c, parent) == want
+        });
+    }
+
+    fn count(&self, word: &str) -> usize {
+        let calls = self.calls();
+        calls.iter().filter(|c| c.iter().any(|a| a == word)).count()
+    }
+}
+
+/// DS-008: the tree follows what the engine says, and reads again only
+/// what that touches.
+#[test]
+fn the_tree_follows_what_the_engine_says() {
+    let mut f = fixture();
+    let (api, db) = ("a1", "d1");
+    let both = container(api, "api", "running", "shop") + &container(db, "db", "exited", "");
+    f.says("container.out", &both);
+    f.says(
+        "image.out",
+        "{\"id\":\"sha256:e1\",\"repository\":\"shop\",\"tag\":\"1\",\"size\":\"9MB\",\"containers\":\"1\"}\n",
+    );
+    let (_engine, c) = f.open();
+    f.shows(c, "containers", &["api Running", "db Exited"]);
+    f.shows(c, "projects", &["shop Running"]);
+    f.shows(c, "p:shop", &["web Running"]);
+    f.shows(c, "s:4:shopweb", &["api Running"]);
+    f.shows(c, "images", &["shop:1"]);
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+
+    // It stops: its two rows and those that count it, and no list of images.
+    let images = f.count("image");
+    let stopped = container(api, "api", "exited", "shop") + &container(db, "db", "exited", "");
+    f.says("container.out", &stopped);
+    f.happens(&event("container", "die", api, "shop"));
+    f.shows(c, "containers", &["api Exited", "db Exited"]);
+    f.shows(c, "s:4:shopweb", &["api Exited"]);
+    f.shows(c, "projects", &["shop Stopped"]);
+    assert_eq!(f.count("image"), images);
+
+    // Renamed, created and removed.
+    let renamed =
+        container(api, "front", "exited", "shop") + &container("e1", "new", "created", "");
+    f.says("container.out", &renamed);
+    f.happens(&event("container", "rename", api, "shop"));
+    f.shows(c, "containers", &["front Exited", "new Created"]);
+
+    // A check of a container's health runs a command. Nothing is read.
+    let before = f.calls().len();
+    f.happens(&event("container", "exec_start: sh -c secret", api, "shop"));
+    let end = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < end {
+        f.ide.poll(Instant::now());
+        rows(&mut f.ide, c, "containers");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(f.calls().len(), before);
+    assert_eq!(f.count("events"), 1, "one for the whole connection");
+}
+
+/// A thousand events cost a few reads, not a thousand.
+#[test]
+fn a_burst_of_events_is_read_once_for_all() {
+    let mut f = fixture();
+    f.says("container.out", "");
+    let (_engine, c) = f.open();
+    f.shows(c, "containers", &[]);
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+    let before = f.count("container");
+    let all: String = (0..1000)
+        .map(|i| container(&format!("{i:04x}"), &format!("n{i:04}"), "running", ""))
+        .collect();
+    f.says("container.out", &all);
+    let burst: String = (0..1000)
+        .map(|i| event("container", "create", &format!("{i:04x}"), ""))
+        .collect();
+    f.happens(&burst);
+    f.wait("a full page", |ide| rows(ide, c, "containers").len() == 500);
+    let list = f
+        .ide
+        .service_children(c, Some(&node("containers")))
+        .unwrap();
+    assert_eq!((list.total, list.more), (Some(1000), true));
+    f.wait("the rest", |ide| {
+        // Asked for again if a change is being read just then.
+        ide.service_more(c, Some(&node("containers")));
+        rows(ide, c, "containers").len() == 1000
+    });
+    let reads = f.count("container") - before;
+    assert!(reads <= 20, "{reads} reads for 1000 events");
+}
+
+/// All pages come from one list, unless something changed since.
+#[test]
+fn the_pages_of_a_long_list_are_read_once() {
+    let mut f = fixture();
+    let all = |state: &str| -> String {
+        (0..1200)
+            .map(|i| container(&format!("{i:04x}"), &format!("n{i:04}"), state, ""))
+            .collect()
+    };
+    f.says("container.out", &all("running"));
+    let (_engine, c) = f.open();
+    let parent = node("containers");
+    f.wait("the first page", |ide| {
+        rows(ide, c, "containers").len() == 500
+    });
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+    for want in [1000, 1200] {
+        f.wait("the next page", |ide| {
+            ide.service_more(c, Some(&parent));
+            rows(ide, c, "containers").len() >= want
+        });
+    }
+    assert_eq!(f.count("container"), 1);
+
+    // One stopped: it is read, and a new first page is a new list.
+    f.says("container.out", &all("exited"));
+    f.happens(&event("container", "die", "0007", ""));
+    f.wait("its state", |ide| {
+        rows(ide, c, "containers")[7] == "n0007 Exited"
+    });
+    f.ide.service_refresh(c);
+    f.wait("all of them", |ide| {
+        let rows = rows(ide, c, "containers");
+        rows.len() == 1200 && rows.iter().all(|r| r.ends_with("Exited"))
+    });
+    assert_eq!(f.count("container"), 3);
+}
+
+/// A change that comes while a list is being read is not lost.
+#[test]
+fn a_change_during_a_read_is_seen() {
+    let mut f = fixture();
+    f.says("container.out", &container("a1", "api", "running", ""));
+    let (_engine, c) = f.open();
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+    // The program has read its answer and is slow to give it.
+    f.says("container.late", "");
+    f.wait("the read", |ide| {
+        rows(ide, c, "containers");
+        ide.service_programs_for_test() == 2
+    });
+    while !f.bin.join("container.read").exists() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    f.says("container.out", &container("a1", "api", "exited", ""));
+    f.happens(&event("container", "die", "a1", ""));
+    let end = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < end {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::fs::remove_file(f.bin.join("container.late")).unwrap();
+    f.shows(c, "containers", &["api Exited"]);
+}
+
+/// The engine restarts: the tree is read again once it answers.
+#[test]
+fn an_engine_that_comes_back_is_read_again() {
+    let mut f = fixture();
+    f.says("container.out", &container("a1", "api", "running", ""));
+    let (_engine, c) = f.open();
+    f.shows(c, "containers", &["api Running"]);
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+    f.says("version.code", "1");
+    f.says(
+        "version.out",
+        r#"{"Client":{"Version":"29.9.3"},"Server":null}"#,
+    );
+    f.says("events.end", "");
+    f.says("container.out", &container("a1", "api", "exited", ""));
+    let asked = f.count("version");
+    let end = Instant::now() + Duration::from_secs(20);
+    while f.count("version") == asked {
+        assert!(Instant::now() < end, "nobody looked");
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::remove_file(f.bin.join("events.end")).unwrap();
+    std::fs::remove_file(f.bin.join("version.code")).unwrap();
+    f.says("version.out", VERSION);
+    f.shows(c, "containers", &["api Exited"]);
+    assert_eq!(view(&f.ide, c).unwatched, None);
+}
+
+/// A person narrows the tree: words for the names, `label:` for labels,
+/// and the choices of the service.
+#[test]
+fn the_tree_is_narrowed_by_name_label_and_state() {
+    use ide_core::contracts::ServiceFilter;
+    let mut f = fixture();
+    let all = container("a1", "api", "running", "shop") + &container("d1", "db", "exited", "");
+    f.says("container.out", &all);
+    let (_engine, c) = f.open();
+    f.shows(c, "containers", &["api Running", "db Exited"]);
+    let filter = |text: &str, state: Option<&str>| ServiceFilter {
+        text: text.into(),
+        facets: state
+            .map(|s| ("state".to_owned(), s.to_owned()))
+            .into_iter()
+            .collect(),
+    };
+    f.ide.service_filter(c, filter("AP label:team=a", None));
+    f.shows(c, "containers", &["api Running"]);
+    let last = f.calls().into_iter().rev();
+    let last = last.into_iter().find(|c| c.contains(&"container".into()));
+    assert!(last.unwrap().contains(&"--filter=label=team=a".into()));
+
+    f.ide.service_filter(c, filter("", Some("running")));
+    f.shows(c, "containers", &["api Running"]);
+    // What starts now belongs in the narrowed list.
+    f.says("container.out", &all.replace("exited", "running"));
+    f.happens(&event("container", "start", "d1", ""));
+    f.shows(c, "containers", &["api Running", "db Running"]);
+}
+
+/// What the engine or the program says wrongly is told, not guessed at.
+#[test]
+fn a_list_that_cannot_be_read_says_why() {
+    let mut f = fixture();
+    f.says("container.out", "{\"id\":\"a1\"}\n<html>\n");
+    f.says("volume.code", "1");
+    f.says("volume.err", "the engine is on fire");
+    let (_engine, c) = f.open();
+    for (group, why) in [("containers", "cannot read"), ("volumes", "on fire")] {
+        f.wait(why, |ide| {
+            rows(ide, c, group);
+            ide.service_children(c, Some(&node(group)))
+                .and_then(|l| l.error.clone())
+                .is_some_and(|e| e.contains(why))
+        });
+    }
 }

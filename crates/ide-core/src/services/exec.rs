@@ -189,6 +189,14 @@ impl Tools {
         }
     }
 
+    /// The session ended and its programs with it. A thread that is still
+    /// ending may hold a folder, and the process may be gone before it.
+    pub fn remove_settings(&mut self) {
+        for folder in std::mem::take(&mut self.settings).into_values() {
+            let _ = std::fs::remove_dir_all(folder.0.path());
+        }
+    }
+
     pub fn get(&self, kind: &str) -> Result<Arc<Tool>, String> {
         #[cfg(any(test, feature = "testing"))]
         if let Some(program) = self.for_test.get(kind) {

@@ -217,7 +217,8 @@ impl SoriteApp {
                     .values
                     .iter()
                     .find(|v| Some(&v.id) == chosen.as_ref())
-                    .map_or_else(|| format!("Any {}", facet.title), |v| v.title.clone());
+                    .map_or("any", |v| &v.title);
+                let shown = format!("{}: {shown}", facet.title);
                 let name = format!("Filter by {}", facet.title);
                 egui::ComboBox::from_id_salt(("services-facet", &facet.id))
                     .selected_text(shown)

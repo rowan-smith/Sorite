@@ -3844,10 +3844,11 @@ fn bundled_service(theme: &str) {
     settle(&mut h);
     shoot(&mut h, "guides/services/allow", theme);
     h.get_by_label("Allow").click();
-    // The connection itself is the first row.
     let resource = |app: &SoriteApp| {
         let rows = app.services.view.built();
-        rows.iter().rposition(|r| r.selectable()).unwrap_or(0)
+        rows.iter()
+            .position(|r| r.resource_kind.as_deref() == Some("engine"))
+            .unwrap_or(0)
     };
     wait_until(&mut h, "the engine", |app| {
         matches!(
@@ -3862,6 +3863,43 @@ fn bundled_service(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "guides/services/engine", theme);
+
+    // What the engine has: `tools/docs/services-demo.sh` made it there.
+    let row = |app: &SoriteApp, label: &str| {
+        let rows = app.services.view.built();
+        rows.iter().position(|r| r.label == label)
+    };
+    let open = |h: &mut Harness<'static, SoriteApp>, label: &str, shows: &str| {
+        wait_until(h, label, |app| row(app, label).is_some());
+        let key = row(h.state(), label).map(|at| h.state().services.view.built()[at].key.clone());
+        h.state_mut().services.view.toggle(&key.unwrap());
+        wait_until(h, shows, |app| row(app, shows).is_some());
+    };
+    h.state_mut().shell.change_layout(|l| l.panel_height = 520);
+    open(&mut h, "Compose projects", "shop");
+    open(&mut h, "shop", "api");
+    open(&mut h, "Containers", "shop-api-1");
+    let at = row(h.state(), "shop-api-1").unwrap();
+    h.state_mut().services.view.pick(at, Pick::Only);
+    wait_until(&mut h, "its detail", |app| {
+        app.ide.service_counts().running == 0
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/services/tree", theme);
+
+    let app = h.state_mut();
+    app.services
+        .view
+        .facets
+        .insert("state".into(), "unhealthy".into());
+    app.services.view.apply_filter(&mut app.ide);
+    wait_until(&mut h, "the filtered list", |app| {
+        row(app, "shop-web-1").is_none()
+            && row(app, "shop-api-1").is_some()
+            && app.ide.service_counts().running == 0
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/services/filter", theme);
 }
 
 /// A terminal inside a service, and a run configuration that starts

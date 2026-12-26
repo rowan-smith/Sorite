@@ -309,6 +309,7 @@ impl Connection {
             unwatched: None,
             next_changes: None,
             reading_changes: false,
+            changed_meanwhile: BTreeSet::new(),
             sampler: None,
         }
     }
@@ -332,10 +333,8 @@ impl Connection {
 
 impl ServicesState {
     pub(crate) fn load(path: PathBuf) -> Self {
-        let mut state = Self {
-            store: Store::new(path),
-            ..Self::default()
-        };
+        let mut state = Self::default();
+        state.store = Store::new(path);
         if let Some(stored) = state.store.changed() {
             for s in stored {
                 state
