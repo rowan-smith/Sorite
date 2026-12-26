@@ -586,7 +586,11 @@ fn a_problem_in_a_personal_folder_is_counted_and_not_told() {
     f.ide.add_guidance_folder(&folder).unwrap();
     f.approve();
     let report = f.build();
-    assert_eq!((report.state.as_str(), report.warnings), ("built", 2));
+    assert_eq!(
+        (report.state.as_str(), report.warnings),
+        ("built", 2),
+        "{report:?}"
+    );
     let told = format!("{report:?}");
     assert!(told.contains("shared_word"), "{told}");
     assert!(!told.contains("hidden_word"), "{told}");

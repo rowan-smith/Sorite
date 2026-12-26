@@ -102,10 +102,20 @@ pub(crate) fn is_output(above: &Path, name: &str) -> bool {
             .any(|e| is_project(&e.path()))
 }
 
+/// Whether `path` lies where a project's build writes. A folder called
+/// `bin` without a project beside it is one like any other: `~/bin/work`.
 fn in_output(path: &Path) -> bool {
-    path.components().any(|c| {
-        matches!(c, Component::Normal(n) if n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("obj"))
+    path.ancestors().any(|dir| {
+        dir.file_name()
+            .zip(dir.parent())
+            .is_some_and(|(name, above)| is_output(above, &name.to_string_lossy()))
     })
+}
+
+/// The same for a path that is not known in full, by its names alone.
+fn names_output(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|n| n.eq_ignore_ascii_case("bin") || n.eq_ignore_ascii_case("obj"))
 }
 
 /// `base` + `path`, with `..` worked out as MSBuild does: by name.
@@ -157,6 +167,8 @@ struct Files<'a> {
     /// Values of properties, with the folder of the file that sets them.
     properties: BTreeMap<String, BTreeSet<(String, PathBuf)>>,
     projects: BTreeSet<PathBuf>,
+    /// The folders of packages as NuGet's own files name them.
+    named_packages: BTreeSet<(String, PathBuf)>,
     /// Where restored packages lie.
     packages: BTreeSet<PathBuf>,
 }
@@ -172,6 +184,7 @@ pub(crate) fn follow(
         variables,
         properties: BTreeMap::new(),
         projects: BTreeSet::new(),
+        named_packages: BTreeSet::new(),
         packages: BTreeSet::new(),
     };
     files.packages.extend(
@@ -229,25 +242,29 @@ fn is_xml(file: &Path) -> bool {
 impl Files<'_> {
     /// NuGet writes where it put the packages into the files of `obj`.
     fn find_packages(&mut self) {
+        // Worked out without what the build files set: only NuGet's own
+        // files and the environment say where packages are.
+        let alone = Files {
+            root: self.root,
+            variables: self.variables,
+            properties: BTreeMap::new(),
+            projects: BTreeSet::new(),
+            named_packages: BTreeSet::new(),
+            packages: BTreeSet::new(),
+        };
         let mut found = Vec::new();
-        for name in ["nugetpackageroot", "nugetpackagefolders"] {
-            for (value, folder) in self.properties.get(name).into_iter().flatten() {
-                // Only NuGet's own files say so, not a build file.
-                if !folder.ends_with("obj") {
-                    continue;
-                }
-                if let Ok(values) = self.expand(value, folder, 0) {
-                    found.extend(
-                        values
-                            .iter()
-                            .flat_map(|v| v.split(';'))
-                            .filter(|v| !v.trim().is_empty())
-                            .map(|v| at(folder, v))
-                            // The project's own files are followed, whatever
-                            // it says.
-                            .filter(|p| !self.root.starts_with(p) && !p.starts_with(self.root)),
-                    );
-                }
+        for (value, folder) in &self.named_packages {
+            if let Ok(values) = alone.expand(value, folder, 0) {
+                found.extend(
+                    values
+                        .iter()
+                        .flat_map(|v| v.split(';'))
+                        .filter(|v| !v.trim().is_empty())
+                        .map(|v| at(folder, v))
+                        // The project's own files are followed, whatever
+                        // it says.
+                        .filter(|p| !self.root.starts_with(p) && !p.starts_with(self.root)),
+                );
             }
         }
         self.packages.extend(found);
@@ -269,11 +286,27 @@ impl Files<'_> {
         let Some(doc) = xml(file, &text)? else {
             return Ok(());
         };
+        let nugets = folder.ends_with("obj")
+            && file.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy().to_lowercase();
+                n.ends_with(".nuget.g.props") || n.ends_with(".nuget.g.targets")
+            });
         for group in doc
             .descendants()
             .filter(|n| n.tag_name().name().eq_ignore_ascii_case("PropertyGroup"))
         {
             for property in group.children().filter(|n| n.is_element()) {
+                let name = property.tag_name().name();
+                if nugets
+                    && ["NuGetPackageRoot", "NuGetPackageFolders"]
+                        .iter()
+                        .any(|n| name.eq_ignore_ascii_case(n))
+                {
+                    self.named_packages.insert((
+                        property.text().unwrap_or_default().trim().to_owned(),
+                        folder.clone(),
+                    ));
+                }
                 self.properties
                     .entry(property.tag_name().name().to_lowercase())
                     .or_default()
@@ -442,7 +475,8 @@ impl Files<'_> {
                         Err(Without::Tools) => {}
                         // The build makes it, or it cannot be said which
                         // program a command line starts.
-                        Err(Without::Unknown) if command || in_output(&at(folder, piece)) => {}
+                        Err(Without::Unknown)
+                            if command || names_output(piece) || in_output(folder) => {}
                         Err(Without::Unknown) if self.compared(piece, definition) => {}
                         Err(Without::Unknown) if tag == "projectreference" || loaded => {
                             doubt(piece);
@@ -610,7 +644,16 @@ impl Files<'_> {
                 for part in parts {
                     found = found
                         .iter()
-                        .flat_map(|base| part.iter().map(|p| base.join(p.replace('\\', "/"))))
+                        .flat_map(|base| {
+                            part.iter().map(|p| {
+                                // Windows' long form is lost with its `\`.
+                                if verbatim(p).is_some() {
+                                    base.join(p)
+                                } else {
+                                    base.join(p.replace('\\', "/"))
+                                }
+                            })
+                        })
                         .take(MAX_VALUES)
                         .collect();
                 }
@@ -674,6 +717,14 @@ fn add(definition: &mut BuildDefinition, path: PathBuf) -> Result<(), ProviderEr
     Ok(())
 }
 
+/// Whether `path` names several files. The `?` of Windows' long form is no
+/// pattern.
+fn is_pattern(path: &str) -> bool {
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .contains(['*', '?'])
+}
+
 /// One file, or all that a pattern in the last part of the path names.
 fn import(definition: &mut BuildDefinition, base: &Path, value: &str) -> Result<(), ProviderError> {
     let path = at(base, value);
@@ -681,7 +732,7 @@ fn import(definition: &mut BuildDefinition, base: &Path, value: &str) -> Result<
     if value.trim().is_empty() || path == base {
         return Ok(());
     }
-    if !value.contains(['*', '?']) {
+    if !is_pattern(value) {
         // What a build made is another part of it.
         if in_output(&path) && !path.to_string_lossy().to_lowercase().contains(".nuget.g.") {
             return Ok(());
@@ -694,7 +745,7 @@ fn import(definition: &mut BuildDefinition, base: &Path, value: &str) -> Result<
         ))
     };
     let folder = path.parent().ok_or_else(unclear)?;
-    if folder.to_string_lossy().contains(['*', '?']) {
+    if is_pattern(&folder.to_string_lossy()) {
         return Err(unclear());
     }
     let pattern = path.file_name().unwrap_or_default().to_string_lossy();
@@ -824,6 +875,8 @@ mod tests {
             assert_eq!(verbatim(path).as_deref(), Some(is), "{path}");
         }
         assert_eq!(verbatim(r"C:\w\a"), None);
+        assert!(!is_pattern(r"\\?\C:\w\a.props"));
+        assert!(is_pattern(r"\\?\C:\w\*.props") && is_pattern("a?.props"));
     }
 
     struct Case {
@@ -1023,6 +1076,85 @@ mod tests {
             ),
         ]);
         assert!(c.found().unwrap_err().contains("cannot work out"));
+    }
+
+    #[test]
+    fn only_nugets_own_files_say_where_packages_are() {
+        let lib = (
+            "eng/lib/lib.props",
+            r#"<Project><Import Project="$(_Lib_Chosen)" /></Project>"#,
+        );
+        // Another file of `obj`.
+        let c = Case::new(&[
+            (
+                "w/App.csproj",
+                r#"<Project><Import Project="../eng/lib/lib.props" /></Project>"#,
+            ),
+            (
+                "w/obj/App.csproj.mine.props",
+                "<Project><PropertyGroup><NuGetPackageRoot>$(MSBuildThisFileDirectory)../../eng/</NuGetPackageRoot></PropertyGroup></Project>",
+            ),
+            lib,
+        ]);
+        assert!(c.found().unwrap_err().contains("cannot work out"));
+        // A build file that sets what NuGet's file refers to.
+        let c = Case::new(&[
+            (
+                "w/App.csproj",
+                r#"<Project>
+  <PropertyGroup><UserProfile>$(MSBuildThisFileDirectory)..</UserProfile></PropertyGroup>
+  <Import Project="../eng/lib/lib.props" />
+</Project>"#,
+            ),
+            (
+                "w/obj/App.csproj.nuget.g.props",
+                "<Project><PropertyGroup><NuGetPackageRoot>$(UserProfile)/eng/</NuGetPackageRoot></PropertyGroup></Project>",
+            ),
+            lib,
+        ]);
+        assert!(c.found().unwrap_err().contains("cannot work out"));
+    }
+
+    #[test]
+    fn a_folder_called_bin_is_output_only_beside_a_project() {
+        let import = r#"<Project><Import Project="../eng/a.targets" /></Project>"#;
+        for work in ["bin/w", "obj/w"] {
+            let project = format!("{work}/App.csproj");
+            let beside = format!("{}/eng/a.targets", &work[..3]);
+            let c = Case::new(&[(&project, import), (&beside, "<Project/>")]);
+            let mut definition = BuildDefinition::default();
+            crate::testing::build_files(
+                &c.base.join(work),
+                &BuildVariables(&|_| None),
+                &mut definition,
+            )
+            .unwrap();
+            assert!(definition.files.contains(&c.base.join(&beside)), "{work}");
+        }
+        // One with files somebody wrote, and the output of a project.
+        let c = Case::new(&[
+            (
+                "w/App.csproj",
+                r#"<Project><Import Project="../eng/bin/a.targets" /><Import Project="../Lib/bin/b.targets" /></Project>"#,
+            ),
+            ("eng/bin/a.targets", "<Project/>"),
+            ("Lib/Lib.csproj", "<Project/>"),
+            ("Lib/bin/b.targets", "<Project/>"),
+        ]);
+        c.has(&["eng/bin/a.targets"]);
+        assert!(!c.found().unwrap().contains("Lib/bin/b.targets"));
+    }
+
+    #[test]
+    fn a_path_that_is_worked_out_by_a_function_is_found() {
+        let c = Case::new(&[
+            (
+                "w/App.csproj",
+                r#"<Project><Import Project="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'eng/a.targets'))" /></Project>"#,
+            ),
+            ("eng/a.targets", "<Project/>"),
+        ]);
+        c.has(&["eng/a.targets"]);
     }
 
     /// NuGet on Windows names its folder by `$(UserProfile)` (CI 51934386120).

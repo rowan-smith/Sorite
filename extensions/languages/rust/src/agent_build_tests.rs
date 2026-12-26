@@ -461,7 +461,7 @@ fn folders_of_programs_and_libraries_in_the_project_are_refused() {
         let m = machine();
         write(&m.root(), "tools/ld", "l");
         write(&m.root(), ".cargo/config.toml", settings);
-        let built = m.build("target/debug/app");
+        let built = m.build(&format!("target/debug/{}", exe("app")));
         assert!(built.is_err(), "{settings}");
     }
 }
@@ -481,7 +481,7 @@ fn ordinary_flags_and_folders_are_not_refused() {
     ] {
         let m = machine();
         write(&m.root(), ".cargo/config.toml", &settings);
-        let built = m.build("target/debug/app");
+        let built = m.build(&format!("target/debug/{}", exe("app")));
         assert!(built.is_ok(), "{settings}: {:?}", built.err());
     }
     // A folder a variable names is compared, file by file.
@@ -528,7 +528,7 @@ fn a_tool_that_is_not_there_yet_is_refused() {
             ".cargo/config.toml",
             &format!("[env]\n{variable}\n"),
         );
-        let built = m.build("target/debug/app");
+        let built = m.build(&format!("target/debug/{}", exe("app")));
         assert_eq!(built.is_err(), refused, "{variable}: {:?}", built.err());
     }
 }

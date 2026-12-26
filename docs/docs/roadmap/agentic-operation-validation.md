@@ -1446,6 +1446,14 @@ By the same reviewer, on `faf216da`, on Linux. No serious finding is open. R1, R
 | S2 | P3 | `use m as vec; vec!(include)` hid that a file is included | A macro renamed to a name of the standard library makes the files unknown. `included_files_are_worked_out_or_said_to_be_unknown` |
 | S3 | P3 | A library in the project that a build script links can change while the program counts as up to date | Named in the limits |
 
+On `5551f6f2` and `16fb0be0`, the two changes that Windows asked for in how an agent's .NET test runs are compared, the same reviewer found no problem, and three older points:
+
+| # | Weight | Finding | Fix and test |
+|---|---|---|---|
+| S4 | P3 | In a checkout below a folder called `bin` or `obj`, a build file from outside the project was left out without a word. So was one in a `bin` that somebody wrote by hand | Such a folder counts as output only beside a project. `a_folder_called_bin_is_output_only_beside_a_project` |
+| S5 | P3 | Any file in `obj` could say where NuGet's packages are, and files there are compared but not followed | Only `*.nuget.g.props` and `*.nuget.g.targets` can, and what they refer to is not taken from build files. `only_nugets_own_files_say_where_packages_are` |
+| S6 | P3 | `NormalizePath` lost the form of a long Windows path | It is kept. `a_path_that_is_worked_out_by_a_function_is_found`, which shows it on Windows only |
+
 ### Sorite used on itself {#ag-020-cli}
 
 Persistent CLI, session 23, on the uncommitted code. Question: can an agent's test run start by a way that misses the new check? `references` of `resolve_tests` and of the function that prepares a run gave the answer: one caller each in the product, both behind the check. Following the coverage step from there found a defect: the C++ report starts another program than the tests, which would have looked like a changed build and been refused. Fixed.
