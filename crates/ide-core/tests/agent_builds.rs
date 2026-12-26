@@ -302,6 +302,20 @@ fn the_person_approves_what_a_build_runs_and_it_is_built() {
 }
 
 #[test]
+fn a_build_can_be_asked_for_while_the_projects_are_found_again() {
+    // A build that writes a lock file has discovery run again. Asked in
+    // that moment, the project was called "no longer available".
+    let mut f = Fixture::new(|_| ());
+    f.write("Cargo.lock", &format!("{LOCK}# written by a build\n"));
+    wait(&mut f.ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    f.approve();
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+}
+
+#[test]
 fn an_ordinary_source_is_built_again_without_asking_and_shows_when_it_changed_since() {
     let mut f = Fixture::new(|_| ());
     f.approve();

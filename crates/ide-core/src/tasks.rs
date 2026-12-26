@@ -1196,8 +1196,11 @@ impl Ide {
         else {
             return Err("only a project's own build can be approved".into());
         };
+        // The last known project will do while discovery runs again (a
+        // build that writes a lock file starts that): nothing is run here,
+        // and the start waits for the new report and compares with this.
         let project = self
-            .fresh_project(project)
+            .project(project)
             .cloned()
             .ok_or("the project is no longer available")?;
         let provider = self

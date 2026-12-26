@@ -483,6 +483,25 @@ fn a_changed_build_definition_needs_the_persons_approval_before_tests_run() {
 }
 
 #[test]
+fn tests_can_be_approved_while_the_projects_are_found_again() {
+    // Regression (CI run 51910540461): the run before wrote a lock file, so
+    // discovery ran again while the person approved. What was approved
+    // could not be read then, and every test run of that session failed
+    // with "the project is no longer available".
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    std::fs::write(f.root.join("Cargo.lock"), "# written by a build\n").unwrap();
+    wait(&mut f.ide, "the manifest change", |ide| {
+        !matches!(ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    let cx = approve(&mut f, &[SHOP]);
+    let run = f.ide.agent_tests_run(&cx, SHOP, &[], false).unwrap();
+    let ended = finish(&mut f.ide, TestRunId(run));
+    assert_eq!(ended.state, TestRunState::Finished, "{ended:?}");
+    assert_eq!(ended.passed, 1);
+}
+
+#[test]
 fn test_runs_need_the_class_and_a_session() {
     let mut f = agent_fixture();
     // A charter without tests.run.
