@@ -77,7 +77,7 @@ Select a container, then use the buttons above the tree or its context menu. Sev
 
 Sorite reads from the engine what an action achieved, and reports that. When you stop waiting, or the engine stops answering, it says that the outcome is unknown and reads the state again.
 
-**Some containers can do more than others.** One may change folders of your computer, control Docker itself, use devices or run as an administrator. Before Sorite starts such a container it tells you which rights it has and asks you.
+**Some containers can do more than others.** One may change folders of your computer, control Docker itself, use devices, run as an administrator or run with less protection than usual. Before Sorite starts such a container it tells you which rights it has and asks you.
 
 ### Read the details
 

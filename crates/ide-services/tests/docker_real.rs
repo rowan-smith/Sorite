@@ -608,19 +608,28 @@ impl Made {
 
     /// A running container that does this, with these options.
     fn runs(&self, image: &str, name: &str, options: &[&str], script: &str) -> NodeId {
+        self.makes(&["run", "--detach"], image, name, options, script)
+    }
+
+    /// The same, not started.
+    fn creates(&self, image: &str, name: &str, options: &[&str], script: &str) -> NodeId {
+        self.makes(&["create"], image, name, options, script)
+    }
+
+    fn makes(
+        &self,
+        how: &[&str],
+        image: &str,
+        name: &str,
+        options: &[&str],
+        script: &str,
+    ) -> NodeId {
         let (name, label) = (format!("{}-{name}", self.0), self.label());
-        let first = [
-            "container",
-            "run",
-            "--detach",
-            "--network=none",
-            "--name",
-            &name,
-            "--label",
-            &label,
-        ];
+        let alone = !options.iter().any(|o| o.starts_with("--network"));
+        let network: &[&str] = if alone { &["--network=none"] } else { &[] };
+        let named = ["--name", &name, "--label", &label];
         let last = [image, "/bin/sh", "-c", script];
-        let id = docker(&[&first, options, &last].concat());
+        let id = docker(&[&["container"], how, network, &named, options, &last].concat());
         NodeId::parse(&format!("c:{id}")).unwrap()
     }
 }
@@ -780,6 +789,41 @@ fn a_container_is_operated_and_the_engine_agrees() {
         .unwrap();
     assert!(why.contains(base.to_str().unwrap()), "{why}");
     ide.service_decline();
+
+    // Every way to loosen what protects the computer is told.
+    let rules = base.join("allow.json");
+    std::fs::write(&rules, r#"{"defaultAction":"SCMP_ACT_ALLOW"}"#).unwrap();
+    let rules = format!("--security-opt=seccomp={}", rules.display());
+    let on_host = made.runs(&image, "on-host", &["--network=host"], "exit 0");
+    let on_host = on_host.as_str().trim_start_matches("c:");
+    let joined = format!("--network=container:{on_host}");
+    for (name, option, told) in [
+        (
+            "paths",
+            "--security-opt=systempaths=unconfined",
+            "systempaths",
+        ),
+        ("rules", rules.as_str(), "seccomp"),
+        ("label", "--security-opt=label=type:spc_t", "spc_t"),
+        ("groups", "--security-opt=writable-cgroups=true", "cgroups"),
+        ("joined", joined.as_str(), "network"),
+    ] {
+        let id = made.creates(&image, name, &[option], "exit 0");
+        wait(&mut ide, "it", |ide| shown(ide, c, &id).is_some());
+        ide.service_invoke(c, "start", std::slice::from_ref(&id))
+            .unwrap();
+        wait(&mut ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let why = ide
+            .service_confirmation()
+            .unwrap()
+            .elevated
+            .clone()
+            .unwrap();
+        assert!(why.contains(told), "{name}: {why}");
+        ide.service_decline();
+    }
 
     let running = made.runs(&image, "running", &[], ends);
     wait(&mut ide, "it runs", |ide| {

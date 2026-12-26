@@ -77,6 +77,9 @@ struct HostConfig {
     cap_add: Vec<String>,
     #[serde(deserialize_with = "nothing")]
     security_opt: Vec<String>,
+    /// `None` is the usual list, or none because it is privileged.
+    masked_paths: Option<Vec<String>>,
+    readonly_paths: Option<Vec<String>>,
     #[serde(deserialize_with = "nothing")]
     devices: Vec<Device>,
     #[serde(deserialize_with = "nothing")]
@@ -121,6 +124,22 @@ struct Volume {
     name: String,
     #[serde(deserialize_with = "nothing")]
     options: BTreeMap<String, String>,
+}
+
+impl HostConfig {
+    /// What can be shared with the computer or with another container.
+    fn shares(&mut self) -> [&mut String; 3] {
+        [
+            &mut self.network_mode,
+            &mut self.pid_mode,
+            &mut self.ipc_mode,
+        ]
+    }
+}
+
+/// The container whose share this one uses.
+fn other(mode: &str) -> Option<&str> {
+    mode.strip_prefix("container:")
 }
 
 impl Volume {
@@ -209,7 +228,55 @@ pub fn read(to: &ConnectionContext, ids: &[&str]) -> Result<Vec<Container>, Cont
             mount.device = devices.get(&mount.name).cloned().unwrap_or_default();
         }
     }
+    follow_shares(&mut found, |ids| containers(to, ids))?;
     Ok(found)
+}
+
+/// Containers that use the share of one that uses the share of another.
+const MAX_SHARES: usize = 4;
+
+/// A container that uses another one's network has what that one has, which
+/// may be the network of the computer.
+fn follow_shares(
+    found: &mut [Container],
+    read: impl Fn(&[&str]) -> Result<Vec<Container>, ContractError>,
+) -> Result<(), ContractError> {
+    for _ in 0..MAX_SHARES {
+        let ids: BTreeSet<String> = found
+            .iter_mut()
+            .flat_map(|c| c.host_config.shares())
+            .filter_map(|mode| other(mode))
+            .filter(|id| crate::tree::is_id(id))
+            .map(str::to_owned)
+            .collect();
+        if ids.is_empty() {
+            break;
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut others: BTreeMap<String, HostConfig> = read(&ids)?
+            .into_iter()
+            .map(|c| (c.id, c.host_config))
+            .collect();
+        for c in found.iter_mut() {
+            for (at, mode) in c.host_config.shares().into_iter().enumerate() {
+                let Some(id) = other(mode).filter(|id| crate::tree::is_id(id)) else {
+                    continue;
+                };
+                // Without the other one, this one cannot start.
+                *mode = others
+                    .get_mut(id)
+                    .map(|o| o.shares()[at].clone())
+                    .unwrap_or_default();
+            }
+        }
+    }
+    // Nobody could follow it to its end.
+    for mode in found.iter_mut().flat_map(|c| c.host_config.shares()) {
+        if other(mode).is_some() {
+            "host".clone_into(mode);
+        }
+    }
+    Ok(())
 }
 
 /// Volumes asked about with one command.
@@ -420,14 +487,34 @@ impl Container {
         if !shared.is_empty() {
             out.push(format!("shares this computer's {}", shared.join(", ")));
         }
-        let open: Vec<&str> = c
-            .security_opt
-            .iter()
-            .map(String::as_str)
-            .filter(|o| o.contains("unconfined") || o.contains("disable"))
-            .collect();
-        if !open.is_empty() {
-            out.push(format!("runs without a protection ({})", open.join(", ")));
+        // Every choice about protection counts but those known to add some:
+        // a new one should ask, not pass.
+        let (mut off, mut own) = (Vec::new(), Vec::new());
+        for option in &c.security_opt {
+            let (name, value) = option.split_once(['=', ':']).unwrap_or((option, ""));
+            if name == "no-new-privileges" || matches!(value, "builtin" | "docker-default") {
+            } else if value.contains("unconfined") || value.contains("disable") {
+                off.push(option.as_str());
+            } else if value.starts_with('{') {
+                // A whole list of rules.
+                own.push(name);
+            } else {
+                own.push(option);
+            }
+        }
+        // Docker keeps this choice only as lists that are empty.
+        let bare = |paths: &Option<Vec<String>>| paths.as_ref().is_some_and(Vec::is_empty);
+        if bare(&c.masked_paths) || bare(&c.readonly_paths) {
+            off.push("systempaths=unconfined");
+        }
+        if !off.is_empty() {
+            out.push(format!("runs without a protection ({})", off.join(", ")));
+        }
+        if !own.is_empty() {
+            out.push(format!(
+                "has its own rules for protection ({})",
+                own.join(", ")
+            ));
         }
         out
     }
@@ -678,6 +765,75 @@ mod tests {
             let reach = c.reach().join("; ");
             assert!(reach.contains(part), "{config} {mounts}: {reach}");
         }
+    }
+
+    #[test]
+    fn every_choice_about_protection_counts_unless_it_adds_some() {
+        let reach = |host: &str| container(&format!(r#"{{"HostConfig":{host}}}"#)).reach();
+        for same in [
+            r#"{"SecurityOpt":null,"MaskedPaths":["/proc/kcore"],"ReadonlyPaths":["/proc/sys"]}"#,
+            r#"{"SecurityOpt":["no-new-privileges"],"MaskedPaths":null}"#,
+            r#"{"SecurityOpt":["no-new-privileges:true","seccomp=builtin","apparmor=docker-default"]}"#,
+        ] {
+            assert!(reach(same).is_empty(), "{same}");
+        }
+        for (host, told) in [
+            (
+                r#"{"SecurityOpt":[],"MaskedPaths":[],"ReadonlyPaths":[]}"#,
+                "runs without a protection (systempaths=unconfined)",
+            ),
+            (
+                r#"{"SecurityOpt":["label=disable"]}"#,
+                "runs without a protection (label=disable)",
+            ),
+            (
+                r#"{"SecurityOpt":["seccomp={\"defaultAction\":\"SCMP_ACT_ALLOW\"}"]}"#,
+                "has its own rules for protection (seccomp)",
+            ),
+            (
+                r#"{"SecurityOpt":["label=type:spc_t","writable-cgroups=true","apparmor=mine"]}"#,
+                "has its own rules for protection (label=type:spc_t, writable-cgroups=true, apparmor=mine)",
+            ),
+        ] {
+            assert_eq!(reach(host), [told], "{host}");
+        }
+    }
+
+    #[test]
+    fn the_share_of_another_container_counts_as_its_own() {
+        let with = |id: &str, mode: &str| {
+            container(&format!(
+                r#"{{"Id":"{id}","HostConfig":{{"NetworkMode":"{mode}"}}}}"#
+            ))
+        };
+        let there = [
+            with("a1", "host"),
+            with("b2", "container:a1"),
+            with("c3", "bridge"),
+            with("d4", "container:d4"),
+        ];
+        let read = |ids: &[&str]| {
+            Ok(there
+                .iter()
+                .filter(|c| ids.contains(&c.id.as_str()))
+                .cloned()
+                .collect())
+        };
+        for (mode, shares) in [
+            ("container:a1", true),
+            ("container:b2", true),
+            ("container:c3", false),
+            ("container:ff", false),
+            // Not followed to an end, or not understood.
+            ("container:d4", true),
+            ("container:--x", true),
+        ] {
+            let mut found = [with("e5", mode)];
+            follow_shares(&mut found, read).unwrap();
+            assert_eq!(!found[0].reach().is_empty(), shares, "{mode}");
+        }
+        let fails = |_: &[&str]| Err(ContractError::Cancelled);
+        assert!(follow_shares(&mut [with("e5", "container:a1")], fails).is_err());
     }
 
     #[test]

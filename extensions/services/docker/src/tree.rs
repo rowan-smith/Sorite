@@ -119,7 +119,7 @@ impl<'a> Target<'a> {
 }
 
 /// An id an engine gives: it becomes part of an argument.
-fn is_id(text: &str) -> bool {
+pub fn is_id(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
