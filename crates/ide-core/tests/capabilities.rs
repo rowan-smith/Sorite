@@ -34,11 +34,17 @@ struct Fixture {
 }
 
 fn fixture(trusted: bool, sharing: bool) -> Fixture {
+    fixture_with("", trusted, sharing)
+}
+
+fn fixture_with(settings: &str, trusted: bool, sharing: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("work");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::create_dir_all(base.join("config")).unwrap();
+    fs::write(base.join("config/settings.toml"), settings).unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
     ide.open_workspace(&root).unwrap();
     ide.set_workspace_trust(trusted).unwrap();
@@ -621,4 +627,102 @@ fn a_tool_unregistered_mid_run_is_refused_per_call() {
     };
     let err = session.start_tool(1, &input, &limits, None).unwrap_err();
     assert_eq!(err.kind, ToolErrorKind::Unavailable);
+}
+
+/// Nothing of a personal folder inside the open one leaves through a tool:
+/// no text, no path and no name of a declaration (AW-015 review, R2).
+#[test]
+fn no_query_tells_anything_of_a_personal_folder() {
+    let mut f = fixture_with(
+        "[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9/v1\"\nmodels = [\"m\"]\n",
+        true,
+        true,
+    );
+    for (path, text) in [
+        ("me/.kept/hidden_word.rs", "fn hidden_word() {}\n"),
+        ("me/shared.rs", "fn hidden_word_shared() {}\n"),
+    ] {
+        fs::create_dir_all(f.root.join(path).parent().unwrap()).unwrap();
+        fs::write(f.root.join(path), text).unwrap();
+    }
+    f.ide.add_guidance_folder(&f.root.join("me/.kept")).unwrap();
+    let mut call = |id: &str, args: Value| {
+        f.ide.poll(Instant::now());
+        let ticket = f.ide.call_capability(&cx(agent()), id, args)?;
+        wait(&mut f.ide, ticket)
+    };
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let answer = call("sorite.indexed_symbols", json!({"query": "hidden_word"}));
+        if matches!(&answer, Ok(o) if o.content.contains("hidden_word_shared")) {
+            break;
+        }
+        assert!(Instant::now() < end, "the index lacks the file: {answer:?}");
+        // An agent may ask only so often.
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let personal = "me/.kept/hidden_word.rs";
+    let asked = [
+        ("sorite.search_text", json!({"query": "hidden_word"})),
+        (
+            "sorite.search_text",
+            json!({"query": "hidden_word", "folder": "me/.kept"}),
+        ),
+        ("sorite.list_files", json!({})),
+        ("sorite.list_files", json!({"folder": "me"})),
+        ("sorite.list_files", json!({"folder": "me/.kept"})),
+        (
+            "sorite.read_range",
+            json!({"path": personal, "start_line": 1, "end_line": 1}),
+        ),
+        ("sorite.outline", json!({"path": personal})),
+        ("sorite.open_for_analysis", json!({"path": personal})),
+        (
+            "sorite.definitions",
+            json!({"path": personal, "line": 1, "column": 5}),
+        ),
+        (
+            "sorite.references",
+            json!({"path": personal, "line": 1, "column": 5}),
+        ),
+        ("sorite.vcs_diff", json!({"path": personal})),
+        ("sorite.indexed_symbols", json!({"query": "hidden_word"})),
+        ("sorite.workspace_symbols", json!({"query": "hidden_word"})),
+        ("sorite.project_info", json!({})),
+        ("sorite.diagnostics", json!({})),
+        ("sorite.vcs_status", json!({})),
+    ];
+    let mut shared = Vec::new();
+    for (id, args) in asked {
+        let answer = match call(id, args.clone()) {
+            Ok(output) => {
+                assert!(
+                    !output.files.iter().any(|f| f.contains(".kept")),
+                    "{id} {args}: {:?}",
+                    output.files
+                );
+                output.content
+            }
+            Err(e) => e.message,
+        };
+        if answer.contains("hidden_word_shared") || answer.contains("me/shared.rs") {
+            shared.push(id);
+        }
+        let rest = answer
+            .replace("hidden_word_shared", "")
+            .replace(personal, "");
+        assert!(!rest.contains("hidden_word"), "{id} {args}: {answer}");
+        // A refusal can repeat the path it was asked for, an answer not.
+        if !args.to_string().contains(personal) {
+            assert!(!answer.contains(personal), "{id} {args}: {answer}");
+        }
+    }
+    // They do find the file beside it, so the silence means something.
+    for id in [
+        "sorite.search_text",
+        "sorite.list_files",
+        "sorite.indexed_symbols",
+    ] {
+        assert!(shared.contains(&id), "{id}: {shared:?}");
+    }
 }

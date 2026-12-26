@@ -27,11 +27,13 @@ const MAX_VALUES: usize = 500;
 const MAX_DEPTH: usize = 12;
 
 /// Found in the folder of a project or one above it.
-pub(crate) const ABOVE: [&str; 8] = [
+pub(crate) const ABOVE: [&str; 10] = [
     "Directory.Build.props",
     "Directory.Build.targets",
     "Directory.Build.rsp",
     "Directory.Packages.props",
+    "Directory.Solution.props",
+    "Directory.Solution.targets",
     "MSBuild.rsp",
     "global.json",
     "NuGet.Config",
@@ -181,7 +183,17 @@ fn is_xml(file: &Path) -> bool {
             // An imported file can have any name.
             !matches!(
                 &*e,
-                "sln" | "rsp" | "json" | "dll" | "exe" | "sh" | "cmd" | "bat" | "ps1" | "cs"
+                "sln"
+                    | "slnf"
+                    | "rsp"
+                    | "json"
+                    | "dll"
+                    | "exe"
+                    | "sh"
+                    | "cmd"
+                    | "bat"
+                    | "ps1"
+                    | "cs"
             )
         })
 }
@@ -192,6 +204,10 @@ impl Files<'_> {
         let mut found = Vec::new();
         for name in ["nugetpackageroot", "nugetpackagefolders"] {
             for (value, folder) in self.properties.get(name).into_iter().flatten() {
+                // Only NuGet's own files say so, not a build file.
+                if !folder.ends_with("obj") {
+                    continue;
+                }
                 if let Ok(values) = self.expand(value, folder, 0) {
                     found.extend(
                         values
@@ -256,22 +272,34 @@ impl Files<'_> {
         let lower = named.to_lowercase();
         if is_project(file) {
             definition.add_above(folder, &ABOVE)?;
+            // MSBuild imports these by itself.
+            definition.add_existing(folder, &[&format!("{named}.user")])?;
+            let obj = folder.join("obj");
             definition.add_existing(
-                &folder.join("obj"),
+                &obj,
                 &[
                     &format!("{named}.nuget.g.props"),
                     &format!("{named}.nuget.g.targets"),
                     "project.assets.json",
                 ],
             )?;
+            for entry in std::fs::read_dir(&obj).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.starts_with(&format!("{lower}."))
+                    && (name.ends_with(".props") || name.ends_with(".targets"))
+                    && entry.path().is_file()
+                {
+                    definition.add(entry.path())?;
+                }
+            }
         }
-        if lower.ends_with(".sln") {
+        if lower.ends_with(".sln") || lower.ends_with(".slnf") {
             // Project("{type}") = "Name", "folder\Name.csproj", "{id}"
-            for path in text_of(file)?
-                .split('"')
-                .filter(|t| t.to_lowercase().ends_with("proj"))
-            {
-                add(definition, at(folder, path))?;
+            for path in text_of(file)?.split('"').filter(|t| {
+                let t = t.to_lowercase();
+                t.ends_with("proj") || t.ends_with(".sln") || t.ends_with(".slnx")
+            }) {
+                add(definition, at(folder, &path.replace("\\\\", "\\")))?;
             }
             return Ok(());
         }
@@ -399,16 +427,22 @@ impl Files<'_> {
         Ok(())
     }
 
-    /// Whether a file of the name `expression` ends with is compared
+    /// Whether a file whose path ends as `expression` does is compared
     /// already: then it is most likely that one.
     fn compared(&self, expression: &str, definition: &BuildDefinition) -> bool {
-        let name = expression.rsplit(['/', '\\', ')']).next().unwrap_or("");
-        !name.is_empty()
-            && !name.contains(['$', '*', '(', '\''])
-            && definition
-                .files
-                .iter()
-                .any(|f| f.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        let end = expression
+            .rsplit(')')
+            .next()
+            .unwrap_or("")
+            .replace('\\', "/");
+        let end = end.trim_start_matches('/').to_lowercase();
+        !end.is_empty()
+            && !end.contains(['$', '*', '(', '\''])
+            && !end.split('/').any(|p| p == "..")
+            && definition.files.iter().any(|f| {
+                let path = f.to_string_lossy().replace('\\', "/").to_lowercase();
+                path.ends_with(&format!("/{end}"))
+            })
     }
 
     /// Every value `text` can have in a file of `folder`.
@@ -851,6 +885,47 @@ mod tests {
     }
 
     #[test]
+    fn files_msbuild_imports_by_itself_are_found() {
+        let c = Case::new(&[
+            ("Directory.Solution.targets", "<Project/>"),
+            (
+                "w/App.slnf",
+                r#"{"solution": {"path": "..\\other\\All.sln"}}"#,
+            ),
+            ("other/All.sln", ""),
+            ("w/App.csproj", "<Project/>"),
+            (
+                "w/App.csproj.user",
+                r#"<Project><Import Project="../x.targets" /></Project>"#,
+            ),
+            ("x.targets", "<Project/>"),
+            ("w/obj/App.csproj.more.targets", "<Project/>"),
+        ]);
+        c.has(&[
+            "Directory.Solution.targets",
+            "other/All.sln",
+            "w/App.csproj.user",
+            "x.targets",
+            "w/obj/App.csproj.more.targets",
+        ]);
+    }
+
+    #[test]
+    fn an_import_that_is_unclear_is_known_by_its_whole_end() {
+        let project = r#"<Project><Import Project="$(Weird)/eng/common.targets" /></Project>"#;
+        let c = Case::new(&[
+            ("w/App.csproj", project),
+            ("w/eng/common.targets", "<Project/>"),
+        ]);
+        c.has(&["w/eng/common.targets"]);
+        let c = Case::new(&[
+            ("w/App.csproj", project),
+            ("w/other/common.targets", "<Project/>"),
+        ]);
+        assert!(c.found().unwrap_err().contains("cannot work out"));
+    }
+
+    #[test]
     fn a_package_s_own_file_is_compared_and_not_followed() {
         let c = Case::new(&[
             ("w/App.csproj", "<Project/>"),
@@ -867,6 +942,22 @@ mod tests {
             ),
         ]);
         c.has(&["packages/lib/1.0/build/lib.props"]);
+        // Nor can a build file name a folder outside as one.
+        let c = Case::new(&[
+            (
+                "w/App.csproj",
+                r#"<Project>
+  <PropertyGroup><NuGetPackageRoot>$(MSBuildThisFileDirectory)../eng/</NuGetPackageRoot></PropertyGroup>
+  <Import Project="../eng/a.targets" />
+</Project>"#,
+            ),
+            (
+                "eng/a.targets",
+                r#"<Project><Import Project="b.targets" /></Project>"#,
+            ),
+            ("eng/b.targets", "<Project/>"),
+        ]);
+        c.has(&["eng/a.targets", "eng/b.targets"]);
         // The project cannot call its own files a package.
         let c = Case::new(&[
             (

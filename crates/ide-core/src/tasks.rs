@@ -269,6 +269,8 @@ struct RunShared {
     records: Option<Records>,
     /// Proposals already applied when it was queued.
     applied: Vec<crate::applied_changes::AppliedChange>,
+    /// Open documents with unsaved changes then, by their real paths.
+    unsaved: Vec<PathBuf>,
     waker: Arc<dyn Fn() + Send + Sync>,
     /// [`TaskState::changed`].
     changed: Arc<AtomicBool>,
@@ -889,6 +891,14 @@ impl Ide {
                 .agent_session_live()
                 .then(|| Arc::clone(&self.tasks.records)),
             applied: self.proposals.applied_changes(),
+            unsaved: if self.agent_session_live() {
+                self.documents()
+                    .filter(|d| d.is_dirty())
+                    .filter_map(|d| crate::workspace::canonicalize(&d.path).ok())
+                    .collect()
+            } else {
+                Vec::new()
+            },
             waker: Arc::clone(&self.waker),
             changed: Arc::clone(&self.tasks.changed),
         });
@@ -2685,6 +2695,7 @@ fn record_programs(
         plan,
         applied: &in_place,
         doubt,
+        unsaved: &run.unsaved,
         definition: definition
             .into_iter()
             .flat_map(|d| d.files.iter().chain(&d.absent))

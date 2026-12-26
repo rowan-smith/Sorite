@@ -7,9 +7,14 @@
 //! proposal made. This is kept per proposal as the versions of its files
 //! before and after, and compared when a run starts and when it ended.
 //!
+//! A later proposal can build on an earlier one in the same file. The
+//! earlier one then counts only while every line it wrote is still there
+//! untouched: a proposal that takes a fix back, or rewrites it, ends it.
+//!
 //! Values and file reads; the comparison never runs on the owner thread.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use ide_contracts::wire::FileVersion;
@@ -24,14 +29,39 @@ type Version = Option<FileVersion>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppliedChange {
     pub(crate) id: u64,
-    files: Vec<(PathBuf, Version, Version)>,
+    files: Vec<ChangedFile>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChangedFile {
+    path: PathBuf,
+    was: Version,
+    made: Version,
+    /// The lines of `made` it wrote. `None`: they cannot be followed (it
+    /// only removed something, or it was no change of the text).
+    own: Option<Vec<Range<usize>>>,
+    /// Earlier proposals whose lines `made` still holds, and where.
+    earlier: Vec<(u64, Vec<Range<usize>>)>,
+}
+
+/// The texts of a proposal's files; `None`: no such file.
+pub(crate) type Texts = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+/// Texts longer than this are not compared line by line.
+const MAX_FOLLOWED: usize = 1 << 20;
 
 pub(crate) fn version_of(bytes: &[u8]) -> FileVersion {
     FileVersion {
         len: bytes.len() as u64,
         hash: crate::fsio::content_hash(bytes),
     }
+}
+
+pub(crate) fn versions(texts: &Texts) -> BTreeMap<PathBuf, Version> {
+    texts
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_deref().map(version_of)))
+        .collect()
 }
 
 impl AppliedChange {
@@ -74,15 +104,127 @@ impl AppliedChange {
         }
         let files = now
             .into_iter()
-            .map(|(path, made)| {
-                let was = was.get(&path).copied().flatten();
-                (path, was, made)
+            .map(|(path, made)| ChangedFile {
+                was: was.get(&path).copied().flatten(),
+                path,
+                made,
+                own: None,
+                earlier: Vec::new(),
             })
             // The person can leave out some of a proposal.
-            .filter(|(_, was, made)| was != made)
+            .filter(|f| f.was != f.made)
             .collect();
         Self { id, files }
     }
+
+    /// Work out which lines are its own and which of `applied` (oldest
+    /// first) it leaves alone, from its files' texts `before` and `after`.
+    pub(crate) fn follow(&mut self, before: &Texts, after: &Texts, applied: &[&Self]) {
+        for file in &mut self.files {
+            let text = |of: &Texts| match of.get(&file.path) {
+                Some(Some(bytes)) if bytes.len() <= MAX_FOLLOWED => {
+                    String::from_utf8(bytes.clone()).ok()
+                }
+                _ => None,
+            };
+            let (Some(old), Some(new)) = (text(before), text(after)) else {
+                continue;
+            };
+            // A move or a deletion that came after the text.
+            if file.made != Some(version_of(new.as_bytes())) {
+                continue;
+            }
+            let Some(hunks) = hunks(&old, &new) else {
+                continue;
+            };
+            if hunks.iter().all(|h| !h.new.is_empty()) {
+                file.own = Some(hunks.iter().map(|h| h.new.clone()).collect());
+            }
+            // The latest that made what this one started from.
+            let Some((id, base)) = applied.iter().rev().find_map(|a| {
+                let base = a.files.iter().find(|f| f.path == file.path)?;
+                (base.made == file.was).then_some((a.id, base))
+            }) else {
+                continue;
+            };
+            let candidates = base
+                .own
+                .iter()
+                .map(|own| (id, own))
+                .chain(base.earlier.iter().map(|(id, own)| (*id, own)));
+            for (id, own) in candidates {
+                let taken_back = applied
+                    .iter()
+                    .filter(|a| a.id == id)
+                    .flat_map(|a| &a.files)
+                    .any(|f| f.path == file.path && f.was == file.made);
+                let kept: Option<Vec<_>> = own.iter().map(|r| moved(r, &hunks)).collect();
+                if let Some(kept) = kept.filter(|_| !taken_back) {
+                    file.earlier.push((id, kept));
+                }
+            }
+        }
+    }
+}
+
+/// Lines `old` that became lines `new`, each as wide as the lines around
+/// it allow: of several equal lines nobody can say which one was added.
+struct Lines {
+    old: Range<usize>,
+    new: Range<usize>,
+    /// How many lines longer the text got.
+    grew: isize,
+}
+
+fn hunks(old: &str, new: &str) -> Option<Vec<Lines>> {
+    use ide_vcs::diff::{DiffLimits, diff_lines, split_lines};
+    let (a, b) = (split_lines(old), split_lines(new));
+    let limits = DiffLimits {
+        max_cost: 500,
+        ..DiffLimits::default()
+    };
+    let diff = diff_lines(&a, &b, limits, &ide_vcs::Cancel::default()).ok()?;
+    // Only line endings differ, which is every line.
+    if diff.hunks.is_empty() || diff.line_endings_differ {
+        return None;
+    }
+    let wide = |lines: &[ide_vcs::diff::Line<'_>], start: usize, len: usize| {
+        let same = |x: usize, y: usize| lines[x].text == lines[y].text;
+        let (mut low, mut high) = (start, start + len);
+        if len > 0 {
+            while low > 0 && same(low - 1, low + len - 1) {
+                low -= 1;
+            }
+            while high < lines.len() && same(high, high - len) {
+                high += 1;
+            }
+        }
+        low..high
+    };
+    Some(
+        diff.hunks
+            .iter()
+            .map(|h| Lines {
+                old: wide(&a, h.old_start, h.old_len),
+                new: wide(&b, h.new_start, h.new_len),
+                grew: h.new_len.cast_signed() - h.old_len.cast_signed(),
+            })
+            .collect(),
+    )
+}
+
+/// Where `lines` are after `hunks`, unless one touches them or the text
+/// right beside them.
+fn moved(lines: &Range<usize>, hunks: &[Lines]) -> Option<Range<usize>> {
+    let mut by = 0isize;
+    for hunk in hunks {
+        if hunk.old.end < lines.start {
+            by += hunk.grew;
+        } else if hunk.old.start <= lines.end {
+            return None;
+        }
+    }
+    Some(lines.start.checked_add_signed(by)?..lines.end.checked_add_signed(by)?)
 }
 
 /// The paths whose version has to be known before the operations run.
@@ -96,28 +238,28 @@ pub(crate) fn sources_of(ops: &[ResourceOp]) -> Vec<&Path> {
         .collect()
 }
 
-/// Which of `applied` (oldest first) the disk holds now. A later proposal
-/// that is in place and started from what an earlier one made holds that
-/// one too.
+/// Which of `applied` (oldest first) the disk holds now: as it was made,
+/// or with a later proposal on top that left it alone.
 pub(crate) fn in_place(applied: &[AppliedChange]) -> Vec<u64> {
-    let mut held: BTreeMap<&Path, Vec<Version>> = BTreeMap::new();
-    let mut found = Vec::new();
-    for change in applied.iter().rev() {
-        let holds = !change.files.is_empty()
-            && change.files.iter().all(|(path, _, made)| {
-                held.entry(path)
-                    .or_insert_with(|| vec![file_version(path)])
-                    .contains(made)
-            });
-        if holds {
-            for (path, was, _) in &change.files {
-                held.entry(path).or_default().push(*was);
-            }
-            found.push(change.id);
-        }
+    let mut disk: BTreeMap<&Path, Version> = BTreeMap::new();
+    for file in applied.iter().flat_map(|a| &a.files) {
+        disk.entry(&file.path)
+            .or_insert_with(|| file_version(&file.path));
     }
-    found.reverse();
-    found
+    let on_disk = |file: &ChangedFile| disk.get(file.path.as_path()) == Some(&file.made);
+    let kept = |id: u64, path: &Path| {
+        applied
+            .iter()
+            .flat_map(|a| &a.files)
+            .any(|f| f.path == path && on_disk(f) && f.earlier.iter().any(|(e, _)| *e == id))
+    };
+    applied
+        .iter()
+        .filter(|a| {
+            !a.files.is_empty() && a.files.iter().all(|f| on_disk(f) || kept(a.id, &f.path))
+        })
+        .map(|a| a.id)
+        .collect()
 }
 
 #[cfg(test)]
@@ -154,24 +296,77 @@ mod tests {
         assert!(in_place(&applied).is_empty());
     }
 
-    #[test]
-    fn one_change_on_top_of_another_holds_both() {
+    /// Proposals that made each of `texts` from the one before.
+    fn chain(path: &Path, texts: &[&str]) -> Vec<AppliedChange> {
+        let mut applied: Vec<AppliedChange> = Vec::new();
+        for (index, pair) in texts.windows(2).enumerate() {
+            let id = index as u64 + 1;
+            let mut next = change(id, path, Some(pair[0]), Some(pair[1]));
+            let texts = |t: &str| Texts::from([(path.to_path_buf(), Some(t.as_bytes().to_vec()))]);
+            let earlier: Vec<&AppliedChange> = applied.iter().collect();
+            next.follow(&texts(pair[0]), &texts(pair[1]), &earlier);
+            applied.push(next);
+        }
+        applied
+    }
+
+    fn held(texts: &[&str]) -> Vec<u64> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
-        let applied = [
-            change(1, &path, Some("one"), Some("two")),
-            change(2, &path, Some("two"), Some("three")),
-            // On what the person wrote in between.
-            change(3, &path, Some("mine"), Some("four")),
-        ];
-        let held = |text: &str| {
-            fs::write(&path, text).unwrap();
-            in_place(&applied)
-        };
-        assert_eq!(held("three"), [1, 2]);
-        assert_eq!(held("two"), [1]);
-        assert_eq!(held("four"), [3]);
-        assert!(held("one").is_empty());
+        fs::write(&path, texts.last().unwrap()).unwrap();
+        in_place(&chain(&path, texts))
+    }
+
+    #[test]
+    fn a_change_elsewhere_in_the_file_leaves_an_earlier_one_in_place() {
+        let start = "a\nb\nc\nd\ne\nf\n";
+        let first = "a\nB\nc\nd\ne\nf\n";
+        // Below, above with other line numbers, and both.
+        assert_eq!(held(&[start, first, "a\nB\nc\nd\nE\nf\n"]), [1, 2]);
+        let moved = "0\n1\na\nB\nc\nd\ne\nf\n";
+        assert_eq!(held(&[start, first, moved]), [1, 2]);
+        assert_eq!(
+            held(&[start, first, moved, "0\n1\na\nB\nc\nd\nE\nf\n"]),
+            [1, 2, 3]
+        );
+        // An older state of the file holds what there was then.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let applied = chain(&path, &[start, first, moved]);
+        fs::write(&path, first).unwrap();
+        assert_eq!(in_place(&applied), [1]);
+        fs::write(&path, start).unwrap();
+        assert!(in_place(&applied).is_empty());
+    }
+
+    #[test]
+    fn a_change_that_a_later_one_takes_back_or_rewrites_is_not_in_place() {
+        let start = "a\nb\nc\nd\ne\nf\n";
+        let first = "a\nfix\nb\nc\nd\ne\nf\n";
+        // Taken back, alone and together with something else.
+        assert_eq!(held(&[start, first, start]), [2]);
+        assert_eq!(held(&[start, first, "a\nb\nc\nd\ne\nF\n"]), [2]);
+        // Another line in its place, and one right beside it.
+        assert_eq!(held(&[start, first, "a\nother\nb\nc\nd\ne\nf\n"]), [2]);
+        assert_eq!(held(&[start, first, "a\nfix\nmore\nb\nc\nd\ne\nf\n"]), [2]);
+        // By a third, with an unrelated one in between.
+        let second = "a\nfix\nb\nc\nd\nE\nf\n";
+        assert_eq!(held(&[start, first, second, "a\nb\nc\nd\nE\nf\n"]), [2, 3]);
+        assert_eq!(held(&[start, first, second, start]), [3]);
+        // A removal cannot be followed: the line could be back anywhere.
+        assert_eq!(held(&[start, "a\nc\nd\ne\nf\n", "a\nc\nd\ne\nf\nb\n"]), [2]);
+    }
+
+    #[test]
+    fn of_equal_lines_nobody_can_say_which_was_added() {
+        assert_eq!(
+            held(&[
+                "a\nx\nx\nx\nb\nc\n",
+                "a\nx\nx\nx\nx\nb\nc\n",
+                "a\nx\nx\nx\nb\nc\nd\n"
+            ]),
+            [2]
+        );
     }
 
     #[test]

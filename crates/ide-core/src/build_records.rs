@@ -134,6 +134,8 @@ pub(crate) struct Ended<'a> {
     /// names it: more than the build tool's own list, such as the files a
     /// build script is made of.
     pub(crate) definition: Vec<PathBuf>,
+    /// Files with changes the person had not saved, by their real paths.
+    pub(crate) unsaved: &'a [PathBuf],
 }
 
 fn same(was: &FileMark, path: &Path) -> bool {
@@ -220,6 +222,18 @@ impl BuildRecord {
                 (path, mark)
             })
             .collect();
+        // The person reads what is in the editor, and the program is built
+        // from what is on disk.
+        if doubt.is_none() && !ended.unsaved.is_empty() {
+            let real =
+                |p: &PathBuf| crate::workspace::canonicalize(p).unwrap_or_else(|_| p.clone());
+            doubt = inputs
+                .iter()
+                .flatten()
+                .take(MAX_INPUTS)
+                .find(|p| ended.unsaved.contains(&real(p)))
+                .map(|p| format!("the person has unsaved changes in {}", name_of(p)));
+        }
         let inputs = inputs.map(|paths| {
             if paths.len() > MAX_INPUTS {
                 doubt.get_or_insert_with(|| {
@@ -472,6 +486,7 @@ mod tests {
                     applied: &[],
                     doubt: None,
                     definition: Vec::new(),
+                    unsaved: &[],
                 },
                 &self.program,
                 fresh,
@@ -544,6 +559,7 @@ mod tests {
             applied: &[],
             doubt: None,
             definition: Vec::new(),
+            unsaved: &[],
         };
         let seen = before.and_then(|b| seen(std::slice::from_ref(b), &c.program));
         BuildRecord::make(&ended, &c.program, true, seen, &c.tool)
@@ -595,6 +611,7 @@ mod tests {
             applied: &[],
             doubt: None,
             definition: vec![helper.clone()],
+            unsaved: &[],
         };
         let record = BuildRecord::make(&ended, &c.program, false, None, &c.tool);
         assert_eq!(c.check(Some(&record)).state, ProgramState::Current);

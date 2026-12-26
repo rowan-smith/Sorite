@@ -103,6 +103,14 @@ Resolution and output reading are those of the task runner, the approval is an e
 13. **The person's output folder is shared property.** The agent never builds over a program the person is using.
 14. **One call, one answer**, bounded, redacted and marked as data.
 
+## Limits {#limits}
+
+The approval says what a build runs as far as files show it. These cases it does not cover. They were found by the [independent review](../roadmap/agentic-operation-validation.md#ag-020-review-2) and are for the owner to accept or refuse before the capability is turned on:
+
+- **What lies in `target/`.** Cargo takes what an earlier build left there for its own. If another program exchanges a compiled build script or library there, the next build runs or links it, and Sorite reports the program as up to date. Whoever can write there has the person's rights already; agents have no tool that does, but a test they run could.
+- **Paths a script works out.** A script started with `Command::new("sh").arg(format!(…))`, a file that a build script finds by looking through a folder, and code a procedural macro writes that names a file are not compared. The build script itself is, and the person approves it.
+- **The system's own programs, libraries and headers**, and downloaded packages in Cargo's cache.
+
 ## Finding: agent test runs {#finding-test-runs}
 
 `tests.run` compiles code already, with less protection than proposed here: its approval does not cover the build definition, and Cargo may download dependencies or change the lock file. With the acceptance of this record, amendments 10 and 11 apply to agent test runs as well. An agent test run is then refused where the dependencies were never fetched, which narrows something that was allowed before.

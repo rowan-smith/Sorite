@@ -77,6 +77,12 @@ impl RelPath {
             .join("/")
     }
 
+    pub(crate) fn below(&self, folder: &Path) -> PathBuf {
+        let mut path = folder.to_path_buf();
+        path.extend(self.0.iter());
+        path
+    }
+
     pub(crate) fn is_root(&self) -> bool {
         self.0.is_empty()
     }
@@ -201,9 +207,7 @@ impl WorkspaceFs {
     /// The absolute path of `rel` under the root (for display and
     /// matching open documents; never reopened by path for reading).
     pub(crate) fn join(&self, rel: &RelPath) -> PathBuf {
-        let mut path = self.root.clone();
-        path.extend(rel.0.iter());
-        path
+        rel.below(&self.root)
     }
 
     /// Read the regular file `rel`, at most `limit` bytes.

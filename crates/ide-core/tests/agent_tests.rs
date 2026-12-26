@@ -437,32 +437,21 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
     );
 }
 
-/// An applied change that was not saved, or that was undone, is not in what
-/// the tests ran.
-#[test]
-fn a_run_verifies_only_proposals_whose_change_is_on_disk() {
+/// Propose `text` in place of the first `lines` lines of `rel` and apply
+/// it as the person; the file is not saved.
+fn apply_fix(f: &mut Fixture, cx: &CallContext, rel: &str, lines: u32, text: &str) -> u64 {
     use ide_contracts::wire;
-    let mut f = agent_fixture();
-    results(&f, &["PASS cart.spect::adds"]);
-    let cx = approve(&mut f, &[SHOP]);
-    let session = session_of(&cx);
     let diagnosis = f
         .ide
         .agent_diagnose(
-            &cx,
+            cx,
             vec![ClaimRequest {
                 claim: "a fix is needed".into(),
                 cites: Vec::new(),
             }],
         )
         .unwrap();
-    let rel = "app/shop/cart.spect";
-    let path = f.root.join(rel);
-    let before = fs::read_to_string(&path).unwrap();
-    let start = wire::Position {
-        line: 0,
-        character: 0,
-    };
+    let at = |line| wire::Position { line, character: 0 };
     let proposal = wire::Proposal {
         title: "A fix".into(),
         source: wire::CallerRecord::User,
@@ -476,30 +465,83 @@ fn a_run_verifies_only_proposals_whose_change_is_on_disk() {
                 },
             },
             expect: wire::Expect::File {
-                version: ide_core::proposals::file_version(&path).unwrap(),
+                version: ide_core::proposals::file_version(&f.root.join(rel)).unwrap(),
             },
             edits: vec![wire::TextEdit {
-                start,
-                end: start,
-                text: "FIXED\n".into(),
+                start: at(0),
+                end: at(lines),
+                text: text.into(),
             }],
         }],
     };
-    let id_of_it = f
+    let id = f
         .ide
-        .agent_propose(&cx, proposal, diagnosis.id, Instant::now())
+        .agent_propose(cx, proposal, diagnosis.id, Instant::now())
         .unwrap();
-    let (files, ops) = f.ide.review_proposal(id_of_it).unwrap();
+    let (files, ops) = f.ide.review_proposal(id).unwrap();
     f.ide
         .approve_proposal(
             &ide_core::access::user(),
-            id_of_it,
+            id,
             &|_, _| true,
             &files,
             &ops,
             Instant::now(),
         )
         .unwrap();
+    id.0
+}
+
+fn save_all(f: &mut Fixture) {
+    let docs: Vec<_> = f.ide.documents().map(|d| d.id).collect();
+    for doc in docs {
+        f.ide.save(doc).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while f.ide.documents().any(|d| d.is_dirty()) {
+        assert!(Instant::now() < deadline);
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+}
+
+/// "It did not help, take it back": the tests no longer ran the first fix.
+#[test]
+fn a_fix_that_a_later_proposal_takes_back_is_not_verified() {
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    let rel = "app/shop/cart.spect";
+    let before = fs::read_to_string(f.root.join(rel)).unwrap();
+    let first = apply_fix(&mut f, &cx, rel, 0, "FIXED\n");
+    save_all(&mut f);
+    let second = apply_fix(&mut f, &cx, rel, 1, "");
+    save_all(&mut f);
+    assert_eq!(fs::read_to_string(f.root.join(rel)).unwrap(), before);
+    let run = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+        .unwrap();
+    settle_agent_tests(&mut f.ide, session, run);
+    let report = f.ide.agent_test_results(&cx, run).unwrap();
+    assert_eq!(report.verifies, [second], "{report:?}");
+    let note = report.note.unwrap();
+    assert!(note.contains(&format!("proposal {first} ")), "{note}");
+}
+
+/// An applied change that was not saved, or that was undone, is not in what
+/// the tests ran.
+#[test]
+fn a_run_verifies_only_proposals_whose_change_is_on_disk() {
+    let mut f = agent_fixture();
+    results(&f, &["PASS cart.spect::adds"]);
+    let cx = approve(&mut f, &[SHOP]);
+    let session = session_of(&cx);
+    let rel = "app/shop/cart.spect";
+    let path = f.root.join(rel);
+    let before = fs::read_to_string(&path).unwrap();
+    let id_of_it = apply_fix(&mut f, &cx, rel, 0, "FIXED\n");
     let report = |f: &mut Fixture| {
         let run = f
             .ide
@@ -520,17 +562,8 @@ fn a_run_verifies_only_proposals_whose_change_is_on_disk() {
         "{unsaved:?}"
     );
     // Saved: it is what the tests ran.
-    let docs: Vec<_> = f.ide.documents().map(|d| d.id).collect();
-    for doc in docs {
-        f.ide.save(doc).unwrap();
-    }
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while f.ide.documents().any(|d| d.is_dirty()) {
-        assert!(Instant::now() < deadline);
-        f.ide.poll(Instant::now());
-        f.ide.wait_for_background(Duration::from_millis(5));
-    }
-    assert_eq!(report(&mut f).verifies, [id_of_it.0]);
+    save_all(&mut f);
+    assert_eq!(report(&mut f).verifies, [id_of_it]);
     // Undone on disk.
     fs::write(&path, &before).unwrap();
     assert!(report(&mut f).verifies.is_empty());

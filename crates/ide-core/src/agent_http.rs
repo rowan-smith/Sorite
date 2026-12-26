@@ -200,6 +200,8 @@ impl Ide {
         if let Some(reason) = self.ai_exclusion(&relative) {
             return Err(refused(format!("`{file}`: refused ({reason})")));
         }
+        self.not_personal(&path)
+            .map_err(|e| refused(format!("`{file}`: refused ({e})")))?;
         if !crate::http_client::is_request_file(&path) {
             return Err(refused(format!("`{file}` is not an .http file")));
         }

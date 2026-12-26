@@ -693,6 +693,7 @@ pub(crate) fn build_files(
             ".targets",
             ".sln",
             ".slnx",
+            ".slnf",
             ".runsettings",
             ".rsp",
         ]

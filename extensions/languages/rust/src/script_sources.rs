@@ -187,6 +187,68 @@ fn raw(chars: &[char], start: usize, hashes: usize) -> (String, usize) {
     )
 }
 
+/// Macros of the standard library that only take values: nothing in them
+/// becomes the name of another macro.
+const VALUES: [&str; 22] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "eprint",
+    "eprintln",
+    "format",
+    "format_args",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "stringify",
+    "thread_local",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// Whether the name of a macro that reads files, at `at` and without its
+/// `!`, can be used under another name: renamed by a `use`, or handed to a
+/// macro that puts the `!` behind it.
+fn handed_on(tokens: &[Token], at: usize) -> bool {
+    if tokens.get(at + 1) == Some(&Token::Word("as".into())) {
+        return true;
+    }
+    // A method or a field: `cc::Build::new().include("x")`.
+    if at > 0 && tokens.get(at - 1) == Some(&Token::Mark('.')) {
+        return false;
+    }
+    // The groups around it, innermost first.
+    let mut depth = 0_usize;
+    for open in (0..at).rev() {
+        match &tokens[open] {
+            Token::Mark(')' | ']' | '}') => depth += 1,
+            Token::Mark('(' | '[' | '{') if depth > 0 => depth -= 1,
+            Token::Mark('(' | '[' | '{') => {
+                let before = |n: usize| open.checked_sub(n).and_then(|i| tokens.get(i));
+                let of = match (before(3), before(2), before(1)) {
+                    (_, Some(Token::Word(name)), Some(Token::Mark('!'))) => Some(name),
+                    // `macro_rules! name { … }`
+                    (_, Some(Token::Mark('!')), Some(Token::Word(name))) => Some(name),
+                    _ => None,
+                };
+                if of.is_some_and(|name| !VALUES.contains(&name.as_str())) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The end of the group that opens at `open`.
 fn close(tokens: &[Token], open: usize) -> usize {
     let mut depth = 0_usize;
@@ -315,10 +377,33 @@ pub(crate) fn named(text: &str) -> Named {
                     out.inside.insert(inside(&around));
                     at += 2;
                 }
-                // `mod $name;` in a macro.
-                (Some(Token::Mark('$')), _) => out.any_of_package = true,
-                _ => {}
+                // `mod $name;` in a macro, or the words handed to one.
+                _ => out.any_of_package = true,
             },
+            // One of these under a name of its own could do anything.
+            Token::Word(word) if word == "macro_rules" => {
+                if let (Some(Token::Mark('!')), Some(Token::Word(name))) =
+                    (tokens.get(at + 1), tokens.get(at + 2))
+                    && VALUES.contains(&name.as_str())
+                {
+                    out.unknown = true;
+                }
+            }
+            // Assembly can include files by its own directives.
+            Token::Word(word)
+                if matches!(word.as_str(), "asm" | "global_asm" | "naked_asm")
+                    && tokens.get(at + 1) == Some(&Token::Mark('!')) =>
+            {
+                out.unknown = true;
+            }
+            Token::Word(word)
+                if matches!(word.as_str(), "include" | "include_str" | "include_bytes")
+                    && tokens.get(at + 1) != Some(&Token::Mark('!')) =>
+            {
+                if handed_on(&tokens, at) {
+                    out.unknown = true;
+                }
+            }
             Token::Word(word)
                 if matches!(word.as_str(), "include" | "include_str" | "include_bytes")
                     && tokens.get(at + 1) == Some(&Token::Mark('!')) =>
@@ -419,6 +504,39 @@ mod tests {
     fn a_module_named_by_a_macro_can_be_any_file() {
         let found = named("macro_rules! m { ($n:ident) => { mod $n; } } m!(gen_);");
         assert!(found.any_of_package && !found.unknown);
+        for text in [
+            "macro_rules! m { ($k:ident $n:ident) => { $k $n; } } m!(mod gen_);",
+            "macro_rules! m { ($k:tt, $n:ident) => { $k $n; } } m!(mod, gen_);",
+            "paste! { mod [<gen _>]; }",
+        ] {
+            assert!(named(text).any_of_package, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_macro_that_reads_files_is_not_used_under_another_name() {
+        for text in [
+            "use core::include as inc; inc!(\"a.rs\");",
+            "use std::{include_bytes as b, fs}; b!(\"a\");",
+            "macro_rules! m { ($i:ident) => { $i!(\"a.rs\"); } } m!(include);",
+            "macro_rules! m { ($i:ident) => { $i!(\"a.rs\"); } } m! { x, [ include ] }",
+            "macro_rules! m { ($d:tt) => { use core::include as $d; } }",
+            "macro_rules! println { ($i:ident) => { $i!(\"a.rs\"); } } println!(include);",
+            "core::arch::global_asm!(\".incbin \\\"a\\\"\");",
+        ] {
+            assert!(named(text).unknown, "{text}");
+        }
+        // Ordinary names of build scripts.
+        for text in [
+            "cc::Build::new().include(\"include\").compile(\"x\");",
+            "let include = out.join(\"include\"); build.include(&include);",
+            "println!(\"cargo:include={}\", include.display());",
+            "fn include(dir: &Path) {} for d in dirs { include(d); }",
+            "use std::include;",
+        ] {
+            let found = named(text);
+            assert!(!found.unknown && !found.any_of_package, "{text}");
+        }
     }
 
     #[test]

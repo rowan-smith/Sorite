@@ -985,7 +985,15 @@ By the same session as [that of agent builds](./agentic-operation-validation.md#
 | G3 | P2 | A personal folder that the settings name through a link was not recognised | Real paths are compared. `personal_files_are_refused_whatever_names_them` |
 | G4 | P3 | The record of what was sent did not name the files | Each request's record names them with their digest. `the_record_of_every_request_names_the_files` |
 
-Found while fixing G3: a personal folder that lies in an open folder was closed to instructions, but an agent could still read its files like any other. Now nothing shares them.
+Found while fixing G3: a personal folder that lies in an open folder was closed to instructions, but an agent could still read its files like any other. The search and listing tools still did ([R2](#aw-015-review-2)).
+
+### Second look at the fixes {#aw-015-review-2}
+
+By the same reviewer, on `62cd8a9a`. G1, G2 and G4 were closed.
+
+| # | Weight | Finding | Fix and test |
+|---|---|---|---|
+| R2 | P1 | **Also in product builds:** `sorite.search_text` sent the text of a file in a personal folder that lies in an open one, and `sorite.list_files` its path. The first fix had covered only reading a file | Both leave personal folders out. Reading on, the same was found in `sorite.workspace_symbols`, which gave names and paths and asked no sharing rule at all: files that `[ai] exclude` names were listed too. `no_query_tells_anything_of_a_personal_folder` asks sixteen questions of thirteen tools. Two more places were found by looking for the same mistake: what a build says about such a file quoted it, and a request could be sent from a request file there. `a_problem_in_a_personal_folder_is_counted_and_not_told`, `a_request_file_in_a_personal_folder_is_refused`; both fail without the fix |
 
 What the window test found: the review was taller than the window, long lines ran out of sight, and the text of the files stood below the request's fixed part, so that a hurried reader saw Sorite's own instructions first. Now every file's text stands right under its name, long lines wrap, and the buttons stay in view.
 

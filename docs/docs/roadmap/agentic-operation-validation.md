@@ -1416,9 +1416,25 @@ The gaps this table named at first were closed in [P4-041](./phase-4-validation.
 | F9 | P3 | A person could start debugging a program that an agent's build was replacing | `a_program_is_not_debugged_while_an_agents_build_replaces_it` |
 | F10 | P3 | The coverage tool was not among the compared programs | `the_coverage_tool_is_one_of_the_programs_of_a_test_run`; gcovr too |
 
-The real tools then found a mistake in the fix of F8: every .NET project that uses xunit was refused, because a file of that package imports another through a name Sorite cannot work out. A package's own file is now compared and what it imports in turn is not (`a_package_s_own_file_is_compared_and_not_followed`; `tests_real` for .NET). A project cannot name its own folders as packages to escape the check.
+The real tools then found a mistake in the fix of F8: every .NET project that uses xunit was refused, because a file of that package imports another through a name Sorite cannot work out. A package's own file is now compared and what it imports in turn is not (`a_package_s_own_file_is_compared_and_not_followed`; `tests_real` for .NET). Only NuGet's own files in `obj` say where packages lie, never a build file.
 
-What it confirmed: offline is told apart from isolation, the supervisor, runner, evidence and waiting are reused, the limits hold over all sessions, and product builds have neither class nor tools. It ran on Linux only. **The fixes were written by the development agent and have not been reviewed again.**
+What it confirmed: offline is told apart from isolation, the supervisor, runner, evidence and waiting are reused, the limits hold over all sessions, and product builds have neither class nor tools. It ran on Linux only.
+
+### Second look at the fixes {#ag-020-review-2}
+
+2026-12-26, by the same reviewer, on `62cd8a9a`. **Verdict: not ready yet.** All the first programs were stopped. F3, F4, F6, F9 and F10 were closed; F1, F2, F7 and F8 in part; F5 was still open.
+
+| # | Weight | Finding | Fix and test |
+|---|---|---|---|
+| R1 | P1 | **Also in product builds, for test runs:** a proposal that a later one took back or replaced still counted as verified. A unit test had fixed the wrong rule in place | An earlier proposal counts only while every line it wrote is there untouched. `a_change_that_a_later_one_takes_back_or_rewrites_is_not_in_place`, `a_fix_that_a_later_proposal_takes_back_is_not_verified` |
+| R3 | P2 | A file compiled into a build script stayed hidden when `include` was renamed, or `mod` was handed to a macro | The first refuses the build, the second compares every file of the package. `a_macro_that_reads_files_is_not_used_under_another_name`, `a_module_named_by_a_macro_can_be_any_file` |
+| R4 | P2 | Programs and libraries named by a folder (`-B`, `COMPILER_PATH`, `-L`) were neither shown nor compared | Refused in the project. `folders_of_programs_and_libraries_in_the_project_are_refused`; ordinary flags still work: `ordinary_flags_and_folders_are_not_refused` |
+| R5 | P2 | A compiled build script exchanged in `target/` runs in the next build, and the program counts as up to date | **Not fixed: a stated limit** ([ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#limits)), for the owner's decision |
+| R6 | P3 | Unsaved text was missed in a dependency reached through a link and in a file outside every package | Real paths are compared; a program built from a file with unsaved text is *not known*. `unsaved_text_behind_a_link_is_in_the_way`, `a_program_built_from_a_file_with_unsaved_text_is_not_vouched_for` |
+| R7 | P3 | **Also in product builds:** more build files of .NET, Gradle and Maven were missed, and two sentences of the documentation were wrong | `files_msbuild_imports_by_itself_are_found`, `gradle_builds_and_scripts_inside_the_project_count_by_how_they_are_used`, `maven_paths_with_properties_and_settings_above_count`, `a_path_that_cannot_be_worked_out_refuses_the_run` |
+| R8 | P3 | A script that a build script starts by a path it works out is not compared | **Not fixed: a stated limit** (ADR 0118) |
+
+R2 is about personal files ([record](./agentic-workbench-validation.md#aw-015-review-2)). The reviewer's programs were run against the fixes: each is refused, asks again or no longer names the proposal, except those of R5 and R8.
 
 ### Sorite used on itself {#ag-020-cli}
 

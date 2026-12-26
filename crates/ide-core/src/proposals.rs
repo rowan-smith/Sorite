@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Ide;
 use crate::access::{AccessClass, AuditOutcome, CallContext, Caller, Request};
-use crate::applied_changes::{AppliedChange, version_of};
+use crate::applied_changes::AppliedChange;
 use crate::resources::{Done, ResourceOp, ResourcePreview, ResourceTxnId};
 use crate::transaction::{
     ChangeRange, ChangeTarget, Conflict, EditProposal, FileChange, FilePreview, ProposalSource,
@@ -947,7 +947,8 @@ impl Ide {
             return Err(refusal);
         }
         let ops = commit_order(&pending.proposal.resources);
-        let mut before = self.text_versions(&pending.proposal);
+        let texts = self.proposal_texts(&pending.proposal);
+        let mut before = crate::applied_changes::versions(&texts);
         for path in crate::applied_changes::sources_of(&ops) {
             before
                 .entry(path.to_path_buf())
@@ -962,9 +963,12 @@ impl Ide {
         match result {
             Ok(done) => {
                 self.proposals.pending.retain(|p| p.id != id);
-                let after = self.text_versions(&pending.proposal);
-                self.proposals
-                    .record_applied(AppliedChange::new(id.0, before, &after, &ops));
+                let made = self.proposal_texts(&pending.proposal);
+                let after = crate::applied_changes::versions(&made);
+                let mut change = AppliedChange::new(id.0, before, &after, &ops);
+                let earlier: Vec<&AppliedChange> = self.proposals.applied.iter().collect();
+                change.follow(&texts, &made, &earlier);
+                self.proposals.record_applied(change);
                 self.audit_proposal(
                     approver,
                     &pending,
@@ -990,10 +994,7 @@ impl Ide {
 
     /// The files whose text `proposal` changes, as a save would write them
     /// now: an open document's text, else what is on disk.
-    fn text_versions(
-        &self,
-        proposal: &EditProposal,
-    ) -> std::collections::BTreeMap<PathBuf, Option<FileVersion>> {
+    fn proposal_texts(&self, proposal: &EditProposal) -> crate::applied_changes::Texts {
         proposal
             .changes
             .iter()
@@ -1006,11 +1007,16 @@ impl Ide {
                 }
             })
             .map(|path| {
-                let version = match self.documents().find(|d| d.path == path) {
-                    Some(doc) => Some(version_of(&doc.text.to_bytes())),
-                    None => file_version(&path),
+                let text = match self.documents().find(|d| d.path == path) {
+                    Some(doc) => Some(doc.text.to_bytes()),
+                    None => crate::fsio::read_bounded(
+                        &path,
+                        crate::transaction::MAX_PROPOSAL_LOADED_BYTES,
+                    )
+                    .ok()
+                    .map(|(bytes, _)| bytes),
                 };
-                (path, version)
+                (path, text)
             })
             .collect()
     }

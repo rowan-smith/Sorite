@@ -27,8 +27,38 @@ const TOOLS: [&str; 13] = [
     "CC", "CXX", "AR", "LD", "NM", "RANLIB", "AS", "STRIP", "RUSTC", "RUSTDOC", "LINKER", "CMAKE",
     "PROTOC",
 ];
-/// Variables that change which program or library every other name leads to.
-const EVERYWHERE: [&str; 4] = ["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT"];
+/// Variables that change which program or library every other name leads
+/// to, or what a tool loads before it does anything.
+const EVERYWHERE: [&str; 26] = [
+    "PATH",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "COMPILER_PATH",
+    "GCC_EXEC_PREFIX",
+    "LIBRARY_PATH",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "CCC_OVERRIDE_OPTIONS",
+    "LIB",
+    "LIBPATH",
+    "INCLUDE",
+    "LINK",
+    "_LINK_",
+    "CL",
+    "_CL_",
+    "BASH_ENV",
+    "ENV",
+    "PYTHONPATH",
+    "PERL5LIB",
+    "RUBYOPT",
+    "NODE_OPTIONS",
+    "JAVA_TOOL_OPTIONS",
+];
+/// Files of a folder that a variable names, at most.
+const MAX_FOLDER_FILES: usize = 500;
 
 struct Look<'a> {
     root: &'a Path,
@@ -150,6 +180,29 @@ impl Look<'_> {
                 format!("{at}.{key}")
             };
             match (key.as_str(), value) {
+                // What a build script would print, written down.
+                (key, value) if key.starts_with("rustc-") && at.starts_with("target") => {
+                    let all: Vec<String> = match value {
+                        toml::Value::String(text) => vec![text.clone()],
+                        toml::Value::Array(all) => all
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    for value in all {
+                        if key == "rustc-flags" {
+                            self.flags(
+                                &role,
+                                value.split_whitespace().map(str::to_owned).collect(),
+                            )?;
+                        } else if key == "rustc-link-search" {
+                            self.library_folder(&role, &value)?;
+                        } else if key.contains("link-arg") {
+                            self.link(&role, &value)?;
+                        }
+                    }
+                }
                 ("rustflags" | "rustdocflags", value) if at != "env" => {
                     let flags = match value {
                         toml::Value::String(text) => {
@@ -204,8 +257,61 @@ impl Look<'_> {
         let role = format!("env.{name}");
         if whole.is_file() {
             self.add(role, whole);
+        } else if upper.contains("FLAGS") {
+            // For the C compiler, which takes what a linker does.
+            for word in text.split_whitespace() {
+                self.link(&role, word)?;
+            }
         } else if is_tool(&upper) {
             self.tool(&role, Some(text));
+        } else if !text.is_empty() && whole.is_dir() && whole.starts_with(self.root) {
+            self.folder(&role, &whole)?;
+        }
+        Ok(())
+    }
+
+    /// A folder of the project a variable names: a step can run or read
+    /// anything in it.
+    fn folder(&mut self, role: &str, folder: &Path) -> Result<(), ProviderError> {
+        let mut queue = vec![folder.to_path_buf()];
+        let mut seen = 0;
+        while let Some(folder) = queue.pop() {
+            let read = std::fs::read_dir(&folder)
+                .map_err(|e| refuse(format!("{} cannot be read: {e}", folder.display())))?;
+            for entry in read.flatten() {
+                seen += 1;
+                if seen > MAX_FOLDER_FILES {
+                    return Err(refuse(format!(
+                        "the folder of {role} has more than {MAX_FOLDER_FILES} files"
+                    )));
+                }
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => queue.push(entry.path()),
+                    _ if entry.path().is_file() => {
+                        self.found.files.insert(entry.path());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `value` leads to a folder that is, or could be made, in the
+    /// project. Folders of the system are taken as they are, like the
+    /// system's own libraries.
+    fn own(&self, value: &str) -> bool {
+        !Path::new(value).is_absolute() || plain(Path::new(value)).starts_with(self.root)
+    }
+
+    /// A folder libraries are looked for in: one named like a library of
+    /// the system is linked into every program, build scripts included.
+    fn library_folder(&self, setting: &str, value: &str) -> Result<(), ProviderError> {
+        let folder = value.split_once('=').map_or(value, |(_, folder)| folder);
+        if self.own(folder) {
+            return Err(refuse(format!(
+                "{setting} looks for libraries in `{folder}`, where anything can be put"
+            )));
         }
         Ok(())
     }
@@ -273,6 +379,8 @@ impl Look<'_> {
                     }
                     self.add(format!("{setting} --extern"), file);
                 }
+            } else if let Some(folder) = value("-L", "-L") {
+                self.library_folder(setting, &folder)?;
             } else if flag.starts_with('@') || flag.starts_with("--sysroot") {
                 return Err(unclear());
             }
@@ -314,10 +422,21 @@ impl Look<'_> {
                 "the linker argument `{arg}` of {setting} is not understood"
             ))
         };
-        for part in arg
-            .strip_prefix("-Wl,")
-            .map_or_else(|| vec![arg], |rest| rest.split(',').collect::<Vec<_>>())
+        let to_linker = arg.strip_prefix("-Wl,");
+        for part in to_linker.map_or_else(|| vec![arg], |rest| rest.split(',').collect::<Vec<_>>())
         {
+            // `-B` names a folder of programs for the compiler; for the
+            // linker itself it is `-Bstatic` and its like.
+            let programs = part.starts_with("-B")
+                && !(to_linker.is_some()
+                    && matches!(
+                        part,
+                        "-Bstatic"
+                            | "-Bdynamic"
+                            | "-Bsymbolic"
+                            | "-Bsymbolic-functions"
+                            | "-Bgroup"
+                    ));
             let role = format!("{setting} linker argument");
             if let Some(name) = part.strip_prefix("-fuse-ld=") {
                 if name.contains(['/', '\\']) {
@@ -345,19 +464,48 @@ impl Look<'_> {
             .find_map(|p| part.strip_prefix(p))
             {
                 self.named(&role, path, true)?;
-            } else if part.starts_with('@')
-                || matches!(part, "-B" | "-plugin" | "--plugin" | "-specs" | "-wrapper")
-                || part
-                    .strip_prefix("-B")
-                    .is_some_and(|d| d.contains(['/', '\\', '.']))
+            } else if programs
+                || part.starts_with('@')
+                || matches!(part, "-plugin" | "--plugin" | "-specs" | "-L")
                 || part.starts_with("-wrapper")
             {
                 return Err(unclear());
             } else {
-                let file = plain(&self.root.join(part));
-                if !part.is_empty() && file.is_file() {
-                    self.found.files.insert(file);
-                }
+                self.beside(&role, part)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Look<'_> {
+    /// A linker argument of no special kind: the file or folder it is, or
+    /// that follows its option (`-Ldir`, `-rpath=dir`, `/LIBPATH:dir`).
+    fn beside(&mut self, role: &str, part: &str) -> Result<(), ProviderError> {
+        if let Some(folder) = ["-L", "-F", "--library-path=", "/LIBPATH:", "-LIBPATH:"]
+            .iter()
+            .find_map(|option| {
+                let start = part.get(..option.len())?;
+                start
+                    .eq_ignore_ascii_case(option)
+                    .then(|| &part[option.len()..])
+            })
+            // `-fPIC` is not a folder.
+            .filter(|_| !part.starts_with("-f") && !part.starts_with("-l"))
+        {
+            return self.library_folder(role, folder);
+        }
+        let values = [
+            Some(part),
+            part.split_once(['=', ':']).map(|(_, v)| v),
+            part.get(2..).filter(|_| part.starts_with('-')),
+        ];
+        for value in values.into_iter().flatten().filter(|v| !v.is_empty()) {
+            let whole = plain(&self.root.join(value));
+            if whole.is_file() {
+                self.found.files.insert(whole);
+            } else if whole.is_dir() && self.own(value) {
+                return self.library_folder(role, value);
             }
         }
         Ok(())

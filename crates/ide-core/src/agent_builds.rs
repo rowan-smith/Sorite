@@ -516,12 +516,20 @@ impl Ide {
         target: &Target,
         folders: &std::collections::BTreeSet<PathBuf>,
     ) -> Result<(), ContractError> {
+        // A package can be reached through a link, and the document too.
+        let real = |p: &Path| crate::workspace::canonicalize(p).unwrap_or_else(|_| p.into());
+        let mut within: Vec<PathBuf> = folders.iter().cloned().collect();
+        within.push(target.root.clone());
+        within.extend(within.clone().iter().map(|f| real(f)));
         let unsaved: Vec<String> = self
             .documents()
             .filter(|d| {
-                d.is_dirty()
-                    && (d.path.starts_with(&target.root)
-                        || folders.iter().any(|f| d.path.starts_with(f)))
+                d.is_dirty() && {
+                    let place = real(&d.path);
+                    within
+                        .iter()
+                        .any(|f| d.path.starts_with(f) || place.starts_with(f))
+                }
             })
             .map(|d| {
                 self.relative_in_root(&d.path)
@@ -1078,6 +1086,9 @@ impl Ide {
                 if file
                     .as_deref()
                     .is_some_and(|f| self.ai_exclusion(f).is_some())
+                    || p.location
+                        .as_deref()
+                        .is_some_and(|path| self.not_personal(path).is_err())
                 {
                     return None;
                 }

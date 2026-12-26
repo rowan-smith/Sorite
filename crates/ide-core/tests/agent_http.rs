@@ -471,6 +471,26 @@ fn waiting_for_an_approval_and_a_result_is_one_operation_each() {
     assert_eq!(operations(&f.ide), before + 1);
 }
 
+/// A request file in a personal folder is refused before it is read, so not
+/// even the names of its requests are told.
+#[test]
+fn a_request_file_in_a_personal_folder_is_refused() {
+    let mut f = fixture();
+    let cx = approve(&mut f, CLASSES);
+    launched(&mut f, &cx);
+    let folder = f.root.join("kept");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(f.root.join("api.http"), folder.join("api.http")).unwrap();
+    waiting(f.ide.agent_http_send(&cx, "kept/api.http", "Echo").unwrap());
+    f.ide.add_guidance_folder(&folder).unwrap();
+    for request in ["Echo", "0", "no such request"] {
+        let why = reason(f.ide.agent_http_send(&cx, "kept/api.http", request));
+        assert!(why.contains("personal folder"), "{why}");
+        assert!(!why.contains("Echo"), "{why}");
+    }
+    assert_eq!(f.server.hits.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn approval_binds_destination_method_content_and_credentials() {
     let mut f = fixture();

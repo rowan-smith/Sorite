@@ -293,6 +293,23 @@ pub(crate) fn digest(text: &str) -> String {
     )
 }
 
+/// The person's own guidance folders, as the settings spell them and as
+/// they really are. Nothing in them leaves this computer.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PersonalFolders(Vec<PathBuf>);
+
+impl PersonalFolders {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `path`, as spelled, is in one of them. A caller that may
+    /// have come through a link asks for the real path too.
+    pub(crate) fn hold(&self, path: &Path) -> bool {
+        self.0.iter().any(|folder| path.starts_with(folder))
+    }
+}
+
 impl Ide {
     /// Start showing the catalogue: the first scan starts now. Refused
     /// while AI is off, whose extension owns this.
@@ -702,21 +719,27 @@ impl Ide {
             .map_or(&[], |ai| ai.guidance.user_folders.as_slice())
     }
 
+    /// The personal folders, for work that leaves the owner thread.
+    pub(crate) fn personal_folders(&self) -> PersonalFolders {
+        let mut all = self.guidance_folders().to_vec();
+        let real: Vec<PathBuf> = all
+            .iter()
+            .filter_map(|folder| crate::workspace::canonicalize(folder).ok())
+            .collect();
+        all.extend(real);
+        PersonalFolders(all)
+    }
+
     /// Refuse a path in one of the personal folders, however either is
     /// spelled: a folder in the settings can lead here through a link.
     pub(crate) fn not_personal(&self, path: &Path) -> Result<(), HostError> {
-        let folders = self.guidance_folders();
+        let folders = self.personal_folders();
         if folders.is_empty() {
             return Ok(());
         }
-        let real = crate::workspace::canonicalize(path);
-        let inside = folders.iter().any(|folder| {
-            path.starts_with(folder)
-                || real.as_ref().is_ok_and(|real| {
-                    crate::workspace::canonicalize(folder).is_ok_and(|f| real.starts_with(f))
-                })
-        });
-        if inside {
+        if folders.hold(path)
+            || crate::workspace::canonicalize(path).is_ok_and(|real| folders.hold(&real))
+        {
             return Err(HostError::Unavailable(
                 "a file of a personal folder stays on this computer".into(),
             ));

@@ -542,6 +542,20 @@ impl ToolSession<'_> {
             })?,
             None => RelPath::default(),
         };
+        // As the folder is really spelled, where letter case does not
+        // matter: what is excluded below it is compared by name.
+        let real_root = crate::workspace::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let start = crate::workspace::canonicalize(&files_fs.join(&start))
+            .ok()
+            .and_then(|real| files_fs.relative(real.strip_prefix(&real_root).ok()?).ok())
+            .unwrap_or(start);
+        let personal = self.ide.personal_folders();
+        if personal.hold(&files_fs.join(&start)) || personal.hold(&start.below(&real_root)) {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                "a personal folder stays on this computer",
+            ));
+        }
         let sharing = self
             .ide
             .scope_check(Permission::ExternalSharing)
@@ -569,6 +583,8 @@ impl ToolSession<'_> {
             ScanMode::List | ScanMode::Lines(_) => BTreeMap::new(),
         };
         Ok(ScanJob {
+            real_root,
+            personal,
             root,
             start,
             exclusions,
@@ -1312,6 +1328,9 @@ pub struct ScanJob {
     sharing: crate::trust::ScopeCheck,
     /// The user's `[ai] exclude` patterns.
     exclude: Vec<String>,
+    personal: crate::guidance::PersonalFolders,
+    /// `root` without links. Nothing below it is reached through one.
+    real_root: PathBuf,
     /// Open documents by workspace-relative path, searched as edited.
     open: BTreeMap<String, ide_text::Rope>,
     mode: ScanMode,
@@ -1334,6 +1353,8 @@ impl ScanJob {
         ide_ai::context::ignored_reason(&shown).is_none()
             && ide_ai::context::excluded_by(&self.exclude, &shown).is_none()
             && self.sharing.allows_path(&files.join(rel)).is_ok()
+            && !self.personal.hold(&files.join(rel))
+            && !self.personal.hold(&rel.below(&self.real_root))
     }
 
     /// Read the lines the locations have no text for, each file once. A
@@ -2340,21 +2361,31 @@ impl ToolSession<'_> {
         }
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
         let mut text = String::new();
+        let mut withheld = 0;
         for item in &search.items {
-            let path = root
+            // A name says what is in a file as much as a line of it does.
+            let Some(path) = root
                 .as_deref()
                 .and_then(|r| item.path.strip_prefix(r).ok())
-                .map_or_else(
-                    || item.path.display().to_string(),
-                    |p| p.display().to_string(),
-                );
+                .map(|p| p.display().to_string())
+                .filter(|_| self.ide.share_path(&item.path).is_ok())
+            else {
+                withheld += 1;
+                continue;
+            };
             let line = item.position.map_or(0, |p| p.line + 1);
             let _ = writeln!(text, "{} ({}) {path}:{line}", item.name, item.kind);
+        }
+        if withheld > 0 {
+            let _ = writeln!(
+                text,
+                "({withheld} more in files that are not shared or outside the folder)"
+            );
         }
         for error in &search.errors {
             let _ = writeln!(text, "error: {error}");
         }
-        let items = search.items.len();
+        let items = search.items.len() - withheld;
         let truncated = search.truncated;
         self.ide.clear_workspace_symbols();
         Some(Ok(ToolOutput {

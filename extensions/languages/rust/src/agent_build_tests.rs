@@ -438,3 +438,59 @@ fn what_decides_how_a_program_is_built_is_looked_for_up_to_the_root() {
         assert!(found.contains(&root.join(name)), "{name}");
     }
 }
+
+/// The second review's R4: a folder can stand for any program or library.
+#[test]
+fn folders_of_programs_and_libraries_in_the_project_are_refused() {
+    for settings in [
+        "[build]\nrustflags = [\"-Clink-arg=-Btools\"]\n",
+        "[build]\nrustflags = [\"-C\", \"link-args=-B tools\"]\n",
+        "[build]\nrustflags = [\"-Ltools\"]\n",
+        "[build]\nrustflags = [\"-L\", \"native=tools\", \"-lstart\"]\n",
+        "[build]\nrustflags = [\"-Clink-arg=-Ltools\"]\n",
+        "[build]\nrustflags = [\"-Clink-arg=-Wl,-rpath,tools\"]\n",
+        "[build]\nrustflags = [\"-Clink-arg=-Wl,-L,tools\"]\n",
+        "[build]\nrustflags = [\"-Clink-arg=--sysroot=tools\"]\n",
+        "[env]\nCOMPILER_PATH = { value = \"tools\", relative = true }\n",
+        "[env]\nGCC_EXEC_PREFIX = \"tools/\"\n",
+        "[env]\nLIBRARY_PATH = \"tools\"\n",
+        "[env]\nCFLAGS = \"-O2 -Btools\"\n",
+        "[target.x86_64-unknown-linux-gnu.z]\nrustc-link-search = [\"tools\"]\n",
+        "[target.x86_64-unknown-linux-gnu.z]\nrustc-flags = \"-L tools -l z\"\n",
+    ] {
+        let m = machine();
+        write(&m.root(), "tools/ld", "l");
+        write(&m.root(), ".cargo/config.toml", settings);
+        let built = m.build("target/debug/app");
+        assert!(built.is_err(), "{settings}");
+    }
+}
+
+#[test]
+fn ordinary_flags_and_folders_are_not_refused() {
+    let elsewhere = if cfg!(windows) {
+        "C:/libs"
+    } else {
+        "/opt/libs"
+    };
+    for settings in [
+        format!("[build]\nrustflags = [\"-L\", \"native={elsewhere}\", \"-lz\"]\n"),
+        "[build]\nrustflags = [\"-Clink-arg=-Wl,-Bstatic\", \"-Clink-arg=-Wl,-rpath,$ORIGIN\"]\n".into(),
+        "[build]\nrustflags = [\"-Ctarget-cpu=native\", \"-Clink-arg=-fPIC\", \"-Clink-arg=-lm\"]\n".into(),
+        "[env]\nCFLAGS = \"-O2 -Wall -Iinclude\"\nNAME = \"value\"\n".into(),
+    ] {
+        let m = machine();
+        write(&m.root(), ".cargo/config.toml", &settings);
+        let built = m.build("target/debug/app");
+        assert!(built.is_ok(), "{settings}: {:?}", built.err());
+    }
+    // A folder a variable names is compared, file by file.
+    let m = machine();
+    write(&m.root(), "assets/deep/gen.sh", "g");
+    write(
+        &m.root(),
+        ".cargo/config.toml",
+        "[env]\nASSETS = { value = \"assets\", relative = true }\n",
+    );
+    assert!(m.files().contains(&"w/assets/deep/gen.sh".into()));
+}

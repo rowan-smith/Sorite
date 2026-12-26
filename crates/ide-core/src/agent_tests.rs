@@ -389,7 +389,7 @@ impl Ide {
             (state.state != TestRunState::Running && !missing.is_empty()).then(|| {
                 let ids: Vec<String> = missing.iter().map(u64::to_string).collect();
                 format!(
-                    "the files on disk did not hold applied proposal {} as it was applied (not saved, undone or changed since), so this run says nothing about it",
+                    "the files on disk did not hold applied proposal {} as it was applied (not saved, undone, or changed since, also by a later proposal), so this run says nothing about it",
                     ids.join(", ")
                 )
             })

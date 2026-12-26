@@ -656,6 +656,118 @@ fn is_gradle_file(name: &str) -> bool {
         )
 }
 
+/// A text in a build script, with the code right before it.
+struct Quoted {
+    before: String,
+    text: String,
+}
+
+/// The texts of a Groovy or Kotlin build script, past its comments.
+fn quoted(script: &str) -> Vec<Quoted> {
+    let chars: Vec<char> = script.chars().collect();
+    let starts = |at: usize, with: &str| {
+        with.chars()
+            .enumerate()
+            .all(|(n, c)| chars.get(at + n) == Some(&c))
+    };
+    let mut out = Vec::new();
+    let mut before = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if starts(at, "//") {
+            while at < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+        } else if starts(at, "/*") {
+            at += 2;
+            while at < chars.len() && !starts(at, "*/") {
+                at += 1;
+            }
+            at += 2;
+        } else if matches!(chars[at], '"' | '\'') {
+            let quote = chars[at];
+            let triple: String = std::iter::repeat_n(quote, 3).collect();
+            let end = if starts(at, &triple) {
+                triple
+            } else {
+                quote.to_string()
+            };
+            at += end.len();
+            let start = at;
+            while at < chars.len() && !starts(at, &end) && (end.len() == 3 || chars[at] != '\n') {
+                at += if chars[at] == '\\' { 2 } else { 1 };
+            }
+            let text = chars[start.min(chars.len())..at.min(chars.len())].iter();
+            out.push(Quoted {
+                before: before.clone(),
+                text: text.collect(),
+            });
+            before.push_str("\"\"");
+            at += end.len();
+        } else {
+            before.push(chars[at]);
+            at += 1;
+        }
+        // Enough for the call around a text.
+        if before.len() > 400 {
+            let cut = before.char_indices().rev().nth(200).map_or(0, |(i, _)| i);
+            before.drain(..cut);
+        }
+    }
+    out
+}
+
+impl Quoted {
+    /// The call or assignment the text belongs to.
+    fn call(&self) -> &str {
+        let before = self.before.trim_end().trim_end_matches('(').trim_end();
+        before
+            .rsplit([';', '{', '}', ')', '\n'])
+            .next()
+            .unwrap_or(before)
+    }
+
+    /// The text is a script that runs (`apply from: "x"`).
+    fn applied(&self) -> bool {
+        self.call()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "from")
+            && self.call().contains("apply")
+    }
+
+    /// The text is the folder of a build whose plugins are used.
+    fn build(&self) -> bool {
+        self.call().contains("includeBuild")
+    }
+}
+
+/// `$rootDir/../shared.gradle` without the variable; `None` when another
+/// one stands in it.
+fn script_path(text: &str) -> Option<&str> {
+    const FOLDERS: [&str; 12] = [
+        "rootDir",
+        "projectDir",
+        "settingsDir",
+        "rootProject.projectDir",
+        "rootProject.rootDir",
+        "project.rootDir",
+        "project.projectDir",
+        "settings.rootDir",
+        "settings.settingsDir",
+        "rootDir.path",
+        "projectDir.path",
+        "layout.projectDirectory",
+    ];
+    let rest = FOLDERS
+        .iter()
+        .find_map(|name| {
+            text.strip_prefix(&format!("${{{name}}}/"))
+                .or_else(|| text.strip_prefix(&format!("${name}/")))
+        })
+        .unwrap_or(text);
+    (!rest.contains('$')).then_some(rest)
+}
+
 /// The build files of `root`, builds whose plugins it uses with their
 /// sources, and what a build file names outside `root`.
 fn gradle_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), ProviderError> {
@@ -675,12 +787,15 @@ fn gradle_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), Pro
     }
     let mut seen = BTreeSet::new();
     let mut folders = BTreeSet::new();
+    // Scripts, whatever their names end with.
+    let mut applied = BTreeSet::new();
     loop {
         let new: Vec<PathBuf> = definition
             .files
             .iter()
             .filter(|f| {
-                f.extension().is_some_and(|e| e == "gradle" || e == "kts") && !seen.contains(*f)
+                (applied.contains(*f) || f.extension().is_some_and(|e| e == "gradle" || e == "kts"))
+                    && !seen.contains(*f)
             })
             .cloned()
             .collect();
@@ -693,43 +808,77 @@ fn gradle_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), Pro
             let included = file
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("settings.gradle"));
-            seen.insert(file);
-            for path in text
-                .lines()
-                .flat_map(|line| line.split(['"', '\'']).skip(1).step_by(2))
-            {
-                // `$rootDir/../shared.gradle`
-                let path = [
-                    "$rootDir/",
-                    "${rootDir}/",
-                    "$projectDir/",
-                    "${projectDir}/",
-                    "$rootProject.projectDir/",
-                    "${rootProject.projectDir}/",
-                ]
-                .iter()
-                .find_map(|p| path.strip_prefix(p))
-                .unwrap_or(path);
-                if path.is_empty() || path.contains(['$', '*', '\0']) || path.starts_with("http") {
+            for found in quoted(&text) {
+                let (script, build) = (found.applied(), found.build());
+                let Some(path) = script_path(&found.text) else {
+                    if (script || build) && !found.text.starts_with("http") {
+                        return Err(ProviderError::Invalid(format!(
+                            "{} names `{}`, which Sorite cannot work out, so it cannot tell what the build runs",
+                            file.display(),
+                            found.text
+                        )));
+                    }
+                    continue;
+                };
+                if path.is_empty() || path.contains(['*', '\0', '\n']) || path.starts_with("http") {
                     continue;
                 }
                 for base in [&above, &root.to_path_buf()] {
                     let path = tidy(&base.join(path));
-                    if path.is_file() && !path.starts_with(root) {
+                    if path.is_file() && (script || !path.starts_with(root)) {
+                        if script {
+                            applied.insert(path.clone());
+                        }
                         definition.add(path)?;
                     } else if path.is_dir()
-                        && !path.starts_with(root)
+                        && (build || !path.starts_with(root))
                         && !root.starts_with(&path)
                         && folders.insert(path.clone())
                     {
                         // An included build's sources can be plugins.
-                        definition
-                            .add_below(&path, &output, &|name| included || is_gradle_file(name))?;
+                        definition.add_below(&path, &output, &|name| {
+                            build || included && !path.starts_with(root) || is_gradle_file(name)
+                        })?;
                     }
                 }
             }
+            seen.insert(file);
         }
     }
+}
+
+/// The values properties of the models can have.
+type Properties = std::collections::BTreeMap<String, BTreeSet<String>>;
+
+/// What `path` can be; `None` when a property is not known.
+fn maven_path(path: &str, properties: &Properties) -> Option<BTreeSet<String>> {
+    let mut all = BTreeSet::from([path.to_owned()]);
+    // A value can name another property.
+    for _ in 0..8 {
+        if all.iter().all(|p| !p.contains("${")) {
+            return Some(all);
+        }
+        let mut next = BTreeSet::new();
+        for path in &all {
+            let Some((start, rest)) = path.split_once("${") else {
+                next.insert(path.clone());
+                continue;
+            };
+            let (name, end) = rest.split_once('}')?;
+            if matches!(name, "basedir" | "project.basedir") {
+                next.insert(format!("{start}.{end}"));
+                continue;
+            }
+            for value in properties.get(name)? {
+                next.insert(format!("{start}{value}{end}"));
+            }
+        }
+        if next.len() > 100 {
+            return None;
+        }
+        all = next;
+    }
+    None
 }
 
 /// The models of `root`, their parents and the modules outside it.
@@ -737,8 +886,18 @@ fn maven_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), Prov
     definition.add_below(root, &|_, _| false, &|name| {
         name == "pom.xml" || name.ends_with(".pom") || name == "mvnw" || name == "mvnw.cmd"
     })?;
-    definition.add_above(root, &["pom.xml"])?;
+    definition.add_above(
+        root,
+        &[
+            "pom.xml",
+            // Maven takes the nearest `.mvn` above for its own.
+            ".mvn/extensions.xml",
+            ".mvn/maven.config",
+            ".mvn/jvm.config",
+        ],
+    )?;
     let mut seen = BTreeSet::new();
+    let mut properties = Properties::new();
     loop {
         let new: Vec<PathBuf> = definition
             .files
@@ -749,45 +908,91 @@ fn maven_files(root: &Path, definition: &mut BuildDefinition) -> Result<(), Prov
             .cloned()
             .collect();
         if new.is_empty() {
-            return Ok(());
+            break;
         }
         for file in new {
             let text = read_small_file(&file, MAX_BUILD_FILE).ok_or_else(|| unreadable(&file))?;
             let doc = parse_pom(&text).map_err(|_| unreadable(&file))?;
-            let above = file.parent().unwrap_or(root).to_path_buf();
-            for node in doc.descendants().filter(|n| n.is_element()) {
-                let text = || node.text().unwrap_or_default().trim();
-                let path = match node.tag_name().name() {
-                    // Without a path it is the folder above; an empty one
-                    // means that it comes from a repository.
-                    "parent" => match node
-                        .children()
-                        .find(|n| n.tag_name().name() == "relativePath")
-                    {
-                        None => "../pom.xml".to_owned(),
-                        Some(path) => path.text().unwrap_or_default().trim().to_owned(),
-                    },
-                    "module" | "subproject" => text().to_owned(),
-                    _ => continue,
-                };
-                if path.is_empty() || path.contains("${") {
-                    continue;
-                }
-                let path = tidy(&above.join(path.replace('\\', "/")));
-                let path = if path.is_dir() {
-                    path.join("pom.xml")
-                } else {
-                    path
-                };
-                if path.is_file() {
-                    definition.add(path)?;
-                } else if !path.exists() {
-                    definition.absent.insert(path);
+            for group in doc
+                .descendants()
+                .filter(|n| n.tag_name().name() == "properties")
+            {
+                for property in group.children().filter(|n| n.is_element()) {
+                    properties
+                        .entry(property.tag_name().name().to_owned())
+                        .or_default()
+                        .insert(property.text().unwrap_or_default().trim().to_owned());
                 }
             }
+            maven_model(&file, &doc, root, definition, None)?;
             seen.insert(file);
         }
     }
+    // Paths with a property, now that all of them are known. What they lead
+    // to is read in turn.
+    let known = definition.files.len();
+    for file in &seen {
+        let text = read_small_file(file, MAX_BUILD_FILE).ok_or_else(|| unreadable(file))?;
+        let doc = parse_pom(&text).map_err(|_| unreadable(file))?;
+        maven_model(file, &doc, root, definition, Some(&properties))?;
+    }
+    if definition.files.len() > known {
+        return maven_files(root, definition);
+    }
+    Ok(())
+}
+
+/// The other models `doc` names. `properties`: only the ones whose path has
+/// a property in it, and then all of them must be worked out.
+fn maven_model(
+    file: &Path,
+    doc: &roxmltree::Document<'_>,
+    root: &Path,
+    definition: &mut BuildDefinition,
+    properties: Option<&Properties>,
+) -> Result<(), ProviderError> {
+    let above = file.parent().unwrap_or(root).to_path_buf();
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        let path = match node.tag_name().name() {
+            // Without a path it is the folder above; an empty one means
+            // that it comes from a repository.
+            "parent" => match node
+                .children()
+                .find(|n| n.tag_name().name() == "relativePath")
+            {
+                None => "../pom.xml",
+                Some(path) => path.text().unwrap_or_default().trim(),
+            },
+            "module" | "subproject" => node.text().unwrap_or_default().trim(),
+            _ => continue,
+        };
+        if path.is_empty() || path.contains("${") != properties.is_some() {
+            continue;
+        }
+        let paths = match properties {
+            None => BTreeSet::from([path.to_owned()]),
+            Some(properties) => maven_path(path, properties).ok_or_else(|| {
+                ProviderError::Invalid(format!(
+                    "{} names `{path}`, which Sorite cannot work out, so it cannot tell what the build runs",
+                    file.display()
+                ))
+            })?,
+        };
+        for path in paths {
+            let path = tidy(&above.join(path.replace('\\', "/")));
+            let path = if path.is_dir() {
+                path.join("pom.xml")
+            } else {
+                path
+            };
+            if path.is_file() {
+                definition.add(path)?;
+            } else if !path.exists() {
+                definition.absent.insert(path);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn unreadable(file: &Path) -> ProviderError {
@@ -1153,6 +1358,94 @@ class MainTest {
             "root/base.xml",
             "side/pom.xml",
         ] {
+            assert!(found.contains(file), "{file}: {found:?}");
+        }
+    }
+    #[test]
+    fn gradle_builds_and_scripts_inside_the_project_count_by_how_they_are_used() {
+        let found = build_files(
+            &[
+                (
+                    "w/settings.gradle.kts",
+                    "pluginManagement { includeBuild(\"conventions\") }\ninclude(\"app\")\n",
+                ),
+                (
+                    "w/settings.gradle",
+                    "includeBuild 'tools/plugins'\ninclude 'app'\n",
+                ),
+                ("w/conventions/src/main/kotlin/Q.kt", ""),
+                ("w/tools/plugins/src/main/java/P.java", ""),
+                (
+                    "w/app/build.gradle",
+                    "/* don't */ apply from: \"${project.rootDir}/gradle/x.groovy\" // it's\n",
+                ),
+                ("w/app/src/main/java/App.java", ""),
+                ("w/gradle/x.groovy", "apply(from = \"../../y.txt\")"),
+                ("y.txt", ""),
+            ],
+            gradle_files,
+        );
+        for file in [
+            "w/conventions/src/main/kotlin/Q.kt",
+            "w/tools/plugins/src/main/java/P.java",
+            "w/gradle/x.groovy",
+            "y.txt",
+        ] {
+            assert!(found.contains(file), "{file}: {found:?}");
+        }
+        // The program's own sources are no part of the build's definition.
+        assert!(!found.contains("w/app/src/main/java/App.java"), "{found:?}");
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_worked_out_refuses_the_run() {
+        let refused = |files: &[(&str, &str)], gradle: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            for (rel, text) in files {
+                std::fs::write(dir.path().join(rel), text).unwrap();
+            }
+            let mut definition = BuildDefinition::default();
+            let found = if gradle {
+                gradle_files(dir.path(), &mut definition)
+            } else {
+                maven_files(dir.path(), &mut definition)
+            };
+            found.is_err_and(|e| e.to_string().contains("cannot work out"))
+        };
+        assert!(refused(
+            &[("build.gradle", "apply from: \"${sharedDir}/x.gradle\"")],
+            true
+        ));
+        // Another text with a variable is nothing to follow.
+        assert!(!refused(
+            &[(
+                "build.gradle",
+                "version = \"$major.1\"\napply from: 'https://example.invalid/x.gradle'"
+            )],
+            true
+        ));
+        let module = "<project><modules><module>${where}/a</module></modules></project>";
+        assert!(refused(&[("pom.xml", module)], false));
+    }
+
+    #[test]
+    fn maven_paths_with_properties_and_settings_above_count() {
+        let found = build_files(
+            &[
+                (".mvn/extensions.xml", "<extensions/>"),
+                (
+                    "w/pom.xml",
+                    "<project><properties><where>${up}/side</where><up>..</up></properties><modules><module>${where}/a</module></modules></project>",
+                ),
+                (
+                    "side/a/pom.xml",
+                    "<project><modules><module>b</module></modules></project>",
+                ),
+                ("side/a/b/pom.xml", "<project/>"),
+            ],
+            maven_files,
+        );
+        for file in [".mvn/extensions.xml", "side/a/pom.xml", "side/a/b/pom.xml"] {
             assert!(found.contains(file), "{file}: {found:?}");
         }
     }
