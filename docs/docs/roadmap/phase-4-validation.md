@@ -3810,6 +3810,17 @@ The page test passed on the fix in extended run 51850957076.
 
 Extended run 51841036354 on `de4d3ae1` failed in `debug-acceptance`: two tests with a real LLDB found no thread that waits for another to end. **Product defect:** the rule knew only the system library's own function, and that has no name where the library's debug symbols are missing, as on CI's Ubuntu and on most people's systems. The development machine has them. The rules now also know Rust's `JoinHandle::join` and C++'s `std::thread::join`; `the_functions_native_debuggers_name_are_known` holds the names CI reported. **Cancelled, not verified in that run:** Rust (macOS), the preview host on macOS and three macOS development builds. All other jobs passed.
 
+## P4-036A: extensions of other editors, assessment {#p4-036a}
+
+Done on 2026-12-26, in a pause at a checkpoint. Documents only: [the assessment](./extension-ecosystem-interoperability.md). No product code, no host, no connection to a registry.
+
+- **Method.** The terms and documentation of VS Code, Open VSX, Theia and JetBrains were read on their own pages. The manifests of the 300 most downloaded extensions on Open VSX were counted; no extension was downloaded or run. The types of VS Code's interface were counted from their npm package.
+- **Result.** 84% of those extensions need code to run. Themes, key bindings and, after an engine for placeholders, snippets can be converted from a file. Servers and debuggers are reached by declaring them. A JavaScript host and Open VSX are not recommended now, and Microsoft's store is closed to other products.
+- **No decision record**, because nothing changes. [Three questions](./extension-ecosystem-interoperability.md#questions) are put to the owner.
+- **Not done:** no converter was tried, and no lawyer was asked. Sorite itself was not used: there was no code to look into.
+
+The language matrices do not change.
+
 ## P4-037: toolchain and environment maturity {#p4-037}
 
 Done 2026-12-25, in parts. [What each requirement rests on, and what stays unavailable](#p4-037-close).
@@ -4721,7 +4732,7 @@ Four packages were described as a whole and not as a list:
 | [P4-034A](#p4-034a), development adapter for outside agents | Done. It is not in product builds (`agent_product.py`). A signed-in Claude client has never driven it |
 | [P4-034B](#p4-034b), open for analysis and waiting | Done |
 | [P4-035A](#p4-035a), agents, skills and capabilities | Done |
-| P4-035B and P4-036A | Not started. The first is not placed; the second is an assessment for a pause at a checkpoint |
+| P4-035B and P4-036A | The first is not started and not placed. The second, an assessment, was [done after this report](#p4-036a) |
 
 ### Requirements added on the way {#p4-043-amendments}
 

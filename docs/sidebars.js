@@ -206,6 +206,7 @@ module.exports = {
         'roadmap/phase-3a-validation',
         'roadmap/extension-runtime-evaluation',
         'roadmap/extension-runtime-prototypes',
+        'roadmap/extension-ecosystem-interoperability',
         'roadmap/remote-development-assessment',
         'roadmap/phase-4',
         'roadmap/phase-4-validation',
