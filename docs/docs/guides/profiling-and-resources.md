@@ -58,7 +58,7 @@ Set **Measure** to **Allocations** in the configuration (`profile_kind = "alloca
 
 :::warning[Bytes are not time]
 
-Allocation profiles are compared only with other allocation profiles. Node and Java sample, so small allocations can be missing; Massif shows only what is still allocated at its snapshot.
+Allocation profiles are compared only with other allocation profiles. Node and Java sample, so small allocations can be missing, and a Java program that ends within a second or so shows only part of what it allocated; Massif shows only what is still allocated at its snapshot.
 
 :::
 

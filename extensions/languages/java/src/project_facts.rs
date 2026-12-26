@@ -269,7 +269,7 @@ fn project_cache(root: &Path) -> PathBuf {
 /// name, Gradle on a Windows CI runner failed to delete its own lock file
 /// in the project cache. A verbatim `\\?\C:\` prefix is dropped
 /// again, since Java tools do not all accept it.
-fn long_path(path: &Path) -> PathBuf {
+pub(crate) fn long_path(path: &Path) -> PathBuf {
     let Ok(resolved) = std::fs::canonicalize(path) else {
         return path.to_path_buf();
     };

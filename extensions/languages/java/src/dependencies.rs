@@ -103,7 +103,10 @@ impl LanguageProvider for JvmDependencies {
             "-q".into(),
             "--console=plain".into(),
             "--project-cache-dir".into(),
-            folder.join("gradle-cache").display().to_string(),
+            crate::project_facts::long_path(folder)
+                .join("gradle-cache")
+                .display()
+                .to_string(),
             "dependencies".into(),
         ];
         args.extend(

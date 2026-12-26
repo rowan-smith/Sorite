@@ -1319,19 +1319,6 @@ jobs:
           cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1 $skip || code=1
           cargo test --locked -p ide-core --test packages_real -- --ignored --test-threads=1 $skip || code=1
           exit $code
-      - name: What Gradle says without Sorite (after a failure)
-        # Sorite shows one line of it: here is all of it, for the same
-        # project and arguments, in the runner's folder and in the temporary
-        # one, where the tests work.
-        if: ${{ failure() && matrix.slice == 'packages' }}
-        shell: bash
-        run: |
-          for base in "$RUNNER_TEMP" "$(python -c 'import tempfile; print(tempfile.gettempdir())')"; do
-            d="$base/gradle-by-hand"; rm -rf "$d"; mkdir -p "$d/project"
-            cp -r extensions/languages/java/tests/fixtures/dependencies/gradle/. "$d/project"
-            echo "== in $d"
-            (cd "$d/project" && gradle -q --console=plain --stacktrace --project-cache-dir "$d/cache" dependencies < /dev/null 2>&1 | head -80) || true
-          done
       - name: Coverage against each ecosystem's coverage tool (P4-042)
         # C++ coverage reads GCC's or Clang's gcov files; the compiler CMake
         # takes on Windows is MSVC, which writes none.

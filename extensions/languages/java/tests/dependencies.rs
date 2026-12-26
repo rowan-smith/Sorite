@@ -242,6 +242,28 @@ fn maven_and_gradle_resolve_with_their_own_tools() {
     );
 }
 
+/// Gradle on Windows cannot delete its own lock file below a short name
+/// such as `RUNNER~1`, so it gets the folder's real path. A link shows the
+/// same on Unix.
+#[cfg(unix)]
+#[test]
+fn gradles_cache_is_named_by_its_real_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap().join("a long name");
+    std::fs::create_dir(&real).unwrap();
+    let short = dir.path().join("SHORT~1");
+    std::os::unix::fs::symlink(&real, &short).unwrap();
+    let cmd = provider()
+        .resolve_dependencies(&project(&fixture("gradle")), &short)
+        .unwrap();
+    let args = cmd.invocation.args;
+    let at = args
+        .iter()
+        .position(|a| a == "--project-cache-dir")
+        .unwrap();
+    assert_eq!(Path::new(&args[at + 1]), real.join("gradle-cache"));
+}
+
 /// Output as Gradle 8 prints it for the fixture.
 const GRADLE_OUTPUT: &str = "
 ------------------------------------------------------------
