@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 
 use crate::build;
 use crate::compose::{Described, Known, Summary};
+use crate::stores;
 
 /// The groups below a connection, in the order they are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +189,7 @@ pub fn of_file(file: &ServiceFile, kind: &str, about: String) -> Option<Resource
     })
 }
 
-const PROJECT_LABEL: &str = "com.docker.compose.project";
+pub const PROJECT_LABEL: &str = "com.docker.compose.project";
 
 /// Only what is shown is asked for: labels and commands of a container can
 /// be long, and hold secrets.
@@ -462,7 +463,18 @@ impl Container {
 
 impl Image {
     fn list(to: &ConnectionContext, filters: &[String]) -> Result<Vec<Self>, ContractError> {
-        list(to, "images", IMAGE_FORMAT, filters)
+        let mut all: Vec<Self> = list(to, "images", IMAGE_FORMAT, filters)?;
+        // Docker 29 leaves out those without a name; `--all` would show the
+        // steps of old builds too.
+        let nameless = [filters, &[UNUSED.to_owned()]].concat();
+        let known: HashSet<(String, String)> =
+            all.iter().map(|i| (i.id.clone(), i.name())).collect();
+        let more = list::<Self>(to, "images", IMAGE_FORMAT, &nameless)?;
+        all.extend(
+            more.into_iter()
+                .filter(|i| !known.contains(&(i.id.clone(), i.name()))),
+        );
+        Ok(all)
     }
 
     fn name(&self) -> String {
@@ -544,7 +556,12 @@ impl Network {
                 .collect(),
             ..row(
                 NodeId::parse(&format!("{NETWORK}{}", self.id)).ok()?,
-                "network",
+                // Nothing can be done with one that every engine has.
+                if stores::BUILT_IN.contains(&&*self.name) {
+                    "network-built-in"
+                } else {
+                    "network"
+                },
                 self.name.clone(),
             )
         })
@@ -888,7 +905,7 @@ fn below(
     let labels = &wanted.labels;
     let mut unused = labels.clone();
     if wanted.unused {
-        unused.push("dangling=true".into());
+        unused.push(UNUSED.to_owned());
     }
     Ok(match parent {
         Target::Group(Group::Containers) => Container::list(to, labels)?
@@ -1004,6 +1021,44 @@ fn below(
         }
         _ => Vec::new(),
     })
+}
+
+/// The ids of the containers these filters find, whatever their state.
+pub fn ids(to: &ConnectionContext, filters: &[String]) -> Result<Vec<String>, ContractError> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    let all: Vec<Id> = list(to, "containers", r#"{"id":{{json .ID}}}"#, filters)?;
+    Ok(all.into_iter().map(|i| i.id).collect())
+}
+
+const UNUSED: &str = "dangling=true";
+
+/// Volumes that no container has, by name.
+pub fn volumes_nobody_has(to: &ConnectionContext) -> Result<Vec<String>, ContractError> {
+    let all = Volume::list(to, &[UNUSED.to_owned()])?;
+    Ok(all.into_iter().map(|v| v.name).collect())
+}
+
+/// Networks that no running container is in, by id.
+pub fn networks_nobody_has(to: &ConnectionContext) -> Result<Vec<String>, ContractError> {
+    let all = Network::list(to, &[UNUSED.to_owned()])?;
+    Ok(all.into_iter().map(|n| n.id).collect())
+}
+
+/// Images that no container uses: their ids, and their names if there are
+/// any. Without `named` only those that lost their names.
+pub fn images_nobody_has(
+    to: &ConnectionContext,
+    named: bool,
+) -> Result<Vec<(String, String)>, ContractError> {
+    let all = Image::list(to, &[])?;
+    Ok(all
+        .into_iter()
+        .filter(|i| i.is_unused() && (named || i.name().is_empty()))
+        .map(|i| (i.id.clone(), i.name()))
+        .collect())
 }
 
 /// The containers that have all these labels, when any are asked for.

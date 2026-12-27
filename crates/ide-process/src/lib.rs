@@ -242,6 +242,30 @@ pub fn neutral_folder() -> PathBuf {
     }
 }
 
+/// `PATH` for one child that must not find programs everywhere this process
+/// would: the program's own folder, then those of this process's `PATH`
+/// that `keep` accepts. Relative folders never count.
+pub fn child_path(
+    program: &std::path::Path,
+    keep: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::ffi::OsString> {
+    let usual = std::env::var_os("PATH").unwrap_or_default();
+    child_path_of(&usual, program, keep)
+}
+
+fn child_path_of(
+    usual: &std::ffi::OsStr,
+    program: &std::path::Path,
+    keep: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::ffi::OsString> {
+    let beside = program.parent().map(PathBuf::from);
+    let folders = beside
+        .into_iter()
+        .chain(std::env::split_paths(usual))
+        .filter(|folder| folder.is_absolute() && keep(folder));
+    std::env::join_paths(folders).ok()
+}
+
 /// Synthetic targets whose processes run on this machine (tests only).
 static EMULATED: Mutex<Vec<ExecutionTarget>> = Mutex::new(Vec::new());
 
@@ -1680,5 +1704,21 @@ mod busy_tests {
         let (path, _writer) = script(dir.path());
         let err = spawn_retrying_busy(&mut Command::new(&path)).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy);
+    }
+}
+
+#[cfg(test)]
+mod child_path_tests {
+    use super::*;
+
+    #[test]
+    fn a_childs_path_has_only_absolute_folders_that_are_kept() {
+        let base = std::env::temp_dir();
+        let [beside, own, not] = ["beside", "own", "not"].map(|n| base.join(n));
+        let usual = [&PathBuf::from("bin"), &PathBuf::new(), &not, &own];
+        let usual = std::env::join_paths(usual).unwrap();
+        let path = child_path_of(&usual, &beside.join("x"), |f| f != not).unwrap();
+        let path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(path, [beside, own]);
     }
 }

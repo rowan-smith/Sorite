@@ -6,7 +6,7 @@
 //! call. There is never a shell.
 
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -394,23 +394,13 @@ pub(super) fn owner(
     }
 }
 
-/// `PATH` for a command that uses the person's own settings: beside the
-/// program and where theirs usually are, but nothing of a workspace.
-fn own_path(usual: &OsStr, program: &Path, workspace: &[PathBuf]) -> Option<OsString> {
-    let real = |p: &Path| crate::workspace::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let folders = program
-        .parent()
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(std::env::split_paths(usual))
-        .filter(|p| {
-            let at = real(p);
-            p.is_absolute()
-                && !workspace
-                    .iter()
-                    .any(|f| p.starts_with(f) || at.starts_with(f))
-        });
-    std::env::join_paths(folders).ok()
+/// Whether a command that uses the person's own settings may find programs
+/// in `folder`: nowhere in a workspace, also not through a link.
+fn outside(folder: &Path, workspace: &[PathBuf]) -> bool {
+    let at = crate::workspace::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    !workspace
+        .iter()
+        .any(|f| folder.starts_with(f) || at.starts_with(f))
 }
 
 impl Broker {
@@ -530,11 +520,8 @@ impl Broker {
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
         if declared.own_settings
-            && let Some(path) = own_path(
-                &std::env::var_os("PATH").unwrap_or_default(),
-                &tool.program,
-                &self.folders,
-            )
+            && let Some(path) =
+                ide_process::child_path(&tool.program, |f| outside(f, &self.folders))
         {
             spec.env.push(("PATH".into(), path));
         }
@@ -793,21 +780,21 @@ mod tests {
     fn a_program_of_a_workspace_is_never_found_for_the_persons_own_settings() {
         let dir = tempfile::tempdir().unwrap();
         let base = crate::workspace::canonicalize(dir.path()).unwrap();
-        let (app, own, beside) = (base.join("app"), base.join("own"), base.join("tools"));
-        for folder in [&app.join("bin"), &own, &beside] {
+        let (app, own) = (base.join("app"), base.join("own"));
+        for folder in [&app.join("bin"), &own] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        let mut usual = vec![app.join("bin"), PathBuf::from("bin"), PathBuf::new()];
+        let workspace = std::slice::from_ref(&app);
+        assert!(outside(&own, workspace));
+        assert!(!outside(&app, workspace));
+        assert!(!outside(&app.join("bin"), workspace));
+        assert!(!outside(&app.join("missing"), workspace));
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(app.join("bin"), base.join("link")).unwrap();
-            usual.push(base.join("link"));
+            let link = base.join("link");
+            std::os::unix::fs::symlink(app.join("bin"), &link).unwrap();
+            assert!(!outside(&link, workspace));
         }
-        usual.push(own.clone());
-        let usual = std::env::join_paths(usual).unwrap();
-        let path = own_path(&usual, &beside.join("x"), std::slice::from_ref(&app)).unwrap();
-        let path: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert_eq!(path, [beside, own]);
     }
 
     #[test]

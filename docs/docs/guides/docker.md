@@ -215,6 +215,7 @@ Select an image to see its names, how it starts, its variables and the layers it
 | **Push…** | Sends the image to the registry its name begins with |
 | **Pull an Image…** | On the group **Images**: downloads the one you type |
 | **Remove…** | Takes this name away. With its last name the image is deleted. One that a container uses stays |
+| **Remove Unused…** | On the group **Images**: see [Remove what nothing uses](#remove-unused) |
 
 A name without a registry, such as `postgres:18`, belongs to Docker Hub (`docker.io`).
 
@@ -233,6 +234,54 @@ Type the registry, your user name and a password. If the registry offers access 
 - **The password goes into the credential store of your system**, not into a file of Sorite. It is used only when an action you agreed to needs it, and never shown again.
 - **Each question says who is signed in** at the registry it names.
 - **To use your sign-in of the `docker` program instead**, tick **Use Docker's own sign-in** when you push or pull. Docker then reads its own settings and may start the program that keeps your passwords. Sorite sees neither.
+
+## Work with volumes
+
+A volume keeps data when its container is gone. Select one to see where it is and which containers use it, also those that do not run.
+
+![The details of the volume shop_data: its driver, when it was created and where it is. The table Used by names shop-db-1, which is running, has it at /data and may read and change it.](/img/docs/guides/services/volume-dark.png)
+
+| Action | What it does |
+|---|---|
+| **New Volume…** | On the group **Volumes**: makes an empty one |
+| **Remove…** | Deletes the volume **and the data in it**. One that a container uses stays: remove the container first |
+
+Two volumes are special, and the question says so:
+
+- **One that only leads to a folder or a share** is removed. The files there stay.
+- **One of another driver** is handled by a program of the engine that Sorite does not know. To create one you need the permission **Run code**.
+
+## Work with networks
+
+Containers in the same network find each other by their names. Select a network to see its addresses, the containers in it and whether it leads out to other computers.
+
+![The details of the network warehouse: its addresses, that it leads out, and the container shop-api-1 in it with its address and its other name there, prices.](/img/docs/guides/services/network-dark.png)
+
+| Action | What it does |
+|---|---|
+| **New Network…** | On the group **Networks**: makes one on this computer |
+| **Connect a Container…** | Puts a container in it, also while it runs. You can give it another name there |
+| **Disconnect a Container…** | Takes it out. Connections it has open there end |
+| **Remove…** | Deletes the network. One that has a container, running or not, stays |
+
+![The form for a new network, with its name, a box for a network with no way out, its addresses and labels.](/img/docs/guides/services/network-create-dark.png)
+
+Before a container joins or leaves, the question names the containers it will reach, or lose.
+
+![The question before shop-api-1 joins warehouse: no other container is in it, and shop-api-1 can reach other computers through it.](/img/docs/guides/services/network-connect-dark.png)
+
+The networks `bridge`, `host` and `none` belong to Docker. Sorite shows them and changes nothing about them.
+
+## Remove what nothing uses {#remove-unused}
+
+Right-click the group **Images**, **Volumes** or **Networks** and choose **Remove Unused…**.
+
+![The question before unused volumes are removed. It names bookshop_orders of the project bookshop, and old-prices, and says that both are deleted with everything in them. Cancel has the focus.](/img/docs/guides/services/volumes-unused-dark.png)
+
+- **You see every name first, and only those are removed.** Something that came to be unused while you were reading stays.
+- **What has a name stays**, unless you tick **Also those with a name**. Without it only images that lost their name go, and volumes Docker made by itself. For networks every unused one is named.
+- **A volume of a Compose project you took down counts as unused.** The question says which project it belongs to: you may want its data again.
+- At most 30 go at once. The question says how many are left.
 
 ## What Sorite does with your Docker settings
 
@@ -273,4 +322,6 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 - Lines of a container's two outputs are put in order by their times. When one of them arrives much later, it stays where it arrived.
 - After you close a terminal, a program you started in it can go on inside the container. That is how `docker exec` works; stop the container to be sure.
 - While Docker signs in, it writes the password into a folder that only you can open. Sorite deletes the folder with the call.
+- You type the name of a container to connect. There is no list to choose from yet.
+- A new volume has no options and a new network is a `bridge`. Use the `docker` program for others.
 - Tried with Docker Engine 29.9.3, Docker Buildx 0.39.0 and Docker Compose 5.7.1 and 2.38.2 on Linux. Docker Desktop, macOS and Windows engines have not been tried.

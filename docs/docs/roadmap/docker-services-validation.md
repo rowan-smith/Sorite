@@ -978,4 +978,89 @@ Session 32 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 
 ### CI {#ds-012-ci}
 
-Pending.
+Commit `bc02f51d`.
+
+| Run | Result |
+|---|---|
+| Push `52106630966` | **Failed** on Linux in one test, see below |
+| Extended `52106644713` | **Failed** on Linux in the same test, and the real tools of the core did not run. Windows and macOS had not finished when this was written |
+
+| Finding | Kind | What was done |
+|---|---|---|
+| `tools_are_found_only_through_the_toolchain_service`: `services/exec.rs` read `PATH` itself to leave the workspace's folders out of it | Defect against the repository's own rule, not in what it does | The value is made in `ide-process` (`child_path`), where a child's environment is made; the core only says which folders may stay. The local checks before a push now run the tests of `ide-process` and `ide-toolchains` too: they were not among them, which is why this reached CI |
+| The step that starts the test registry ended with curl's error 56, so **no real engine test ran in this run** | Race in the harness: the port answers and closes before the registry is up, and curl repeated only refused connections | It repeats every error until the registry answers |
+| `a_plan_runs_builds_and_fetches_nothing` still expected the wording from before DS-012 | The test was not updated with the text; no product defect | Updated. It was found here, not by CI, which never came to it |
+
+## DS-013: Volumes and networks {#ds-013}
+
+Done on 2026-12-27 on Linux with Docker Engine 29.9.3. What people see is in the [Docker guide](../guides/docker.md#work-with-volumes).
+
+![The question before unused volumes are removed: each one by its name, and the project it belongs to.](/img/docs/guides/services/volumes-unused-light.png)
+
+### What changed {#ds-013-changes}
+
+| Where | What |
+|---|---|
+| `extensions/services/docker` | `stores.rs`: details with **Used by**, create, remove, remove unused, connect, disconnect. `work.rs`: runs one command that changes something and tells apart a refusal and an unknown outcome; images use it too |
+| `extension.toml` | Nine actions and seven commands. Options of volumes and networks, and force, are refused in the declaration |
+
+The shared contract, the core and the window did not have to change: what the forms and questions need was built for DS-011 and DS-012. No new dependency and no unsafe code.
+
+### Decisions {#ds-013-decisions}
+
+- **No `prune`.** It decides by itself, when it runs, what is unused. Sorite looks first, names each one, and removes exactly those by their names.
+- **30 at once.** A question shows 32 lines and counts the rest, and what is removed must have been named. **Remove…** for several images allowed 50 until now, so some could have been counted and not named; it allows 30 now.
+- **A stopped container counts as a user.** Docker's own list of unused networks leaves out networks of containers that do not run. Without its network such a container does not start again, so Sorite asks the containers too.
+- **A volume with the same name is not the same volume.** The plan holds when it was created, its driver and its options. If it was made again since the question, nothing is removed.
+- **Images without a name are listed again.** The test with the real engine found that Docker 29 leaves them out of `docker image ls`, so the list from DS-008 did not show them and there was nothing to clean up. Sorite now asks for them separately. `docker image ls --all` would also show the steps of old builds.
+- **Creating a volume whose name exists is refused.** Docker reports success and gives back the old one, with its data.
+- **No options for new volumes.** With them a volume can be a folder of the computer in disguise. An unknown driver counts as running code, and the question says that Sorite cannot tell what it does.
+- **The values of options are hidden** until someone asks for them: a network share can hold a password there.
+
+### The owner's conditions {#ds-013-owner}
+
+| Condition ([list](#ds-010-owner)) | How |
+|---|---|
+| 1. Shared contracts and limits | Nothing about volumes or networks outside the provider |
+| 2. Approval bound to engine, resources and plan | Plans over names, ids, creation times, drivers and options: `unused_volumes_go_by_their_names_and_never_by_prune` |
+| 3. An exchanged engine | As in DS-011; nothing here goes around it |
+| 4. Unknown drivers | Creating needs **Run code**; removing says that the driver decides: `a_volume_is_made_once_and_a_foreign_driver_is_asked_about` |
+| 7. Destroying | Always asks, names each one, never forces, and says when one of several stayed |
+| 8. Never repeated | `a_container_joins_and_leaves_a_network_and_the_person_reads_who_it_meets` stops one on its way: unknown, asked once |
+
+### Requirements {#ds-013-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Which containers use a volume or a network | Done | `what_a_container_uses_is_shown_and_cannot_be_removed` |
+| Create with forms; remove and clean up after a list of what goes | Done | `a_network_is_made_as_it_was_described`, `unused_images_go_in_parts_that_a_question_can_name` and the tests above |
+| Connect and disconnect under **Operate** | Done | the test above |
+| A filter for what is not used | Done in DS-008 | `the_tree_is_narrowed_by_name_label_and_state` |
+| All of it with a real engine on Linux | Done | `volumes_and_networks_are_made_joined_and_removed_by_their_names`. The questions about unused things are declined there: the engine can hold things of its owner. Their removal runs the same command as **Remove…**, which is carried out |
+
+### Measurements {#ds-013-measurements}
+
+One run on the Linux VM (4 cores), debug build.
+
+| What | Time |
+|---|---|
+| Until the question before creating | 0.06 s |
+| Until the question before connecting, or before cleaning up | 0.10 to 0.13 s |
+| Creating, until the lists were read again | 0.11 s |
+| Connecting or disconnecting a running container | 0.27 to 0.31 s |
+| Removing | 0.24 to 0.30 s |
+
+### Used with Sorite itself {#ds-013-dogfooding}
+
+Session 33 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 4 calls, none refused, 108 s waiting, nearly all of it while rust-analyzer loaded. The question was what decides that an image is unused, because cleaning up now relies on it. The references of `is_unused` (0.3 s) named the badge in the list, the filter and the new clean-up, so all three agree. Whether Docker counts stopped containers there was then asked of the engine itself: it does. No saving of time or tokens is claimed.
+
+### Limits {#ds-013-limits}
+
+- **Not tried:** drivers other than `local` and `bridge`, Swarm, Docker Desktop, and any engine on macOS or Windows.
+- **The name of a container to connect is typed.** Fields of actions have no list of resources to choose from.
+- **Traffic between containers was not tried.** The test checks that the engine shows the container in the network; the VM's engine has no working `bridge` of its own.
+- **An engine that does not count the users of images** says so. Then only images without a name are offered for cleaning up.
+
+### CI {#ds-013-ci}
+
+Two checks of the push before this one were wrong and are corrected here, see [the CI of DS-012](#ds-012-ci). The runs of this commit are recorded with the next package.

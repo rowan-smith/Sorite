@@ -4097,6 +4097,69 @@ fn images_and_registries(theme: &str) {
     h.state_mut().ide.service_decline();
 }
 
+/// Who uses a volume, and what is asked before a network is joined and
+/// before what nobody uses goes. What it makes, it removes. Needs what
+/// [`compose_project`] needs.
+fn volumes_and_networks(theme: &str) {
+    let ws = example(theme, "rust").file("shop/Dockerfile", "FROM shop-web:1.4\n");
+    let mut h = engine_with_files(&ws, "src/main.rs");
+    // Fill in the form of an action and agree to it, or leave its question.
+    let fill = |h: &mut Harness<'static, SoriteApp>, action: &str, values: &[(&str, &str)]| {
+        let app = h.state_mut();
+        app.services.view.act(&mut app.ide, action);
+        let form = app.services.view.form.as_mut().unwrap();
+        for (field, value) in values {
+            form.values.insert((*field).into(), (*value).into());
+        }
+        let button = form.button.clone();
+        settle(h);
+        h.get_all_by_label(&button).last().unwrap().click();
+        wait_until(h, action, |app| app.ide.service_confirmation().is_some());
+        settle(h);
+        h.state().ide.service_confirmation().unwrap().id
+    };
+    let agree = |h: &mut Harness<'static, SoriteApp>, question: u64| {
+        h.state_mut().ide.service_confirm(question).unwrap();
+        service_done(h);
+    };
+    service_choose(&mut h, "Volumes", true);
+    let q = fill(&mut h, "volume-create", &[("name", "old-prices")]);
+    agree(&mut h, q);
+    service_choose(&mut h, "shop_data", false);
+    shoot(&mut h, "guides/services/volume", theme);
+    service_choose(&mut h, "Volumes", false);
+    fill(&mut h, "volumes-unused", &[("named", "true")]);
+    shoot(&mut h, "guides/services/volumes-unused", theme);
+    h.state_mut().ide.service_decline();
+    service_choose(&mut h, "old-prices", false);
+    let q = service_question(&mut h, "volume-remove");
+    agree(&mut h, q);
+
+    // Out of the way of the networks.
+    service_choose(&mut h, "Volumes", true);
+    service_choose(&mut h, "Networks", true);
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "network-create");
+    let form = app.services.view.form.as_mut().unwrap();
+    form.values.insert("name".into(), "warehouse".into());
+    settle(&mut h);
+    shoot(&mut h, "guides/services/network-create", theme);
+    h.state_mut().services.view.form = None;
+    let q = fill(&mut h, "network-create", &[("name", "warehouse")]);
+    agree(&mut h, q);
+    service_choose(&mut h, "warehouse", false);
+    let values = [("container", "shop-api-1"), ("alias", "prices")];
+    let q = fill(&mut h, "network-connect", &values);
+    shoot(&mut h, "guides/services/network-connect", theme);
+    agree(&mut h, q);
+    service_choose(&mut h, "warehouse", false);
+    shoot(&mut h, "guides/services/network", theme);
+    let q = fill(&mut h, "network-disconnect", &values[..1]);
+    agree(&mut h, q);
+    let q = service_question(&mut h, "network-remove");
+    agree(&mut h, q);
+}
+
 /// What can be done with a container, on the connection of
 /// [`bundled_service`].
 fn containers(h: &mut Harness<'static, SoriteApp>, theme: &str) {
@@ -4907,6 +4970,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/services/add", bundled_service, BOTH),
     ("guides/services/compose", compose_project, BOTH),
     ("guides/services/build", images_and_registries, BOTH),
+    ("guides/services/volume", volumes_and_networks, BOTH),
     (
         "architecture/services/terminal-question",
         service_runs,

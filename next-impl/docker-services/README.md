@@ -30,7 +30,6 @@
 ## Order
 
 - DS-010, checkpoint B, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-010). **Accepted by the owner on 2026-12-27; 011 to 015 may proceed under the conditions of #ds-010-owner, stop at 016.**
-- 013 — Volumes and networks (`013-volumes-networks.md`)
 - 014 — Dockerfile and Compose intelligence (`014-dockerfile-compose-intelligence.md`)
 - 015 — Docker run configurations and container tasks (`015-run-task-integration.md`)
 - 016 — Checkpoint C: Compose and development workflows (`016-checkpoint-c.md`)

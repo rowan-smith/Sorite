@@ -62,6 +62,7 @@ resource_kinds = [
   { id = "volume", title = "Volume", icon = "file" },
   { id = "networks", title = "Networks", icon = "folder" },
   { id = "network", title = "Network", icon = "link" },
+  { id = "network-built-in", title = "Network", icon = "link" },
 ]
 
 # A container is of the kind that says what can be done with it now.
@@ -252,7 +253,121 @@ classes = ["destroy"]
 placement = ["toolbar", "context_menu"]
 confirm = "An image a container uses stays, and Docker says so."
 plans = true
-max_nodes = 50
+max_nodes = 30
+
+[[contributes.services.actions]]
+id = "images-unused"
+title = "Remove Unused…"
+icon = "close"
+kinds = ["images"]
+classes = ["destroy"]
+placement = ["context_menu"]
+confirm = "Only the images named here are removed."
+plans = true
+fields = [
+  { id = "named", title = "Also those with a name", kind = "flag" },
+]
+
+[[contributes.services.actions]]
+id = "volume-create"
+title = "New Volume…"
+kinds = ["volumes"]
+classes = ["operate"]
+may_need = ["execute"]
+placement = ["toolbar", "context_menu"]
+confirm = "A place for data that outlives the containers that use it."
+plans = true
+fields = [
+  { id = "name", title = "Name", required = true },
+  { id = "driver", title = "Driver", hint = "Empty for the engine's own disk" },
+  { id = "labels", title = "Labels", kind = "lines", hint = "key=value, one on each line" },
+]
+
+[[contributes.services.actions]]
+id = "volume-remove"
+title = "Remove…"
+icon = "close"
+kinds = ["volume"]
+classes = ["destroy"]
+placement = ["toolbar", "context_menu"]
+confirm = "The data in a volume cannot be brought back."
+plans = true
+max_nodes = 30
+
+[[contributes.services.actions]]
+id = "volumes-unused"
+title = "Remove Unused…"
+icon = "close"
+kinds = ["volumes"]
+classes = ["destroy"]
+placement = ["context_menu"]
+confirm = "Only the volumes named here are removed. Their data cannot be brought back."
+plans = true
+fields = [
+  { id = "named", title = "Also those with a name", kind = "flag" },
+]
+
+[[contributes.services.actions]]
+id = "network-create"
+title = "New Network…"
+kinds = ["networks"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu"]
+confirm = "Containers in one network find each other by name."
+plans = true
+fields = [
+  { id = "name", title = "Name", required = true },
+  { id = "internal", title = "Internal, with no way out", kind = "flag" },
+  { id = "subnet", title = "Addresses", hint = "Empty to let Docker choose, or for example 10.5.0.0/16" },
+  { id = "labels", title = "Labels", kind = "lines", hint = "key=value, one on each line" },
+]
+
+[[contributes.services.actions]]
+id = "network-connect"
+title = "Connect a Container…"
+icon = "link"
+kinds = ["network"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu"]
+confirm = "It takes effect at once, also while the container runs."
+plans = true
+fields = [
+  { id = "container", title = "Container", required = true, hint = "Its name" },
+  { id = "alias", title = "Another name for it there" },
+]
+
+[[contributes.services.actions]]
+id = "network-disconnect"
+title = "Disconnect a Container…"
+kinds = ["network"]
+classes = ["operate"]
+placement = ["context_menu"]
+confirm = "It takes effect at once. Connections it has open there end."
+plans = true
+fields = [
+  { id = "container", title = "Container", required = true, hint = "Its name" },
+]
+
+[[contributes.services.actions]]
+id = "network-remove"
+title = "Remove…"
+icon = "close"
+kinds = ["network"]
+classes = ["destroy"]
+placement = ["toolbar", "context_menu"]
+confirm = "Only a network without containers can be removed."
+plans = true
+max_nodes = 30
+
+[[contributes.services.actions]]
+id = "networks-unused"
+title = "Remove Unused…"
+icon = "close"
+kinds = ["networks"]
+classes = ["destroy"]
+placement = ["context_menu"]
+confirm = "Only the networks named here are removed."
+plans = true
 
 [[contributes.services.streams]]
 id = "build"
@@ -504,6 +619,49 @@ id = "networks"
 words = ["network", "ls", "--no-trunc"]
 classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "network"
+words = ["network", "inspect"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+# Options of a volume can lead to a folder of the computer, so none is given.
+[[contributes.services.program.commands]]
+id = "volume-create"
+words = ["volume", "create"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--opt", "-o", "--name", "--availability", "--type"]
+
+[[contributes.services.program.commands]]
+id = "volume-rm"
+words = ["volume", "rm"]
+classes = ["destroy"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--force", "-f"]
+
+[[contributes.services.program.commands]]
+id = "network-create"
+words = ["network", "create"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--opt", "-o", "--config-from", "--config-only", "--ingress", "--aux-address", "--ipam-driver", "--ipam-opt"]
+
+[[contributes.services.program.commands]]
+id = "network-rm"
+words = ["network", "rm"]
+classes = ["destroy"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--force", "-f"]
+
+[[contributes.services.program.commands]]
+id = "network-connect"
+words = ["network", "connect"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--driver-opt", "--link"]
+
+[[contributes.services.program.commands]]
+id = "network-disconnect"
+words = ["network", "disconnect"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--force", "-f"]
 
 [[contributes.services.program.commands]]
 id = "events"

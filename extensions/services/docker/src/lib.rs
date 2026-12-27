@@ -15,8 +15,10 @@ mod logs;
 mod place;
 mod reach;
 mod registry;
+mod stores;
 mod tree;
 mod version;
+mod work;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -249,6 +251,14 @@ impl ServiceProvider for Docker {
                 truncated: false,
             });
         }
+        if let Some(sections) = stores::detail(to, target)? {
+            let title = tree::nodes(to, &[(node, target)], &self.known)?;
+            return Ok(Detail {
+                title: title.into_iter().next().ok_or_else(gone)?.label,
+                sections,
+                truncated: false,
+            });
+        }
         if target != Target::Engine {
             let mut sections = Vec::new();
             let mut title = String::new();
@@ -333,6 +343,9 @@ impl ServiceProvider for Docker {
         if let Some(needs) = images::needs(to, action, nodes)? {
             return Ok(needs);
         }
+        if let Some(needs) = stores::needs(to, action, nodes)? {
+            return Ok(needs);
+        }
         if let [node] = nodes
             && let Some((project, service)) = actions::compose_target(node)
             && let Some(needs) = compose::needs(to, &self.known, action, project, service)?
@@ -356,6 +369,9 @@ impl ServiceProvider for Docker {
             return build::invoke(cx, to, file, &self.built, progress);
         }
         if let Some(end) = images::invoke(cx, to, action, nodes, progress)? {
+            return Ok(end);
+        }
+        if let Some(end) = stores::invoke(cx, to, action, nodes, progress)? {
             return Ok(end);
         }
         if let [node] = nodes

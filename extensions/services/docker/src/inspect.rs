@@ -336,7 +336,7 @@ fn described(
         .collect()
 }
 
-fn unreadable() -> ContractError {
+pub fn unreadable() -> ContractError {
     ContractError::Unavailable {
         reason: "the installed Docker program described it in a way Sorite cannot read".into(),
     }
@@ -396,7 +396,7 @@ fn text(value: impl Into<String>) -> Cell {
 
 /// Whether text may hold a secret. Rather too often than not: the person
 /// can still look.
-fn may_be_secret(text: &str) -> bool {
+pub fn may_be_secret(text: &str) -> bool {
     const NAMES: [&str; 11] = [
         "passw",
         "passphrase",
@@ -421,7 +421,7 @@ fn may_be_secret(text: &str) -> bool {
 
 /// A time as Docker writes it, without the part of a second. The year 1
 /// stands for never.
-fn time(text: &str) -> String {
+pub fn time(text: &str) -> String {
     if text.starts_with("0001-") {
         return String::new();
     }
@@ -465,6 +465,26 @@ impl Mount {
 impl Container {
     pub fn name(&self) -> &str {
         self.name.trim_start_matches('/')
+    }
+
+    /// Where a volume is inside it, and whether it may change it.
+    pub fn places_of(&self, volume: &str) -> impl Iterator<Item = (String, bool)> {
+        let is_it = move |m: &&Mount| m.r#type == "volume" && m.name == volume;
+        self.mounts
+            .iter()
+            .filter(is_it)
+            .map(|m| (m.destination.clone(), m.rw))
+    }
+
+    /// Its addresses in a network and what it is called there, if it is in
+    /// it. One that does not run has no address.
+    pub fn joined(&self, network: &str) -> Option<(String, String)> {
+        let joined = self.network_settings.networks.get(network)?;
+        let j = joined.clone().unwrap_or_default();
+        let addresses = [j.address, j.address_v6];
+        let addresses = addresses.iter().filter(|a| !a.is_empty());
+        let addresses: Vec<&str> = addresses.map(String::as_str).collect();
+        Some((addresses.join(", "), j.aliases.join(", ")))
     }
 
     /// What it can do on the computer the engine runs on, in words. Empty

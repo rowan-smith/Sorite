@@ -1138,6 +1138,7 @@ fn asked(
     input: &[(&str, &str)],
 ) -> ide_core::services::ServiceConfirmation {
     let since = Instant::now();
+    let before = ide.service_operations(c).iter().map(|o| o.id).max();
     let input = input
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -1148,7 +1149,7 @@ fn asked(
         assert!(
             !ide.service_operations(c)
                 .iter()
-                .any(|o| matches!(&o.state, OperationState::Failed(_))),
+                .any(|o| Some(o.id) > before && matches!(&o.state, OperationState::Failed(_))),
             "{:?}",
             ide.service_operations(c)
         );
@@ -1458,7 +1459,7 @@ fn a_plan_runs_builds_and_fetches_nothing() {
     assert_eq!(
         q.changes,
         [
-            format!("Image {place}/nothing:1: downloaded"),
+            format!("Image {place}/nothing:1: downloaded from {place}"),
             "Service far: created and started".to_owned()
         ]
     );
@@ -1743,4 +1744,238 @@ fn an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in() {
     }
     let said = format!("{:?}", ide.service_operations(c));
     assert!(!said.contains(REGISTRY_PASSWORD));
+}
+
+/// DS-013: volumes and networks are made, used, joined, left and removed,
+/// and each step is checked from outside. What the engine's owner has
+/// besides is listed in a question that is declined, and never removed.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn volumes_and_networks_are_made_joined_and_removed_by_their_names() {
+    let Some(_engine) = engine() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("stores");
+    let image = made.shell_image(&base);
+    let label = made.label();
+    let named = |what: &str| format!("{}-{what}", made.0);
+    let volumes = NodeId::parse("volumes").unwrap();
+    let networks = NodeId::parse("networks").unwrap();
+
+    let mut ide = session(&base);
+    let first = made.runs(&image, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &first);
+    let done = |end: OperationState| match end {
+        OperationState::Completed(said) => said,
+        other => panic!("{other:?}"),
+    };
+    let failed = |ide: &mut Ide, action: &str, on: &NodeId| match act(ide, c, action, on) {
+        OperationState::Failed(why) => why,
+        other => panic!("{action}: {other:?}"),
+    };
+    let find = |ide: &mut Ide, group: &NodeId, label: &str| {
+        let mut found = None;
+        wait(ide, label, |ide| {
+            ide.service_expand(c, None);
+            ide.service_expand(c, Some(group));
+            let list = ide.service_children(c, Some(group));
+            found = list.and_then(|l| Some(l.nodes.iter().find(|n| n.label == label)?.id.clone()));
+            found.is_some()
+        });
+        found.unwrap()
+    };
+
+    // Made in Sorite, used outside.
+    let data = named("data");
+    let input = [("name", &*data), ("labels", &*label)];
+    let q = asked(&mut ide, c, "volume-create", &volumes, &input);
+    done(agreed(&mut ide, q.id));
+    let volume = find(&mut ide, &volumes, &data);
+    let mount = format!("--mount=type=volume,source={data},target=/data");
+    let (front, back) = (named("front"), named("back"));
+    for (name, internal) in [(&front, "false"), (&back, "true")] {
+        let input = [
+            ("name", &**name),
+            ("internal", internal),
+            ("labels", &label),
+        ];
+        let q = asked(&mut ide, c, "network-create", &networks, &input);
+        done(agreed(&mut ide, q.id));
+    }
+    let told = |name: &str| {
+        docker(&[
+            "network",
+            "inspect",
+            name,
+            "--format",
+            "{{.Driver}} {{.Internal}}",
+        ])
+    };
+    assert_eq!(
+        (told(&front), told(&back)),
+        ("bridge false".into(), "bridge true".into())
+    );
+    let user = made.runs(
+        &image,
+        "user",
+        &[&mount, &format!("--network={front}"), "--stop-timeout=1"],
+        "echo plum > /data/word; sleep 600",
+    );
+    let other = made.runs(
+        &image,
+        "other",
+        &[&format!("--network={back}")],
+        "sleep 600",
+    );
+    let user_name = named("user");
+
+    // Who uses what.
+    let (front_node, back_node) = (
+        find(&mut ide, &networks, &front),
+        find(&mut ide, &networks, &back),
+    );
+    ide.service_open_detail(c, &volume);
+    wait(&mut ide, "the volume", |ide| {
+        values(ide, c, &volume).contains(&user_name)
+    });
+    let all = values(&ide, c, &volume);
+    assert!(
+        all.contains("/data") && all.contains("Read and change"),
+        "{all}"
+    );
+    ide.service_open_detail(c, &front_node);
+    wait(&mut ide, "the network", |ide| {
+        values(ide, c, &front_node).contains(&user_name)
+    });
+    assert!(values(&ide, c, &front_node).contains("Leads out=Yes"));
+
+    // It joins the other network while it runs, under another name.
+    let input = [("container", &*user_name), ("alias", "helper")];
+    let q = asked(&mut ide, c, "network-connect", &back_node, &input);
+    assert!(q.changes[0].contains(&named("other")), "{q:?}");
+    done(agreed(&mut ide, q.id));
+    let joined = |id: &NodeId| {
+        let id = id.as_str().trim_start_matches("c:");
+        docker(&[
+            "container",
+            "inspect",
+            id,
+            "--format",
+            "{{json .NetworkSettings.Networks}}",
+        ])
+    };
+    assert!(joined(&user).contains(&back) && joined(&user).contains("helper"));
+    let q = asked(
+        &mut ide,
+        c,
+        "network-disconnect",
+        &back_node,
+        &[("container", &user_name)],
+    );
+    done(agreed(&mut ide, q.id));
+    assert!(!joined(&user).contains(&back));
+
+    // Used by one that runs, and by one that does not.
+    for _ in 0..2 {
+        let why = failed(&mut ide, "volume-remove", &volume);
+        assert!(why.contains(&user_name), "{why}");
+        let why = failed(&mut ide, "network-remove", &front_node);
+        assert!(why.contains(&user_name), "{why}");
+        docker(&["container", "stop", &user_name]);
+        wait(&mut ide, "its end", |ide| {
+            shown(ide, c, &user).is_some_and(|s| s.starts_with("Exited"))
+        });
+    }
+    docker(&["container", "rm", &user_name]);
+    docker(&["container", "rm", "--force", &named("other")]);
+    wait(&mut ide, "both to go", |ide| {
+        shown(ide, c, &user).is_none() && shown(ide, c, &other).is_none()
+    });
+
+    // A volume that leads to a folder of this computer leaves it alone.
+    let folder = base.join("mine");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("word"), "plum").unwrap();
+    let leads = named("leads");
+    let device = format!("--opt=device={}", folder.display());
+    docker(&[
+        "volume",
+        "create",
+        "--label",
+        &label,
+        "--opt=type=none",
+        "--opt=o=bind",
+        &device,
+        &leads,
+    ]);
+    let leads_node = find(&mut ide, &volumes, &leads);
+    let bind = format!("--mount=type=volume,source={leads},target=/data");
+    docker(&[
+        "run",
+        "--rm",
+        "--network=none",
+        &bind,
+        &image,
+        "/bin/sh",
+        "-c",
+        "echo pear > /data/more",
+    ]);
+
+    // What nobody uses is told by name. The rest of the engine is not ours,
+    // so nobody agrees here.
+    let nameless = docker(&["volume", "create", "--label", &label]);
+    find(&mut ide, &volumes, &nameless);
+    let since = ide.service_operations(c).len();
+    let q = asked(&mut ide, c, "volumes-unused", &volumes, &[]);
+    assert!(q.changes.iter().any(|l| l.contains(&nameless)), "{q:?}");
+    assert!(!q.changes.iter().any(|l| l.contains(&data)), "{q:?}");
+    ide.service_decline();
+    let q = asked(
+        &mut ide,
+        c,
+        "volumes-unused",
+        &volumes,
+        &[("named", "true")],
+    );
+    assert!(q.changes.iter().any(|l| l.contains(&data)), "{q:?}");
+    ide.service_decline();
+    let q = asked(&mut ide, c, "networks-unused", &networks, &[]);
+    for name in [&front, &back] {
+        assert!(q.changes.iter().any(|l| l.contains(name.as_str())), "{q:?}");
+    }
+    assert!(
+        !q.changes.iter().any(|l| l.contains("Network bridge")),
+        "{q:?}"
+    );
+    ide.service_decline();
+    let tar = base.join("shell.tar");
+    let lost = docker(&["image", "import", tar.to_str().unwrap()]);
+    let images = NodeId::parse("images").unwrap();
+    let q = asked(&mut ide, c, "images-unused", &images, &[]);
+    docker(&["image", "rm", &lost]);
+    let short = &lost["sha256:".len()..][..12];
+    assert!(q.changes.iter().any(|l| l.starts_with(short)), "{q:?}");
+    ide.service_decline();
+    assert_eq!(ide.service_operations(c).len(), since, "nothing was done");
+    assert!(!docker(&["volume", "ls", "-q", "--filter", &format!("name={data}")]).is_empty());
+
+    for (action, on) in [
+        ("volume-remove", &volume),
+        ("volume-remove", &leads_node),
+        ("network-remove", &front_node),
+        ("network-remove", &back_node),
+    ] {
+        done(act(&mut ide, c, action, on));
+    }
+    let left = format!("label={label}");
+    assert_eq!(docker(&["volume", "ls", "-q", "--filter", &left]), nameless);
+    assert_eq!(docker(&["network", "ls", "-q", "--filter", &left]), "");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("word")).unwrap(),
+        "plum"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("more")).unwrap(),
+        "pear\n"
+    );
 }

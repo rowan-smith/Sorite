@@ -4,13 +4,10 @@
 //! name the person saw, and is looked at again just before it is done.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use ide_contracts::services::{
-    ConnectionContext, ExecOutput, ExecRequest, LineSink, OperationSink,
-};
+use ide_contracts::services::{ConnectionContext, ExecRequest, OperationSink};
 use ide_contracts::{
-    ActionNeeds, CallContext, Cell, ContractError, DetailField, DetailSection, LineLevel, NodeId,
+    ActionNeeds, CallContext, Cell, ContractError, DetailField, DetailSection, NodeId,
     OperationEnd, ProgramCall,
 };
 use serde::Deserialize;
@@ -18,12 +15,12 @@ use serde::Deserialize;
 use crate::hash::{Hash, hex};
 use crate::inspect::{nothing, said};
 use crate::registry::{self, Entry};
-use crate::tree::{Target, short};
+use crate::stores;
+use crate::tree::{self, Target, short};
+use crate::work::{self, Ran, completed, uncertain};
 
 /// Layers listed of one image.
 const MAX_LAYERS: usize = 200;
-/// The last lines Docker wrote, for the reason.
-const MAX_WORDS: usize = 3;
 
 /// What the engine says about one image.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -215,7 +212,8 @@ enum Wish<'a> {
         own: bool,
     },
     /// Each by its id and the name it is listed under.
-    Remove(Vec<(&'a str, &'a str)>),
+    /// And how many more there are that stay.
+    Remove(Vec<(String, String)>, usize),
 }
 
 impl<'a> Wish<'a> {
@@ -243,7 +241,18 @@ impl<'a> Wish<'a> {
                 name: named()?,
                 own,
             },
-            "image-remove" => Self::Remove(images()?),
+            "image-remove" => Self::Remove(
+                images()?
+                    .into_iter()
+                    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+                    .collect(),
+                0,
+            ),
+            "images-unused" => {
+                let named = to.input.get("named").is_some_and(|v| v == "true");
+                let (all, more) = stores::some_of(tree::images_nobody_has(to, named)?)?;
+                Self::Remove(all, more)
+            }
             "image-tag" | "image-push" => match (action, images()?.as_slice()) {
                 ("image-tag", [(id, _)]) => Self::Tag { id, new: named()? },
                 (_, [(id, name)]) if !name.is_empty() => Self::Push { id, name, own },
@@ -319,7 +328,7 @@ fn plan(to: &ConnectionContext, wish: &Wish<'_>) -> Result<Plan, ContractError> 
                 hash.add(part.as_bytes());
             }
         }
-        Wish::Remove(images) => {
+        Wish::Remove(images, more) => {
             hash.add(b"remove");
             for (id, name) in images {
                 let image = find(to, id)?.ok_or_else(crate::gone)?;
@@ -331,10 +340,11 @@ fn plan(to: &ConnectionContext, wish: &Wish<'_>) -> Result<Plan, ContractError> 
                 } else {
                     lost(&image, name)
                 });
-                for part in [*id, *name].into_iter().chain(others(&image, name)) {
+                for part in [&**id, name].into_iter().chain(others(&image, name)) {
                     hash.add(part.as_bytes());
                 }
             }
+            lines.extend(stores::left(*more));
         }
     }
     for line in &lines {
@@ -379,7 +389,7 @@ pub fn needs(
         return Ok(None);
     };
     let mut plan = plan(to, &wish)?;
-    if let Wish::Remove(images) = &wish {
+    if let Wish::Remove(images, _) = &wish {
         // The last name takes the image with it.
         for (line, (_, name)) in plan.lines.iter_mut().zip(images) {
             if line.starts_with(&format!("{name}: its only name")) {
@@ -392,48 +402,6 @@ pub fn needs(
         plan: Some(plan.key),
         ..ActionNeeds::default()
     }))
-}
-
-/// Docker's own words while it works, and the last of them.
-struct Heard(LineSink);
-
-impl Heard {
-    fn new(progress: &OperationSink) -> Self {
-        let progress = progress.clone();
-        Self(LineSink::new(
-            Arc::new(|| {}),
-            Box::new(move |line| {
-                let line = line.trim();
-                if line.is_empty() {
-                    return None;
-                }
-                progress.progress(None, line);
-                Some(line.to_owned())
-            }),
-        ))
-    }
-
-    /// Everything it said, and what went wrong.
-    fn end(&self) -> (Vec<String>, String) {
-        let all = self.0.take().lines;
-        let wrong: Vec<&str> = all
-            .iter()
-            .filter(|l| l.level == LineLevel::Error)
-            .map(|l| l.text.as_str())
-            .collect();
-        let wrong = wrong[wrong.len().saturating_sub(MAX_WORDS)..].join(" ");
-        (all.into_iter().map(|l| l.text).collect(), wrong)
-    }
-}
-
-fn uncertain(reason: impl Into<String>) -> OperationEnd {
-    OperationEnd::Uncertain {
-        reason: reason.into(),
-    }
-}
-
-fn completed(message: String) -> OperationEnd {
-    OperationEnd::Completed { message }
 }
 
 /// `None`: not an action on images.
@@ -462,10 +430,10 @@ pub fn invoke(
         Wish::Pull { name, own } => {
             ProgramCall::new(if *own { "pull-own" } else { "pull" }, ["--", name])
         }
-        Wish::Remove(images) => {
+        Wish::Remove(images, _) => {
             let which = images
                 .iter()
-                .map(|(id, name)| if name.is_empty() { *id } else { *name });
+                .map(|(id, name)| if name.is_empty() { &**id } else { name });
             ProgramCall::new("image-rm", std::iter::once("--").chain(which))
         }
     };
@@ -473,39 +441,29 @@ pub fn invoke(
         progress.progress(None, "Signing in");
         entry.enter(to)?;
     }
-    progress.progress(None, "Waiting for the engine");
-    let heard = Heard::new(progress);
-    let end = to.program.run(ExecRequest {
-        output: ExecOutput::Lines(heard.0.clone()),
-        ..ExecRequest::new(call)
-    });
-    let (all, wrong) = heard.end();
-    let end = match end {
-        Ok(end) => end,
-        Err(ContractError::Cancelled) => {
-            return Ok(Some(uncertain(match &wish {
-                Wish::Push { .. } => {
-                    "it was stopped on its way. The registry may have it, or parts of it"
-                }
-                Wish::Pull { .. } => {
-                    "it was stopped on its way. The engine may have it, or parts of it"
-                }
-                _ => "the engine had been asked already",
-            })));
-        }
-        Err(other) => return Err(other),
+    let stopped = match &wish {
+        Wish::Push { .. } => "it was stopped on its way. The registry may have it, or parts of it",
+        Wish::Pull { .. } => "it was stopped on its way. The engine may have it, or parts of it",
+        _ => "the engine had been asked already",
     };
-    if end.code != Some(0) {
-        // An engine that is gone cannot say how far it came.
-        if find(to, "sorite-asks").is_err() {
-            return Ok(Some(uncertain(format!(
-                "the engine did not answer afterwards. {wrong}"
-            ))));
+    let all = match work::run(to, call, progress, stopped)? {
+        Ran::Well(all) => all,
+        // Each stands for itself: some can be gone when one is not.
+        Ran::Badly(wrong) => {
+            if let Wish::Remove(images, _) = &wish
+                && images.len() > 1
+            {
+                let mut left = 0;
+                for (id, name) in images {
+                    let which = if name.is_empty() { id } else { name };
+                    left += usize::from(find(to, which)?.is_some());
+                }
+                return Err(work::in_part(images.len() - left, left, &wrong));
+            }
+            return Err(work::failed(&wrong));
         }
-        return Err(ContractError::Failed {
-            reason: format!("Docker said: {wrong}"),
-        });
-    }
+        Ran::Unknown(end) => return Ok(Some(end)),
+    };
     Ok(Some(match &wish {
         Wish::Tag { id, new } => match find(to, new) {
             Ok(Some(i)) if i.id == *id => completed(format!("It is {new} too")),
@@ -530,11 +488,11 @@ pub fn invoke(
             Ok(Some(i)) => completed(format!("{name} is {} now", short(&i.id))),
             _ => uncertain(format!("the engine does not show {name}")),
         },
-        Wish::Remove(images) => {
+        Wish::Remove(images, _) => {
             let deleted = all.iter().filter(|l| l.starts_with("Deleted: ")).count();
             match (images.len(), deleted) {
-                (1, 0) => completed("The name is gone. The image stays".into()),
-                (1, _) => completed("Removed".into()),
+                (1, 0) => completed("The name is gone. The image stays"),
+                (1, _) => completed("Removed"),
                 (n, _) => completed(format!("Removed {n}")),
             }
         }

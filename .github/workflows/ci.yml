@@ -681,7 +681,7 @@ jobs:
             --env REGISTRY_AUTH=htpasswd --env REGISTRY_AUTH_HTPASSWD_REALM=test \
             --env REGISTRY_AUTH_HTPASSWD_PATH=/auth/users \
             registry@sha256:95c869e56b878d8b286aaac5ae39772c9ce0bb4fbfff740ab105ed4e3495f78e
-          curl --silent --output /dev/null --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:5055/v2/
+          curl --silent --output /dev/null --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:5055/v2/
           cargo test --locked -p ide-services --test docker_real -- --ignored --nocapture
       - name: Extension manifest fuzzing (long campaign, PF-013)
         if: ${{ !cancelled() && matrix.slice == 'fuzz' }}

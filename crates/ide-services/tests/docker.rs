@@ -111,7 +111,11 @@ impl Fixture {
             assert!(
                 Instant::now() < deadline,
                 "never: {what}; {:?}",
-                self.ide.service_connections()
+                self.ide
+                    .service_connections()
+                    .iter()
+                    .map(|c| (&c.state, self.ide.service_operations(c.id)))
+                    .collect::<Vec<_>>()
             );
             self.ide.poll(Instant::now());
             std::thread::sleep(Duration::from_millis(1));
@@ -2042,4 +2046,339 @@ fn a_dockerfile_is_built_as_it_was_shown() {
     // Without trust in the folder no Dockerfile of it is offered.
     f.ide.set_workspace_trust(false).unwrap();
     f.shows(c, "builds", &[]);
+}
+
+// ---- volumes and networks (DS-013) ------------------------------------------
+
+const DATA: &str = r#"{"Name":"data","Driver":"local","CreatedAt":"2026-12-01T10:00:00Z","Mountpoint":"/v/data","Options":null,"Labels":{"kept":"yes"}}"#;
+const LOOSE: &str = r#"{"Name":"0a1b","Driver":"local","CreatedAt":"2026-12-02T10:00:00Z","Mountpoint":"/v/0a1b","Labels":{"com.docker.volume.anonymous":""}}"#;
+
+/// What `network inspect` says of an ordinary one.
+fn net(id: &str, name: &str, driver: &str, internal: bool) -> String {
+    format!(
+        r#"{{"Id":"{id}","Name":"{name}","Driver":"{driver}","Scope":"local","Internal":{internal},"IPAM":{{"Config":[{{"Subnet":"10.5.0.0/16","Gateway":"10.5.0.1"}}]}},"Options":{{"secret.key":"{PASSWORD}"}}}}"#
+    )
+}
+
+impl Fixture {
+    /// Two volumes, a network of the person's and one of Docker's.
+    fn with_stores(&mut self) -> (Engine, ServiceConnectionId) {
+        self.says(
+            "volume.out",
+            "{\"name\":\"data\",\"driver\":\"local\",\"scope\":\"local\"}\n{\"name\":\"0a1b\",\"driver\":\"local\",\"scope\":\"local\"}\n",
+        );
+        self.says(
+            "network.out",
+            "{\"id\":\"f1\",\"name\":\"shop\",\"driver\":\"bridge\",\"scope\":\"local\"}\n{\"id\":\"f0\",\"name\":\"bridge\",\"driver\":\"bridge\",\"scope\":\"local\"}\n",
+        );
+        self.says("volume-inspect.out", &format!("[{DATA}]"));
+        self.says(
+            "network-inspect.out",
+            &format!("[{}]", net("f1", "shop", "bridge", false)),
+        );
+        let (engine, c) = self.with(&container("a1", "api", "exited", ""));
+        self.wait("the volumes and networks", |ide| {
+            rows(ide, c, "volumes").len() == 2 && rows(ide, c, "networks").len() == 2
+        });
+        self.connected(c);
+        (engine, c)
+    }
+
+    /// `api` has the volume `data` and is in the network `shop`, or neither.
+    fn api_uses_them(&self, uses: bool) {
+        let (mounts, networks) = if uses {
+            (
+                r#"{"Type":"volume","Name":"data","Source":"/v/data","Destination":"/var/lib","RW":true}"#,
+                r#""shop":{"IPAddress":"10.5.0.2","Aliases":["backend"]}"#,
+            )
+        } else {
+            ("", "")
+        };
+        self.says(
+            "container-inspect.out",
+            &format!(
+                r#"[{{"Id":"a1","Name":"/api","State":{{"Status":"exited"}},"Mounts":[{mounts}],"NetworkSettings":{{"Networks":{{{networks}}}}}}}]"#
+            ),
+        );
+    }
+
+    /// Ask for something that is refused before anybody is asked.
+    fn refused(
+        &mut self,
+        c: ServiceConnectionId,
+        action: &str,
+        on: &str,
+        input: &[(&str, &str)],
+    ) -> String {
+        let input = input
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        self.ide
+            .service_invoke_with(c, action, &[node(on)], &input)
+            .unwrap();
+        match self.ended(c) {
+            OperationState::Failed(why) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A stopped container keeps its volume and its network.
+#[test]
+fn what_a_container_uses_is_shown_and_cannot_be_removed() {
+    let mut f = fixture();
+    let (_engine, c) = f.with_stores();
+    f.api_uses_them(true);
+
+    let data = node("v:data");
+    f.ide.service_open_detail(c, &data);
+    f.wait("the details", |ide| {
+        values(ide, c, &data).contains("Used by")
+    });
+    let all = values(&f.ide, c, &data);
+    assert!(
+        all.contains("Driver=local") && all.contains("kept=yes"),
+        "{all}"
+    );
+    for part in ["api", "exited", "/var/lib", "Read and change"] {
+        assert!(all.contains(part), "{part}: {all}");
+    }
+    let shop = node("n:f1");
+    f.ide.service_open_detail(c, &shop);
+    f.wait("the details", |ide| {
+        values(ide, c, &shop).contains("Used by")
+    });
+    let all = values(&f.ide, c, &shop);
+    assert!(
+        all.contains("Leads out=Yes") && all.contains("Gateway=10.5.0.1"),
+        "{all}"
+    );
+    assert!(all.contains("10.5.0.2") && all.contains("backend"), "{all}");
+    assert!(
+        all.contains("secret.key=") && !all.contains(PASSWORD),
+        "{all}"
+    );
+
+    let why = f.refused(c, "volume-remove", "v:data", &[]);
+    assert!(why.contains("the volume data belongs to api"), "{why}");
+    let why = f.refused(c, "network-remove", "n:f1", &[]);
+    assert!(why.contains("api is in the network shop"), "{why}");
+    let why = f.refused(c, "networks-unused", "networks", &[]);
+    assert!(why.contains("none that nothing uses"), "{why}");
+    assert!(f.ran("rm").is_empty());
+
+    // Docker's own network offers nothing.
+    let list = f.ide.service_children(c, Some(&node("networks"))).unwrap();
+    let own = list.nodes.iter().find(|n| n.label == "bridge").unwrap();
+    assert_eq!(own.kind, "network-built-in");
+}
+
+/// The person reads every name, and exactly those are removed: what came
+/// since then is not.
+#[test]
+fn unused_volumes_go_by_their_names_and_never_by_prune() {
+    let mut f = fixture();
+    let (_engine, c) = f.with_stores();
+    f.api_uses_them(false);
+    f.says("volume-inspect.out", &format!("[{DATA},{LOOSE}]"));
+
+    let q = f.invoke(c, "volumes-unused", &node("volumes"), &[]);
+    assert_eq!(q.changes, ["Volume 0a1b: deleted with everything in it"]);
+    assert!(q.classes.contains(&ServiceClass::Destroy));
+    f.ide.service_decline();
+
+    let q = f.invoke(c, "volumes-unused", &node("volumes"), &[("named", "true")]);
+    assert_eq!(q.changes.len(), 2, "{q:?}");
+    // One was made again under its name: that is another one.
+    let again = DATA.replace("2026-12-01", "2026-12-09");
+    f.says("volume-inspect.out", &format!("[{again},{LOOSE}]"));
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(!matches!(end, OperationState::Completed(_)), "{end:?}");
+    assert!(f.ran("rm").is_empty());
+
+    // One of two is refused by the engine.
+    let q = f.invoke(c, "volumes-unused", &node("volumes"), &[("named", "true")]);
+    f.says(
+        "volume-rm.err",
+        "Error response from daemon: data is busy\n",
+    );
+    f.says("volume-rm.code", "1");
+    f.says("volume-rm+volume-inspect.out", &format!("[{again}]"));
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(
+        matches!(&end, OperationState::Failed(m) if m.contains("1 are gone, 1 stay") && m.contains("data is busy")),
+        "{end:?}"
+    );
+    let rm = f.ran("rm");
+    assert_eq!(rm.len(), 1);
+    assert_eq!(rm[0][rm[0].len() - 3..], ["--", "0a1b", "data"]);
+    assert!(f.ran("prune").is_empty());
+    assert!(!rm[0].iter().any(|a| a == "--force"));
+}
+
+#[test]
+fn a_volume_is_made_once_and_a_foreign_driver_is_asked_about() {
+    let mut f = fixture();
+    let (_engine, c) = f.with_stores();
+    let why = f.refused(c, "volume-create", "volumes", &[("name", "data")]);
+    assert!(why.contains("a volume data already"), "{why}");
+    for bad in ["--opt=device=/etc", "../x", "a b"] {
+        let why = f.refused(c, "volume-create", "volumes", &[("name", bad)]);
+        assert!(why.contains("not a name"), "{why}");
+    }
+    f.says("volume-inspect.out", "[]");
+    let input = [
+        ("name", "fresh"),
+        ("driver", "vendor/nfs"),
+        ("labels", "team=a\n"),
+    ];
+    let q = f.invoke(c, "volume-create", &node("volumes"), &input);
+    assert!(
+        q.elevated
+            .as_deref()
+            .unwrap_or_default()
+            .contains("vendor/nfs")
+    );
+    assert!(q.classes.contains(&ServiceClass::Execute));
+    f.ide.service_decline();
+
+    let q = f.invoke(c, "volume-create", &node("volumes"), &[input[0], input[2]]);
+    assert_eq!(q.changes, ["Volume fresh: created, empty"]);
+    assert_eq!(q.elevated, None);
+    f.says(
+        "volume-create+volume-inspect.out",
+        r#"[{"Name":"fresh","Driver":"local"}]"#,
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    assert_eq!(
+        f.ended(c),
+        OperationState::Completed("fresh is there".into())
+    );
+    let made = f.ran("create").remove(0);
+    let at = made.iter().position(|a| a == "create").unwrap();
+    assert_eq!(
+        made[at + 1..],
+        ["--driver=local", "--label=team=a", "--", "fresh"]
+    );
+}
+
+#[test]
+fn a_container_joins_and_leaves_a_network_and_the_person_reads_who_it_meets() {
+    let mut f = fixture();
+    let (_engine, c) = f.with_stores();
+    f.api_uses_them(true);
+    let shop = node("n:f1");
+    let why = f.refused(c, "network-connect", "n:f1", &[("container", "api")]);
+    assert!(why.contains("in the network shop already"), "{why}");
+
+    let q = f.invoke(c, "network-disconnect", &shop, &[("container", "api")]);
+    assert_eq!(q.changes, ["api leaves shop"]);
+    let calm = std::fs::read_to_string(f.bin.join("container-inspect.out")).unwrap();
+    f.api_uses_them(false);
+    let without = std::fs::read_to_string(f.bin.join("container-inspect.out")).unwrap();
+    f.says("container-inspect.out", &calm);
+    f.says("network-disconnect+container-inspect.out", &without);
+    f.ide.service_confirm(q.id).unwrap();
+    assert_eq!(f.ended(c), OperationState::Completed("Disconnected".into()));
+
+    let input = [("container", "api"), ("alias", "backend")];
+    let q = f.invoke(c, "network-connect", &shop, &input);
+    assert_eq!(
+        q.changes,
+        [
+            "api joins shop. No other container is in it",
+            "api can reach other computers through it"
+        ]
+    );
+    f.says("network-connect.hold", "");
+    let op = f.ide.service_confirm(q.id).unwrap();
+    f.wait("the call", |_| true);
+    let start = std::time::Instant::now();
+    while f.ran("connect").is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+        f.wait("a turn", |_| true);
+    }
+    f.ide.service_cancel_operation(op);
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Uncertain(_)), "{end:?}");
+    let ran = f.ran("connect");
+    assert_eq!(ran.len(), 1, "never tried again");
+    assert_eq!(
+        ran[0][ran[0].len() - 4..],
+        ["--alias=backend", "--", "f1", "a1"]
+    );
+}
+
+#[test]
+fn a_network_is_made_as_it_was_described() {
+    let mut f = fixture();
+    let (_engine, c) = f.with_stores();
+    let why = f.refused(c, "network-create", "networks", &[("name", "shop")]);
+    assert!(why.contains("a network shop already"), "{why}");
+    let bad = [("name", "inner"), ("subnet", "10.0.0.0/8 --opt x")];
+    let why = f.refused(c, "network-create", "networks", &bad);
+    assert!(why.contains("no range of addresses"), "{why}");
+    let input = [
+        ("name", "inner"),
+        ("internal", "true"),
+        ("subnet", "10.9.0.0/24"),
+    ];
+    let q = f.invoke(c, "network-create", &node("networks"), &input);
+    assert_eq!(q.changes[1], "Containers in it reach only each other");
+    f.says(
+        "network-create+network-inspect.out",
+        &format!("[{}]", net("f9", "inner", "bridge", true)),
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    assert_eq!(
+        f.ended(c),
+        OperationState::Completed("inner is there".into())
+    );
+    let made = f.ran("create").remove(0);
+    let at = made.iter().position(|a| a == "create").unwrap();
+    assert_eq!(
+        made[at + 1..],
+        [
+            "--driver=bridge",
+            "--subnet=10.9.0.0/24",
+            "--internal",
+            "--",
+            "inner"
+        ]
+    );
+}
+
+/// A question names all that goes, so not everything goes at once.
+#[test]
+fn unused_images_go_in_parts_that_a_question_can_name() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_images();
+    let mut list = String::new();
+    for i in 0..34 {
+        let id = format!("sha256:{i:020x}");
+        let (used, tag) = (u8::from(i == 0), if i == 1 { "1" } else { "<none>" });
+        list += &format!(
+            "{{\"id\":\"{id}\",\"repository\":\"{}\",\"tag\":\"{tag}\",\"containers\":\"{used}\"}}\n",
+            if i == 1 { "shop" } else { "<none>" }
+        );
+        f.has_image(&id, if i == 1 { &["shop:1"] } else { &[] });
+    }
+    f.says("image.out", &list);
+    let q = f.invoke(c, "images-unused", &node("images"), &[]);
+    assert_eq!(q.changes.len(), 31, "{q:?}");
+    assert_eq!(q.changes[30], "2 more that nothing uses stay for now");
+    assert!(!q.changes.iter().any(|l| l.contains("shop:1")), "{q:?}");
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert_eq!(end, OperationState::Completed("Removed 30".into()));
+    let rm = f.ran("rm").remove(0);
+    let at = rm.iter().position(|a| a == "--").unwrap();
+    assert_eq!(rm.len() - at - 1, 30);
+    let left: String = list.lines().filter(|l| l.contains("shop")).collect();
+    f.says("image.out", &left);
+    let q = f.invoke(c, "images-unused", &node("images"), &[("named", "true")]);
+    assert!(q.changes.iter().any(|l| l.contains("shop:1")), "{q:?}");
 }

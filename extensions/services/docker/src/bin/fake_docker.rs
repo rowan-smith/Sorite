@@ -8,11 +8,12 @@
 //! - `<command>.late`: while it exists, the answer that was read is held
 //!   back, and `<command>.read` says that it was.
 //! - `container-<word>.out` and so on: the same for `container start`,
-//!   `container inspect` and the others, and for `volume inspect` and
-//!   `image inspect`, but not for `ls`.
+//!   `container inspect` and the others, and for `volume`, `network` and
+//!   `image` with a word that is not `ls`.
 //!   Without files they say nothing and end well.
 //! - `container-<word>.then`: becomes `container.out`, as if the engine had
 //!   done it.
+//! - `<command>+<file>`: becomes `<file>` when the command ran.
 //! - `container-<word>.hold`: while it exists, the command does not end,
 //!   though it has been done.
 //! - `shells`: the shells of every container, one on each line. `container
@@ -221,7 +222,7 @@ fn main() {
         name
     } else if builds {
         "build".into()
-    } else if matches!(command, "container" | "volume" | "image") && word != "ls" {
+    } else if matches!(command, "container" | "volume" | "image" | "network") && word != "ls" {
         format!("{command}-{word}")
     } else {
         command.to_owned()
@@ -244,6 +245,13 @@ fn main() {
             let _ = std::fs::write(folder.join("signed"), format!("{found:?}"));
         }
         _ => {}
+    }
+    // `<command>+<file>` becomes `<file>` once it was carried out.
+    let changes = format!("{command}+");
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        if let Some(file) = entry.file_name().to_string_lossy().strip_prefix(&changes) {
+            let _ = std::fs::rename(entry.path(), folder.join(file));
+        }
     }
     let then = folder.join(format!("{command}.then"));
     if then.exists() {
