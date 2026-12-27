@@ -167,3 +167,10 @@ Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4
 Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
 
 - Opening **Agents & Skills** at its limit hands 512 folders to the file watcher in one turn of 18 ms on the owner thread. Register them in batches.
+
+## Measured by P4H-001 (2026-12-27)
+
+Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf/workloads.toml.
+
+- The index starts a new set of threads for each batch, and gives way only to input in an editor: not to terminal output, a search or a language server that starts.
+- The first index of Arrow takes 3.8 s (954 files a second), and a changed file is indexed 104 ms after it was written, 100 of them the watcher's wait.

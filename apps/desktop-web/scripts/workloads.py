@@ -27,6 +27,7 @@ import shlex
 import json
 import os
 import queue
+import re
 import shutil
 import stat
 import subprocess
@@ -234,20 +235,58 @@ def tree(root: int) -> list[int]:
     return out
 
 
-def sample(root: int) -> dict:
-    pss = cpu = 0
-    names = []
+def processes(root: int) -> list[dict]:
+    """`root` and everything below it. "Own" is the program itself, a
+    program beside it (its hosts) and WebKit's processes; anything else
+    (language servers, shells, tools) is external."""
+    try:
+        home = os.path.dirname(os.readlink(f"/proc/{root}/exe"))
+    except OSError:
+        return []
+    out = []
     for pid in tree(root):
         try:
             fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            cpu += int(fields[11]) + int(fields[12])
+            pss = 0
             for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
                 if line.startswith("Pss:"):
                     pss += int(line.split()[1])
-            names.append(Path(f"/proc/{pid}/comm").read_text().strip())
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+            exe = os.readlink(f"/proc/{pid}/exe")
+            own = pid == root or name.startswith("WebKit") or (
+                os.path.dirname(exe) == home and "fake" not in os.path.basename(exe))
+            out.append({"pid": pid, "name": name, "own": own, "pss_mib": pss / 1024,
+                        "cpu_s": (int(fields[11]) + int(fields[12])) / TICK})
         except (OSError, ValueError, IndexError):
             pass
-    return {"pss_mib": round(pss / 1024, 1), "cpu_s": round(cpu / TICK, 2), "processes": names}
+    return out
+
+
+def thread_cpu(pid: int, seen: dict[int, tuple[str, float]]) -> dict[str, float]:
+    """Processor seconds of the program's threads by name ("llvmpipe-3"
+    counts as "llvmpipe"): what a workload's figure is made of. `seen`
+    keeps the last figure of threads that ended since an earlier call."""
+    for task in Path(f"/proc/{pid}/task").glob("*"):
+        try:
+            head, rest = (task / "stat").read_text().rsplit(")", 1)
+        except OSError:
+            continue
+        name = head.split("(", 1)[1]
+        name = "main" if task.name == str(pid) else re.sub(r"[-_ :]*\d+$", "", name)
+        fields = rest.split()
+        seen[int(task.name)] = (name, (int(fields[11]) + int(fields[12])) / TICK)
+    out: dict[str, float] = {}
+    for name, cpu in list(seen.values()):
+        out[name] = out.get(name, 0.0) + cpu
+    return out
+
+
+def sample(root: int, seen: dict | None = None) -> dict:
+    found = processes(root)
+    return {"pss_mib": round(sum(p["pss_mib"] for p in found), 1), "cpu_s": round(sum(p["cpu_s"] for p in found), 2),
+            "external_pss_mib": round(sum(p["pss_mib"] for p in found if not p["own"]), 1),
+            "external_cpu_s": round(sum(p["cpu_s"] for p in found if not p["own"]), 2),
+            "threads": thread_cpu(root, {} if seen is None else seen), "processes": [p["name"] for p in found]}
 
 
 # ---- approvals ---------------------------------------------------------------
@@ -319,11 +358,15 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
 
     threading.Thread(target=read, daemon=True).start()
     peak = {"pss_mib": 0.0}
+    threads: dict[int, tuple[str, float]] = {}
 
     def sample_peak() -> None:
         while proc.poll() is None:
-            peak["pss_mib"] = max(peak["pss_mib"], sample(proc.pid)["pss_mib"])
-            time.sleep(0.25)
+            peak["pss_mib"] = max(peak["pss_mib"], sample(proc.pid, threads)["pss_mib"])
+            # Threads can be short-lived: read them more often (cheap).
+            for _ in range(8):
+                time.sleep(0.03)
+                thread_cpu(proc.pid, threads)
 
     threading.Thread(target=sample_peak, daemon=True).start()
     marks: dict[str, dict] = {}
@@ -344,7 +387,7 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         except json.JSONDecodeError:
             continue
         if "progress" in msg:
-            marks[msg["progress"]] = sample(proc.pid)
+            marks[msg["progress"]] = sample(proc.pid, threads)
             marks[msg["progress"]]["at"] = time.monotonic()
             if msg["progress"] == "approve":
                 # Answer in the background so the marks that follow are
@@ -377,6 +420,11 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
         report["cpu_s"] = round(marks["end"]["cpu_s"] - marks["start"]["cpu_s"], 2)
         report["pss_mib_end"] = marks["end"]["pss_mib"]
         report["pss_mib_start"] = marks["start"]["pss_mib"]
+        report["external_cpu_s"] = round(marks["end"]["external_cpu_s"] - marks["start"]["external_cpu_s"], 2)
+        report["external_pss_mib_end"] = marks["end"]["external_pss_mib"]
+        before = marks["start"]["threads"]
+        report["cpu_threads"] = {f"{name}_s": round(s - before.get(name, 0.0), 2)
+                                 for name, s in marks["end"]["threads"].items() if s - before.get(name, 0.0) >= 0.02}
     return report
 
 

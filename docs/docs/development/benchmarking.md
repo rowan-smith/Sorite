@@ -4,7 +4,40 @@ title: Benchmarking
 
 # Benchmarking
 
-Two tools produce the numbers on the [performance page](../performance.md). Always use release builds and record the environment.
+These tools produce the numbers on the [performance page](../performance.md). Always use release builds and record the environment.
+
+## Workloads in turns: `bench.py` {#bench}
+
+`tools/perf/bench.py` runs the workloads of Phase 4H on one or more builds and keeps every raw figure in one file. The workloads are in `tools/perf/workloads.toml`: what each covers, what it runs, the repository it is pinned to and, for the areas nothing measures yet, why.
+
+```sh
+python3 tools/perf/bench.py list
+xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/perf/bench.py run \
+    --build before=old/sorite,old/sorite-perf --build after=target/release/sorite,target/release/sorite-perf \
+    --workloads compare --runs 10 --machine virtual --fake-lsp target/debug/ide-fake-lsp --out result.json
+python3 tools/perf/bench.py summary result.json --against before
+```
+
+```mermaid
+flowchart LR
+  W[workloads.toml] --> B[bench.py: builds in turns]
+  B --> A["the app's own --perf options"]
+  B --> D[a scripted window]
+  B --> P[sorite-perf on pinned repositories]
+  A & D & P --> R[(one file: conditions and every raw figure)]
+  R --> S[summary: medians, spread, differences that repeat]
+```
+
+- **In turns.** Round 1 runs A then B, round 2 runs B then A. A machine that gets slower meets both alike.
+- **At least ten rounds** for a comparison. The summary compares the runs of one round with each other and calls a difference *clear* when at least nine in ten go the same way. By chance that happens about once in 50 figures, so in a table of 200 figures some clear ones mean nothing.
+- **Spread** (`±`) is half the distance between the quartiles as a share of the median. A difference smaller than the spread needs more rounds, not a better story.
+- **Own and external.** Sorite and its helpers are counted apart from the programs it starts: language servers, shells, build tools. Processor time of a workload is also given for each kind of thread, which tells work of the workload from work that happens to run at the same time.
+- **The program is read whole before every run** that is not a cold one. How much of its file counts as memory depends on how the system had read it before: 54 or 70 MiB for the same build. Compare figures of memory only when both sides were taken this way.
+- **What a page of memory is**: program, libraries, heap, other files. The size of the file on disk says nothing about it, and the other way round.
+- **Cold** means that the page cache was dropped before the run (Linux, root).
+- **Skipped is written down.** A workload that needs a program or a repository that is not there is in the file with the reason. A failed run is in it too.
+
+Linux with X11 only. On Windows, macOS and physical machines use [the kit](./native-benchmarks.md).
 
 ## Core benchmarks: `sorite-perf`
 
@@ -13,6 +46,7 @@ cargo build --release --workspace --bins
 target/release/sorite-perf --iterations 30            # table
 target/release/sorite-perf --iterations 30 --json     # machine-readable
 target/release/sorite-perf --rust-analyzer            # also start the real rust-analyzer
+target/release/sorite-perf --operations DIR           # indexing, search, version control and packages in a copy of a repository (it writes into it)
 target/release/sorite-perf --extension-baseline       # extension management baseline (EM-001): start, first use, disable, cycles
 ```
 

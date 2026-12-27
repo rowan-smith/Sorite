@@ -28,6 +28,7 @@ mod corpus;
 mod decoration_workload;
 mod extension_baseline;
 mod guidance_workload;
+mod operations_workload;
 mod polyglot;
 mod setup_summary;
 
@@ -54,6 +55,8 @@ struct Options {
     /// Run the dogfooding corpus workflows on this repository instead
     /// (P4-001, `corpus.rs`).
     corpus: Option<corpus::Plan>,
+    /// What a person does in this project once it is open (P4H-001).
+    operations: Option<operations_workload::Plan>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -69,6 +72,7 @@ fn parse_options() -> Result<Options, String> {
         conversations: false,
         setup: None,
         corpus: None,
+        operations: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -84,6 +88,26 @@ fn parse_options() -> Result<Options, String> {
             "--extension-baseline" => options.extension_baseline = true,
             "--decorations" => options.decorations = true,
             "--conversations" => options.conversations = true,
+            "--operations" => {
+                let root = args.next().ok_or("--operations needs a project folder")?;
+                options.operations = Some(operations_workload::Plan {
+                    root: PathBuf::from(root),
+                    annotate: None,
+                    name: "new".into(),
+                });
+            }
+            "--annotate" | "--name" => {
+                let value = args.next().ok_or(format!("{arg} needs a value"))?;
+                let plan = options
+                    .operations
+                    .as_mut()
+                    .ok_or(format!("{arg} comes after --operations"))?;
+                if arg == "--name" {
+                    plan.name = value;
+                } else {
+                    plan.annotate = Some(PathBuf::from(value));
+                }
+            }
             "--guidance" => {
                 options.guidance = Some(
                     args.next()
@@ -150,7 +174,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--conversations] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--conversations] [--operations DIR [--annotate FILE] [--name NAME]] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
                 );
                 std::process::exit(0);
             }
@@ -359,7 +383,7 @@ fn memory_json(label: &str) -> Value {
             "processes": tree.processes.len(),
             "rss_mib": tree.total_rss_kib() as f64 / 1024.0,
             "pss_mib": tree.total_pss_kib().map(|k| k as f64 / 1024.0),
-            "by_process": tree.processes.iter().map(|p| json!({"name": p.name, "rss_mib": p.rss_kib as f64 / 1024.0})).collect::<Vec<_>>(),
+            "by_process": tree.processes.iter().map(|p| json!({"name": p.name, "rss_mib": p.rss_kib as f64 / 1024.0, "pss_mib": p.pss_kib.map(|k| k as f64 / 1024.0)})).collect::<Vec<_>>(),
         }),
         None => json!({ "name": label, "unsupported_platform": true }),
     }
@@ -382,6 +406,11 @@ fn main() -> Result<(), String> {
     if let Some(repository) = &options.setup {
         println!("{}", setup_summary::run(repository)?);
         return Ok(());
+    }
+    if let Some(plan) = &options.operations {
+        let config = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let out = operations_workload::run(plan, config.path())?;
+        return report(&options, out.results, out.memory, out.notes);
     }
     if let Some(plan) = &options.corpus {
         let config = tempfile::tempdir().map_err(|e| e.to_string())?;

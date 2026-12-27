@@ -4,7 +4,7 @@ title: Performance baseline
 
 # Performance baseline
 
-These are the first measured numbers for the MVP. They are a baseline for regressions, not a benchmark against other editors. Methods are in [benchmarking](./development/benchmarking.md).
+The first section is the baseline after Phase 4. The sections after it are the first measured numbers, those of the MVP, kept as they were. They are a baseline for regressions, not a benchmark against other editors. Methods are in [benchmarking](./development/benchmarking.md).
 
 :::note[Names as recorded]
 
@@ -17,6 +17,21 @@ These measurements were taken before the 2026-12-17 rename and keep the names of
 All measurements ran on a 4-vCPU cloud VM with **no GPU**: the window was rendered by Mesa's software rasterizer (llvmpipe) under Xvfb. Software rendering adds memory and CPU that a GPU driver would not, and frame *presentation* latency was not measured. Results on desktop hardware will differ and still need to be collected.
 
 :::
+
+## Baseline after Phase 4 (2026-12-27) {#phase-4}
+
+Development VM with 4 cores and no graphics card, release build of `d2f7ee80`. Every figure, its spread and what it is compared with: [Phase 4H ledger](./roadmap/phase-4h-validation.md#p4h-001-baseline). How it is measured: [`bench.py`](./development/benchmarking.md#bench).
+
+| | Now | End of Phase 3 |
+|---|---|---|
+| Start until usable, warm | 118 ms | 114 ms |
+| Interface work for each key, 100 KB file | 1.4 ms | 1.3 ms |
+| Switching between open files | 8.8 ms | 8.5 ms |
+| Memory, one small file | 161 MiB | 141 MiB |
+| Memory, a folder open, idle | 200 MiB | 143 MiB |
+| Memory, 50 files open | 221 MiB | 164 MiB |
+
+Advisory: no figure fails a build. [Where the memory comes from](./roadmap/phase-4h-validation.md#p4h-001-memory).
 
 ## Environment
 

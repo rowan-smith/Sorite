@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: **started on 2026-12-27**, when the owner accepted [Phase 4](./phase-4.md) ([decision](./phase-4-validation.md#p4-043-owner)). Requested on 2026-12-09. The work queue is `/next-impl/phase-4h/`.
+Status: **started on 2026-12-27**, when the owner accepted [Phase 4](./phase-4.md) ([decision](./phase-4-validation.md#p4-043-owner)). Requested on 2026-12-09. The work queue is `/next-impl/phase-4h/`. What was done and measured is in the [ledger](./phase-4h-validation.md).
 
 ## Objective
 
@@ -49,7 +49,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 
 | Package | Title | Priority | Outcome |
 |---|---|---|---|
-| P4H-001 | Benchmark methodology, workloads and post-Phase 4 baseline | P0 | Fix the method, workloads and environment records for all Phase 4H measurements, and capture the baseline of the post-Phase 4 build before anything is optimised. |
+| P4H-001 ([done](./phase-4h-validation.md#p4h-001)) | Benchmark methodology, workloads and post-Phase 4 baseline | P0 | Fix the method, workloads and environment records for all Phase 4H measurements, and capture the baseline of the post-Phase 4 build before anything is optimised. |
 | P4H-002 | Performance regression infrastructure | P0 | Keep performance visible over time with stored raw results, workload budgets and leak detection, without timing gates on shared runners. |
 | P4H-003 | Native hardware benchmarking | P0 | Obtain or prepare reproducible physical-hardware results on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64. |
 | P4H-004 | Startup, time to usable editor and semantic readiness | P1 | Find and remove avoidable startup cost with the full Phase 4 feature set present, measuring first frame, usable editor and semantic readiness separately. |

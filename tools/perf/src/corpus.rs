@@ -37,7 +37,9 @@ use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::sample_tree;
 use ide_core::search::{SearchLimits, SearchQuery, SearchState};
-use ide_core::{Ide, IdeOptions, ProjectsState, SemanticStatus};
+use ide_core::symbols::SYNTAX_SOURCE;
+use ide_core::text::Selection;
+use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState, SemanticStatus};
 use serde_json::{Value, json};
 
 use super::memory_json;
@@ -85,7 +87,7 @@ fn ms(d: Duration) -> f64 {
     (d.as_secs_f64() * 1_000_000.0).round() / 1000.0
 }
 
-fn step(name: &str, d: Duration, extra: Value) -> Value {
+pub fn step(name: &str, d: Duration, extra: Value) -> Value {
     let mut v = json!({"name": name, "samples": 1, "median_ms": ms(d)});
     if let (Some(obj), Value::Object(more)) = (v.as_object_mut(), extra) {
         obj.extend(more);
@@ -93,7 +95,11 @@ fn step(name: &str, d: Duration, extra: Value) -> Value {
     v
 }
 
-fn wait(ide: &mut Ide, limit: Duration, mut done: impl FnMut(&Ide) -> bool) -> Option<Duration> {
+pub fn wait(
+    ide: &mut Ide,
+    limit: Duration,
+    mut done: impl FnMut(&Ide) -> bool,
+) -> Option<Duration> {
     let started = Instant::now();
     loop {
         ide.poll(Instant::now());
@@ -116,7 +122,7 @@ const SETTLE_QUIET: Duration = Duration::from_millis(20);
 /// …or this long has passed.
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 
-fn tree_cpu_ns() -> Option<u64> {
+pub fn tree_cpu_ns() -> Option<u64> {
     let (samples, _) = sample_tree(std::process::id(), 512)?;
     Some(samples.iter().filter_map(|s| s.cpu_ns).sum())
 }
@@ -348,6 +354,15 @@ pub fn run(plan: &Plan, config: &Path) -> Result<Outcome, String> {
             }
         }
         memory.push(memory_json("semantic ready"));
+        if let Some(symbol) = plan.symbol.as_ref().filter(|_| any_running) {
+            navigate(
+                &mut ide,
+                symbol,
+                plan.semantic_limit,
+                &mut results,
+                &mut notes,
+            );
+        }
     } else {
         notes.push(
             "restricted workspace: no language service, build or workspace program was started; \
@@ -433,6 +448,97 @@ pub fn run(plan: &Plan, config: &Path) -> Result<Outcome, String> {
         memory,
         notes,
     })
+}
+
+/// The references of the plan's symbol and a rename of it, asked of the
+/// language server at the place its answer named (P4H-001). The rename is
+/// only proposed: no file changes.
+fn navigate(
+    ide: &mut Ide,
+    symbol: &str,
+    limit: Duration,
+    results: &mut Vec<Value>,
+    notes: &mut Vec<String>,
+) {
+    let place = ide.workspace_symbols().and_then(|s| {
+        s.items
+            .iter()
+            .filter(|i| !i.external && i.server != SYNTAX_SOURCE)
+            .find(|i| i.name == symbol || i.name.starts_with(&format!("{symbol}(")))
+            .and_then(|i| Some((i.path.clone(), i.position?)))
+    });
+    let Some((path, at)) = place else {
+        notes.push(format!("{symbol}: no place to ask for references at"));
+        return;
+    };
+    let Ok(doc) = ide.open_file(&path) else {
+        notes.push(format!("{}: could not be opened", path.display()));
+        return;
+    };
+    // The place may be the whole declaration: the name is in its line.
+    let Some(text) = ide.document(doc).map(|d| &d.text) else {
+        return;
+    };
+    let start = text.utf16_to_char(at);
+    let line = text.slice_to_string(start..text.len_chars().min(start + 400));
+    let offset = line
+        .find(symbol)
+        .map_or(0, |bytes| line[..bytes].chars().count());
+    ide.set_selection(doc, Selection::caret(start + offset));
+
+    let mut samples = Vec::new();
+    let mut found = 0;
+    for _ in 0..5 {
+        ide.close_locations();
+        let started = Instant::now();
+        if let Err(e) = ide.find_references(doc) {
+            notes.push(format!("references of {symbol}: {e}"));
+            return;
+        }
+        if wait(ide, limit, |ide| {
+            ide.locations().is_some_and(|l| l.searching == 0)
+        })
+        .is_none()
+        {
+            notes.push(format!("references of {symbol}: no answer in time"));
+            return;
+        }
+        samples.push(started.elapsed());
+        found = ide.locations().map_or(0, |l| l.items.len());
+    }
+    let mut row = crate::summarize("references (language server)", &mut samples);
+    row["found"] = found.into();
+    results.push(row);
+
+    let started = Instant::now();
+    if let Err(e) = ide.prepare_rename(doc) {
+        notes.push(format!("rename of {symbol}: {e}"));
+        return;
+    }
+    if wait(ide, limit, |ide| ide.rename_target().is_some()).is_none() {
+        notes.push(format!("rename of {symbol}: not offered"));
+        return;
+    }
+    if let Err(e) = ide.rename("sorite_perf_renamed") {
+        notes.push(format!("rename of {symbol}: {e}"));
+        return;
+    }
+    while started.elapsed() < limit {
+        let proposed = ide.poll(Instant::now()).into_iter().find_map(|e| match e {
+            IdeEvent::Review(p) => Some(p),
+            _ => None,
+        });
+        if let Some(p) = proposed {
+            results.push(step(
+                "rename, until its changes can be reviewed",
+                started.elapsed(),
+                json!({"files": p.changes.len()}),
+            ));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    notes.push(format!("rename of {symbol}: no proposal in time"));
 }
 
 #[cfg(test)]

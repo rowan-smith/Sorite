@@ -93,3 +93,10 @@ Source: ledger extension-management-validation.md#em-016-owner. Compare glibc co
 ## Amendment 2026-12-25: allocator experiment detail
 
 Include EM-015 repeated 900 KB syntax/decorations workload: PSS up to 241 MiB, live heap returning to about 5 MiB; single-arena runs 82–98 MiB. The measured trim experiment reclaimed 11–14 MiB, not an approved production path. Follow UP-008 order: reduce duplicate allocations/worker churn first (009), compare default glibc and safe launcher-scoped arena settings, mimalloc and justified alternatives; trim only subject to ADR 0064. Measure with and without parse reuse to separate effects; p50/p95/p99 input/query/frame latency, throughput, contention, peak and retained memory, long-run cycles and cleanup. PSS alone is not leak evidence; Linux gains are not transferable by assumption. Preserve child-environment scrubbing and owner-reviewed production defaults.
+
+## Measured by P4H-001 (2026-12-27)
+
+Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf/workloads.toml.
+
+- With a folder open, 46 of the 57 MiB since Phase 3 came between `aa3c4b68` and `ab353cfe`. Most of it is free memory that the process keeps.
+- Without a folder, the 5 MiB of heap between the same builds are the area the C library gives a new thread: with `MALLOC_ARENA_MAX=1` both builds have 37.8 and 37.9 MiB.

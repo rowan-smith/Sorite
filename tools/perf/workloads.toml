@@ -1,0 +1,299 @@
+# The workloads of Phase 4H (P4H-001), run by `tools/perf/bench.py`.
+#
+#   covers     the requirement this measures (Phase 4H spec section 8)
+#   kind       app      the app's own `--perf-…` option, `args` after it
+#              window   a scripted workload in a real window (`name`),
+#                       driven by apps/desktop-web/scripts/workloads.py
+#              perf     `sorite-perf` with `args`, no window
+#              corpus   the dogfooding steps on a pinned repository
+#              operations  indexing, search, version control and packages
+#                       on a copy of a pinned repository or a generated one
+#   entry      a repository pinned in corpus.toml
+#   fixture    a folder this tool generates, the same on every run
+#   trust      language servers start (an isolated machine only)
+#   needs      programs that must be installed; without them it is skipped
+#              and the result says so
+#   cold       the page cache is dropped before each run (needs root)
+#   set        baseline: what `--workloads baseline` runs; compare: the
+#              matched set for two builds
+#   not_run    why nothing measures it yet, and where it goes
+
+[start_warm]
+covers = "warm start, time to a usable editor"
+kind = "app"
+args = ["--perf-startup", "{small}"]
+sets = ["baseline", "compare"]
+
+[start_cold]
+covers = "cold start: the program and its files are read from disk"
+kind = "app"
+args = ["--perf-startup", "{small}"]
+cold = true
+sets = ["baseline"]
+
+[typing]
+covers = "input latency in a 100 KB file, one key for each frame"
+kind = "app"
+args = ["--perf-typing", "200", "{r100k}"]
+sets = ["baseline", "compare"]
+
+[idle_file]
+covers = "memory of one small file without a folder, by kind of page"
+kind = "app"
+args = ["--perf-idle-memory", "12", "{small}"]
+pages_after = 10
+sets = ["baseline", "compare"]
+
+[idle_folder]
+covers = "extended idle: processor time and memory with a folder open"
+kind = "window"
+name = "idle"
+sets = ["baseline", "compare"]
+
+[terminal]
+covers = "terminal output: 200,000 lines"
+kind = "window"
+name = "terminal"
+sets = ["baseline", "compare"]
+
+[open_files]
+covers = "opening 50 files, memory with all of them open"
+kind = "window"
+name = "open50"
+sets = ["baseline", "compare"]
+
+[tabs]
+covers = "switching between open files"
+kind = "window"
+name = "tabs"
+sets = ["baseline", "compare"]
+
+[scroll]
+covers = "large-document editing: scrolling a decorated 900 KB file"
+kind = "window"
+name = "scroll"
+sets = ["baseline", "compare"]
+
+[large]
+covers = "large-document editing: a 10 MB file"
+kind = "window"
+name = "large"
+sets = ["baseline", "compare"]
+
+[longline]
+covers = "large-document editing: one line of 1 MB"
+kind = "window"
+name = "longline"
+sets = ["baseline", "compare"]
+
+[files]
+covers = "large-document editing: minified, lock, log, mixed-script and 50 MB files"
+kind = "window"
+name = "files"
+sets = ["baseline"]
+
+[split]
+covers = "splits: one document in several views"
+kind = "window"
+name = "split"
+sets = ["baseline"]
+
+[multiselect]
+covers = "editing with many carets"
+kind = "window"
+name = "multiselect"
+sets = ["baseline"]
+
+[windows]
+covers = "multiple windows: two instances on two folders"
+kind = "window"
+name = "windows"
+sets = ["baseline"]
+
+[cycles]
+covers = "extended active session: files opened and closed again and again"
+kind = "window"
+name = "cycles"
+sets = ["baseline"]
+
+[workspace_switch]
+covers = "switching workspaces, reclamation after close"
+kind = "window"
+name = "workspace"
+sets = ["baseline", "compare"]
+
+[panels]
+covers = "panel switching"
+kind = "window"
+name = "panels"
+sets = ["baseline"]
+
+[search_window]
+covers = "search responsiveness in the window"
+kind = "window"
+name = "search"
+sets = ["baseline"]
+
+[conversations]
+covers = "AI conversations: 2,000 kept ones, a long one open"
+kind = "window"
+name = "conversations"
+sets = ["baseline"]
+
+[ai]
+covers = "AI streaming against the local fixture"
+kind = "window"
+name = "ai"
+sets = ["baseline"]
+
+[language]
+covers = "diagnostics after a change, against the fake language server"
+kind = "window"
+name = "language"
+needs = ["{fake_lsp}"]
+sets = ["baseline"]
+
+[core]
+covers = "the core without a window: open, edit, parse, agent reads, session switch"
+kind = "perf"
+args = ["--iterations", "20"]
+sets = ["baseline", "compare"]
+
+[core_conversations]
+covers = "conversation storage without a window"
+kind = "perf"
+args = ["--conversations"]
+sets = ["baseline"]
+
+[extensions_lifecycle]
+covers = "extensions: start, first use, disable, cycles"
+kind = "perf"
+args = ["--extension-baseline"]
+sets = ["baseline"]
+
+[guidance]
+covers = "agents, skills and instructions: discovery and preview"
+kind = "perf"
+args = ["--guidance", "{repository}"]
+sets = ["baseline"]
+
+[polyglot_servers]
+covers = "concurrent language services; predictive debugging in a mixed workspace"
+kind = "perf"
+args = ["--polyglot", "{repository}/fixtures/polyglot"]
+needs = ["rust-analyzer", "pyright-langserver", "dotnet", "csharp-ls"]
+sets = ["baseline"]
+
+[monorepo]
+covers = "large monorepository and polyglot workspace: open, search, first files"
+kind = "corpus"
+entry = "polyglot-monorepo"
+sets = ["baseline", "compare"]
+
+[monorepo_operations]
+covers = "initial and incremental indexing, navigation, packages in a large monorepository"
+kind = "operations"
+entry = "polyglot-monorepo"
+name = "Status"
+sets = ["baseline"]
+
+[rust_workspace]
+covers = "Rust workspace, restricted"
+kind = "corpus"
+entry = "sorite"
+sets = ["baseline", "compare"]
+
+[rust_workspace_server]
+covers = "Rust: cold semantic readiness, references, rename and the server's memory"
+kind = "corpus"
+entry = "rust-medium"
+trust = true
+needs = ["rust-analyzer"]
+sets = ["baseline"]
+
+[python_server]
+covers = "Python: cold semantic readiness, references, rename and the server's memory"
+kind = "corpus"
+entry = "python-medium"
+trust = true
+needs = ["pyright-langserver"]
+sets = ["baseline"]
+
+[dotnet]
+covers = ".NET solution of medium size, restricted"
+kind = "corpus"
+entry = "dotnet-medium"
+sets = ["baseline"]
+
+[dotnet_operations]
+covers = "packages of a .NET solution with many projects, indexing"
+kind = "operations"
+entry = "dotnet-medium"
+name = "JsonReader"
+sets = ["baseline"]
+
+[dotnet_large]
+covers = "large .NET solution"
+kind = "corpus"
+entry = "dotnet-large"
+sets = ["baseline"]
+
+[java]
+covers = "Java with Maven, restricted"
+kind = "corpus"
+entry = "java-medium"
+sets = ["baseline"]
+
+[gradle]
+covers = "Java with Gradle: projects, packages, indexing"
+kind = "operations"
+entry = "spring-petclinic"
+name = "Owner"
+sets = ["baseline"]
+
+[javascript]
+covers = "JavaScript, restricted"
+kind = "corpus"
+entry = "js-medium"
+sets = ["baseline"]
+
+[dependency_tree]
+covers = "JavaScript and TypeScript dependency trees: 2,000 installed packages beside 200 own files"
+kind = "operations"
+fixture = "node_modules"
+name = "render"
+sets = ["baseline"]
+
+[cpp]
+covers = "C and C++ project, restricted"
+kind = "corpus"
+entry = "cpp-medium"
+sets = ["baseline"]
+
+[git_history]
+covers = "Git on a large history: 50,000 commits, 1,000 files"
+kind = "operations"
+fixture = "git_history"
+name = "unit_7"
+annotate = "src/m00/f00.rs"
+sets = ["baseline"]
+
+[package_updates]
+covers = "package operations that run a package manager (previews, updates, audits)"
+not_run = "They run the ecosystem's own tool against its registry: the time is the tool's and the network's. Reading the packages is measured by the operations workloads; the change itself is covered by tests, not by a timing."
+
+[decompilation]
+covers = "decompilation"
+not_run = "A decompiler is an installed program that Sorite starts: the time is the decompiler's, and none is installed on the development machine. P4H-010 measures it with the other tools a person starts."
+
+[hours_of_use]
+covers = "extended active session over hours"
+not_run = "Measured by the soak test (crates/ide-core/tests/soak.rs, SORITE_SOAK_MINUTES), which asserts what is kept; it is part of P4H-014, not of a comparison of builds."
+
+[webview_039]
+covers = "the two WebView builds of Phase 3 039 (4afa07d6 and 2bbe6e47)"
+not_run = "Named baselines for P4H-008: the driver of the WebView app is apps/desktop-web/scripts/compare.py, and their figures are in docs/docs/roadmap/data/phase-3-039-ab.json."
+
+[physical]
+covers = "physical hardware, Windows and macOS"
+not_run = "This tool measures the machine it runs on. The kit for a physical machine is tools/native-frontend/kit.py (P4H-003, FINAL-000)."

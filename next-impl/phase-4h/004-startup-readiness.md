@@ -119,3 +119,10 @@ ADR 0111 is accepted in direction; the P4-034 readiness correction closed the fi
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Use the EM-016 matched startup regression as a named workload: median first interface 67 to 92 ms and first presented frame 96 to 123 ms. Separate executable/page-cache effects, native renderer/driver setup, document/project/index work and activation. Trace cold and warm first usable/editor/semantic-ready separately, on comparable builds and renderers. Optimise the demonstrated critical path, not useful features; verify input responsiveness and semantic readiness unchanged.
+
+## Measured by P4H-001 (2026-12-27)
+
+Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf/workloads.toml.
+
+- Opening a new session and folder takes 7.0 ms against 4.8 ms at DS-008, in every round. Likely, not shown: the descriptions of the bundled extensions (79 KB of TOML, 962 lines more) are parsed again for every session.
+- The start of the pretend language server went from 9.8 to 30 ms since Phase 3, and switching the folder from 7.0 to 13.6 ms.

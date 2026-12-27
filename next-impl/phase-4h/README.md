@@ -23,7 +23,6 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 ## Order
 
-- 001: Benchmark methodology, workloads and post-Phase 4 baseline (`001-methodology-corpus-baseline.md`; depends: Phase 4 accepted by the owner (P4-043))
 - 002: Performance regression infrastructure (`002-regression-infrastructure.md`; depends: P4H-001)
 - 003: Native hardware benchmarking (`003-native-hardware-benchmarks.md`; depends: P4H-001)
 - 004: Startup, time to usable editor and semantic readiness (`004-startup-readiness.md`; depends: P4H-001)
