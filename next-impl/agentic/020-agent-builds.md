@@ -33,4 +33,16 @@ Build what [ADR 0118](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md
 
 ## State
 
-Built on 2026-12-26 for test builds. Open: the gaps named in the ledger (/docs/docs/roadmap/agentic-operation-validation.md#ag-020-built), the independent review with P4-041, and the owner's decision to turn it on.
+Built on 2026-12-26 for test builds and reviewed independently. **On 2026-12-27 the owner kept it out of product builds.** What is left is the revised design:
+
+## Remaining work
+
+Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
+
+1. Reproduce each failure with a real Cargo workspace first: an exchanged compiled build script, an exchanged library or macro, a script started by a worked-out path, a linked library of the project that changed.
+2. Compare designs against them: output folders of the agent's own with a bound, a record of the digests of what Sorite's own builds made, a clean build. State which failure each one stops and which it does not.
+3. Measure storage, compile time, memory and cleaning up on real workspaces.
+4. Build again, or say "not known", whenever an input or a result cannot be established. Never "verified and current" then.
+5. Keep apart: approved plan, origin of results, successful compilation, a reviewed change in the program.
+6. Apply what matters to agent test runs, which product builds have.
+7. An amendment to ADR 0118, an independent review, and a decision card. No activation before.

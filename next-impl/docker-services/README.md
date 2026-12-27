@@ -29,7 +29,7 @@
 
 ## Order
 
-- DS-010, checkpoint B, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-010). **Stop: 011 and later wait for the owner's approval.**
+- DS-010, checkpoint B, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-010). **Accepted by the owner on 2026-12-27; 011 to 015 may proceed under the conditions of #ds-010-owner, stop at 016.**
 - 011 — Compose projects and services (`011-compose.md`)
 - 012 — Images, builds and registries (`012-images-builds-registries.md`)
 - 013 — Volumes and networks (`013-volumes-networks.md`)

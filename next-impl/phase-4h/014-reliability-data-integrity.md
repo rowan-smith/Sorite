@@ -86,3 +86,9 @@ The owner approved moving backlog P2-8, the intermittent macOS IPC fuzz timeout,
 - Instrumentation (kept): `every_command_answers_malformed_and_hostile_payloads` names the command, the payload and the wait when a request gets no answer, and prints the five slowest commands with `--nocapture`.
 - Unchanged: the 20 s limit and every assertion. Do not relax them to close this item.
 - To close: reproduce on macOS (runner or physical) with the instrumentation, name the slow command and fix its cause. Alternatively, show with evidence that the runner caused it.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Three failures seen once and not explained: `the_branch_selector_follows_the_repository` (Windows), the end status of the WebView window check (Linux), `an_agents_build_is_approved_from_the_agents_window` (Windows).

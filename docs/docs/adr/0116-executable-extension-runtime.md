@@ -1,6 +1,6 @@
 # 0116: Executable extension runtime
 
-- Status: **Accepted as the direction** by the owner on 2026-12-26 ([decision](#owner-decision-2026-12-26)): WebAssembly components in a process of their own, with Wasmtime as the preferred candidate. Nothing is adopted in the product. The licence and `unsafe` exceptions still need separate approval; the [plan](../roadmap/extension-runtime-plan.md) (EM-016A) presents them, and an interpreter that needs none of them.
+- Status: **Accepted** by the owner: the direction on 2026-12-26 ([decision](#owner-decision-2026-12-26)), and on 2026-12-27 the interpreter Wasmi running WebAssembly **modules** first ([amendment](#owner-decision-2026-12-27)). Wasmtime stays an alternative, evaluated separately. No third-party code runs in a product build until a platform is approved.
 - Date: 2026-12-25
 - Builds on [0005](./0005-extension-execution-model.md), [0055](./0055-extension-platform.md), [0064](./0064-unsafe-rust-exception-policy.md), [0069](./0069-hosting-first-party-executable-providers.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md). Evidence: [measured prototypes](../roadmap/extension-runtime-prototypes.md); comparison: [written evaluation](../roadmap/extension-runtime-evaluation.md).
 
@@ -69,3 +69,23 @@ Points 1 to 6 are accepted for third-party extensions with code of their own. De
 | 6 Platforms | Containment is verified on a platform before third-party code runs there |
 
 First-party providers, Docker among them, stay compiled in until a separate decision. The shared extension contracts must not depend on this runtime more than necessary: a host for other extension formats, if one is ever approved, uses the same checked capabilities and lifecycle (P4-036A).
+
+## Owner decision and amendment (2026-12-27) {#owner-decision-2026-12-27}
+
+The owner chose the interpreter-first route of the [plan](../roadmap/extension-runtime-plan.md). This changes points 1 and 5 of the decision above.
+
+**Modules, not components.** The decision above spoke of WebAssembly *components*: files with typed interfaces that a runtime such as Wasmtime connects. What is built first runs core WebAssembly *modules* (`wasm32-wasip1`) that exchange framed messages. The two are different formats. A module is not a component, a component does not run in this interpreter, and **no compatibility between them is promised**. An extension that is to run on another runtime is built and tested for it.
+
+| Point | Before | Now |
+|---|---|---|
+| 1 | A component in a process of its own | A **module**, run by Wasmi, in a process of its own |
+| 5 | Sorite compiles and keeps compiled code | Nothing is compiled, kept or loaded |
+| 2, 3, 4, 6 | – | Unchanged |
+
+**What stays independent of the runtime.** The SDK, the versioned messages, the capability contracts and the permissions name no runtime. No type of Wasmi appears in a shared crate. One crate knows which program runs an extension.
+
+**Kept as conditions:** start on first use; one process for each extension; enforced limits for memory, processor time, concurrency, time and messages; cancellation and full reclamation; no unrestricted files, network, variables or programs; containment by the operating system that was verified; an independent security review; and **a separate approval for each platform** before it is switched on in product builds.
+
+**Not granted:** any new exception for `unsafe` code or licences. Wasmtime's licence was on the allow list all along; earlier pages were wrong and are corrected.
+
+**When Wasmtime is looked at again:** when real extensions are too slow in the interpreter. The comparison uses extensions that answer events, language tools and conversions of data, and several *different* ones active at once. Arithmetic loops alone decide nothing.

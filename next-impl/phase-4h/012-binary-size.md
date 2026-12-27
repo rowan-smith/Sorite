@@ -118,3 +118,10 @@ EM-015 found matched idle resident Sorite program mappings rising 29.0 to 48.8 M
 Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
 
 - Investigate a build without any AI code: what depends on it, what it saves, and what it costs to maintain. An assessment, not a decision to ship one.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Packaged grammars, TextMate among them, keep their own evaluation (P4-035, P4-036A).
+- Resident program code and what each dependency adds are a priority of the owner.

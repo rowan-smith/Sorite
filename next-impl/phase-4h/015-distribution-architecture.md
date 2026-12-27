@@ -87,3 +87,9 @@ On Linux without `libxkbcommon-x11`, the native build prints a raw panic before 
 ## Amendment 2026-12-23: optional tooling and launched application monitor
 
 Assess minimal standard installer (shared IDE/native capabilities/integrations, external analysers/debuggers/profilers/SDKs discovery or on-demand by default) versus optional verified offline tool packs. Document essential bundled exceptions only with compatibility, platform, licence/redistribution/transitive payload, SBOM, size/startup, provenance/checksums, offline updates/rollback, managed-store migration and uninstall/cleanup impacts. No pack publishing, signing, catalogue network refresh or release without separate approval; existing source opt-in and verification remain.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Ask again whether the Roslyn extension file ships with Sorite (ADR 0108); the owner has not answered.

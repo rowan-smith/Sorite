@@ -83,3 +83,11 @@ ide-vcs git/command.rs and the 010 checkpoint findings; trust and permission epo
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Includes OS-level sandboxing for the isolated preview host and for any extension runtime the owner has approved by then. Containment is never weakened to fit a platform's embedding limitation.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- The residual risks of P4-041 (#p4-041-residual).
+- One request to the owner for the Windows calls: names of child processes, the owner of a pipe, an access list of its own for the audit and conversations. Nothing is added before it is approved.
+- Ask again about removing the experimental window hosts that hold the last four dependency alerts; the owner has not answered.

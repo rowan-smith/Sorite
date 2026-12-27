@@ -1,6 +1,6 @@
 # Phase 4H — Performance, reliability and hardening: execution queue
 
-Requested by the owner on 2026-12-09. Starts only after the owner accepts Phase 4 (P4-043). Profile first; adopt a change only with a measured benefit, documented trade-offs and correctness regression tests; record unsuccessful experiments. Distribution (015) and rendering (016) packages produce decisions for the owner, not migrations or releases.
+Requested by the owner on 2026-12-09. **Started: the owner accepted Phase 4 and approved the start on 2026-12-27** (/docs/docs/roadmap/phase-4-validation.md#p4-043-owner, with the priorities and the open parts assigned to this queue). Profile first; adopt a change only with a measured benefit, documented trade-offs and correctness regression tests; record unsuccessful experiments. Distribution (015) and rendering (016) packages produce decisions for the owner, not migrations or releases.
 
 Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/docs/roadmap/phase-4h-validation.md. Programme order and checkpoint protocol: /next-impl/README.md. This directory is a temporary operational queue; permanent documentation lives under /docs/docs/.
 

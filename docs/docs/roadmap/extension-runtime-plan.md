@@ -7,7 +7,7 @@ sidebar_label: Extension runtime plan
 
 :::info[Status]
 
-Package EM-016A, 2026-12-26. **A plan, nothing of it is in the product.** No extension can run code. It builds on the accepted direction of [ADR 0116](../adr/0116-executable-extension-runtime.md) and waits for the owner's choice between the [two routes](#routes).
+Package EM-016A, 2026-12-26. **A plan, nothing of it is in the product.** No extension can run code. It builds on the accepted direction of [ADR 0116](../adr/0116-executable-extension-runtime.md). **The owner chose route A, the interpreter, on 2026-12-27** ([amendment](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)); no exception was granted.
 
 :::
 

@@ -12,7 +12,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 
 ## Dependencies and prerequisites
 
-- The plan /docs/docs/roadmap/extension-runtime-plan.md (EM-016A). The owner chose the direction on 2026-12-26 (ADR 0116). **Blocked until the owner chooses a route of the plan and approves the exceptions that route needs.**
+- The plan /docs/docs/roadmap/extension-runtime-plan.md (EM-016A). The owner chose the direction on 2026-12-26 (ADR 0116). The interpreter was chosen on 2026-12-27; this follows EM-016B and EM-016C.
 
 ## Existing implementation to inspect or reuse
 

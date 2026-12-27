@@ -1363,6 +1363,21 @@ Found while reading the code for it: an agent's test run compiles code under an 
 
 **ADR 0118 accepted, Rust first**, with five builds for each approval and one agent build at a time. The [additional requirements](../adr/0118-agent-builds-of-an-approved-program.md#owner-additions) are part of the record. The capability stays in test builds until the mandatory tests, an independent review and a separate decision to turn it on.
 
+### Not in product builds yet (2026-12-27) {#ag-020-activation}
+
+**The owner did not turn it on.** First the limits the independent review named must be answered: compiled build scripts and libraries that were exchanged ([R5](#ag-020-review-2)), scripts started by a path that is worked out (R8), and linked libraries of the project (S3). To be examined:
+
+- output folders of the agent's own, with a bound;
+- where reused build results come from, and whether they are intact;
+- noticing exchanged build scripts and libraries;
+- building again, to be safe, when linked libraries or changing inputs cannot be established;
+- changes to the definition between the check and the start;
+- the cost in storage, compile time, memory and cleaning up.
+
+**An output folder of its own does not by itself show that a build is intact.** The design has to be shown against the failures themselves. Four things are told apart: an approved plan, where results come from, a successful compilation, and that a reviewed change is really in the program. A program is never reported as verified and current when an input or a result cannot be established. The five builds for each approval, the single build at a time, the protection of downloads and the supervision stay. Fixes that matter for agent test runs apply there too.
+
+The revised design, its measured costs and an independent review go to the owner for another decision.
+
 ### What was built {#ag-020-built}
 
 `build.run` with three tools (`sorite.build_run`, `sorite.build_approval`, `sorite.build_result`), the approval on the session card, and the same protections for agent test runs in all six languages. How it works: [agent builds](../architecture/platform/agentic-operation.md#agent-builds). What differs from the design: [as built](../adr/0118-agent-builds-of-an-approved-program.md#as-built). A product build has neither the class nor the tools (`agent_product.py`).

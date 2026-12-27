@@ -3821,6 +3821,13 @@ Done on 2026-12-26, in a pause at a checkpoint. Documents only: [the assessment]
 
 The language matrices do not change.
 
+### Owner decision (2026-12-27) {#p4-036a-owner}
+
+- **Approved for Phase 5:** converters for colour themes and keymaps of VS Code and IntelliJ, beside the icon importer that exists (P5-023); and one snippet engine with placeholders, tab stops, linked placeholders, cancelling and undo, used for Sorite's own snippets, those of language servers, and compatible imported ones (P5-022).
+- Converters work offline on files the person picks. They run nothing, fetch nothing, keep where a file came from and its licence, check the package they make, and list what they could not convert or lost.
+- How language servers and debug adapters that exist on their own are used with Sorite is documented (P5-023).
+- TextMate grammars keep their own evaluation (P4H-012). **Running VS Code extensions and Open VSX are put off**; the contracts stay free of any runtime, so that an isolated JavaScript bridge stays possible. Running IntelliJ plugins stays excluded.
+
 ## P4-037: toolchain and environment maturity {#p4-037}
 
 Done 2026-12-25, in parts. [What each requirement rests on, and what stays unavailable](#p4-037-close).
@@ -4707,7 +4714,7 @@ Three more that no table names, `rust_analyzer_rename_while_indexing_is_refused_
 
 ## P4-043: acceptance of Phase 4 {#p4-043}
 
-**State: presented to the owner on 2026-12-26.** Phase 4H does not start without the owner's approval. The same development agent that wrote most of Phase 4 made this report. That is weaker than a separate reviewer. Agent builds and chosen files were [reviewed by a separate session](./agentic-operation-validation.md#ag-020-review); the rest was not. So the report starts from evidence that can be repeated, not from what the sections above say.
+**State: accepted by the owner on 2026-12-27**, with the open parts kept ([decision](#p4-043-owner)). The same development agent that wrote most of Phase 4 made this report. That is weaker than a separate reviewer. Agent builds and chosen files were [reviewed by a separate session](./agentic-operation-validation.md#ag-020-review); the rest was not. So the report starts from evidence that can be repeated, not from what the sections above say.
 
 ### Result {#p4-043-result}
 
@@ -4816,8 +4823,8 @@ Four packages were described as a whole and not as a list:
 
 | Queue | State |
 |---|---|
-| Agentic operation | Done. Agent builds (AG-020) are in test builds only and wait for the owner. AG-016 (Docker) and AG-018 (databases) come later |
-| Agentic workbench | Done. Chosen files in agent runs (AW-015) are in test builds only and wait for the owner |
+| Agentic operation | Done. Agent builds (AG-020) are in test builds only. AG-016 (Docker) and AG-018 (databases) come later |
+| Agentic workbench | Done. Chosen files in agent runs (AW-015) were in test builds only when this was written |
 | Extension management | Stages A to C done. Stage D (code from extensions) needs a plan (EM-016A) and the owner's exceptions for licences and unsafe code |
 | Docker services | DS-001 to DS-008 done. DS-009 to DS-023 are open and move behind this checkpoint. They never block Phase 4. The provider is compiled in; that is a way to deliver it, not containment |
 
@@ -4899,6 +4906,8 @@ The search figures are the second run, when the files were in the system's cache
 
 ### Open for the owner {#p4-043-decisions}
 
+As asked on 2026-12-26. Numbers 1, 2, 3 and 9 are [answered](#p4-043-owner); the others are open.
+
 | # | Decision | Recommended |
 |---|---|---|
 | 1 | Accept Phase 4 with the partial, deferred and missing parts above | Accept |
@@ -4910,6 +4919,68 @@ The search figures are the second run, when the files were in the system's cache
 | 7 | More Windows calls in `ide-sys`: names of child processes, the owner of a pipe, an own access list for the audit and conversations | One request, prepared in P4H-013 |
 | 8 | Remove the experimental window hosts that hold the last four dependency alerts | Remove |
 | 9 | Exceptions for licences and unsafe code of the extension runtime | After the plan of EM-016A |
+
+### Owner decision (2026-12-27) {#p4-043-owner}
+
+**Phase 4 is accepted as described above, with every partial, deferred, missing and unverified requirement kept as such.** Phase 4H may start. This is not an approval of a production release, and nothing that was not verified counts as passed. Physical machines stay with FINAL-000; the gates for security, databases, runtimes and publication stay as they are.
+
+The six open questions were answered together:
+
+| Question | Answer |
+|---|---|
+| Phase 4 | Accepted, as above |
+| Extension runtime (EM-016A) | The interpreter first, in a process of its own ([ADR 0116](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)). No new exception for licences or `unsafe` |
+| Other editors' extensions (P4-036A) | Converters for colour themes and keymaps, and a shared snippet engine: [P5-022 and P5-023](#p4-036a-owner) |
+| Docker (DS-010) | Accepted; DS-011 to DS-015 go on, stop at DS-016 ([requirements](./docker-services-validation.md#ds-010-owner)) |
+| Chosen files in agent runs (AW-015) | On in product builds ([decision](./agentic-workbench-validation.md#aw-015-activation)) |
+| Agent builds (AG-020) | **Not** in product builds. A revised design comes back ([decision](./agentic-operation-validation.md#ag-020-activation)) |
+
+#### Where every open requirement goes {#p4-043-assigned}
+
+"Deferred" means that no package builds it. It is a requirement with an identifier, kept until the owner places or drops it. A row does not promise a result: a package can also find that its part is not worth building.
+
+| Open part | From | Goes to |
+|---|---|---|
+| Facts exported by a provider | P4-006 | Deferred, D4-01: needs a provider that exports any |
+| Conditional package exports of JavaScript and TypeScript | P4-009 | Deferred, D4-02 |
+| Exact scroll position and further selections after a restart | P4-010 | P5-012 |
+| Language services unloaded when memory is short | P4-010 | P4H-010 |
+| Read and write access at references | P4-011 | Deferred, D4-03: no server reports it |
+| Decompiled sources without a file, attached source archives | P4-012 | Deferred, D4-04 |
+| Change signature, safe delete, more for Python; removing an unused declaration | P4-014, P4-017 | Deferred, D4-05: no tested server offers them |
+| An analysis host beyond LSP | P4-014 | Deferred by ADR 0106 |
+| Sources in every package cache | P4-018 | Deferred, D4-06 |
+| Angular and Vue templates, further inspectors, value layouts as data | P4-021, P4-026 | P4-035B, still not placed |
+| Real input methods | P4-023 | FINAL-000 |
+| Allocation profiles for .NET and beyond Linux, saved heap dumps, counters of a runtime | P4-025 | Deferred, D4-07 |
+| Child processes in debuggers other than js-debug, task lists beyond Python | P4-026 | Deferred, D4-08: no adapter lists them |
+| An address off this computer | P4-026 | Restricted by the owner, 2026-12-26 |
+| Analyser warnings beyond Python checked with real tools, one for Java | P4-027 | Deferred, D4-09 |
+| Databases, and what waits for them | P4-028, P4-029, P4-033 | Gated; their files stay in the queue |
+| What changed in a package's API | P4-030 | Deferred, D4-10 |
+| A view of modules | P4-031 | Deferred, D4-11: no provider supplies imports |
+| Overlay with coverage or profiles | P4-032 | Deferred, D4-12 |
+| Edges of a graph checked in an answer; running a generated test | P4-034 | P4H-018 measures whether it matters; then deferred, D4-13 |
+| Packaged grammars | P4-035 | P4H-012 |
+| Catalogue entries from extensions | P4-035 | Excluded by the owner, 2026-12-10 |
+| Live recording beyond Java, and on Windows below Maven and Gradle | P4-037A | Deferred, D4-14; names of child processes on Windows: P4H-013 prepares the request |
+| Building and starting a development container, execution profiles | P4-038 | P4-038 keeps its file and goes on after DS-016 |
+| Services from a Compose file | P4-038 | DS-011, DS-015 |
+| WSL beyond the experiment, SSH, remote Docker | P4-039, P4-039A | Gated; DS-019 for Docker |
+| A signed-in Claude client on the development adapter | P4-034A | Deferred, D4-15: needs the owner's sign-in |
+| csharp-ls misses references of other frameworks on Windows; a second server compared for more languages | P4-042 | P4H-010 |
+| Three failures seen once and not explained | P4-040, P4-043 | P4H-014 |
+| Residual risks of the security review | P4-041 | P4H-013 |
+| Removing the experimental window hosts | P4-043 | P4H-013 asks again; not answered |
+| Shipping the Roslyn extension file | P4-043 | P4H-015 asks again; not answered |
+| Intel Macs without a test suite, Edge and Brave, MSVC libraries and workloads in the health checks | P4-042, P4-043 | FINAL-000 |
+| macOS preview host in the last run | P4-043 | The next extended run |
+| The value of answers, tokens and prompt caches | P4-043 | P4H-018, after its approval |
+| Findings of the measurements | P4-043 | [Table below](#p4-043-4h) |
+
+#### What Phase 4H looks at first {#p4-043-priorities}
+
+Memory kept by the allocator and files parsed twice; how long the indexer's threads live and what they take from the person; code and dependencies in memory; the start and the editor against Phase 3; the cost of terminal output; memory of language servers and the time until they answer after a cold start; limits for providers and hybrid intelligence; measurements of the whole process tree; the effect of agents and what repeated instructions cost. The matched workloads of this acceptance stay as regression workloads.
 
 ### For Phase 4H {#p4-043-4h}
 

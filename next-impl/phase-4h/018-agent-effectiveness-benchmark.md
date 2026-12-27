@@ -55,3 +55,10 @@ Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/d
 ## Amendment 2026-12-26: repeated instructions (owner)
 
 Measure what the instructions of an agent run (AW-015) cost at every step, and how well the prompt cache of each provider works for them, from the usage the provider reports. Do not invent savings, and never summarise reviewed instructions silently. Model runs still need authentication, consent and a cost decision.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Edges of a graph in an answer, and running a generated test, are measured before anything is built (P4-034).
+- Chosen instructions are on in product builds since 2026-12-27: their repeated tokens, prompt caches and effect on tasks are measured here, after the separate approval of model runs.

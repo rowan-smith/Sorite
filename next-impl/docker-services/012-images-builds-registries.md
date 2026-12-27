@@ -81,3 +81,7 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 
 - **Actions have no input yet.** A tag or a pull by name needs one. Add typed fields to `ServiceAction` in the shared contract, with the same field types and checks as a run type's, and show the values in the confirmation. The first package that needs it builds it; P4-028 uses the same.
 - Credential helpers are programs outside the CLI's folder and are not on the `PATH` a call gets; see the same amendment in DS-007.
+
+## Amendment 2026-12-27: owner's conditions for Stage C
+
+Binding: /docs/docs/roadmap/docker-services-validation.md#ds-010-owner. For this package: 1, 2, 3, 6, 7, 8 and 9. An operation whose outcome is unknown is never repeated by itself, and a real engine on Linux verifies the package.

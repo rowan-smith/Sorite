@@ -128,3 +128,10 @@ Retain EM-015 mapping series (135.4 to 165.9 MiB idle app PSS; end of Phase 3 b2
 ## Amendment 2026-12-25: agent, skill and capability management
 
 Include P4-035A metadata-only discovery/preview and selection workloads, startup unopened AI on/off, small and large multi-root catalogue, malformed inputs at bounds, hidden/closed/disabled idle and repeated lifecycle. Compare process-tree memory, CPU, owner/UI latency, context bytes and retained memory with matched build/config; no numerical gates or assumed gain.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- The workloads of the Phase 4 acceptance (#p4-043-measurements, builds `b2cf944c` and `0b3d883a`) are kept as regression workloads.
+- The owner's priorities: /docs/docs/roadmap/phase-4-validation.md#p4-043-priorities. Find the change behind the cost of terminal output and of typing first.

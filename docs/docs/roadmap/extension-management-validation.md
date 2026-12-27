@@ -1052,3 +1052,7 @@ Extended run [48922569458](https://github.com/rowan-smith/Sorite/actions/runs/48
 ### Platforms {#em-016a-platforms}
 
 The hostile suite passed on Linux and Windows in run [51984312701](https://github.com/rowan-smith/Sorite/actions/runs/51984312701) on `5144bcdf` (manual CI job `extension_runtime`). macOS: **not verified**: that job was cancelled for lack of a machine.
+
+### Owner decision (2026-12-27) {#em-016a-owner}
+
+**The interpreter first**, in a supervised process of its own ([ADR 0116, amended](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)). The first bounded set of capabilities goes through the existing registry. No exception for `unsafe` or licences is granted, and each platform needs its own approval before product builds run such code. Work: EM-016B (host program, limits, hostile suite), EM-016C (containment by the system, representative extensions, independent review), EM-017 (manager) and EM-018 (checkpoint).

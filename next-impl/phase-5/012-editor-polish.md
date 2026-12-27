@@ -80,3 +80,9 @@ Editor chrome, tabs, breadcrumbs, gutters, CodeMirror theme and tooltip extensio
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: editor chrome and popups on tokens (UI-007, NF-013, NF-014, P4-023). Remaining here: the polish this package describes, against U8.
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Exact scroll position and further selections come back after a restart (P4-010).

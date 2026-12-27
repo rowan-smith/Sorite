@@ -148,3 +148,11 @@ Measure launched application monitor and optional collector overhead alongside I
 Source: /docs/docs/roadmap/agentic-operation-validation.md#ag-019-owner, /docs/docs/roadmap/agentic-workbench-validation.md#aw-014-owner.
 
 - Processor time and memory for each agent, over the whole process tree. Today the Agents window says "unavailable".
+
+## Amendment 2026-12-27: open parts of Phase 4
+
+From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
+
+- Unload language services when memory is short, not only when idle (P4-010).
+- csharp-ls misses references of other target frameworks on Windows; compare a second server for more languages than C# (P4-042).
+- Memory of language servers and the time until they answer after a cold start are a priority of the owner.

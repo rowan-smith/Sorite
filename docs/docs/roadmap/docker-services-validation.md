@@ -787,3 +787,19 @@ Extended run [52012725041](https://github.com/rowan-smith/Sorite/actions/runs/52
 - **An action that ran when Sorite crashed** is not mentioned afterwards. The list shows its result.
 - A program started by a terminal can go on in the container after the terminal is closed.
 - Not verified: a screen reader, and any physical machine.
+
+### Owner decision (2026-12-27) {#ds-010-owner}
+
+**Stage B is accepted** with the [open findings](#ds-010-open): foundations, inventory, the lifecycle of containers, details, logs and terminals. DS-011 to DS-015 go on; stop at DS-016. For all of them:
+
+1. The Services contracts and their limits are used, not replaced.
+2. An approval is bound to the effective engine, the project, the identities of the resources and the plan of the operation.
+3. It is examined how an engine can be recognised beyond the address of its socket, before a sensitive operation can reach one that was exchanged.
+4. Unknown volume drivers, runtimes and security settings are treated with caution.
+5. Overrides, variables, profiles and the effective plan of a Compose project are resolved before it is approved.
+6. Building an image and starting a Compose project count as running code.
+7. Destroying something and running more than before need an explicit approval.
+8. Cancelling, uncertain outcomes and reconciliation stay. **An operation whose outcome is unknown is never repeated by itself.**
+9. Credentials of registries and build secrets stay out of logs, of what a model sees, and of stored records.
+
+Verification against a real engine on Linux goes on. Docker Desktop and real engines on Windows and macOS stay outstanding. Remote Docker and Docker for agents keep their gates (DS-019, AG-016).

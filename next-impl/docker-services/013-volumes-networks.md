@@ -72,3 +72,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 ## Amendment 2026-12-25: found at checkpoint A (DS-006, /docs/docs/roadmap/docker-services-validation.md#ds-006)
 
 - **Actions have no input yet.** Creating a volume or network needs one. Add typed fields to `ServiceAction` in the shared contract, with the same field types and checks as a run type's, and show the values in the confirmation. The first package that needs it builds it; P4-028 uses the same.
+
+## Amendment 2026-12-27: owner's conditions for Stage C
+
+Binding: /docs/docs/roadmap/docker-services-validation.md#ds-010-owner. For this package: 1, 2, 3, 4, 7 and 8. An operation whose outcome is unknown is never repeated by itself, and a real engine on Linux verifies the package.

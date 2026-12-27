@@ -75,3 +75,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
 
 - The Dockerfile grammar and `docker-language-server` binding pass the normal dependency, licensing and security review before they are added.
+
+## Amendment 2026-12-27: owner's conditions for Stage C
+
+Binding: /docs/docs/roadmap/docker-services-validation.md#ds-010-owner. For this package: 1, 5 and 9 (it reads and starts nothing). An operation whose outcome is unknown is never repeated by itself, and a real engine on Linux verifies the package.

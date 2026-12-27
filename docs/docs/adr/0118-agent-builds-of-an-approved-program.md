@@ -1,6 +1,6 @@
 # 0118: An agent rebuilds an approved program
 
-- Status: **Accepted** by the owner on 2026-12-26 ([decision](../roadmap/agentic-operation-validation.md#ag-020-owner)), Rust first and in test builds only. A product build refuses it until the mandatory tests, an independent review and a separate decision of the owner.
+- Status: **Accepted** by the owner on 2026-12-26 ([decision](../roadmap/agentic-operation-validation.md#ag-020-owner)), Rust first and in test builds only. **On 2026-12-27 the owner kept it out of product builds** and asked for a revised design about reused build results ([record](../roadmap/agentic-operation-validation.md#ag-020-activation)). A product build refuses it until the mandatory tests, an independent review and a separate decision of the owner.
 - Date: 2026-12-26
 - Amends [0076](./0076-bounded-agent-sessions.md) and [0077](./0077-controlled-agentic-debugging.md), and builds on [0012](./0012-process-supervision.md), [0063](./0063-run-configurations.md) and [0102](./0102-agent-process-containment.md). Threat model: [additions](../roadmap/agentic-operation-security.md#proposed-builds). Owner request: [AG-019](../roadmap/agentic-operation-validation.md#ag-019-owner).
 

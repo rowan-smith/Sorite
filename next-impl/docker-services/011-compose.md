@@ -77,3 +77,7 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 - Docker Compose is the only interpreter. Resolved configurations are cached against every input (all files, overrides, environment files, profiles, included files, execution context and endpoint) and stored only after redaction.
 - Effects are derived from the resolved configuration: a change that removes or recreates resources needs Destroy; elevated service options need Execute with an elevated confirmation.
 - Stopping or taking down from Sorite affects only the project and services the person chose, and a run configuration only what it created.
+
+## Amendment 2026-12-27: owner's conditions for Stage C
+
+Binding: /docs/docs/roadmap/docker-services-validation.md#ds-010-owner. For this package: 1, 2, 3, 4, 5, 6, 7, 8 and 9. An operation whose outcome is unknown is never repeated by itself, and a real engine on Linux verifies the package.

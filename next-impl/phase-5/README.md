@@ -37,8 +37,10 @@ Canonical requirements: /docs/docs/roadmap/phase-5.md. Evidence ledger: /docs/do
 - 011: Database explorer presentation (`011-database-explorer.md`; depends: P4-028, P4-029; P5-005, P5-009)
   - **Checkpoint: stop for owner review.** Explorer, docks, settings and development tools (006–011): workflow review on the corpus and owner review of any proposed design deviations.
 - 012: Editor interface polish (`012-editor-polish.md`; depends: P5-002, P5-003)
+- 022: One snippet engine (`022-snippet-engine.md`; depends: P5-012; approved 2026-12-27)
 - 013: Tool views and status bar polish (`013-tool-views-status-bar.md`; depends: P5-005, P5-012)
 - 014: Context menus, keyboard shortcuts and keymaps (`014-menus-shortcuts-keymaps.md`; depends: P5-009)
+- 023: Converters for themes, keymaps and snippets of other editors (`023-theme-keymap-snippet-converters.md`; depends: P5-014, P5-022; approved 2026-12-27)
 - 015: Splash, welcome, recent projects and first launch (`015-welcome-onboarding.md`; depends: P5-002, P5-010)
 - 016: Errors, progress, cancellation and recovery workflows (`016-errors-progress-recovery.md`; depends: P5-002)
 - 017: Accessibility, input, scaling and platform conventions (`017-accessibility-platform-conventions.md`; depends: P5-004 to P5-016)

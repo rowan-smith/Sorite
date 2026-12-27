@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: **complete except for named parts, waiting for the owner's acceptance** ([report](./phase-4-validation.md#p4-043)). Requested by the owner on 2026-12-09 and authorised on 2026-12-18, after [Phase 3](./phase-3.md) was accepted and squash-merged into `main` (`b2cf944c`). The work queue is `/next-impl/phase-4/`; evidence is in the [Phase 4 ledger](./phase-4-validation.md). The overall order is in the [remaining roadmap](./remaining-roadmap.md).
+Status: **accepted by the owner on 2026-12-27**, with named parts kept open ([report](./phase-4-validation.md#p4-043), [decision](./phase-4-validation.md#p4-043-owner)). Requested by the owner on 2026-12-09 and authorised on 2026-12-18, after [Phase 3](./phase-3.md) was accepted and squash-merged into `main` (`b2cf944c`). The work queue is `/next-impl/phase-4/`; evidence is in the [Phase 4 ledger](./phase-4-validation.md). The overall order is in the [remaining roadmap](./remaining-roadmap.md).
 
 ## Objective
 
@@ -121,7 +121,7 @@ The status column is the [P4-001 trace](./phase-4-validation.md#p4-001-trace) of
 | P4-040 | Reliability, recovery and failure isolation | P0 | Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows. | Done |
 | P4-041 | Security and privacy review of Phase 4 | P0 | Review every capability added in Phase 4 against the security boundaries and fix what the review confirms. | Done |
 | P4-042 | Cross-platform validation and compatibility matrix verification | P0 | Validate Phase 4 functionality on Windows x64, macOS Apple Silicon, macOS Intel where available and Linux x64, and bring the compatibility matrices to a verified state. | Done |
-| P4-043 | Independent Phase 4 acceptance **(checkpoint)** | P0 | Independently trace every Phase 4 requirement to evidence and report what is complete, partial or deferred, then stop for owner review before Phase 4H. | Presented on 2026-12-26 ([report](./phase-4-validation.md#p4-043)) |
+| P4-043 | Independent Phase 4 acceptance **(checkpoint)** | P0 | Independently trace every Phase 4 requirement to evidence and report what is complete, partial or deferred, then stop for owner review before Phase 4H. | Presented on 2026-12-26 ([report](./phase-4-validation.md#p4-043), [decision](./phase-4-validation.md#p4-043-owner)) |
 
 ## Exclusions and approval gates
 

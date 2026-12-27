@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 4H starts after the owner accepts [Phase 4](./phase-4.md). The work queue is `/next-impl/phase-4h/`.
+Status: **started on 2026-12-27**, when the owner accepted [Phase 4](./phase-4.md) ([decision](./phase-4-validation.md#p4-043-owner)). Requested on 2026-12-09. The work queue is `/next-impl/phase-4h/`.
 
 ## Objective
 

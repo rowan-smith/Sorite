@@ -9,6 +9,8 @@ sidebar_label: Extensions of other editors
 
 Phase 4 package P4-036A, 2026-12-26. **An assessment. Nothing here is in the product and nothing is decided.** The owner asked for it on 2026-12-26, with two limits: no compatibility with the whole IntelliJ Platform, and no other IDE platform inside Sorite. Facts about other products were read from their own pages on that day. Remarks on licences are engineering notes, not legal advice.
 
+**Owner decision, 2026-12-27:** converters and a shared snippet engine are approved for Phase 5; hosting VS Code extensions and Open VSX are put off, and running IntelliJ plugins stays excluded ([record](./phase-4-validation.md#p4-036a-owner)).
+
 :::
 
 ## Answer first
