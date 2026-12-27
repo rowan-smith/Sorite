@@ -23,6 +23,7 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod appearance_workload;
 mod conversation_workload;
 mod corpus;
 mod decoration_workload;
@@ -55,6 +56,8 @@ struct Options {
     /// Run the dogfooding corpus workflows on this repository instead
     /// (P4-001, `corpus.rs`).
     corpus: Option<corpus::Plan>,
+    /// Icon packs instead (P4H-002, `appearance_workload.rs`).
+    appearance: bool,
     /// What a person does in this project once it is open (P4H-001).
     operations: Option<operations_workload::Plan>,
 }
@@ -73,6 +76,7 @@ fn parse_options() -> Result<Options, String> {
         setup: None,
         corpus: None,
         operations: None,
+        appearance: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -88,6 +92,7 @@ fn parse_options() -> Result<Options, String> {
             "--extension-baseline" => options.extension_baseline = true,
             "--decorations" => options.decorations = true,
             "--conversations" => options.conversations = true,
+            "--appearance" => options.appearance = true,
             "--operations" => {
                 let root = args.next().ok_or("--operations needs a project folder")?;
                 options.operations = Some(operations_workload::Plan {
@@ -174,7 +179,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--conversations] [--operations DIR [--annotate FILE] [--name NAME]] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations] [--guidance DIR] [--conversations] [--appearance] [--operations DIR [--annotate FILE] [--name NAME]] [--corpus DIR [--corpus-root DIR]... [--open FILE]... [--search TEXT] [--file-query Q] [--symbol NAME] [--idle-seconds N] [--semantic-limit S] [--trust]]"
                 );
                 std::process::exit(0);
             }
@@ -406,6 +411,10 @@ fn main() -> Result<(), String> {
     if let Some(repository) = &options.setup {
         println!("{}", setup_summary::run(repository)?);
         return Ok(());
+    }
+    if options.appearance {
+        let (results, memory, notes) = appearance_workload::run(n)?;
+        return report(&options, results, memory, notes);
     }
     if let Some(plan) = &options.operations {
         let config = tempfile::tempdir().map_err(|e| e.to_string())?;

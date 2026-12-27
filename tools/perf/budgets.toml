@@ -1,0 +1,65 @@
+# Advisory budgets for `bench.py report` (P4H-002). Over one means that a
+# person looks at it, by the procedure in
+# docs/docs/development/benchmarking.md#flagged. Nothing fails because of one.
+#
+# [[change]]  how much worse than the milestone a figure may get before the
+#             report names it. The first entry that matches counts. A change
+#             must also be clear (nine of ten rounds) and larger than what the
+#             figure varies by itself.
+#   figure    a pattern for "workload figure"
+#   share     of the milestone's median
+#   at_least  in the figure's own unit: below it nobody notices
+# [[target]]  a figure the owner named (docs/docs/roadmap/phase-2-5h.md)
+#   most      the target, in the figure's own unit
+
+[[change]]
+figure = '^start_\w+ .*_ms'
+share = 0.05
+at_least = 3.0
+why = "Everybody meets the start, each time."
+
+[[change]]
+figure = '^(typing|longline|large|split|multiselect) .*ui_pass|steps\.type\.'
+share = 0.10
+at_least = 0.2
+why = "Typing: a frame has 16.7 ms."
+
+[[change]]
+figure = '_kib'
+share = 0.03
+at_least = 2048.0
+why = "As below, in KiB."
+
+[[change]]
+figure = 'pss|pages_'
+share = 0.03
+at_least = 2.0
+why = "Memory varies by about 1 %, so 3 % is a change."
+
+[[change]]
+figure = 'cpu'
+share = 0.10
+at_least = 0.05
+why = "The system counts processor time in steps of 0.01 s."
+
+[[change]]
+figure = '^(core|core_conversations|extensions_lifecycle|guidance) .*_ms'
+share = 0.10
+at_least = 0.3
+why = "Single operations of the core, many of them far below a millisecond."
+
+[[change]]
+figure = '.'
+share = 0.10
+at_least = 2.0
+why = "All others."
+
+# The owner's 25 ms from a key to changed pixels is not here: `typing`
+# measures the interface's own work, and the kit measures the pixels.
+[[target]]
+figure = '^start_warm usable_ms$'
+most = 300.0
+
+[[target]]
+figure = '^idle_file peak_own_pss_mib$'
+most = 150.0

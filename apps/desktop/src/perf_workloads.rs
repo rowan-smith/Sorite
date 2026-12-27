@@ -18,6 +18,7 @@ use eframe::egui;
 use ide_ai::commands::AiCommand;
 use ide_core::conversation_store::{ConversationId, TurnKind};
 use ide_core::text::{EditCommand, Selection};
+use ide_workbench::model::palette::{Category, Palette};
 
 use super::{Dialog, SoriteApp};
 
@@ -51,6 +52,10 @@ enum Until {
     Decorated,
     /// NF-021: the active document's Markdown preview shows its page.
     PreviewShown,
+    /// The project tree has at least this many rows.
+    TreeRows(usize),
+    /// The files that Search Everywhere looks through are listed.
+    FilesListed,
     /// NF-021: no preview tab is left (its host has been told to end).
     NoPreview,
 }
@@ -104,6 +109,14 @@ enum Action {
     OpenConversation(usize),
     /// AW-013: show this many thousandths of the open conversation's text.
     ConversationAt(usize),
+    /// Open every folder of the project tree that is not open yet.
+    OpenFolders,
+    /// Focus the row this many thousandths down the tree, as keys do.
+    TreeRow(usize),
+    /// Search Everywhere with this text in its field (P4H-002).
+    Everywhere(&'static str),
+    /// Choose this colour theme, as Settings does.
+    Theme(&'static str),
     /// AW-013: type while a message is added to the first conversation.
     TypeAndKeep(&'static str),
 }
@@ -472,6 +485,67 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(mark("start"));
             for query in ["fn ", "value", "fn ", "zz-no-match"] {
                 ops.push_back(op(Action::Search(query), Until::SearchDone, Some("search")));
+            }
+            ops.push_back(mark("end"));
+        }
+        "tree" => {
+            // P4H-002: a project tree of 5,000 files in 50 folders, all
+            // open, gone through from top to bottom and in jumps.
+            ops.push_back(op(
+                Action::SwitchFolder("tree"),
+                Until::Folder("tree"),
+                None,
+            ));
+            ops.push_back(op(Action::ShowView("explorer"), Until::TreeRows(50), None));
+            ops.push_back(mark("start"));
+            ops.push_back(op(
+                Action::OpenFolders,
+                Until::TreeRows(5_050),
+                Some("open_all_folders"),
+            ));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            for i in 0..=100 {
+                ops.push_back(op(Action::TreeRow(i * 10), Until::Drawn, Some("scroll")));
+            }
+            for at in JUMPS {
+                ops.push_back(op(Action::TreeRow(at), Until::Drawn, Some("jump")));
+            }
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "everywhere" => {
+            // P4H-002: Search Everywhere over the same 5,000 files, one
+            // letter at a time and back.
+            ops.push_back(op(
+                Action::SwitchFolder("tree"),
+                Until::Folder("tree"),
+                None,
+            ));
+            ops.push_back(op(
+                Action::Everywhere(""),
+                Until::FilesListed,
+                Some("first_open"),
+            ));
+            ops.push_back(mark("start"));
+            for _ in 0..10 {
+                for text in [
+                    "u", "un", "uni", "unit", "unit4", "unit42", "unit4", "unit", "zq", "",
+                ] {
+                    ops.push_back(op(Action::Everywhere(text), Until::Drawn, Some("letter")));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
+        "themes" => {
+            // P4H-002: the colour theme changed while a large decorated
+            // file is on the screen.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(op(Action::None, Until::Decorated, None));
+            ops.push_back(mark("start"));
+            for _ in 0..10 {
+                for theme in ["builtin.light", "builtin.dark"] {
+                    ops.push_back(op(Action::Theme(theme), Until::Drawn, Some("switch")));
+                }
             }
             ops.push_back(mark("end"));
         }
@@ -1050,6 +1124,31 @@ impl SoriteApp {
                     ));
                 }
             }
+            Action::OpenFolders => {
+                let closed: Vec<_> = (0..self.explorer.len())
+                    .filter_map(|i| self.explorer.row(&self.ide, i, None))
+                    .filter(|row| row.folder && !row.expanded)
+                    .map(|row| row.key)
+                    .collect();
+                for key in closed {
+                    self.explorer.toggle(&key, Some(true));
+                }
+            }
+            Action::TreeRow(at) => {
+                let last = self.explorer.len().saturating_sub(1);
+                self.explorer.focus_row(&self.ide, last * at / 1000);
+                self.explorer.scroll_requested = true;
+            }
+            Action::Everywhere(text) => {
+                if self.shell.palette.is_none() {
+                    self.open_palette(Palette::everywhere(Category::All, ""));
+                }
+                match &mut self.shell.palette {
+                    Some(palette) => palette.set_query(text, now),
+                    None => error = Some("Search Everywhere did not open".to_owned()),
+                }
+            }
+            Action::Theme(id) => error = self.ide.set_theme(id).err(),
             Action::Search(text) => {
                 if let Err(err) = self.search.search_for(&mut self.ide, text) {
                     error = Some(err);
@@ -1197,6 +1296,8 @@ impl SoriteApp {
                     })
             }),
             Until::NoPreview => self.previews.tabs.is_empty(),
+            Until::TreeRows(n) => self.explorer.len() >= *n,
+            Until::FilesListed => self.ide.file_list_ready(),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
             Until::MoreDiagnostics(n) => {
                 self.active().is_some()

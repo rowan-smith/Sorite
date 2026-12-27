@@ -39,6 +39,35 @@ flowchart LR
 
 Linux with X11 only. On Windows, macOS and physical machines use [the kit](./native-benchmarks.md).
 
+## Against the last milestone {#milestones}
+
+```sh
+python3 tools/perf/bench.py report result.json --against milestone --build now --out report.md
+```
+
+A weekly run, and a manual run of `ci.yml` with `performance` ticked, builds this commit and the milestone of `tools/perf/milestone.toml`, measures both in turns on one machine and keeps the raw figures and the report for 90 days. Figures of two runs come from two machines and are not compared; the difference to the milestone is. The raw figures of a milestone go to `docs/docs/roadmap/data`.
+
+The report names a figure when all three are true: the difference has the same direction in nine of ten rounds, it is larger than what either build varies by itself, and it is over the allowance in `tools/perf/budgets.toml`. Budgets are advisory. A figure never fails a build, and the command ends well however bad the figures are.
+
+### A figure was named: what to do {#flagged}
+
+1. **Look at the raw figures** and the ranges in the report. A second group of slow rounds on one side points to the machine.
+2. **Measure again** on a quiet machine: only that workload, both builds, ten rounds.
+3. **Find the change.** Build commits between the two and halve the distance. `perf record` on both builds says where the time went; the processor time for each kind of thread says whether it is the workload's own work.
+4. **Decide, and write it down** in the ledger of the current phase: a defect to correct, the cost of something wanted, or the measurement itself. A cost names the change that brought it and who accepted it.
+5. **Never** raise a budget, change a workload or move the milestone to make the name go away. The milestone moves only at an owner checkpoint.
+
+### What may fail a build {#gates}
+
+Only checks that count and do not measure time:
+
+| Check | What it counts |
+|---|---|
+| `crates/ide-core/tests/returns_to_rest.rs` (Linux) | Open files, threads and programs after a project was left, against the first rounds. A leak of each kind is made on purpose to show that it is seen |
+| `crates/ide-core/tests/soak.rs` (in the weekly job, Linux) | The same over minutes or hours of work |
+| `apps/desktop-web/scripts/memory_cycles.py` | Growth of the WebView's page after 20 openings of a large file |
+| Limits of caches and queues | Tests beside each cache and queue |
+
 ## Core benchmarks: `sorite-perf`
 
 ```sh
@@ -47,6 +76,7 @@ target/release/sorite-perf --iterations 30            # table
 target/release/sorite-perf --iterations 30 --json     # machine-readable
 target/release/sorite-perf --rust-analyzer            # also start the real rust-analyzer
 target/release/sorite-perf --operations DIR           # indexing, search, version control and packages in a copy of a repository (it writes into it)
+target/release/sorite-perf --appearance                # icon packs: choosing, resolving, drawing, switching
 target/release/sorite-perf --extension-baseline       # extension management baseline (EM-001): start, first use, disable, cycles
 ```
 

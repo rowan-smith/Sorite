@@ -55,7 +55,7 @@ ide-services = ["docker_real"]
 # wsl_real: opt-in (#[ignore]); the manual job wsl-experiment runs it.
 sorite-workspace-host = ["wsl_real"]
 ide-artifacts-native = ["native_real"]
-ide-core = ["acceptance_real", "async_core", "coverage_real", "cpp_real", "crash_recovery", "soak", "debug_real", "dependencies_real", "dotnet_baseline", "dotnet_real", "hardening_acceptance", "intelligence_real", "java_real", "javascript_real", "packages_real", "profiling_real", "python_real", "refactoring_real", "relations_corpus", "run_configs_real", "rust_real", "tests_real"]
+ide-core = ["acceptance_real", "async_core", "coverage_real", "cpp_real", "crash_recovery", "returns_to_rest", "soak", "debug_real", "dependencies_real", "dotnet_baseline", "dotnet_real", "hardening_acceptance", "intelligence_real", "java_real", "javascript_real", "packages_real", "profiling_real", "python_real", "refactoring_real", "relations_corpus", "run_configs_real", "rust_real", "tests_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
 ide-lang-cpp = ["predict_real"]
 ide-lang-java = ["bytecode_real", "jvm_real", "predict_real"]

@@ -100,3 +100,4 @@ Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf
 
 - With a folder open, 46 of the 57 MiB since Phase 3 came between `aa3c4b68` and `ab353cfe`. Most of it is free memory that the process keeps.
 - Without a folder, the 5 MiB of heap between the same builds are the area the C library gives a new thread: with `MALLOC_ARENA_MAX=1` both builds have 37.8 and 37.9 MiB.
+- An icon pack that was chosen and left keeps 4.9 MiB, with its tables and pictures empty (workload `icon_packs`, P4H-002).

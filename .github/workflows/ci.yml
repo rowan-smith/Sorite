@@ -50,6 +50,10 @@ on:
         description: Also run the dogfooding corpus (restricted) on Linux, macOS and Windows (advisory)
         type: boolean
         default: false
+      performance:
+        description: Also measure this commit against the last milestone on Linux (P4H-002, advisory, about four hours)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -1234,6 +1238,88 @@ jobs:
           name: corpus-${{ matrix.os }}
           path: corpus-${{ matrix.os }}.json
           retention-days: 30
+
+  performance:
+    # Weekly (with the extended run) and by hand (input performance), never
+    # part of CI result: the workloads of P4H-001 on this commit and on the
+    # last milestone, in turns on one machine, and a report that names what
+    # changed (P4H-002, docs/docs/development/benchmarking.md#milestones).
+    name: Performance against the milestone (advisory)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.performance)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Read the milestone
+        id: milestone
+        run: |
+          commit=$(python3 -c "import tomllib; print(tomllib.load(open('tools/perf/milestone.toml', 'rb'))['commit'])")
+          git cat-file -e "$commit^{commit}"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Install a display and what the window driver uses
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri xdotool
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: performance
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        id: before
+        with:
+          path: ${{ runner.temp }}/before
+          key: performance-milestone-${{ runner.os }}-${{ steps.milestone.outputs.commit }}
+      - name: Build the milestone
+        if: steps.before.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ steps.milestone.outputs.commit }}
+        run: |
+          git worktree add "$RUNNER_TEMP/milestone" "$COMMIT"
+          # Its own output folder: in a shared one Cargo takes libraries of
+          # one checkout for those of the other.
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/milestone-target"
+          cd "$RUNNER_TEMP/milestone"
+          cargo build --locked --release -p sorite-desktop -p sorite-perf
+          mkdir -p "$RUNNER_TEMP/before"
+          cp "$CARGO_TARGET_DIR/release/sorite" "$CARGO_TARGET_DIR/release/sorite-perf" "$RUNNER_TEMP/before/"
+          rm -rf "$CARGO_TARGET_DIR"
+      - name: Build this commit
+        run: |
+          cargo build --locked --release -p sorite-desktop -p sorite-perf
+          cargo build --locked -p ide-languages --bin ide-fake-lsp
+      # Counts and does not measure time, so this one may fail the job.
+      - name: Ten minutes of work hold no more than one
+        env:
+          SORITE_SOAK_MINUTES: "10"
+        run: cargo test --locked -p ide-core --features testing --test soak -- --ignored --nocapture
+      - name: Fetch the pinned repositories
+        run: python3 tools/perf/corpus.py fetch --allow-network --cache "$RUNNER_TEMP/corpus"
+      - name: Run the workloads in turns
+        if: ${{ !cancelled() }}
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/perf/bench.py run \
+            --build milestone="$RUNNER_TEMP/before/sorite,$RUNNER_TEMP/before/sorite-perf" \
+            --build now=target/release/sorite,target/release/sorite-perf \
+            --workloads compare --runs 10 --machine ci-runner --cache "$RUNNER_TEMP/corpus" \
+            --fake-lsp target/debug/ide-fake-lsp --out performance.json
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/perf/bench.py report performance.json --against milestone --build now --out performance.md
+          cat performance.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: performance
+          path: |
+            performance.json
+            performance.md
+          retention-days: 90
 
   real-tools-other-os:
     # Manual only (input real_tools_other_os), never part of CI result: a

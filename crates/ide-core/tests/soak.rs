@@ -26,6 +26,10 @@ use ide_core::tasks::{RunState, TaskConfig};
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 
+#[path = "tests_support/held.rs"]
+mod held;
+use held::{Held, held};
+
 const AI: &str = "[ai]\n\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9/v1\"\nmodels = [\"small\"]\n\n[ai.routes]\nchat = \"local/small\"\n";
 const FILES: usize = 200;
 const OPEN: usize = 8;
@@ -63,45 +67,6 @@ fn wait(ide: &mut Ide, what: &str, mut done: impl FnMut(&mut Ide) -> bool) {
         }
         assert!(Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// What the process holds.
-#[derive(Debug, Clone, Copy, Default)]
-struct Held {
-    pss_kib: u64,
-    /// Private memory outside files: what a leak would add to.
-    anon_kib: u64,
-    files: usize,
-    threads: usize,
-    children: usize,
-}
-
-fn held() -> Held {
-    let rollup = fs::read_to_string("/proc/self/smaps_rollup").unwrap();
-    let kib = |key: &str| {
-        rollup
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse().ok())
-            .unwrap_or_default()
-    };
-    let me = std::process::id().to_string();
-    let children = fs::read_dir("/proc")
-        .unwrap()
-        .flatten()
-        .filter_map(|e| fs::read_to_string(e.path().join("stat")).ok())
-        .filter(|stat| {
-            stat.rsplit_once(") ")
-                .and_then(|(_, rest)| rest.split(' ').nth(1))
-                == Some(me.as_str())
-        })
-        .count();
-    Held {
-        pss_kib: kib("Pss:"),
-        anon_kib: kib("Pss_Anon:"),
-        files: fs::read_dir("/proc/self/fd").unwrap().count(),
-        threads: fs::read_dir("/proc/self/task").unwrap().count(),
-        children,
     }
 }
 

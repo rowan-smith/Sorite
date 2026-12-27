@@ -128,6 +128,36 @@ kind = "window"
 name = "panels"
 sets = ["baseline"]
 
+[tree]
+covers = "a project tree at scale: 5,000 files, all folders open"
+kind = "window"
+name = "tree"
+sets = ["baseline"]
+
+[search_everywhere]
+covers = "Search Everywhere over 5,000 files, letter by letter"
+kind = "window"
+name = "everywhere"
+sets = ["baseline"]
+
+[notifications]
+covers = "a flood of notifications while typing"
+kind = "window"
+name = "notifications"
+sets = ["baseline"]
+
+[themes]
+covers = "changing the colour theme over a large file"
+kind = "window"
+name = "themes"
+sets = ["baseline"]
+
+[icon_packs]
+covers = "icon packs: choosing, resolving, drawing, switching, what they hold"
+kind = "perf"
+args = ["--appearance", "--iterations", "20"]
+sets = ["baseline"]
+
 [search_window]
 covers = "search responsiveness in the window"
 kind = "window"

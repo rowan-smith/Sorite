@@ -1,0 +1,6 @@
+# What the weekly performance run holds a new build against (P4H-002).
+# Changed only when an owner checkpoint accepts a new baseline, with the
+# reason in docs/docs/roadmap/phase-4h-validation.md. It has to be a commit
+# whose own sorite-perf knows the workloads of the set `compare`.
+commit = "a42dcda8a5fbff2bdac17a9f48794f74002da6bf"
+name = "Baseline after Phase 4 (P4H-001)"

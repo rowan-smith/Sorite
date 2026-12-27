@@ -84,6 +84,11 @@ def make_folder(root: Path) -> None:
     (root / "main.rs").write_text("fn main() {\n    greet();\n}\n\nfn greet() {\n    println!(\"hi\");\n}\n")
     (root / "lang.rs").write_text("fn main() {\n    // ERROR here\n}\n")
     make_files(root / "files")
+    # Next to it, so that it is in no other workload: a tree at scale.
+    for i in range(5000):
+        d = root.parent / "tree" / f"part{i // 100:02}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"unit{i:04}.rs").write_text(f"pub fn unit_{i}() -> u32 {{\n    {i}\n}}\n")
     # A second folder next to it, for workspace switching and windows.
     second = root.parent / "ws2"
     second.mkdir()

@@ -143,5 +143,68 @@ class Summary(unittest.TestCase):
         self.assertIn("Failed: tabs new", text.getvalue())
 
 
+class Report(unittest.TestCase):
+    """The report on made-up runs whose differences are known."""
+
+    RULES = "[[change]]\nfigure = '.'\nshare = 0.1\nat_least = 0.5\nwhy = 'x'\n[[target]]\nfigure = 'start_ms'\nmost = 5.0\n"
+
+    def doc(self, before, after, metric="start_ms"):
+        return {"builds": {"old": {}, "new": {}}, "runs": len(before), "conditions": {"machine": "virtual"},
+                "not_run": [{"workload": "dotnet", "reason": "not here"}],
+                "results": [{"workload": "w", "build": b, "round": r, "values": {metric: v}}
+                            for b, values in (("old", before), ("new", after)) for r, v in enumerate(values)]}
+
+    def verdict(self, before, after, metric="start_ms"):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "budgets.toml"
+            path.write_text(self.RULES)
+            rules = bench.budgets(path)
+        doc = self.doc(before, after, metric)
+        by = next(iter(bench.table(doc).values()))
+        return bench.judge(f"w {metric}", by["old"], by["new"], rules)["verdict"], bench.report_text(doc, "old", "new", rules)
+
+    def test_a_known_shift_is_named_and_none_is_not(self):
+        steady = [10.0, 10.2, 9.9, 10.1, 10.0, 9.8, 10.1, 10.0, 9.9, 10.2]
+        verdict, text = self.verdict(steady, [v + 3 for v in steady])
+        self.assertEqual(verdict, "worse")
+        self.assertIn("| w start_ms | 10 (9.8 to 10.2) | 13 (12.8 to 13.2) | +3 | 10/10 | 1 |", text)
+        self.assertIn("target 5: **over**", text)
+        self.assertIn("dotnet was not run: not here", text)
+        self.assertEqual(self.verdict(steady, [v - 3 for v in steady])[0], "better")
+        self.assertEqual(self.verdict(steady, steady[::-1])[0], "same")
+        # Every time, but less than the allowance.
+        self.assertEqual(self.verdict(steady, [v + 0.6 for v in steady])[0], "same")
+
+    def test_more_each_second_is_better(self):
+        steady = [100.0 + i % 3 for i in range(10)]
+        self.assertEqual(self.verdict(steady, [v * 2 for v in steady], "files_per_s")[0], "better")
+        self.assertEqual(self.verdict(steady, [v / 2 for v in steady], "files_per_s")[0], "worse")
+
+    def test_noise_is_not_a_finding(self):
+        wild = [5.0, 30.0, 8.0, 25.0, 6.0, 28.0, 7.0, 31.0, 9.0, 27.0]
+        # Always more, and less than either build varies by itself.
+        self.assertEqual(self.verdict(wild, [v + 4 for v in wild])[0], "same")
+        # A large difference in half of the rounds only.
+        steady = [10.0] * 10
+        self.assertEqual(self.verdict(steady, [20.0, 5.0] * 5)[0], "same")
+
+    def test_the_budgets_judge_every_figure(self):
+        rules = bench.budgets()
+        self.assertTrue(all(e["share"] > 0 and e["why"].strip() for e in rules["change"]))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "budgets.toml"
+            path.write_text(self.RULES.replace("'.'", "'^start'"))
+            with self.assertRaises(SystemExit):
+                bench.budgets(path)
+
+    def test_flagged_figures_never_fail_the_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            source, out = Path(d) / "r.json", Path(d) / "r.md"
+            doc = self.doc([10.0] * 10, [90.0] * 10)
+            bench.save({**doc, "format": bench.FORMAT, "results": bench.columns(doc["results"])}, str(source))
+            self.assertEqual(bench.main(["report", str(source), "--against", "old", "--build", "new", "--out", str(out)]), 0)
+            self.assertIn("## To look at\n\n| Figure", out.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

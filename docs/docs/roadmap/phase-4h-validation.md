@@ -164,3 +164,72 @@ Session 36 of the [persistent CLI](./phase-4-validation.md#persistent-cli): 10 c
 - The largest variation is in the first file of a project (up to ±29 %): it is opened while the index is built. The time until rust-analyzer is ready varies as much.
 - Five runs for the baseline are enough to know the size of a figure. A comparison needs ten.
 - The figures of 2.5H and of Phase 3 039 come from other sessions of the machine and are not subtracted from these.
+
+## P4H-002: keeping performance visible {#p4h-002}
+
+Done on 2026-12-27. No product code changed, only its measurement workloads.
+
+### What there is now {#p4h-002-what}
+
+- **A report against the last milestone.** `bench.py report` names a figure when the difference repeats in nine of ten rounds, is larger than what the figure varies by itself, and is over its [allowance](../development/benchmarking.md#milestones). Everything else is counted in one line. The first milestone is `a42dcda8`, the baseline of P4H-001.
+- **A weekly job**, also by hand (`performance` in `ci.yml`): both builds in turns on one runner, raw figures and report kept for 90 days. It is not part of **CI result**, and a figure cannot fail it.
+- **A check that counts**, which may fail a build: after twelve rounds of work in a project that is then left, Sorite holds no more open files, threads and programs than after the first three.
+- **[A procedure](../development/benchmarking.md#flagged)** for a figure that was named, before it is accepted.
+- **Five workloads** the plan asked for: a project tree of 5,000 files, Search Everywhere over them, a flood of notifications, changing the theme, and icon packs.
+
+Changed: `tools/perf/{bench.py,budgets.toml,milestone.toml,workloads.toml}`, `tools/perf/src/{main,appearance_workload}.rs`, `apps/desktop/src/perf_workloads.rs`, `apps/desktop-web/scripts/workloads.py`, `crates/ide-core/tests/{returns_to_rest,soak}.rs` and `tests_support/held.rs`, `.github/workflows/ci.yml`, `tools/ci/{test_bench.py,test-tiers.toml}`, the pages [benchmarking](../development/benchmarking.md) and [CI strategy](../testing/ci-strategy.md).
+
+### What the report says about today {#p4h-002-first}
+
+The comparison of [P4H-001](#p4h-001-compare) holds 323 figures of DS-008 and of `d2f7ee80`. The report names one thing: **opening a folder**, in the core alone (4.8 to 7.0 ms), in Arrow (11.4 to 13.5 ms) and in Sorite (10.6 to 12.5 ms). P4H-004 takes it.
+
+### The new workloads {#p4h-002-new}
+
+Medians of five runs of this commit on the VM of [P4H-001](#p4h-001-conditions). Raw data: `data/phase-4h-002-new-workloads.json`.
+
+| Workload | Figure |
+|---|---|
+| Project tree, 5,000 files in 50 folders | All folders open after 20 ms; a step down the tree 5.0 ms (±1 %), p95 5.9 ms |
+| Search Everywhere over 5,000 files | First list 22 ms; each letter 12.7 ms (±2 %), p95 14.1 ms |
+| 600 notifications while typing | A key 6.5 ms, p95 7.7 ms; the list of them opens in 9.1 ms |
+| Changing the theme over a 900 KB file | 11.3 ms (±3 %) |
+| Icon pack with 1,000 files: until its tables answer | 3.8 ms |
+| What an item is and its icon, for each row | 1.4 µs, the same with Sorite's own icons |
+| Drawing one icon of a pack, 32 pixels, beside the interface | 0.17 ms |
+| Switching the pack until 60 rows are drawn | 15 ms |
+
+An icon pack takes more memory than [planned](../architecture/appearance-packs.md#12-performance-budgets): 4.9 MiB instead of 2, of which its tables (0.24 MiB) and at most 512 pictures (2 MiB) are counted. After the return to Sorite's icons both are empty and the process still has the 4.9 MiB. So it is free memory that stays, as with the index: P4H-006, and P4H-011 for the size.
+
+### Decisions {#p4h-002-decisions}
+
+- **Both builds on one machine, never two runs.** Two runners differ more than two builds. The milestone is therefore built and measured again each week, and its programs are kept in the cache.
+- **Each build has its own output folder.** While this was written, two checkouts shared one, and Cargo took libraries of the older checkout for the newer. The job would have measured the wrong program.
+- **The milestone moves only at an owner checkpoint.** One that moved every week would let a slow drift through.
+- **Memory never fails a build.** How much the allocator keeps differs from run to run. Open files, threads and programs do not.
+- **The long check of `soak.rs`** had no place in CI. The weekly job runs it for ten minutes.
+
+### Requirement to evidence {#p4h-002-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Scheduled and on-demand run with raw results | Job `performance` in `ci.yml`; the first run by hand is recorded [below](#p4h-002-ci) |
+| Report with distributions, only differences larger than noise | `test_bench.py`: `test_a_known_shift_is_named_and_none_is_not`, `test_noise_is_not_a_finding`, `test_more_each_second_is_better` |
+| Advisory budgets for each workload | `budgets.toml`; `test_the_budgets_judge_every_figure`, `test_flagged_figures_never_fail_the_command` |
+| Counts return to where they were | `returns_to_rest.rs`: `a_project_that_was_left_holds_nothing`; 15 runs of 15 passed, 14 of them while a release build used every core |
+| The check sees a leak | `a_leak_of_each_kind_is_seen`: three open files, a thread and a program held on purpose |
+| Bounds of queues and caches | Their own tests beside each; the inventory is P4H-011 |
+| Procedure | [Benchmarking](../development/benchmarking.md#flagged) |
+
+### Unified interface {#p4h-002-ui}
+
+No view changed. Switching tool windows and searching were there. The tree, Search Everywhere and notifications are new. A table of many rows has no workload yet, because no view shows one at that size.
+
+### CI {#p4h-002-ci}
+
+The new job is started by hand on the commit of this package. Its result is written here when it is there.
+
+### Not verified {#p4h-002-limits}
+
+- The schedule starts only from the default branch, so weekly runs begin after a merge to `main`. Two reports in a row by schedule are open until then.
+- Textures of icon packs belong to the window and are not in the figures of the pack.
+- The check of open files, threads and programs reads `/proc`, so it runs on Linux only.

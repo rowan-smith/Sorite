@@ -7,11 +7,15 @@ turns, and writes every raw figure into one result file (P4H-001).
     bench.py run --build NAME=SORITE[,SORITE_PERF] [--build …] --machine virtual \\
         [--workloads baseline|compare|a,b] [--runs 10] [--fake-lsp PATH] --out FILE
     bench.py summary FILE [--against NAME]
+    bench.py report FILE --against NAME --build NAME [--out FILE.md]
 
 Builds are measured in turns, never one after the other: round 1 measures
 A then B, round 2 B then A, so that a change of the machine's speed meets
 both. `summary` prints medians with their spread and, against a named
-build, how often the difference had the same direction.
+build, how often the difference had the same direction. `report` holds one
+build against a milestone and names what a person should look at, by
+budgets.toml. Its exit code says whether there is a report, never whether
+the figures are good.
 
 Attribution: the program measured and its helpers are "own"; every other
 process below it (language servers, shells, build tools) is "external".
@@ -40,6 +44,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKLOADS = Path(__file__).with_name("workloads.toml")
+BUDGETS = Path(__file__).with_name("budgets.toml")
 FORMAT = 2
 KINDS = {"app", "window", "perf", "corpus", "operations"}
 FIXTURES = {"node_modules", "git_history"}
@@ -620,6 +625,122 @@ def summary(path: str, against: str | None, only: str | None, clear: bool) -> in
     return 0
 
 
+# ---- a report against a milestone ----------------------------------------------
+
+PART = re.compile(r"\.(median|min|max|p95|p99)_\w+$")
+
+
+def budgets(path: Path = BUDGETS) -> dict:
+    """budgets.toml, refused when an entry could not judge anything."""
+    doc = load(path)
+    for kind, needs in (("change", {"figure", "share", "at_least", "why"}), ("target", {"figure", "most"})):
+        for i, entry in enumerate(doc.get(kind, [])):
+            if set(entry) != needs:
+                raise SystemExit(f"budgets.toml: {kind} {i + 1} needs exactly {', '.join(sorted(needs))}")
+            entry["figure"] = re.compile(entry["figure"])
+    if not doc.get("change") or not doc["change"][-1]["figure"].search("anything at all"):
+        raise SystemExit("budgets.toml: the last change must match every figure")
+    return doc
+
+
+def higher_is_better(metric: str) -> bool:
+    return metric.endswith("_per_s")
+
+
+def judge(name: str, base: dict[int, float], now: dict[int, float], rules: dict) -> dict | None:
+    """What one figure did: worse, better or same, and why it counts.
+
+    A change counts when it repeats, is larger than what either build
+    varies by itself, and is over its allowance."""
+    c = compare(base, now)
+    if not c:
+        return None
+    before, after = statistics.median(base.values()), statistics.median(now.values())
+    noise = max(spread(list(base.values())) * abs(before), spread(list(now.values())) * abs(after))
+    rule = next(r for r in rules["change"] if r["figure"].search(name))
+    allowed = max(rule["share"] * abs(before), rule["at_least"])
+    size = abs(c["difference"])
+    verdict = "same"
+    if c["clear"] and size > noise and size > allowed:
+        verdict = "better" if (c["difference"] > 0) == higher_is_better(name) else "worse"
+    return {"name": name, "before": before, "after": after, "noise": noise, "allowed": allowed, "verdict": verdict, **c,
+            "ranges": [(min(v.values()), max(v.values())) for v in (base, now)]}
+
+
+def report_text(doc: dict, against: str, build: str, rules: dict) -> str:
+    judged, alone = [], []
+    figures_ = table(doc)
+    for (workload, metric), by in figures_.items():
+        name = f"{workload} {metric}"
+        j = judge(name, by.get(against, {}), by.get(build, {}), rules)
+        if j:
+            judged.append(j)
+        elif by.get(build):
+            alone.append(name)
+    out = [f"# {build} against {against}", ""]
+    facts = doc["conditions"]
+    said = {k: (v.get("value") if isinstance(v, dict) else v) for k, v in facts.items()}
+    out += ["Advisory: nothing fails because of a figure here. How to look at one: "
+            "docs/docs/development/benchmarking.md#flagged.", "",
+            f"{doc['runs']} rounds in turns. Machine: {said.get('machine', 'not recorded')}.", ""]
+
+    def rows_(verdict: str) -> list[str]:
+        # The median, slowest and quickest of one step are one finding.
+        groups: dict[str, list[dict]] = {}
+        for j in judged:
+            if j["verdict"] == verdict:
+                groups.setdefault(PART.sub("", j["name"]), []).append(j)
+        them = []
+        for parts in groups.values():
+            first = next((j for j in parts if ".median_" in j["name"]), parts[0])
+            also = [PART.search(j["name"])[1] for j in parts if j is not first]
+            them.append({**first, "name": first["name"] + (f" (also {', '.join(also)})" if also else "")})
+        them.sort(key=lambda j: -abs(j["difference"]) / max(j["allowed"], 1e-9))
+        if not them:
+            return ["None.", ""]
+        lines = [f"| Figure | {against} (range) | {build} (range) | Difference | Same direction | Allowed |", "|---|---|---|---|---|---|"]
+        for j in them:
+            (a, b), (c, d) = j["ranges"]
+            lines.append(f"| {j['name']} | {j['before']:.4g} ({a:.4g} to {b:.4g}) | {j['after']:.4g} ({c:.4g} to {d:.4g}) "
+                         f"| {j['difference']:+.3g} | {j['same']}/{j['of']} | {j['allowed']:.3g} |")
+        return [*lines, ""]
+
+    out += ["## To look at", "", *rows_("worse"), "## Better", "", *rows_("better"), "## Targets", ""]
+    met = []
+    for t in rules.get("target", []):
+        for (workload, metric), by in figures_.items():
+            if t["figure"].search(f"{workload} {metric}") and by.get(build):
+                v = statistics.median(by[build].values())
+                met.append(f"- {workload} {metric}: {v:.4g}, target {t['most']:g}: {'met' if v <= t['most'] else '**over**'}")
+    out += [*(met or ["No figure with a target was measured."]), "", "## Not judged", ""]
+    same = sum(j["verdict"] == "same" for j in judged)
+    out.append(f"- {same} of {len(judged)} figures changed less than their allowance, less than they vary, or not in every round.")
+    if alone:
+        out.append(f"- {len(alone)} figures exist only in {build}: {', '.join(alone[:10])}{' and others' if len(alone) > 10 else ''}.")
+    out += [f"- {r['workload']} was not run: {r['reason']}" for r in doc.get("not_run", [])]
+    failed: dict[str, int] = {}
+    for r in doc["results"]:
+        for word in ("error", "skipped"):
+            if word in r and r["build"] in (against, build):
+                key = f"{r['workload']} on {r['build']}: {' '.join(r[word].split())[:200]}"
+                failed[key] = failed.get(key, 0) + 1
+    out += [f"- No figure, {n} times: {k}" for k, n in failed.items()]
+    return "\n".join(out) + "\n"
+
+
+def report(path: str, against: str, build: str, out: str | None) -> int:
+    doc = read(path)
+    for name in (against, build):
+        if name not in doc["builds"]:
+            raise SystemExit(f"no build {name}; there are {', '.join(doc['builds'])}")
+    text = report_text(doc, against, build, budgets())
+    if out:
+        Path(out).write_text(text)
+    else:
+        print(text, end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -639,7 +760,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--against", help="the build the others are compared with")
     s.add_argument("--only", help="a pattern for the workload and figure")
     s.add_argument("--clear", action="store_true", help="only differences with the same direction in 9 of 10 rounds")
+    t = sub.add_parser("report")
+    t.add_argument("file")
+    t.add_argument("--against", required=True, help="the milestone's build")
+    t.add_argument("--build", required=True, help="the build to judge")
+    t.add_argument("--out", help="a Markdown file; printed when left out")
     a = ap.parse_args(argv)
+    if a.cmd == "report":
+        return report(a.file, a.against, a.build, a.out)
     if a.cmd == "run":
         return run(a)
     if a.cmd == "summary":

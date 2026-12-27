@@ -117,6 +117,10 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 The **Dogfooding corpus (manual)** jobs run only in a manual run of `ci.yml` with `corpus` ticked, on Linux, macOS and Windows. Each builds `sorite-perf`, fetches the CI tier of the pinned corpus and runs it restricted (no language server or workspace program starts), uploading the JSON as an artifact. Not part of **CI result**; the figures are advisory evidence ([dogfooding corpus](../development/dogfooding.md)).
 
+### Performance against the last milestone (weekly and manual)
+
+The **Performance against the milestone (advisory)** job runs with the weekly schedule and in a manual run of `ci.yml` with `performance` ticked. It measures this commit and the last milestone in turns on one runner and uploads the raw figures and a report. Not part of **CI result**: a slower figure never fails it ([method and procedure](../development/benchmarking.md#milestones)).
+
 ### Compare the language tables with real runs
 
 `python3 tools/docs/matrix_evidence.py linux=<log> macos=<log> windows=<log> …` reads the logs of finished jobs and says, for every cell of the [language tables](../roadmap/language-compatibility.md), on which systems its evidence tests passed, which tests are in no log, and which platforms are claimed without a pass. Use it after an extended run and a manual run with real tools, before a cell's platforms are changed. Fetch a log with `gh api repos/<owner>/<repository>/actions/jobs/<job>/logs`.
