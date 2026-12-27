@@ -25,6 +25,8 @@ fn program() -> ServiceProgram {
                 local: false,
                 tool: None,
                 then: Vec::new(),
+                signs_in: false,
+                own_settings: false,
             },
             ServiceCommand {
                 id: "replace".into(),
@@ -34,6 +36,8 @@ fn program() -> ServiceProgram {
                 local: false,
                 tool: None,
                 then: Vec::new(),
+                signs_in: false,
+                own_settings: false,
             },
         ],
     }
@@ -237,6 +241,8 @@ fn with_planner() -> ServiceProgram {
         local: false,
         tool: Some("planner".into()),
         then: vec!["plan".into(), "--no-clean".into()],
+        signs_in: false,
+        own_settings: false,
     });
     p
 }

@@ -448,7 +448,7 @@ impl Fixture {
         self.wait("the groups", |ide| {
             ide.service_expand(c, None);
             ide.service_children(c, None)
-                .is_some_and(|l| l.nodes.len() == 6)
+                .is_some_and(|l| l.nodes.len() == 7)
         });
         (engine, c)
     }
@@ -1548,7 +1548,8 @@ fn a_missing_image_is_told_and_not_asked_for() {
         .unwrap();
     let q = f.question();
     assert!(
-        q.changes.contains(&"Image shop:1: downloaded".to_owned()),
+        q.changes
+            .contains(&"Image shop:1: downloaded from docker.io".to_owned()),
         "{q:?}"
     );
     assert!(f.composed("up").is_empty());
@@ -1616,4 +1617,429 @@ fn a_folder_that_is_not_trusted_shows_only_what_runs() {
         given.contains("\"web\"") && given.contains("\"name\":\"shop\""),
         "{given}"
     );
+}
+
+// ---- images, builds and registries (DS-012) ---------------------------------
+
+/// The registry of these tests and what a person signs in with there.
+const HOST: &str = "127.0.0.1:5055";
+const PASSWORD: &str = "hunter2-kiwi";
+
+impl Fixture {
+    /// An image the engine has, by its id and its names.
+    fn has_image(&self, id: &str, names: &[&str]) {
+        let have = self.bin.join("have");
+        std::fs::create_dir_all(&have).unwrap();
+        let tags = names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let text = format!(
+            r#"[{{"Id":"{id}","RepoTags":[{tags}],"Os":"linux","Architecture":"amd64","Config":{{"Env":["TOKEN={PASSWORD}"],"Cmd":["serve"]}}}}]"#
+        );
+        for name in names.iter().chain([&id]) {
+            std::fs::write(have.join(name.replace(['/', ':'], "_")), &text).unwrap();
+        }
+    }
+
+    /// A connection that may do everything, signed in to the registry, with
+    /// one image of two names.
+    fn with_images(&mut self) -> (Engine, ServiceConnectionId, NodeId) {
+        let line = |tag: &str| {
+            format!(
+                r#"{{"id":"{ID}","repository":"{HOST}/ana/shop","tag":"{tag}","size":"5MB","created":"","containers":"0"}}"#
+            ) + "\n"
+        };
+        self.says("image.out", &(line("1") + &line("2")));
+        self.has_image(
+            ID,
+            &[&format!("{HOST}/ana/shop:1"), &format!("{HOST}/ana/shop:2")],
+        );
+        let (engine, c) = self.with("");
+        self.ide
+            .service_sign_in(c, &format!("https://{HOST}"), "ana", PASSWORD)
+            .unwrap();
+        let mut found = None;
+        self.wait("the images", |ide| {
+            rows(ide, c, "images");
+            let list = ide.service_children(c, Some(&node("images")));
+            found = list.and_then(|l| l.nodes.first().map(|n| n.id.clone()));
+            found.is_some()
+        });
+        self.connected(c);
+        (engine, c, found.unwrap())
+    }
+
+    fn invoke(
+        &mut self,
+        c: ServiceConnectionId,
+        action: &str,
+        on: &NodeId,
+        input: &[(&str, &str)],
+    ) -> ide_core::services::ServiceConfirmation {
+        let input = input
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        self.ide
+            .service_invoke_with(c, action, std::slice::from_ref(on), &input)
+            .unwrap();
+        self.question()
+    }
+
+    /// The arguments of the calls that hold this word, without variables.
+    fn ran(&self, word: &str) -> Vec<Vec<String>> {
+        let calls = self.calls().into_iter();
+        calls
+            .filter(|c| c.iter().any(|a| a == word))
+            .map(|c| {
+                let variable = |a: &String| a.starts_with("env ") || a.starts_with("set ");
+                c.into_iter().filter(|a| !variable(a)).collect()
+            })
+            .collect()
+    }
+}
+
+const ID: &str = "sha256:aaaaaaaaaaaaaaaaaaaa";
+
+/// The password is only ever in the input of `login`, whose folder goes
+/// with the call; the person reads where it goes and as whom.
+#[test]
+fn an_image_is_sent_as_the_person_who_signed_in_and_the_password_stays_unseen() {
+    let mut f = fixture();
+    let (_engine, c, image) = f.with_images();
+    f.says(
+        "image-push.out",
+        "The push refers to repository [x]\n1: digest: sha256:bbbbbbbbbbbbbbbb size: 527\n",
+    );
+    let q = f.invoke(c, "image-push", &image, &[]);
+    assert_eq!(
+        q.changes,
+        [
+            format!("Sent to {HOST}. A {HOST}/ana/shop:1 that is there is replaced"),
+            format!("You are signed in to {HOST} as ana"),
+        ]
+    );
+    assert!(f.ran("login").is_empty() && f.ran("push").is_empty());
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    let want = format!("{HOST} has it as bbbbbbbbbbbb");
+    assert_eq!(end, OperationState::Completed(want));
+    let read = |name: &str| std::fs::read_to_string(f.bin.join(name)).unwrap();
+    assert_eq!(read("login.in").trim_end(), PASSWORD);
+    assert_eq!(read("signed"), "Some(Ok(\"signed in\"))");
+    let login = f.ran("login").remove(0);
+    assert_eq!(
+        login[login.len() - 4..],
+        ["--username=ana", "--password-stdin", "--", HOST]
+    );
+    let config = |call: &[String]| {
+        let folder = call.iter().skip_while(|a| *a != "--config").nth(1);
+        PathBuf::from(folder.unwrap())
+    };
+    let push = f.ran("push").remove(0);
+    assert_eq!(config(&login), config(&push), "one folder for the call");
+    assert!(!config(&push).exists(), "which goes with it");
+    assert!(!read("calls").contains(PASSWORD));
+    for file in std::fs::read_dir(f.base.join("config")).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert!(!text.contains(PASSWORD), "{}", path.display());
+        }
+    }
+
+    // With Docker's own sign-in Sorite's is not used, and no folder either.
+    let q = f.invoke(c, "image-push", &image, &[("own", "true")]);
+    assert!(q.changes[1].contains("which it then runs"), "{q:?}");
+    f.ide.service_confirm(q.id).unwrap();
+    f.ended(c);
+    let push = f.ran("push").pop().unwrap();
+    assert!(!push.contains(&"--config".to_owned()), "{push:?}");
+    assert_eq!(f.ran("login").len(), 1);
+
+    // A wrong password: the reason is told without it, and nothing is sent.
+    f.says("login.code", "1");
+    f.says(
+        "login.err",
+        &format!("WARNING! unencrypted\nunauthorized: {PASSWORD} is wrong\n"),
+    );
+    let q = f.invoke(c, "image-push", &image, &[]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = format!("{:?}", f.ended(c));
+    assert!(end.contains("did not let ana in"), "{end}");
+    assert!(
+        end.contains("unauthorized") && !end.contains(PASSWORD),
+        "{end}"
+    );
+    assert_eq!(f.ran("push").len(), 2);
+    f.ide
+        .service_sign_out(c, &format!("https://{HOST}"))
+        .unwrap();
+    let q = f.invoke(c, "image-push", &image, &[]);
+    assert_eq!(q.changes[1], format!("You are not signed in to {HOST}"));
+}
+
+/// Between the question and the answer a name can come to mean another
+/// image; what the person agreed to is then not there any more.
+#[test]
+fn a_name_that_moved_since_the_question_is_not_sent() {
+    let mut f = fixture();
+    let (_engine, c, image) = f.with_images();
+    let q = f.invoke(c, "image-push", &image, &[]);
+    f.has_image("sha256:cc", &[&format!("{HOST}/ana/shop:1")]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Failed(_)), "{end:?}");
+    assert!(f.ran("push").is_empty() && f.ran("login").is_empty());
+}
+
+#[test]
+fn names_are_given_and_taken_and_the_person_reads_what_is_lost() {
+    let mut f = fixture();
+    let (_engine, c, image) = f.with_images();
+    f.has_image("sha256:dd", &["shop:old"]);
+    let q = f.invoke(c, "image-tag", &image, &[("name", "shop:old")]);
+    assert_eq!(
+        q.changes,
+        [
+            "shop:old is a name of another image, dd",
+            "shop:old: its only name. Without it the image is not found by a name any more",
+        ]
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert_eq!(end, OperationState::Completed("It is shop:old too".into()));
+    assert_eq!(f.ran("tag")[0][6..], ["--", ID, "shop:old"]);
+
+    let q = f.invoke(c, "image-remove", &image, &[]);
+    assert_eq!(
+        q.changes,
+        [format!(
+            "{HOST}/ana/shop:1: only this name goes. The image stays as {HOST}/ana/shop:2"
+        )]
+    );
+    assert!(q.classes.contains(&ServiceClass::Destroy));
+    f.says("image-rm.out", "Untagged: x\n");
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert_eq!(
+        end,
+        OperationState::Completed("The name is gone. The image stays".into())
+    );
+    let rm = f.ran("rm").remove(0);
+    assert_eq!(
+        rm[rm.len() - 2..],
+        ["--".to_owned(), format!("{HOST}/ana/shop:1")]
+    );
+    // A name that could be an option never becomes one.
+    let bad = [("name".to_owned(), "--all-tags".to_owned())];
+    f.ide
+        .service_invoke_with(c, "image-pull", &[node("images")], &bad.into())
+        .unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Failed(_)), "{end:?}");
+    assert!(f.ran("pull").is_empty());
+}
+
+#[test]
+fn a_download_says_what_came_and_a_stopped_one_is_uncertain() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_images();
+    f.says(
+        "pulled",
+        r#"[{"Id":"sha256:eeeeeeeeeeeeeeee","RepoTags":["ghcr.io/a/b:1"]}]"#,
+    );
+    let input = [("name", " ghcr.io/a/b:1 ")];
+    let q = f.invoke(c, "image-pull", &node("images"), &input);
+    assert_eq!(
+        q.changes,
+        [
+            "Downloaded from ghcr.io",
+            "You are not signed in to ghcr.io"
+        ]
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    let want = "ghcr.io/a/b:1 is eeeeeeeeeeee now";
+    assert_eq!(end, OperationState::Completed(want.into()));
+    assert!(f.ran("login").is_empty(), "that sign-in is for elsewhere");
+
+    f.says("image-pull.hold", "");
+    let q = f.invoke(c, "image-pull", &node("images"), &input);
+    assert!(q.changes[2].contains("is eeeeeeeeeeee here now"), "{q:?}");
+    let op = f.ide.service_confirm(q.id).unwrap();
+    let signed = f.bin.join("signed");
+    std::fs::remove_file(&signed).unwrap();
+    f.wait("the second download", |_| signed.exists());
+    f.ide.service_cancel_operation(op);
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Uncertain(_)), "{end:?}");
+    assert_eq!(f.ran("pull").len(), 2, "never tried again");
+}
+
+#[test]
+fn an_image_is_described_with_its_layers_and_its_variables_hidden() {
+    let mut f = fixture();
+    let (_engine, c, image) = f.with_images();
+    f.says(
+        "image-history.out",
+        "{\"CreatedAt\":\"today\",\"CreatedBy\":\"COPY  . /\",\"Size\":\"5MB\"}\n",
+    );
+    f.ide.service_open_detail(c, &image);
+    f.wait("the details", |ide| {
+        values(ide, c, &image).contains("Command")
+    });
+    let all = values(&f.ide, c, &image);
+    assert!(
+        all.contains("Command=serve") && all.contains("COPY . /"),
+        "{all}"
+    );
+    assert!(all.contains("TOKEN=") && !all.contains(PASSWORD), "{all}");
+}
+
+/// Buildx gets the text the person agreed to, no program of the workspace
+/// and no more rights than the engine gives every build; what it says is
+/// shown as it comes.
+#[test]
+fn a_dockerfile_is_built_as_it_was_shown() {
+    let mut f = fixture();
+    let (engine, c, _) = f.with_images();
+    let root = f.base.join("work");
+    std::fs::create_dir_all(root.join("app")).unwrap();
+    let text = format!("# syntax=docker/dockerfile:1\nFROM {HOST}/base:1 AS a\nRUN make\n");
+    let file = root.join("app/Dockerfile.dev");
+    std::fs::write(&file, &text).unwrap();
+    std::fs::write(root.join("app/Dockerfile.dev.dockerignore"), "x").unwrap();
+    f.ide.open_workspace(&root).unwrap();
+    f.ide.set_workspace_trust(true).unwrap();
+    let mut row = None;
+    let mut look = |f: &mut Fixture| {
+        f.wait("the Dockerfile", |ide| {
+            rows(ide, c, "builds");
+            let list = ide.service_children(c, Some(&node("builds")));
+            row = list.and_then(|l| (l.nodes.len() == 1).then(|| l.nodes[0].clone()));
+            row.is_some()
+        });
+        row.clone().unwrap()
+    };
+    let shown = look(&mut f);
+    assert_eq!(shown.description.as_deref(), Some("app-dev"));
+    let stream = f.ide.service_open_stream(c, &shown.id, "build").unwrap();
+    f.ide.service_streams_shown(&[stream].into());
+
+    // With its own list of what to leave out it has to be read from its
+    // place; without, its text is given.
+    let q = f.invoke(c, "build", &shown.id, &[]);
+    assert_eq!(q.classes, [ServiceClass::Operate, ServiceClass::Execute]);
+    f.ide.service_decline();
+    std::fs::remove_file(root.join("app/Dockerfile.dev.dockerignore")).unwrap();
+    let id = f.ide.service_files(KIND)[0].file.id.clone();
+    let choice = [
+        ("folder", "."),
+        ("args", "A=1\nB=two words"),
+        ("stage", "a"),
+    ]
+    .map(|(k, v)| (k.to_owned(), v.to_owned()));
+    f.ide
+        .service_choose_for_file(KIND, &id, &choice.into())
+        .unwrap();
+    let shown = look(&mut f);
+    f.says(
+        "built",
+        r#"[{"Id":"sha256:ffffffffffffffff","RepoTags":["app-dev:latest"]}]"#,
+    );
+    f.says(
+        "build.err",
+        concat!(
+            r#"{"vertexes":[{"digest":"d","name":"[1/1] RUN make","started":"t"}]}"#,
+            "\n",
+            r#"{"logs":[{"vertex":"d","data":"aGVsbG8K"}]}"#,
+            "\n"
+        ),
+    );
+    let q = f.invoke(c, "build", &shown.id, &[]);
+    assert_eq!(
+        q.changes,
+        [
+            format!(
+                "Image app-dev: built from {}. That runs what its Dockerfile says",
+                root.display()
+            ),
+            "All files of the folder may be read when it starts: it has no .dockerignore".into(),
+            "docker/dockerfile:1 is downloaded if it is not there, and reads the Dockerfile".into(),
+            format!("Uses {HOST}/base:1: downloaded from {HOST}"),
+            format!("You are signed in to {HOST} as ana"),
+        ]
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    let OperationState::Completed(said) = &end else {
+        panic!("{end:?}");
+    };
+    assert!(
+        said.starts_with("Built app-dev (ffffffffffff) in"),
+        "{said}"
+    );
+    let given = std::fs::read_to_string(f.bin.join("build.in")).unwrap();
+    assert_eq!(given, text);
+    let build = f.ran("--progress=rawjson").pop().unwrap();
+    assert_eq!(
+        build[2..],
+        [
+            "--tag=app-dev".to_owned(),
+            "--file=-".into(),
+            "--target=a".into(),
+            "--build-arg=A=1".into(),
+            "--build-arg=B=two words".into(),
+            "--".into(),
+            root.display().to_string(),
+        ]
+    );
+    let calls = f.calls();
+    let call = calls
+        .iter()
+        .rfind(|c| c.iter().any(|a| a == "--progress=rawjson"))
+        .unwrap();
+    for told in [
+        format!("set DOCKER_HOST={}", engine.address),
+        "set BUILDX_GIT_INFO=false".into(),
+        "set BUILDX_BUILDER=default".into(),
+    ] {
+        assert!(call.contains(&told), "{told}: {call:?}");
+    }
+    f.wait("the output", |ide| {
+        let channel = &ide.service_stream(stream).unwrap().channel;
+        let page = ide.output_since(channel, 0, 100);
+        let lines = page.map(|p| p.lines).unwrap_or_default();
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        texts.first() == Some(&"#1 [1/1] RUN make") && texts.get(1) == Some(&"#1 hello")
+    });
+
+    // Changed since the question: not built.
+    let q = f.invoke(c, "build", &shown.id, &[]);
+    std::fs::write(&file, "FROM evil\n").unwrap();
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Failed(_)), "{end:?}");
+    assert_eq!(f.ran("--progress=rawjson").len(), 1);
+
+    // It says why it failed.
+    f.says(
+        "build.err",
+        "ERROR: failed to build: failed to solve: process \"make\" did not complete\n",
+    );
+    f.says("build.code", "1");
+    let q = f.invoke(c, "build", &shown.id, &[]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    let want = "the build failed: process \"make\" did not complete. Its output says more";
+    assert!(
+        matches!(&end, OperationState::Failed(w) if w.contains(want)),
+        "{end:?}"
+    );
+    // Without trust in the folder no Dockerfile of it is offered.
+    f.ide.set_workspace_trust(false).unwrap();
+    f.shows(c, "builds", &[]);
 }

@@ -369,6 +369,17 @@
               "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
               "filters_text": {"type": "boolean", "description": "The service narrows its own answers to the filter's text."},
               "access_note": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What somebody who may use it can do to the computer it runs on."},
+              "sign_ins": {
+                "type": "object", "additionalProperties": false, "required": ["title", "place", "user", "secret"],
+                "description": "Places the service goes to by itself that want to know who asks. The secret is in the credential store.",
+                "properties": {
+                  "title": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What they are called."},
+                  "place": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What one of them is called."},
+                  "hint": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What a place looks like."},
+                  "user": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What the name there is called."},
+                  "secret": {"type": "string", "minLength": 1, "maxLength": 256, "description": "What the secret there is called."}
+                }
+              },
               "connection_kinds": {
                 "type": "array", "minItems": 1, "maxItems": 64, "description": "How a service of this kind is reached.",
                 "items": {
@@ -413,6 +424,7 @@
                     "confirm": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
                     "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100},
                     "terminal": {"type": "boolean", "description": "It opens a terminal in the resource."},
+                    "plans": {"type": "boolean", "description": "The service is always asked first what it would do."},
                     "fields": {"type": "array", "maxItems": 8, "description": "What the person fills in first.", "items": {"$ref": "#/definitions/serviceField"}}
                   }
                 }
@@ -465,6 +477,7 @@
                     "id": {"$ref": "#/definitions/serviceLocalId"},
                     "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"},
                     "names": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "Its names. The first that is in a folder counts."},
+                    "every": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[^*]*\\*[^*]*$"}, "description": "Names with one `*` for any text. Every file that has one counts."},
                     "with": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 64}, "description": "Files beside it that are read with it. The first that is there counts."},
                     "with_field": {"$ref": "#/definitions/serviceLocalId", "description": "The field, of kind `files`, whose choice replaces `with`."},
                     "fields": {"type": "array", "maxItems": 8, "description": "What the person chooses for one file. It stays in their own settings.", "items": {"$ref": "#/definitions/serviceField"}}
@@ -520,7 +533,9 @@
                         "refuse": {"type": "array", "items": {"type": "string"}, "description": "Options it does not take from the provider."},
                         "local": {"type": "boolean", "description": "It only reads the person's own installation and gets no address."},
                         "tool": {"$ref": "#/definitions/serviceLocalId", "description": "Runs this one of `tools` instead."},
-                        "then": {"type": "array", "items": {"type": "string"}, "description": "Words after the options of the provider."}
+                        "then": {"type": "array", "items": {"type": "string"}, "description": "Words after the options of the provider."},
+                        "signs_in": {"type": "boolean", "description": "It signs in to a place in `sign_ins` with the secret it reads from its input."},
+                        "own_settings": {"type": "boolean", "description": "It uses the person's own settings of the program, and what they name."}
                       }
                     }
                   }

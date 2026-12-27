@@ -47,6 +47,10 @@ pub struct ConnectionContext {
     /// that says one carries out exactly this, or nothing
     /// (`ContractError::Stale`). Since 1.5.
     pub agreed: Option<Arc<str>>,
+    /// Where the person is signed in, and as whom. A command that signs in
+    /// is given the secret ([`ExecRequest::sign_in`]); a provider never
+    /// is. Since 1.6.
+    pub sign_ins: Arc<BTreeMap<String, String>>,
 }
 
 /// A file of the workspace, by name. Since 1.5.
@@ -67,9 +71,10 @@ pub struct OpenedFile {
     pub path: PathBuf,
     /// The files read with it, in order.
     pub with: Vec<PathBuf>,
-    /// What the person chose for it, but for fields of kind `files`.
+    /// What the person chose for it, but for fields that hold paths.
     pub settings: BTreeMap<String, String>,
-    /// The other fields of kind `files` the person filled in.
+    /// The other fields of kind `files` the person filled in, and since
+    /// 1.6 those of kind `path`, which start at the workspace folder.
     pub files: BTreeMap<String, Vec<PathBuf>>,
 }
 
@@ -186,6 +191,9 @@ pub struct ExecRequest {
     /// What the program reads from its input instead, at most
     /// [`MAX_EXEC_INPUT`]. Since 1.5.
     pub body: Option<ExecBody>,
+    /// One of [`ConnectionContext::sign_ins`], for a command that signs
+    /// in. Since 1.6.
+    pub sign_in: Option<String>,
     pub output: ExecOutput,
 }
 
@@ -195,6 +203,7 @@ impl ExecRequest {
             call,
             input: None,
             body: None,
+            sign_in: None,
             output: ExecOutput::Collect,
         }
     }

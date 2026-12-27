@@ -11,6 +11,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::contracts::services::{ExecEnd, ExecRequest};
 use ide_core::contracts::{
     ContractError, NodeId, OperationEnd, ProgramCall, ServiceClass, ServiceConnectionId,
+    ServiceKindDescriptor,
 };
 use ide_core::credentials::{CredentialChoice, MemoryStore};
 use ide_core::run_sessions::{ComponentState, RunMode, RunSessionId};
@@ -257,6 +258,161 @@ fn a_program_ends_with_its_call_and_its_output_is_bounded() {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(f.ide.service_programs_for_test(), 0);
+}
+
+/// A service with a command that signs in, one that uses the person's own
+/// settings, and one connection to it.
+/// The test service with places one signs in to.
+fn signing_kind() -> ServiceKindDescriptor {
+    use ide_core::contracts::{ServiceCommand, ServiceSignIns};
+    let mut kind = ide_core::services::synthetic::descriptor();
+    let program = kind.program.as_mut().unwrap();
+    program.settings_args = vec!["script".into(), "out:{settings}".into()];
+    program.endpoint_args = vec!["script".into(), "out:at {endpoint}".into()];
+    let look = program.commands[0].clone();
+    program.commands.push(ServiceCommand {
+        id: "enter".into(),
+        words: vec!["line:".into()],
+        signs_in: true,
+        ..look.clone()
+    });
+    program.commands.push(ServiceCommand {
+        id: "own".into(),
+        words: vec!["env:PATH".into()],
+        own_settings: true,
+        ..look
+    });
+    kind.sign_ins = Some(ServiceSignIns {
+        title: "Markets".into(),
+        place: "Market".into(),
+        hint: None,
+        user: "Trader".into(),
+        secret: "Password".into(),
+    });
+    kind
+}
+
+fn with_sign_ins(f: &mut Fixture) -> ServiceConnectionId {
+    f.ide.register_service_kind(signing_kind()).unwrap();
+    f.farm
+}
+
+#[test]
+fn signing_in_and_file_patterns_are_checked_when_they_are_declared() {
+    let good = signing_kind();
+    assert_eq!(good.problems(), []);
+    let wrong = |change: &dyn Fn(&mut ServiceKindDescriptor), at: &str| {
+        let mut kind = signing_kind();
+        change(&mut kind);
+        let found = kind.problems();
+        assert!(found.iter().any(|(p, _)| p.contains(at)), "{at}: {found:?}");
+    };
+    // Words without a command that uses them, and the other way round.
+    wrong(
+        &|k| k.program.as_mut().unwrap().commands.retain(|c| !c.signs_in),
+        "sign_ins",
+    );
+    wrong(&|k| k.sign_ins = None, "sign_ins");
+    // It would write into the person's own settings.
+    wrong(
+        &|k| k.program.as_mut().unwrap().settings_args.clear(),
+        "commands",
+    );
+    let command = |k: &mut ServiceKindDescriptor, own: bool| {
+        let all = &mut k.program.as_mut().unwrap().commands;
+        let c = all.iter_mut().find(|c| c.signs_in).unwrap();
+        c.own_settings = own;
+        c.local = !own;
+    };
+    wrong(&|k| command(k, true), "commands");
+    wrong(&|k| command(k, false), "commands");
+    for pattern in ["*", "a*b*", "plain", "../*.farm", "x/*.farm"] {
+        wrong(&|k| k.files[0].every = vec![pattern.into()], "every");
+    }
+    let mut kind = signing_kind();
+    kind.files[0].every = vec!["*.farm".into(), "Farm.*".into()];
+    assert_eq!(kind.problems(), []);
+    let file = &kind.files[0];
+    assert!(file.takes_every("a.farm") && file.takes_every("Farm.dev"));
+    assert!(!file.takes_every(".farm") && !file.takes_every("farm"));
+}
+
+#[test]
+fn signing_in_is_for_one_call_with_a_folder_of_its_own() {
+    let mut f = fixture("", &[]);
+    let farm = with_sign_ins(&mut f);
+    for (place, user, secret) in [
+        ("--at=x", "ana", "kiwi"),
+        ("market.example", "ana maria", "kiwi"),
+        ("market.example", "ana", ""),
+        ("market.example", "ana", "two\nlines"),
+    ] {
+        let refused = f.ide.service_sign_in(farm, place, user, secret);
+        assert!(refused.is_err(), "{place} {user}");
+    }
+    f.ide
+        .service_sign_in(farm, " market.example ", "ana", "kiwi-9431")
+        .unwrap();
+    let view = f.ide.service_connections().remove(0);
+    assert_eq!(view.sign_ins["market.example"], "ana");
+    let config = f.root.parent().unwrap().join("config");
+    let file = std::fs::read_to_string(config.join("service-connections.toml")).unwrap();
+    assert!(file.contains("market.example") && !file.contains("kiwi"));
+
+    read(&mut f.ide, farm);
+    wait(&mut f.ide, "the credential store", |ide| {
+        ide.credential_status().loaded
+    });
+    let enter = |place: &str| ExecRequest {
+        sign_in: Some(place.into()),
+        ..ExecRequest::new(ProgramCall::new("enter", ["out:in"]))
+    };
+    *f.control.exec_first.lock().unwrap() = vec![
+        ExecRequest::new(ProgramCall::new("look", ["out:before"])),
+        enter("elsewhere.example"),
+        // It takes no other secret, and no other command signs in.
+        ExecRequest::new(ProgramCall::new("enter", ["out:in"])),
+        ExecRequest {
+            sign_in: Some("market.example".into()),
+            ..ExecRequest::new(ProgramCall::new("look", ["out:in"]))
+        },
+        enter("market.example"),
+    ];
+    let after = ExecRequest::new(ProgramCall::new("look", ["out:after"]));
+    let after = output(&exec(&mut f, "workers/0", after).unwrap());
+    let ends = std::mem::take(&mut *f.control.exec_ends.lock().unwrap());
+    let before = output(ends[0].as_ref().unwrap());
+    assert!(ends[1..4].iter().all(Result::is_err), "{ends:?}");
+    let entered = output(ends[4].as_ref().unwrap());
+    assert_eq!(entered[1..], [HERE, "line [kiwi-9431]", "in"]);
+    assert_ne!(entered[0], before[0], "a folder of its own");
+    assert_eq!(after[0], entered[0], "for the rest of the call");
+    assert_eq!(after[1..], [HERE, "look", "after"]);
+    assert!(PathBuf::from(&before[0]).is_dir());
+    wait(&mut f.ide, "the folder to go", |_| {
+        !PathBuf::from(&entered[0]).exists()
+    });
+
+    f.ide.service_sign_out(farm, "market.example").unwrap();
+    assert!(f.ide.service_connections()[0].sign_ins.is_empty());
+    *f.control.exec_first.lock().unwrap() = vec![enter("market.example")];
+    let look = ExecRequest::new(ProgramCall::new("look", ["out:x"]));
+    exec(&mut f, "workers/1", look).unwrap();
+    assert!(f.control.exec_ends.lock().unwrap()[0].is_err());
+}
+
+#[test]
+fn a_command_with_the_persons_own_settings_gets_no_folder_of_sorite() {
+    let mut f = fixture("", &[]);
+    let farm = with_sign_ins(&mut f);
+    read(&mut f.ide, farm);
+    let own = ExecRequest::new(ProgramCall::new("own", ["out:x"]));
+    let lines = output(&exec(&mut f, "workers/0", own).unwrap());
+    assert_eq!(lines[0], HERE, "it still goes where the person allowed");
+    let beside = fake_proc();
+    let beside = beside.parent().unwrap().to_str().unwrap();
+    assert!(lines[1].starts_with(&format!("PATH={beside}")), "{lines:?}");
+    assert_eq!(lines[2], "x");
 }
 
 // ---- terminals -----------------------------------------------------------

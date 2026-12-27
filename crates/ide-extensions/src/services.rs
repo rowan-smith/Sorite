@@ -7,7 +7,7 @@
 use ide_contracts::{
     QualifiedId, ServiceAction, ServiceConnectionKind, ServiceFacet, ServiceFileKind,
     ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunType,
-    ServiceStream,
+    ServiceSignIns, ServiceStream,
 };
 use serde::Deserialize;
 
@@ -53,6 +53,9 @@ pub struct ServiceContribution {
     /// Files of the workspace that describe its resources.
     #[serde(default)]
     pub files: Vec<ServiceFileKind>,
+    /// Places it goes to by itself that want to know who asks.
+    #[serde(default)]
+    pub sign_ins: Option<ServiceSignIns>,
 }
 
 impl ServiceContribution {
@@ -74,6 +77,7 @@ impl ServiceContribution {
             program: self.program.clone(),
             run_types: self.run_types.clone(),
             files: self.files.clone(),
+            sign_ins: self.sign_ins.clone(),
         })
     }
 }

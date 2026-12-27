@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-/// Files listed of one service.
+/// Files listed of one kind of a service.
 pub const MAX_SERVICE_FILES: usize = 32;
 /// Folders below a workspace folder that are looked into.
 const MAX_DEPTH: usize = 3;
@@ -173,33 +173,35 @@ fn search(
         for (service, kinds) in wanted {
             let all = found.entry(service.clone()).or_default();
             for kind in kinds {
-                let Some(name) = kind.names.iter().find(|n| names.contains(*n)) else {
-                    continue;
-                };
-                if all.len() >= MAX_SERVICE_FILES {
-                    break;
+                let first = kind.names.iter().find(|n| names.contains(*n));
+                let every = names
+                    .iter()
+                    .filter(|n| Some(*n) != first && kind.takes_every(n));
+                let room = MAX_SERVICE_FILES
+                    .saturating_sub(all.iter().filter(|f| f.file.kind == kind.id).count());
+                for name in first.into_iter().chain(every).take(room) {
+                    let path = folder.join(name);
+                    let inside = path.strip_prefix(root).unwrap_or(&path);
+                    let label = if roots.len() > 1 {
+                        Path::new(root.file_name().unwrap_or_default()).join(inside)
+                    } else {
+                        inside.to_path_buf()
+                    };
+                    all.push(Found {
+                        file: ServiceFile {
+                            id: id_of(service, &kind.id, &path),
+                            kind: kind.id.clone(),
+                            label: service_line(&label.display().to_string()),
+                        },
+                        settings: chosen
+                            .iter()
+                            .find(|c| c.path == path && c.service == *service && c.kind == kind.id)
+                            .map(|c| c.settings.clone())
+                            .unwrap_or_default(),
+                        path,
+                        root: root.clone(),
+                    });
                 }
-                let path = folder.join(name);
-                let inside = path.strip_prefix(root).unwrap_or(&path);
-                let label = if roots.len() > 1 {
-                    Path::new(root.file_name().unwrap_or_default()).join(inside)
-                } else {
-                    inside.to_path_buf()
-                };
-                all.push(Found {
-                    file: ServiceFile {
-                        id: id_of(service, &kind.id, &path),
-                        kind: kind.id.clone(),
-                        label: service_line(&label.display().to_string()),
-                    },
-                    settings: chosen
-                        .iter()
-                        .find(|c| c.path == path && c.service == *service && c.kind == kind.id)
-                        .map(|c| c.settings.clone())
-                        .unwrap_or_default(),
-                    path,
-                    root: root.clone(),
-                });
             }
         }
         if looked > MAX_LOOKED || cancel.is_cancelled() {
@@ -209,7 +211,18 @@ fn search(
     found.into_iter().map(|(s, f)| (s, f.into())).collect()
 }
 
-/// `path` with links followed, when it is a file inside `root`.
+/// The same, when it is a file.
+fn file_inside(root: &Path, path: &Path) -> Result<PathBuf, ContractError> {
+    let real = inside(root, path)?;
+    if !real.is_file() {
+        return Err(ContractError::Unavailable {
+            reason: format!("{} is not a file", path.display()),
+        });
+    }
+    Ok(real)
+}
+
+/// `path` with links followed, when it is inside `root`.
 fn inside(root: &Path, path: &Path) -> Result<PathBuf, ContractError> {
     let unavailable = |why: &str| ContractError::Unavailable {
         reason: format!("{} {why}", path.display()),
@@ -219,9 +232,6 @@ fn inside(root: &Path, path: &Path) -> Result<PathBuf, ContractError> {
     if !real.starts_with(&root) {
         return Err(unavailable("leads out of its folder"));
     }
-    if !real.is_file() {
-        return Err(unavailable("is not a file"));
-    }
     Ok(real)
 }
 
@@ -230,7 +240,7 @@ fn open(found: &Found, kind: &ServiceFileKind) -> Result<OpenedFile, ContractErr
     if let Some(problem) = kind.check(&found.settings).into_iter().next() {
         return Err(ContractError::Unavailable { reason: problem });
     }
-    let path = inside(&found.root, &found.path)?;
+    let path = file_inside(&found.root, &found.path)?;
     let folder = found.path.parent().unwrap_or(&found.root);
     let mut opened = OpenedFile {
         path,
@@ -240,12 +250,17 @@ fn open(found: &Found, kind: &ServiceFileKind) -> Result<OpenedFile, ContractErr
         if value.trim().is_empty() {
             continue;
         }
-        if kind.field(id).map(|f| f.kind) == Some(RunFieldKind::Files) {
+        let what = kind.field(id).map(|f| f.kind);
+        if what == Some(RunFieldKind::Path) {
+            // From the top of the workspace folder, as in a run.
+            let path = inside(&found.root, &found.root.join(value.trim()))?;
+            opened.files.insert(id.clone(), vec![path]);
+        } else if what == Some(RunFieldKind::Files) {
             let files = value
                 .lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
-                .map(|l| inside(&found.root, &folder.join(l)))
+                .map(|l| file_inside(&found.root, &folder.join(l)))
                 .collect::<Result<Vec<_>, _>>()?;
             if Some(id) == kind.with_field.as_ref() {
                 opened.with = files;
@@ -263,7 +278,7 @@ fn open(found: &Found, kind: &ServiceFileKind) -> Result<OpenedFile, ContractErr
             .map(|n| folder.join(n))
             .find(|p| p.symlink_metadata().is_ok())
     {
-        opened.with = vec![inside(&found.root, &beside)?];
+        opened.with = vec![file_inside(&found.root, &beside)?];
     }
     Ok(opened)
 }
@@ -461,11 +476,11 @@ impl Ide {
         let state = &self.service_connections;
         let named = |name: &std::ffi::OsStr| {
             state.kinds.values().any(|k| {
-                k.descriptor
-                    .files
-                    .iter()
-                    .flat_map(|f| f.names.iter().chain(&f.with))
-                    .any(|n| name == std::ffi::OsStr::new(n))
+                k.descriptor.files.iter().any(|f| {
+                    let mut names = f.names.iter().chain(&f.with);
+                    names.any(|n| name == std::ffi::OsStr::new(n))
+                        || name.to_str().is_some_and(|n| f.takes_every(n))
+                })
             })
         };
         let beside = |path: &Path| {
@@ -645,9 +660,17 @@ mod tests {
             id: "farm".into(),
             title: "Farm".into(),
             names: vec!["farm.toml".into(), "old-farm.toml".into()],
+            every: vec!["*.farm".into()],
             with: vec!["farm.local.toml".into()],
             with_field: Some("others".into()),
-            fields: vec![field("others"), field("values")],
+            fields: vec![
+                field("others"),
+                field("values"),
+                ide_contracts::ServiceRunField {
+                    kind: RunFieldKind::Path,
+                    ..field("top")
+                },
+            ],
         }
     }
 
@@ -667,6 +690,9 @@ mod tests {
         for (folder, name) in [
             ("", "farm.toml"),
             ("", "old-farm.toml"),
+            ("", "b.farm"),
+            ("", "a.farm"),
+            ("", ".farm"),
             ("a", "old-farm.toml"),
             ("a/b/c", "farm.toml"),
             ("a/b/c/d", "farm.toml"),
@@ -681,7 +707,16 @@ mod tests {
             .iter()
             .map(label)
             .collect();
-        assert_eq!(labels, ["farm.toml", "a/old-farm.toml", "a/b/c/farm.toml"]);
+        assert_eq!(
+            labels,
+            [
+                "farm.toml",
+                "a.farm",
+                "b.farm",
+                "a/old-farm.toml",
+                "a/b/c/farm.toml"
+            ]
+        );
     }
 
     #[cfg(unix)]
@@ -708,6 +743,18 @@ mod tests {
             open(&one, &kind()).unwrap().with,
             [root.join("sub/more.toml")]
         );
+        // One path starts at the top of the workspace folder.
+        one.settings.insert("top".into(), "sub".into());
+        assert_eq!(
+            open(&one, &kind()).unwrap().files["top"],
+            [root.join("sub")]
+        );
+        std::os::unix::fs::symlink(&base, root.join("up")).unwrap();
+        for wrong in ["..", "up", "none"] {
+            one.settings.insert("top".into(), wrong.into());
+            assert!(open(&one, &kind()).is_err(), "{wrong}");
+        }
+        one.settings.remove("top");
         for wrong in ["../out.toml", "/etc/hostname", "sub", "none.toml"] {
             one.settings.insert("values".into(), wrong.into());
             assert!(open(&one, &kind()).is_err(), "{wrong}");

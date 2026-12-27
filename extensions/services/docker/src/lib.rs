@@ -5,12 +5,16 @@
 //! list whose pages are being read.
 
 mod actions;
+mod build;
 mod compose;
 mod events;
+mod hash;
+mod images;
 mod inspect;
 mod logs;
 mod place;
 mod reach;
+mod registry;
 mod tree;
 mod version;
 
@@ -42,6 +46,7 @@ pub struct Docker {
     home: Option<PathBuf>,
     reading: Arc<Reading>,
     known: Arc<compose::Known>,
+    built: Arc<build::Outputs>,
 }
 
 impl Default for Docker {
@@ -57,6 +62,7 @@ impl Docker {
             home,
             reading: Arc::default(),
             known: Arc::default(),
+            built: Arc::default(),
         }
     }
 
@@ -234,6 +240,15 @@ impl ServiceProvider for Docker {
                 truncated: false,
             });
         }
+        if let Target::Dockerfile(id) = target {
+            let all = build::files(to);
+            let file = all.iter().find(|f| f.id == id).ok_or_else(gone)?;
+            return Ok(Detail {
+                title: file.label.clone(),
+                sections: build::detail(to, id)?,
+                truncated: false,
+            });
+        }
         if target != Target::Engine {
             let mut sections = Vec::new();
             let mut title = String::new();
@@ -249,6 +264,9 @@ impl ServiceProvider for Docker {
                 // Only described by a file so far.
                 None if sections.is_empty() => return Err(gone()),
                 None => {}
+            }
+            if let Target::Image(id, _) = target {
+                sections.extend(images::detail(to, id)?);
             }
             return Ok(Detail {
                 title,
@@ -308,6 +326,14 @@ impl ServiceProvider for Docker {
         nodes: &[NodeId],
     ) -> Result<ActionNeeds, ContractError> {
         if let [node] = nodes
+            && let ("build", Some(Target::Dockerfile(file))) = (action, Target::of(node))
+        {
+            return build::needs(to, file);
+        }
+        if let Some(needs) = images::needs(to, action, nodes)? {
+            return Ok(needs);
+        }
+        if let [node] = nodes
             && let Some((project, service)) = actions::compose_target(node)
             && let Some(needs) = compose::needs(to, &self.known, action, project, service)?
         {
@@ -324,6 +350,14 @@ impl ServiceProvider for Docker {
         nodes: &[NodeId],
         progress: &OperationSink,
     ) -> Result<OperationEnd, ContractError> {
+        if let [node] = nodes
+            && let ("build", Some(Target::Dockerfile(file))) = (action, Target::of(node))
+        {
+            return build::invoke(cx, to, file, &self.built, progress);
+        }
+        if let Some(end) = images::invoke(cx, to, action, nodes, progress)? {
+            return Ok(end);
+        }
         if let [node] = nodes
             && let Some(about) = actions::compose_target(node)
             && let Some(end) = compose::invoke(cx, to, &self.known, action, about, progress)?
@@ -345,7 +379,7 @@ impl ServiceProvider for Docker {
 
     fn stream(
         &self,
-        _: &CallContext,
+        cx: &CallContext,
         to: &ConnectionContext,
         node: &NodeId,
         stream: &str,
@@ -359,6 +393,13 @@ impl ServiceProvider for Docker {
             Some(Target::Service(project, service)) if stream == "logs" => {
                 logs::follow_project(to, project, Some(service), lines)
             }
+            Some(Target::Dockerfile(file)) if stream == "build" => {
+                if !build::files(to).iter().any(|f| f.id == file) {
+                    return Err(gone());
+                }
+                self.built.follow(cx, to.connection, file, lines);
+                Ok(())
+            }
             _ => Err(ContractError::Unsupported),
         }
     }
@@ -369,8 +410,10 @@ impl ServiceProvider for Docker {
         to: &ConnectionContext,
         changes: &ChangeSink,
     ) -> Result<(), ContractError> {
-        events::watch(cx, to, changes, &self.reading, || {
+        let end = events::watch(cx, to, changes, &self.reading, || {
             Self::version(to).map(|_| ())
-        })
+        });
+        self.built.forget(to.connection);
+        end
     }
 }

@@ -4,9 +4,9 @@ title: Docker
 
 # Docker
 
-Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs, open a terminal in them, and start a Compose project from its file. Images, volumes and networks can only be looked at so far.
+Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs, open a terminal in them, start a Compose project from its file, build images, and exchange them with a registry. Volumes and networks can only be looked at so far.
 
-You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own. For Compose projects it needs Docker Compose too, which comes with Docker Desktop and with the package `docker-compose-plugin`.
+You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own. For Compose projects it needs Docker Compose too, and for building images Docker Buildx. Both come with Docker Desktop, and with the packages `docker-compose-plugin` and `docker-buildx-plugin`.
 
 ## Add an engine
 
@@ -38,6 +38,7 @@ Open a group to read it. Select a row to see its details beside the tree.
 | Group | What it shows |
 |---|---|
 | **Compose projects** | Each project with how many of its containers run, then its services, then their containers. A project that only has a file in the open folder shows as **Not started** |
+| **Dockerfiles** | Those of the open folder, with the name their image gets |
 | **Containers** | All of them, also those that have ended, with their state, image and ports. A failed health check shows as **Unhealthy**, and an end with an error in red |
 | **Images** | One row for each name, with its size. **not used** marks those no container uses |
 | **Volumes** and **Networks** | Their name and driver |
@@ -131,7 +132,7 @@ Before anything starts, Sorite lets Compose work out what it would do and shows 
 - **A container that would be replaced is named.** What was written inside it is lost, so this needs the permission **Remove**.
 - **What a service can reach on your computer is said**: folders, devices, Docker's socket, unusual rights. A setting Sorite does not know is mentioned too.
 - **Building an image and starting a project run code**, so both need the permission **Run code**.
-- **An image you do not have** shows as **downloaded**. Working out the plan downloads, builds and runs nothing.
+- **An image you do not have** shows as **downloaded**, with the registry it comes from. Working out the plan downloads, builds and runs nothing.
 
 ![The question before bookshop is taken down. Two containers and a network would be removed. Volumes and images stay.](/img/docs/guides/services/compose-down-dark.png)
 
@@ -169,11 +170,73 @@ The **Logs** tab of a project or a service shows the lines of all its containers
 - **Containers the file does not mention stay** when you start the project. **Take Down…** lists every container it removes.
 - **Files from the network are not included** (`include` with a Git or registry address).
 - **A service with `provider` or `models` is not started**: Compose would run another program on your computer for it.
-- **Private registries.** Sorite does not use your sign-in yet, so an image from one has to be there already.
+- **Private registries.** Sorite signs in with what you [saved for them](#registries). It does this for images that are not there yet; a private image that only a `Dockerfile` of the project begins with has to be there already.
+
+## Build an image
+
+Open a folder with a `Dockerfile` and allow the folder to run programs. It appears under **Dockerfiles**, and so do files named like `Dockerfile.dev`, `api.Dockerfile` and `Containerfile`.
+
+1. Select it and choose **Build…**.
+2. Read what it would do, then choose **Build**.
+
+![The question before shop/Dockerfile is built. It names the image and the folder it is built from, says that some files are left out, and which image it begins with. Cancel has the focus.](/img/docs/guides/services/build-dark.png)
+
+**A build runs what the Dockerfile says**, on the engine and with access to the network, so it needs the permission **Run code** and asks every time. The question names each image it begins with and the registry that comes from. If the Dockerfile changes before you answer, nothing is built. The other files of the folder are read when the build starts.
+
+**Build output** shows each step and what it writes while it runs. It stays until you close the connection.
+
+![The Build output tab: seven numbered steps with their times, and at the end the name of the image and how long it took.](/img/docs/guides/services/build-output-dark.png)
+
+### Choose how it is built
+
+Choose **File Settings…**. Your choice is kept in your own settings, never in the project.
+
+![The settings of a Dockerfile: image name, folder, stage, platform, build arguments, and whether to look for newer base images.](/img/docs/guides/services/build-settings-dark.png)
+
+| Setting | When it is empty |
+|---|---|
+| **Image name** | The name of the folder, and what the file is called besides `Dockerfile` |
+| **Folder it uses** | The Dockerfile's own. Its files can be copied into the image, but for those in `.dockerignore` |
+| **Stage** | The last one |
+| **Platform** | The engine's own |
+| **Build arguments** | None. Never put a password here: the image keeps them |
+
+Secrets, SSH keys and other builders cannot be given to a build yet. Use a terminal for those.
+
+## Work with images
+
+Select an image to see its names, how it starts, its variables and the layers it is made of. The values of variables are hidden until you choose the eye.
+
+![The details of the image shop: size, names, platform, the command it starts and its variables, whose values are hidden.](/img/docs/guides/services/image-dark.png)
+
+| Action | What it does |
+|---|---|
+| **Give Another Name…** | Adds a name, such as `ghcr.io/ana/shop:1.2`. When another image has that name, the question says so |
+| **Push…** | Sends the image to the registry its name begins with |
+| **Pull an Image…** | On the group **Images**: downloads the one you type |
+| **Remove…** | Takes this name away. With its last name the image is deleted. One that a container uses stays |
+
+A name without a registry, such as `postgres:18`, belongs to Docker Hub (`docker.io`).
+
+![The question before an image is pushed. It goes to ghcr.io, replaces what has that name there, and you are signed in as ana. A note says that whoever may read there can read everything in it.](/img/docs/guides/services/push-dark.png)
+
+If you stop a push or a pull, or the engine stops answering, Sorite says that the outcome is unknown. It never tries again by itself.
+
+### Sign in to a registry {#registries}
+
+Select the connection and choose **Sign In…** under **Registries**.
+
+![The page of the connection. Under Registries it says that ana is signed in to ghcr.io, with buttons to change that and to sign out.](/img/docs/guides/services/registries-dark.png)
+
+Type the registry, your user name and a password. If the registry offers access tokens, use one of those: it can be limited and taken back.
+
+- **The password goes into the credential store of your system**, not into a file of Sorite. It is used only when an action you agreed to needs it, and never shown again.
+- **Each question says who is signed in** at the registry it names.
+- **To use your sign-in of the `docker` program instead**, tick **Use Docker's own sign-in** when you push or pull. Docker then reads its own settings and may start the program that keeps your passwords. Sorite sees neither.
 
 ## What Sorite does with your Docker settings
 
-- **Nothing in `~/.docker` changes what Sorite reaches or runs.** Every command gets an empty settings folder and the address you allowed. Plugins, proxies, credential helpers and the current context of your own settings do not count, nor do `DOCKER_HOST` and similar variables. The one exception is a context you name: Sorite reads its address there.
+- **Nothing in `~/.docker` changes what Sorite reaches or runs.** Every command gets an empty settings folder and the address you allowed. Plugins, proxies, credential helpers and the current context of your own settings do not count, nor do `DOCKER_HOST` and similar variables. There are two exceptions: a context you name, whose address Sorite reads there, and a push or pull for which you tick **Use Docker's own sign-in**.
 - **You are asked again** when the connection leads to another address, for example because a context was changed or a link points elsewhere, and when a different engine answers at the same address.
 - **A socket has to be yours or the system's.** One that belongs to another user, or lies in a folder where everybody can replace it, is refused.
 - **Only this computer.** Addresses over the network (`tcp://`, `ssh://`) are refused for now.
@@ -209,4 +272,5 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 - On Windows Sorite does not check who owns a named pipe.
 - Lines of a container's two outputs are put in order by their times. When one of them arrives much later, it stays where it arrived.
 - After you close a terminal, a program you started in it can go on inside the container. That is how `docker exec` works; stop the container to be sure.
-- Tried with Docker Engine 29.9.3 and Docker Compose 5.7.1 on Linux. Docker Desktop, macOS and Windows engines have not been tried.
+- While Docker signs in, it writes the password into a folder that only you can open. Sorite deletes the folder with the call.
+- Tried with Docker Engine 29.9.3, Docker Buildx 0.39.0 and Docker Compose 5.7.1 and 2.38.2 on Linux. Docker Desktop, macOS and Windows engines have not been tried.

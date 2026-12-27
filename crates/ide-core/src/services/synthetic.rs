@@ -57,6 +57,9 @@ pub struct Control {
     /// Run this while the next detail is read, and how that went.
     pub exec: Mutex<Option<ExecRequest>>,
     pub exec_end: Mutex<Option<Result<ExecEnd, ContractError>>>,
+    /// Run before `exec` in the same call, and how each ended.
+    pub exec_first: Mutex<Vec<ExecRequest>>,
+    pub exec_ends: Mutex<Vec<Result<ExecEnd, ContractError>>>,
     /// The program a call got, kept beyond it as a bad provider would.
     pub kept_program: Mutex<Option<CallProgram>>,
     /// The command a terminal or a run asks for, when not the usual one.
@@ -438,6 +441,10 @@ impl ServiceProvider for Synthetic {
         node: &NodeId,
     ) -> Result<Detail, ContractError> {
         if let Some(request) = lock(&self.0.exec).take() {
+            for first in std::mem::take(&mut *lock(&self.0.exec_first)) {
+                let end = to.program.run(first);
+                lock(&self.0.exec_ends).push(end);
+            }
             *lock(&self.0.kept_program) = Some(to.program.clone());
             let end = to.program.run(request);
             *lock(&self.0.exec_end) = Some(end);
@@ -704,6 +711,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
         max_nodes,
         terminal: false,
         fields: Vec::new(),
+        plans: false,
     };
     let field = |id: &str, title: &str, kind, required| ServiceConnectionField {
         id: id.into(),
@@ -729,6 +737,8 @@ pub fn descriptor() -> ServiceKindDescriptor {
         local: false,
         tool: None,
         then: Vec::new(),
+        signs_in: false,
+        own_settings: false,
     };
     ServiceKindDescriptor {
         program: Some(ServiceProgram {
@@ -862,6 +872,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
             id: "farm".into(),
             title: "Farm file".into(),
             names: vec!["farm.plan".into(), "farm.txt".into()],
+            every: Vec::new(),
             with: vec!["farm.local.plan".into()],
             with_field: Some("more".into()),
             fields: vec![
@@ -886,6 +897,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
                 .collect(),
         }],
         filters_text: true,
+        sign_ins: None,
         streams: vec![
             ServiceStream {
                 id: "log".into(),

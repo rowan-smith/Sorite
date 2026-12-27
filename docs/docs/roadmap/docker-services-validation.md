@@ -892,4 +892,90 @@ Session 31 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 
 ### CI {#ds-011-ci}
 
-Pending: the push and an extended run with the real engine.
+Commit `33794712`.
+
+| Run | Result |
+|---|---|
+| Push `52100447231` | The macOS preview host failed; see below |
+| Extended `52100459142` | The tests with the real engine failed in one place, a defect of the product; see below. The tests of the Rust crates passed on Linux, Windows and macOS. The macOS preview host and the build for Macs with Intel got no machine and were cancelled: **not verified** |
+
+- **A plan was wrong with Docker Compose 2.** The machine of CI has Compose 2.38.2, which writes its progress in another form than 5.7.1. Sorite then told for every container, network and volume that it "stays as it is", while they were about to be created. A container that would be replaced would not have been named either, and the right to remove would not have been asked for; the start itself then uses the command that replaces nothing. Both forms are now read. **A word of Compose that Sorite does not know is told as a possible replacement** and needs that right. The tests with the real engine pass with both versions on the Linux VM, and `a_plan_reads_the_same_whichever_compose_made_it` holds lines of both.
+- **macOS preview host: not resolved.** A `WebContent` process of WebKit was still there 30 seconds after the host had ended. It passed in earlier runs. macOS starts such processes for other programs too, and the test could not tell whose this one was; it now names the responsible process when it fails. The limit was not changed.
+
+## DS-012: Images, builds and registries {#ds-012}
+
+Done on 2026-12-27 on Linux with Docker Engine 29.9.3, Docker Buildx 0.39.0 and Docker Compose 5.7.1. What people see is in the [Docker guide](../guides/docker.md#build-an-image).
+
+![The question before an image is sent to a registry: where it goes, what it replaces there and who is signed in.](/img/docs/guides/services/push-light.png)
+
+### What changed {#ds-012-changes}
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | Services contract 1.6: signing in elsewhere, a command with the person's own settings, patterns for names of files, actions that always say what they would do |
+| `crates/ide-core/src/services` | `exec.rs` makes a settings folder for one call and gives a password only to the command that signs in. `connections.rs` keeps places and users, and passwords in the credential store |
+| `extensions/services/docker` | `images.rs` (details, layers, another name, push, pull, remove), `build.rs` (Dockerfiles, plans, output), `registry.rs` (names, sign-ins). `compose.rs` names registries and signs in to them |
+| Window | **Registries** on the page of a connection, with a form |
+| CI | The job with the real engine starts a registry that asks for a password |
+
+No new dependency and no unsafe code.
+
+### Decisions {#ds-012-decisions}
+
+- **Sorite keeps a sign-in for each connection** in the shared credential store. It reaches Docker only as the input of `docker login`. Docker offers no way to use a password without writing it down, so it writes into a folder that only the person can open and that is deleted with the call.
+- **Docker's own sign-in is a choice for each push or pull.** It means that Docker reads the person's settings and may start a credential helper. The question says so. Sorite reads neither.
+- **Buildx runs as a program of its own**, like Compose, with the engine's own builder. A builder the person selected elsewhere could be on another computer.
+- **The Dockerfile's text is part of the plan and is what Buildx gets.** Only when the Dockerfile has a `.dockerignore` of its own does Buildx have to read the file itself. It is then compared once more just before. The other files of the folder are read when the build starts; the question says so.
+- **`BUILDX_GIT_INFO=false`.** Tried: Buildx and Compose start `git` in the folder to note where it comes from, and `git` reads settings of the folder that can start programs. The test with the real engine plants such a setting.
+- **Secrets, SSH, extra rights, other builders and other outputs are refused** in the declaration of the command. They can be added when someone needs them.
+- **A name can move.** Each question about an image holds its id. If the name means another image just before the action, nothing is done.
+
+### The owner's conditions {#ds-012-owner}
+
+| Condition ([list](#ds-010-owner)) | How |
+|---|---|
+| 1. Shared contracts and limits | Signing in is part of the shared contract. Core and window name no product |
+| 2. Approval bound to engine, resources and plan | Plans over image ids, names, registries, users, the text of the Dockerfile and its options: `a_name_that_moved_since_the_question_is_not_sent`, `a_dockerfile_is_built_as_it_was_shown` |
+| 3. An exchanged engine | As in DS-011; nothing here goes around it |
+| 6. Builds run code | **Build…** needs **Run code** and asks each time |
+| 7. Destroying and wider rights | **Remove…** says whether a name or the image goes, and never forces |
+| 8. Never repeated | `a_download_says_what_came_and_a_stopped_one_is_uncertain` |
+| 9. Credentials and build secrets | `an_image_is_sent_as_the_person_who_signed_in_and_the_password_stays_unseen`; with the real engine every file the test made is searched for the password. Build output stays in memory. No context source or tool offers any of it to AI |
+
+### Requirements {#ds-012-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Details with layers and history | Done | `an_image_is_described_with_its_layers_and_its_variables_hidden` |
+| Build with progress in a stream; cancelling stops it | Done | `a_dockerfile_is_built_as_it_was_shown`; the unit tests of `build.rs`. With the real engine a build that would take five minutes was stopped: the operation ended after 24 ms, the builder's program was gone, and the image's name stayed where it was |
+| Pull and push name the registry before anything is sent | Done | the tests above |
+| Registry connections in the platform store, given for one call | Done | `signing_in_is_for_one_call_with_a_folder_of_its_own` (core), the window test `a_person_signs_in_changes_it_and_signs_out_on_the_page_of_a_connection` |
+| Build, tag, push and pull round trip with a private registry on Linux | Done | `an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in`: also a refused push, a wrong password, and a Compose project whose image comes from there |
+
+### Measurements {#ds-012-measurements}
+
+One run each on the Linux VM (4 cores), debug build, an image of about 2 MB, a registry on the same computer.
+
+| What | Time |
+|---|---|
+| Working out the plan of a build, until the question | 0.09 s |
+| Build of one step, until the lists were read again | 0.34 s |
+| Push with signing in | 0.29 s |
+| Pull with signing in | 0.19 s |
+| Start of a Compose project whose image is fetched first | 0.42 s |
+
+### Used with Sorite itself {#ds-012-dogfooding}
+
+Session 32 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 5 calls, none refused, 112 s waiting, of which 111 s while rust-analyzer loaded. The question was whether a program can get the folder of a sign-in in any other way than after signing in within the same call. The references of `folder_of_call` (0.2 s) named one use, and those of `signed_in` (1.0 s) four places, all inside one call. Reading that one use showed that the folder was made before the request was checked. An empty folder could not harm and went with the call; the check now comes first. No saving of time or tokens is claimed.
+
+### Limits {#ds-012-limits}
+
+- **Not tried:** Docker Hub, GitHub's registry and other real ones, Docker Desktop, any engine on macOS or Windows, builds for another platform, and Dockerfiles that name a reader of their own (`# syntax=`), which would come from the network.
+- **`RUN` steps were only tried without a network**, because the VM's engine has none to give.
+- **A private image that only a Dockerfile of a Compose project begins with** has to be there already. Compose does not say which these are. DS-014 reads Dockerfiles and can close this.
+- **A sign-in stays in use for the rest of its call**, so a build can fetch from every registry its text names and the person is signed in to. The question lists them.
+- **Images that a Dockerfile puts together from arguments** are mentioned without their names.
+
+### CI {#ds-012-ci}
+
+Pending.

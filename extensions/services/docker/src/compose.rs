@@ -27,12 +27,15 @@ use ide_contracts::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
+use crate::hash::{Hash, hex};
 use crate::inspect::said;
 use crate::reach;
+use crate::registry;
 use crate::tree::{self, Container};
 
+/// The kind of file, as the manifest calls it.
+const FILE: &str = "compose";
 /// Summaries kept, the least used dropped first.
 const MAX_KEPT: usize = 64;
 /// A file longer than this is not compared, and so not kept.
@@ -152,25 +155,6 @@ impl Source {
     }
 }
 
-/// Parts that cannot run into each other.
-#[derive(Default)]
-struct Hash(Sha256);
-
-impl Hash {
-    fn add(&mut self, part: &[u8]) {
-        self.0.update((part.len() as u64).to_le_bytes());
-        self.0.update(part);
-    }
-
-    fn end(self) -> [u8; 32] {
-        self.0.finalize().into()
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// A project as Compose resolved it. It holds values of variables: no
 /// `Debug`, and nothing keeps it.
 struct Resolved {
@@ -281,8 +265,17 @@ impl Said {
         let Some(at) = line.find('{') else {
             return (line, None);
         };
-        match serde_json::from_str(&line[at..]) {
-            Ok(said) => (line[..at].trim(), Some(said)),
+        match serde_json::from_str::<Self>(&line[at..]) {
+            Ok(mut said) => {
+                // Compose 2 has its words where Compose 5 has a state.
+                let is_state = matches!(&*said.status, "Working" | "Done" | "Error" | "Warning");
+                if said.text.is_empty() && !is_state {
+                    said.text = std::mem::take(&mut said.status);
+                }
+                // `Volume "shop_data"` there, `Volume shop_data` here.
+                said.id.retain(|c| c != '"');
+                (line[..at].trim(), Some(said))
+            }
             Err(_) => (line, None),
         }
     }
@@ -414,7 +407,7 @@ impl Known {
     pub fn described(&self, to: &ConnectionContext) -> Result<Vec<Described>, ContractError> {
         let mut names = BTreeMap::new();
         let mut out = Vec::new();
-        for file in to.files.list().iter() {
+        for file in to.files.list().iter().filter(|f| f.kind == FILE) {
             let project = match self.summary(to, &file.id) {
                 Ok(s) => match names.insert(s.name.clone(), file.label.clone()) {
                     None => Ok(s),
@@ -587,6 +580,11 @@ fn image(to: &ConnectionContext, name: &str) -> Result<Option<String>, ContractE
     }
 }
 
+/// What Compose says of something it leaves alone.
+const STAYS: [&str; 6] = [
+    "Running", "Waiting", "Healthy", "Exited", "Skipped", "Exists",
+];
+
 /// What a dry run said would happen.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Effects {
@@ -642,8 +640,17 @@ impl Effects {
                 "started"
             } else if has("Stopped") || has("Stopping") {
                 "stopped"
-            } else {
+            } else if of[&id].iter().all(|t| STAYS.contains(&&**t)) {
                 "stays as it is"
+            } else {
+                // Never told as harmless.
+                out.destroys = true;
+                out.lines.push(format!(
+                    "{id}: Docker Compose calls it “{}”, which Sorite does not know. It may be \
+                     replaced",
+                    of[&id].join(", ")
+                ));
+                continue;
             };
             out.lines.push(format!("{id}: {what}"));
         }
@@ -696,6 +703,55 @@ fn agreed(order: &Order, effects: &Effects, more: &[String]) -> String {
 const REPLACES: char = 'r';
 const ADDS: char = 'a';
 
+/// What has to happen to an image before its service can start.
+enum First {
+    Nothing,
+    Built,
+    Downloaded,
+}
+
+/// The image of a service that is there, and what comes first.
+fn image_first(
+    to: &ConnectionContext,
+    model: &Model,
+    wish: Wish,
+    name: &str,
+) -> Result<(Option<String>, First), ContractError> {
+    let has = image(to, &model.image(name))?;
+    let policy = text(&model.services[name], "pull_policy");
+    let first =
+        if model.builds(name) && (has.is_none() || wish == Wish::Rebuild || policy == "build") {
+            First::Built
+        } else if has.is_none() || !matches!(policy, "" | "missing" | "if_not_present" | "never") {
+            First::Downloaded
+        } else {
+            First::Nothing
+        };
+    Ok((has, first))
+}
+
+/// Sign in to where the images that are not there come from.
+fn sign_in(
+    to: &ConnectionContext,
+    model: &Model,
+    wish: Wish,
+    services: &[String],
+) -> Result<(), ContractError> {
+    if to.sign_ins.is_empty() {
+        return Ok(());
+    }
+    let mut hosts = BTreeSet::new();
+    for name in services {
+        if let (_, First::Downloaded) = image_first(to, model, wish, name)? {
+            hosts.insert(registry::of_image(&model.image(name)));
+        }
+    }
+    for sign_in in hosts.iter().filter_map(|h| registry::sign_in(to, h)) {
+        sign_in.enter(to)?;
+    }
+    Ok(())
+}
+
 fn needs_with_file(
     to: &ConnectionContext,
     known: &Known,
@@ -712,6 +768,7 @@ fn needs_with_file(
     // What comes from elsewhere first is not tried out: Compose would ask
     // a registry even then.
     let (mut ready, mut lines, mut ids) = (Vec::new(), Vec::new(), Vec::new());
+    let mut sign_ins = BTreeSet::new();
     let mut effects = Effects::default();
     if order.services.len() > MAX_IMAGES {
         return Err(ContractError::limit("the services of a project"));
@@ -719,27 +776,22 @@ fn needs_with_file(
     for name in &order.services {
         let service = &model.services[name];
         let wanted = model.image(name);
-        let has = image(to, &wanted)?;
-        let policy = text(service, "pull_policy");
-        let how = if model.builds(name)
-            && (has.is_none() || wish == Wish::Rebuild || policy == "build")
-        {
-            Some("built")
-        } else if has.is_none() || !matches!(policy, "" | "missing" | "if_not_present" | "never") {
-            Some("downloaded")
-        } else {
-            None
-        };
+        let (has, how) = image_first(to, &model, wish, name)?;
         ids.push(format!("{wanted} {}", has.unwrap_or_default()));
-        let Some(how) = how else {
-            ready.push(name.clone());
-            continue;
-        };
-        lines.push(if how == "built" {
-            let from = service.get("build").map_or("", |b| text(b, "context"));
-            format!("Image {wanted}: built from {from}. That runs what its Dockerfile says")
-        } else {
-            format!("Image {wanted}: downloaded")
+        lines.push(match how {
+            First::Nothing => {
+                ready.push(name.clone());
+                continue;
+            }
+            First::Built => {
+                let from = service.get("build").map_or("", |b| text(b, "context"));
+                format!("Image {wanted}: built from {from}. That runs what its Dockerfile says")
+            }
+            First::Downloaded => {
+                let host = registry::of_image(&wanted);
+                sign_ins.extend(registry::sign_in(to, &host).map(|s| s.told()));
+                format!("Image {wanted}: downloaded from {host}")
+            }
         });
         let mut any = false;
         for c in there.iter().filter(|c| c.service == *name) {
@@ -779,6 +831,7 @@ fn needs_with_file(
         .collect();
     first.extend(warnings);
     first.append(&mut lines);
+    first.extend(sign_ins);
     effects.lines = first;
     let able = reach::of_project(to, &model, &order.services)?;
     let mut more = ids;
@@ -965,22 +1018,26 @@ pub fn invoke(
         return Ok(None);
     }
     let agreed = to.agreed.as_deref().ok_or(ContractError::Stale)?;
-    let (order, command) = match wish {
-        None => (down(to, project)?, "compose-down"),
-        Some(wish) => (
-            prepare(to, known, wish, project, service)?.order,
-            if agreed.starts_with(REPLACES) {
+    let (order, model, command) = match wish {
+        None => (down(to, project)?, None, "compose-down"),
+        Some(wish) => {
+            let made = prepare(to, known, wish, project, service)?;
+            let command = if agreed.starts_with(REPLACES) {
                 "compose-replace"
             } else {
                 "compose-up"
-            },
-        ),
+            };
+            (made.order, Some((made.resolved, wish)), command)
+        }
     };
     if agreed.get(1..).is_none_or(|a| !a.starts_with(&order.key)) {
         return Err(ContractError::Stale);
     }
     if cx.cancel().is_cancelled() {
         return Ok(Some(OperationEnd::CancelledLocally));
+    }
+    if let Some((model, wish)) = model {
+        sign_in(to, &model, wish, &order.services)?;
     }
     progress.progress(None, "Waiting for Docker Compose");
     // Compose tells what it does in both outputs; what went wrong is kept.
@@ -1191,4 +1248,47 @@ pub fn detail(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compose 2.38 and 5.7 for the same new project.
+    #[test]
+    fn a_plan_reads_the_same_whichever_compose_made_it() {
+        let two = [
+            r#"{"dry-run":true,"id":"Volume \"shop_data\"","status":"Creating"}"#,
+            r#"{"dry-run":true,"id":"Volume \"shop_data\"","status":"Created"}"#,
+            r#"{"dry-run":true,"id":"Container shop-web-1","status":"Recreate"}"#,
+            r#"{"dry-run":true,"id":"Container shop-web-1","status":"Recreated"}"#,
+            r#"{"dry-run":true,"id":"Container shop-db-1","status":"Running"}"#,
+        ];
+        let five = [
+            r#"{"id":"Volume shop_data","status":"Working","text":"Creating"}"#,
+            r#"{"id":"Volume shop_data","status":"Done","text":"Created"}"#,
+            r#"{"id":"Container shop-web-1","status":"Working","text":"Recreate"}"#,
+            r#"{"id":"Container shop-web-1","status":"Done","text":"Recreated"}"#,
+            r#"{"id":"Container shop-db-1","status":"Done","text":"Running"}"#,
+        ];
+        let read = Effects::read(two);
+        assert_eq!(read, Effects::read(five));
+        assert!(read.destroys);
+        assert_eq!(
+            read.lines,
+            [
+                "Container shop-db-1: stays as it is",
+                "Container shop-web-1: replaced. What was written inside the old one is lost",
+                "Volume shop_data: created",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_word_of_compose_nobody_knows_is_never_told_as_harmless() {
+        let read = Effects::read([r#"{"id":"Container a","status":"Done","text":"Swapped"}"#]);
+        assert!(read.destroys);
+        assert!(read.lines[0].contains("“Swapped”"), "{:?}", read.lines);
+        assert!(!read.lines[0].contains("stays"));
+    }
 }

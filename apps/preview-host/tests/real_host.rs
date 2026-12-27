@@ -225,6 +225,27 @@ fn contained_web_processes(_child: u32, before: &[u32]) -> Vec<(u32, String)> {
     web
 }
 
+/// For the report of a failure: whose process it is. On macOS another
+/// program can start its own WebContent process at the same moment.
+fn whose(pid: u32) -> String {
+    if !cfg!(target_os = "macos") {
+        return String::new();
+    }
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output();
+        out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let pid = pid.to_string();
+    let about = run("sudo", &["-n", "launchctl", "procinfo", &pid]);
+    let responsible = about.lines().filter(|l| l.contains("responsible"));
+    format!(
+        "\n{}{}",
+        run("ps", &["-o", "pid,ppid,etime,state,command", "-p", &pid]),
+        responsible.collect::<Vec<_>>().join("\n")
+    )
+}
+
 /// Wait up to `limit` for `pids` to end.
 fn ended(pids: &[(u32, String)], limit: Duration) {
     let start = Instant::now();
@@ -234,7 +255,11 @@ fn ended(pids: &[(u32, String)], limit: Duration) {
             eprintln!("web processes gone {:?} after the host", start.elapsed());
             return;
         }
-        assert!(start.elapsed() < limit, "{left:?} outlived the host");
+        assert!(
+            start.elapsed() < limit,
+            "{left:?} outlived the host{}",
+            left.iter().map(|(p, _)| whose(*p)).collect::<String>()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }

@@ -474,6 +474,74 @@ fn a_service_is_added_allowed_changed_and_removed_in_the_window() {
     assert!(h.state().ide.service_connections().is_empty());
 }
 
+/// Signing in to a place a service goes to: kept with its connection, the
+/// password never shown again.
+#[test]
+fn a_person_signs_in_changes_it_and_signs_out_on_the_page_of_a_connection() {
+    use egui::accesskit::Role;
+    use ide_core::contracts::{ServiceCommand, ServiceSignIns};
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (_control, id) = connect(&mut h);
+    let mut kind = ide_core::services::synthetic::descriptor();
+    let program = kind.program.as_mut().unwrap();
+    program.settings_args = vec!["script".into(), "out:{settings}".into()];
+    let look = program.commands[0].clone();
+    program.commands.push(ServiceCommand {
+        id: "enter".into(),
+        signs_in: true,
+        ..look
+    });
+    kind.sign_ins = Some(ServiceSignIns {
+        title: "Markets".into(),
+        place: "Market".into(),
+        hint: Some("For example market.example".into()),
+        user: "Trader".into(),
+        secret: "Password".into(),
+    });
+    h.state_mut().ide.register_service_kind(kind).unwrap();
+    h.state_mut().shell.change_layout(|l| l.panel_height = 560);
+    h.state_mut().services.view.choose_connection(id);
+    h.state_mut().show_view(SERVICES_VIEW);
+    frames(&mut h, 4);
+    assert!(h.query_by_label("Not signed in anywhere.").is_some());
+    h.get_by_label("Sign In…").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    enter(&mut h, Role::TextInput, "Market", "market.example");
+    enter(&mut h, Role::TextInput, "Trader", "ana");
+    h.get_by_label("Save").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Password is needed.").is_some());
+    enter(&mut h, Role::PasswordInput, "Password", "kiwi-9431");
+    h.get_by_label("Save").click();
+    frames(&mut h, 4);
+    assert!(h.state().services.connections.signing_in.is_none());
+    let signed = |h: &Harness<'static, SoriteApp>| {
+        let c = h.state().ide.service_connections().remove(0);
+        c.sign_ins.get("market.example").cloned()
+    };
+    assert_eq!(signed(&h).as_deref(), Some("ana"));
+    assert!(
+        h.query_by_label("market.example: signed in as ana")
+            .is_some()
+    );
+
+    // Another name needs the password again; the place stays.
+    h.get_by_label("Change the sign-in to market.example")
+        .click();
+    frames(&mut h, 4);
+    let form = h.state().services.connections.signing_in.as_ref();
+    assert_eq!(form.map(|f| f.secret.as_str()), Some(""));
+    assert!(!format!("{form:?}").contains("kiwi"));
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().services.connections.signing_in.is_none());
+    h.get_by_label("Sign out of market.example").click();
+    frames(&mut h, 4);
+    assert_eq!(signed(&h), None);
+}
+
 /// A hidden window has no question open.
 #[test]
 fn hiding_the_window_takes_the_question_back() {

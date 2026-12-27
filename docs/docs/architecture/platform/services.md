@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.5
+## Contract `sorite.services.resources` 1.6
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -201,6 +201,33 @@ A service may declare names of files (`files`). The core looks for them in open 
 - **The person's choices** for a file, such as further files, are fields the service declares. They are kept in `service-files.toml` in the configuration folder, never in the workspace. Paths have to stay inside the folder.
 - **A call that opened a file ends with the folder's permission.** An operation is then uncertain, like any other that was interrupted.
 - **What a file says is data.** Its text never reaches the core.
+- **More than one file in a folder** (since 1.6). `names` finds the first that is there; `every` finds each file that fits a pattern with one `*`. A field of kind `path` names a folder or a file from the workspace folder.
+
+### Signing in elsewhere {#sign-ins}
+
+Since 1.6. A service may itself go to places that ask who one is, such as registries. Its extension declares what these are called (`sign_ins`) and one command that signs in (`signs_in = true`).
+
+```mermaid
+sequenceDiagram
+  actor P as Person
+  participant S as Sorite
+  participant C as Credential store
+  participant T as Program
+  P->>S: place, user, password
+  S->>C: password
+  Note over S: Later, in an action the person agreed to
+  S->>S: a settings folder for this call
+  C->>S: password
+  S->>T: the command that signs in, password as its input
+  S->>T: further commands of the call, same folder
+  S->>S: the folder is deleted
+```
+
+- **The provider sees places and users**, never a password. It asks for a sign-in by the place's name.
+- **The folder ends with the call**, whatever happened. One that a crash left behind is deleted by a later start.
+- **Nothing is contacted when the person saves it.** A wrong password shows with the first action that uses it.
+- **The person's own settings** can be used instead by a command with `own_settings = true`. It gets no folder of Sorite and reads what the program always reads, which may start further programs. The provider has to say so in the question.
+- **Asking for a plan every time** (`plans = true`): an action whose effect depends on what is there, without needing further permissions.
 
 ### What the person agrees to {#plan}
 
@@ -463,6 +490,7 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Create or run with elevated options | action | Execute, elevated | Flags derived from the request (privileged, mounts, devices, host network) |
 | Statistics | metrics | Inspect | `docker container stats --format json` (only while shown) |
 | Compose (built) | project and service kinds | as above | Docker Compose as a program of its own, not as a plugin: `config --format json` resolves the files once; that text goes to `up --dry-run` for the plan and to `up` through its input. `stop`, `start`, `restart`, `down` and `logs` get a project made of the containers that are there |
-| Build, pull, tag, push | image actions | Execute (build), Operate with network consent (pull, push) | `docker buildx build --progress rawjson …` or `docker build`, `docker image pull`, `tag`, `push` |
+| Build (built) | `dockerfile` | Operate and Execute | Docker Buildx as a program of its own: `build --progress=rawjson --file=- …` with the text the person agreed to as its input, on the engine's own builder. `BUILDX_GIT_INFO=false`, or it would start `git` in the folder |
+| Pull, tag, push, remove (built) | image actions | Operate; Destroy (remove) | `docker image pull`, `tag`, `push`, `rm`. The question names the registry and who is signed in. `docker login --password-stdin` before it, in the folder of the call |
 
 Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. The two rows marked as built and a detail made from the same lists exist; the rest of the table is DS-009 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.

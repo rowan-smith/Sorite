@@ -6,9 +6,9 @@
 //! call. There is never a shell.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -71,11 +71,52 @@ impl PartialEq for SettingsFolder {
 
 impl Eq for SettingsFolder {}
 
+/// How the folders of calls that signed in are called.
+const SIGNED_IN: &str = "sorite-signed-in-";
+/// What a crash left of one is deleted after this long.
+const LEFT_OVER: Duration = Duration::from_secs(24 * 60 * 60);
+
 impl SettingsFolder {
     fn new() -> std::io::Result<Self> {
         crate::tool_runs::owner_only(tempfile::Builder::new().prefix("sorite-service-"))
             .tempdir()
             .map(Self)
+    }
+
+    /// For one call that signs in: what the program writes there can hold
+    /// the secret. In the person's runtime folder, where there is one: it
+    /// is memory, and ends with their session.
+    fn for_one_call() -> std::io::Result<Self> {
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| cfg!(unix) && p.is_absolute() && p.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        remove_left_over(&base);
+        crate::tool_runs::owner_only(tempfile::Builder::new().prefix(SIGNED_IN))
+            .tempdir_in(base)
+            .map(Self)
+    }
+}
+
+/// The folders of calls that signed in and still run, so that the end of
+/// the session deletes them too.
+pub(super) type CallFolders = Arc<Mutex<Vec<Weak<SettingsFolder>>>>;
+
+/// Delete what calls of a Sorite that crashed left in `base`.
+fn remove_left_over(base: &Path) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry.file_name().to_string_lossy().starts_with(SIGNED_IN)
+            && entry.metadata().is_ok_and(|m| {
+                m.is_dir()
+                    && m.modified()
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|a| a > LEFT_OVER))
+            });
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -170,6 +211,7 @@ pub(super) struct Tools {
     found: BTreeMap<(String, String), Looked>,
     /// Made when the first program that takes one is found.
     settings: BTreeMap<String, Arc<SettingsFolder>>,
+    call_folders: CallFolders,
     #[cfg(any(test, feature = "testing"))]
     pub for_test: BTreeMap<String, PathBuf>,
 }
@@ -197,9 +239,17 @@ impl Tools {
     /// The session ended and its programs with it. A thread that is still
     /// ending may hold a folder, and the process may be gone before it.
     pub fn remove_settings(&mut self) {
-        for folder in std::mem::take(&mut self.settings).into_values() {
+        let mut calls = self.call_folders.lock().unwrap_or_else(|p| p.into_inner());
+        for folder in std::mem::take(&mut self.settings)
+            .into_values()
+            .chain(calls.drain(..).filter_map(|f| f.upgrade()))
+        {
             let _ = std::fs::remove_dir_all(folder.0.path());
         }
+    }
+
+    pub fn call_folders(&self) -> CallFolders {
+        Arc::clone(&self.call_folders)
     }
 
     /// Every program of a kind, as it was found.
@@ -278,6 +328,14 @@ pub(super) struct Broker {
     pub deadline: Option<Instant>,
     pub purpose: Purpose,
     pub slots: Arc<Slots>,
+    /// The secret of each place the person is signed in to.
+    pub sign_ins: CallSecrets,
+    /// The workspace folders: no program of theirs is found by a command
+    /// that uses the person's own settings.
+    pub folders: Vec<PathBuf>,
+    /// Made when the call signs in, and gone with it.
+    pub signed_in: Mutex<Option<Arc<SettingsFolder>>>,
+    pub call_folders: CallFolders,
 }
 
 /// A command, ready to start.
@@ -290,17 +348,20 @@ pub(super) struct Line {
 }
 
 /// `call` as it would be run, after every check that needs no process.
+/// `own` is the settings folder of a call that signed in.
 pub(super) fn line(
     kind: &ServiceKindDescriptor,
     tools: &Toolset,
     endpoint: &str,
     call: &ProgramCall,
     classes: &[ServiceClass],
+    own: Option<&SettingsFolder>,
 ) -> Result<Line, ContractError> {
     let declared = kind.program.as_ref().ok_or(ContractError::Unsupported)?;
     // What is not allowed is said before what is not installed.
     let tool = tools.of(declared, &call.command);
     let settings = tool.as_ref().ok().and_then(|t| t.settings.as_ref());
+    let settings = own.or(settings.map(|s| &**s));
     let settings = settings.map(|s| s.0.path().to_string_lossy());
     let args = declared.arguments(endpoint, settings.as_deref(), call, classes);
     let env = declared.variables(&call.command, endpoint, settings.as_deref());
@@ -333,6 +394,25 @@ pub(super) fn owner(
     }
 }
 
+/// `PATH` for a command that uses the person's own settings: beside the
+/// program and where theirs usually are, but nothing of a workspace.
+fn own_path(usual: &OsStr, program: &Path, workspace: &[PathBuf]) -> Option<OsString> {
+    let real = |p: &Path| crate::workspace::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let folders = program
+        .parent()
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::env::split_paths(usual))
+        .filter(|p| {
+            let at = real(p);
+            p.is_absolute()
+                && !workspace
+                    .iter()
+                    .any(|f| p.starts_with(f) || at.starts_with(f))
+        });
+    std::env::join_paths(folders).ok()
+}
+
 impl Broker {
     pub fn into_program(self) -> CallProgram {
         if self.kind.program.is_none() {
@@ -350,15 +430,73 @@ impl Broker {
         })
     }
 
+    /// The settings folder of this call once it signs in.
+    fn folder_of_call(&self) -> Result<Arc<SettingsFolder>, ContractError> {
+        let mut folder = self.signed_in.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(folder) = &*folder {
+            return Ok(Arc::clone(folder));
+        }
+        let made = SettingsFolder::for_one_call()
+            .map(Arc::new)
+            .map_err(|err| ContractError::Unavailable {
+                reason: format!("the folder for signing in could not be made: {err}"),
+            })?;
+        let mut all = self.call_folders.lock().unwrap_or_else(|p| p.into_inner());
+        all.retain(|f| f.strong_count() > 0);
+        all.push(Arc::downgrade(&made));
+        *folder = Some(Arc::clone(&made));
+        Ok(made)
+    }
+
     fn run(&self, request: ExecRequest) -> Result<ExecEnd, ContractError> {
+        let declared = self
+            .kind
+            .program
+            .as_ref()
+            .and_then(|p| p.command(&request.call.command))
+            .ok_or(ContractError::Unsupported)?;
+        if declared.signs_in != request.sign_in.is_some() {
+            return Err(ContractError::invalid(
+                "sign in",
+                "it goes with a command that signs in",
+            ));
+        }
+        let signed_in = if declared.signs_in {
+            Some(self.folder_of_call()?)
+        } else {
+            self.signed_in
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        };
         let Line { tool, args, env } = line(
             &self.kind,
             &self.tools,
             &self.endpoint,
             &request.call,
             &self.classes,
+            signed_in.as_deref(),
         )?;
+        let mut secret = None;
+        if let Some(place) = &request.sign_in {
+            if request.input.is_some() || request.body.is_some() {
+                return Err(ContractError::invalid("input", "one, not two"));
+            }
+            secret = Some(
+                self.sign_ins
+                    .get(place)
+                    .ok_or_else(|| ContractError::Unavailable {
+                        reason: format!(
+                            "the credential store has nothing for {}",
+                            ide_contracts::service_line(place)
+                        ),
+                    })?,
+            );
+        }
         let input = match (&request.input, request.body) {
+            (None, None) if secret.is_some() => {
+                secret.clone().map(|s| ExecBody::new(s.into_bytes()))
+            }
             (None, None) => None,
             (None, Some(body)) if body.bytes().len() <= MAX_EXEC_INPUT => Some(body),
             (None, Some(_)) => return Err(ContractError::limit("the input of a program")),
@@ -391,6 +529,15 @@ impl Broker {
             .chain(&env)
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
+        if declared.own_settings
+            && let Some(path) = own_path(
+                &std::env::var_os("PATH").unwrap_or_default(),
+                &tool.program,
+                &self.folders,
+            )
+        {
+            spec.env.push(("PATH".into(), path));
+        }
         if input.is_some() {
             spec.stdin = Input::Piped;
         }
@@ -473,7 +620,15 @@ impl Broker {
         Ok(ExecEnd {
             code: report.code,
             output: report.stdout,
-            errors: report.stderr_tail,
+            errors: match secret.filter(|s| !s.is_empty()) {
+                // A program that is refused may repeat what it was told.
+                Some(secret) => report
+                    .stderr_tail
+                    .iter()
+                    .map(|l| l.replace(secret.trim(), super::MASK))
+                    .collect(),
+                None => report.stderr_tail,
+            },
         })
     }
 }
@@ -632,6 +787,47 @@ mod tests {
             Err(ContractError::Cancelled)
         ));
         ended.join().unwrap();
+    }
+
+    #[test]
+    fn a_program_of_a_workspace_is_never_found_for_the_persons_own_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = crate::workspace::canonicalize(dir.path()).unwrap();
+        let (app, own, beside) = (base.join("app"), base.join("own"), base.join("tools"));
+        for folder in [&app.join("bin"), &own, &beside] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let mut usual = vec![app.join("bin"), PathBuf::from("bin"), PathBuf::new()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(app.join("bin"), base.join("link")).unwrap();
+            usual.push(base.join("link"));
+        }
+        usual.push(own.clone());
+        let usual = std::env::join_paths(usual).unwrap();
+        let path = own_path(&usual, &beside.join("x"), std::slice::from_ref(&app)).unwrap();
+        let path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(path, [beside, own]);
+    }
+
+    #[test]
+    fn what_a_crash_left_of_a_signed_in_call_goes_later() {
+        let base = tempfile::tempdir().unwrap();
+        let [old, new, other] =
+            ["sorite-signed-in-a", "sorite-signed-in-b", "other"].map(|n| base.path().join(n));
+        for folder in [&old, &new, &other] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("config.json"), "{}").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - 2 * LEFT_OVER;
+        for folder in [&old, &other] {
+            let made = std::fs::File::open(folder).unwrap();
+            if made.set_modified(long_ago).is_err() {
+                return; // Windows does not open a folder like this.
+            }
+        }
+        remove_left_over(base.path());
+        assert!(!old.exists() && new.exists() && other.exists());
     }
 
     #[test]

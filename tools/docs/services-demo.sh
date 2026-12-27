@@ -37,7 +37,9 @@ volumes:
 YAML
 if [ "$1" = down ]; then
   docker compose -f "$work/compose.yaml" down --volumes
-  docker image rm shop-web:1.4 shop-api:1.4 shop-db:16 shop-api:1.3
+  docker image rm shop-web:1.4 shop-api:1.4 shop-db:16 shop-api:1.3 ghcr.io/ana/shop-web:1.4
+  # Made by the scene that builds one.
+  docker image rm shop:latest || true
   exit
 fi
 # With a number it ends with it; without one it writes a few lines and
@@ -74,4 +76,6 @@ done
 for image in shop-api:1.3 shop-api:1.4 shop-web:1.4 shop-db:16; do
   tar -C "$work/root" -c . | docker image import --message "$image" - "$image"
 done
+# A name of a registry; nothing is ever sent there.
+docker image tag shop-web:1.4 ghcr.io/ana/shop-web:1.4
 docker compose -f "$work/compose.yaml" up --detach

@@ -52,8 +52,12 @@ resource_kinds = [
   { id = "container", title = "Container", icon = "terminal" },
   { id = "container-paused", title = "Container", icon = "terminal" },
   { id = "container-stopped", title = "Container", icon = "terminal" },
+  { id = "builds", title = "Dockerfiles", icon = "folder" },
+  { id = "dockerfile", title = "Dockerfile", icon = "file" },
+  { id = "dockerfile-unread", title = "Dockerfile", icon = "file" },
   { id = "images", title = "Images", icon = "folder" },
   { id = "image", title = "Image", icon = "copy" },
+  { id = "image-unnamed", title = "Image", icon = "copy" },
   { id = "volumes", title = "Volumes", icon = "folder" },
   { id = "volume", title = "Volume", icon = "file" },
   { id = "networks", title = "Networks", icon = "folder" },
@@ -188,6 +192,73 @@ may_need = ["destroy"]
 placement = ["context_menu"]
 confirm = "Its containers and networks are deleted, with what was written inside the containers. Volumes and images stay."
 
+# A name can move to another image, and a registry is another computer: the
+# question says which image, which registry and who is signed in there.
+[[contributes.services.actions]]
+id = "build"
+title = "Build…"
+icon = "play"
+kinds = ["dockerfile"]
+classes = ["operate", "execute"]
+placement = ["toolbar", "context_menu", "inline"]
+confirm = "What the Dockerfile says is run on the engine. It can reach the network."
+plans = true
+
+[[contributes.services.actions]]
+id = "image-tag"
+title = "Give Another Name…"
+icon = "tag"
+kinds = ["image", "image-unnamed"]
+classes = ["operate"]
+placement = ["context_menu"]
+confirm = "The name leads to this image then."
+plans = true
+fields = [
+  { id = "name", title = "Name", required = true, hint = "For example ghcr.io/ana/shop:1.2" },
+]
+
+[[contributes.services.actions]]
+id = "image-push"
+title = "Push…"
+kinds = ["image"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu"]
+confirm = "The image leaves this computer. Whoever may read there can read everything in it."
+plans = true
+fields = [
+  { id = "own", title = "Use Docker's own sign-in", kind = "flag" },
+]
+
+[[contributes.services.actions]]
+id = "image-pull"
+title = "Pull an Image…"
+icon = "copy"
+kinds = ["images"]
+classes = ["operate"]
+placement = ["toolbar", "context_menu"]
+confirm = "The engine downloads it. Nothing in it is run."
+plans = true
+fields = [
+  { id = "name", title = "Image", required = true, hint = "For example postgres:18 or ghcr.io/ana/shop:1.2" },
+  { id = "own", title = "Use Docker's own sign-in", kind = "flag" },
+]
+
+[[contributes.services.actions]]
+id = "image-remove"
+title = "Remove…"
+icon = "close"
+kinds = ["image", "image-unnamed"]
+classes = ["destroy"]
+placement = ["toolbar", "context_menu"]
+confirm = "An image a container uses stays, and Docker says so."
+plans = true
+max_nodes = 50
+
+[[contributes.services.streams]]
+id = "build"
+title = "Build output"
+kinds = ["dockerfile"]
+
 [[contributes.services.streams]]
 id = "logs"
 title = "Logs"
@@ -205,6 +276,27 @@ fields = [
   { id = "profiles", title = "Profiles", kind = "text", hint = "With a comma between them" },
   { id = "name", title = "Project name", kind = "text", hint = "Empty for the one Compose chooses" },
 ]
+
+[[contributes.services.files]]
+id = "dockerfile"
+title = "Dockerfile"
+names = ["Dockerfile", "Containerfile"]
+every = ["Dockerfile.*", "*.Dockerfile"]
+fields = [
+  { id = "image", title = "Image name", hint = "Empty for the name of its folder" },
+  { id = "folder", title = "Folder it uses", kind = "path", hint = "From the workspace folder, . for all of it. Empty for the Dockerfile's own" },
+  { id = "stage", title = "Stage", hint = "Empty for the last one" },
+  { id = "platform", title = "Platform", hint = "Empty for the engine's own, or for example linux/arm64" },
+  { id = "args", title = "Build arguments", kind = "lines", hint = "NAME=value, one on each line. Never a password: the image keeps them" },
+  { id = "newest", title = "Look for newer base images", kind = "flag" },
+]
+
+[contributes.services.sign_ins]
+title = "Registries"
+place = "Registry"
+hint = "For example ghcr.io, or docker.io for Docker Hub"
+user = "User name"
+secret = "Password or access token"
 
 [[contributes.services.facets]]
 id = "state"
@@ -342,6 +434,60 @@ classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 
 [[contributes.services.program.commands]]
+id = "history"
+words = ["image", "history", "--no-trunc"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "tag"
+words = ["image", "tag"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
+id = "image-rm"
+words = ["image", "rm"]
+classes = ["destroy"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--force", "-f"]
+
+# Signs in to one registry, with the password in its input. What it writes
+# is in a folder that goes with the call.
+[[contributes.services.program.commands]]
+id = "login"
+words = ["login"]
+classes = ["operate"]
+signs_in = true
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--password", "-p"]
+
+[[contributes.services.program.commands]]
+id = "push"
+words = ["image", "push"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--all-tags", "-a"]
+
+[[contributes.services.program.commands]]
+id = "pull"
+words = ["image", "pull"]
+classes = ["operate"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--all-tags", "-a"]
+
+# The same with what the person signed in to in Docker itself.
+[[contributes.services.program.commands]]
+id = "push-own"
+words = ["image", "push"]
+classes = ["operate"]
+own_settings = true
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--all-tags", "-a"]
+
+[[contributes.services.program.commands]]
+id = "pull-own"
+words = ["image", "pull"]
+classes = ["operate"]
+own_settings = true
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--all-tags", "-a"]
+
+[[contributes.services.program.commands]]
 id = "volumes"
 words = ["volume", "ls"]
 classes = ["inspect"]
@@ -380,7 +526,7 @@ local = true
 # take settings of its own from it too.
 [[contributes.services.program.tools]]
 tool = "docker-compose"
-env = { DOCKER_HOST = "{endpoint}", DOCKER_CONFIG = "{settings}", COMPOSE_DISABLE_ENV_FILE = "true", COMPOSE_EXPERIMENTAL_GIT_REMOTE = "false", COMPOSE_EXPERIMENTAL_OCI_REMOTE = "false", COMPOSE_MENU = "false" }
+env = { DOCKER_HOST = "{endpoint}", DOCKER_CONFIG = "{settings}", COMPOSE_DISABLE_ENV_FILE = "true", COMPOSE_EXPERIMENTAL_GIT_REMOTE = "false", COMPOSE_EXPERIMENTAL_OCI_REMOTE = "false", COMPOSE_MENU = "false", BUILDX_GIT_INFO = "false" }
 
 [[contributes.services.program.commands]]
 id = "compose-config"
@@ -389,6 +535,19 @@ words = ["--progress=json"]
 then = ["config"]
 classes = ["inspect"]
 refuse = ["--output", "-o", "--lock-image-digests", "--resolve-image-digests"]
+
+# So is Buildx. It would start `git` in the folder to note where it comes
+# from, which reads settings of the workspace.
+[[contributes.services.program.tools]]
+tool = "docker-buildx"
+env = { DOCKER_HOST = "{endpoint}", DOCKER_CONFIG = "{settings}", BUILDX_BUILDER = "default", BUILDX_GIT_INFO = "false" }
+
+[[contributes.services.program.commands]]
+id = "build"
+tool = "docker-buildx"
+words = ["build", "--progress=rawjson"]
+classes = ["operate", "execute"]
+refuse = ["--builder", "--allow", "--ssh", "--secret", "--push", "--output", "-o", "--cache-to", "--cache-from", "--metadata-file", "--iidfile", "--network", "--add-host", "--build-context", "--progress", "--debug", "-D", "--config"]
 
 # What a change would do. Nothing is done, built or fetched.
 [[contributes.services.program.commands]]

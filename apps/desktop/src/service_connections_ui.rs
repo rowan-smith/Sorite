@@ -10,7 +10,7 @@ use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::contracts::{ConnectionFieldKind, ServiceClass, ServiceConnectionId};
 use ide_core::services::{AccessAsk, AccessRequest, ConnectionState, ConnectionView};
 use ide_workbench::model::service_connections::{
-    self as model, ConnectionForm, class_words, request_facts,
+    self as model, ConnectionForm, SignInForm, class_words, request_facts,
 };
 
 use super::SoriteApp;
@@ -27,10 +27,11 @@ pub(crate) struct ConnectionsUi {
     pub(crate) ticked: Option<(u64, BTreeSet<ServiceClass>)>,
     /// The connection to be removed, by id and name.
     pub(crate) removing: Option<(ServiceConnectionId, String)>,
+    pub(crate) signing_in: Option<SignInForm>,
 }
 
 /// What the page of a connection asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum About {
     Access,
     Withdraw,
@@ -39,6 +40,9 @@ pub(super) enum About {
     Test,
     Edit,
     Remove,
+    /// To a new place, or in another way to this one.
+    SignIn(Option<String>),
+    SignOut(String),
 }
 
 fn field_name(ui: &mut egui::Ui, title: &str, required: bool) {
@@ -65,6 +69,49 @@ fn facts(ui: &mut egui::Ui, labels: &mut Labels, rows: &[(String, String)]) {
             r.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{key}: {value}")));
         });
     }
+}
+
+/// The places the service goes to and as whom, if it needs that.
+fn sign_ins(ui: &mut egui::Ui, labels: &mut Labels, c: &ConnectionView) -> Option<About> {
+    let words = c.kind.sign_ins.as_ref()?;
+    let t = style::tokens(ui.ctx());
+    let color = style::colors(ui.ctx());
+    let mut act = None;
+    ui.add_space(t.spacing.m);
+    labels
+        .show(ui, &words.title, color.strong)
+        .widget_info(|| WidgetInfo::labeled(Role::Heading, true, &words.title));
+    for (place, user) in &*c.sign_ins {
+        ui.horizontal_wrapped(|ui| {
+            let text = format!("{place}: signed in as {user}");
+            ui.add(egui::Label::new(egui::RichText::new(&text).color(color.text)).wrap());
+            for (button, name, what) in [
+                (
+                    "Change…",
+                    format!("Change the sign-in to {place}"),
+                    About::SignIn(Some(place.clone())),
+                ),
+                (
+                    "Sign Out",
+                    format!("Sign out of {place}"),
+                    About::SignOut(place.clone()),
+                ),
+            ] {
+                let r = ui.button(button);
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if r.clicked() {
+                    act = Some(what);
+                }
+            }
+        });
+    }
+    if c.sign_ins.is_empty() {
+        ui.weak("Not signed in anywhere.");
+    }
+    if ui.button("Sign In…").clicked() {
+        act = Some(About::SignIn(None));
+    }
+    act
 }
 
 /// The page of a connection beside the tree. Returns what was pressed.
@@ -103,6 +150,9 @@ pub(super) fn page(ui: &mut egui::Ui, labels: &mut Labels, c: &ConnectionView) -
             });
             ui.add_space(t.spacing.s);
             facts(ui, labels, &model::facts(c));
+            if let Some(what) = sign_ins(ui, labels, c) {
+                act = Some(what);
+            }
             let Some(access) = &c.access else {
                 return;
             };
@@ -156,6 +206,13 @@ impl SoriteApp {
                 self.services.connections.form = ConnectionForm::edit(&self.ide, &c);
             }
             About::Remove => self.services.connections.removing = Some((id, c.name)),
+            About::SignIn(place) => {
+                self.services.connections.signing_in = SignInForm::new(&c, place.as_deref());
+            }
+            About::SignOut(place) => {
+                self.services.view.message = self.ide.service_sign_out(id, &place).err();
+                self.services.view.stale();
+            }
         }
     }
 
@@ -165,6 +222,8 @@ impl SoriteApp {
             self.service_form(ctx);
         } else if self.services.connections.removing.is_some() {
             self.service_removal(ctx);
+        } else if self.services.connections.signing_in.is_some() {
+            self.service_signing_in(ctx);
         } else if let Some(ask) = self.ide.service_access_request().cloned() {
             self.service_access(ctx, &ask);
         }
@@ -321,6 +380,77 @@ impl SoriteApp {
         }
         if !(close || shown.escape) {
             self.services.connections.form = Some(form);
+        }
+    }
+
+    fn service_signing_in(&mut self, ctx: &egui::Context) {
+        let Some(mut form) = self.services.connections.signing_in.take() else {
+            return;
+        };
+        let (mut save, mut close) = (false, false);
+        let title = format!("{}: Sign In", form.words.title);
+        let shown = components::dialog(
+            ctx,
+            egui::Id::unique("services-sign-in"),
+            &title,
+            |ui| {
+                let t = style::tokens(ui.ctx());
+                let c = style::colors(ui.ctx());
+                let words = form.words.clone();
+                let mut first = None;
+                field_name(ui, &words.place, true);
+                let r = ui.add_enabled(
+                    !form.changes,
+                    egui::TextEdit::singleline(&mut form.place)
+                        .hint_text(words.hint.as_deref().unwrap_or_default())
+                        .desired_width(f32::INFINITY),
+                );
+                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, !form.changes, &words.place));
+                if !form.changes {
+                    first = Some(r);
+                }
+                ui.add_space(t.spacing.s);
+                field_name(ui, &words.user, true);
+                let r =
+                    ui.add(egui::TextEdit::singleline(&mut form.user).desired_width(f32::INFINITY));
+                r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &words.user));
+                let first = first.unwrap_or(r);
+                if ui.memory(|m| m.focused().is_none()) {
+                    first.request_focus();
+                }
+                ui.add_space(t.spacing.s);
+                field_name(ui, &words.secret, true);
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.secret)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                )
+                .widget_info(|| WidgetInfo::labeled(Role::PasswordInput, true, &words.secret));
+                ui.weak(
+                    "Kept in the system's credential store. Nothing is contacted now: it is used \
+                     when an action you agree to needs it.",
+                );
+                if let Some(why) = &form.error {
+                    ui.add_space(t.spacing.s);
+                    said(ui, why, c.error);
+                }
+            },
+            |ui| {
+                if ui.button("Save").clicked() {
+                    save = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            },
+        );
+        if save {
+            close = form.save(&mut self.ide);
+            self.services.view.stale();
+            ctx.request_repaint();
+        }
+        if !(close || shown.escape) {
+            self.services.connections.signing_in = Some(form);
         }
     }
 

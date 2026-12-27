@@ -210,7 +210,7 @@ struct Joined {
 }
 
 /// Docker writes `null` for an empty list.
-fn nothing<'de, D, T>(from: D) -> Result<T, D::Error>
+pub fn nothing<'de, D, T>(from: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Default + Deserialize<'de>,

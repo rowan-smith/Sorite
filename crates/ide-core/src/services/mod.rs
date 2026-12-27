@@ -31,8 +31,9 @@ mod workers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ide_contracts::services::{
@@ -127,6 +128,8 @@ pub struct ConnectionView {
     pub settings: Arc<BTreeMap<String, String>>,
     /// Secret fields that have a value.
     pub secrets: BTreeSet<String>,
+    /// Where the person is signed in for it, and as whom.
+    pub sign_ins: Arc<BTreeMap<String, String>>,
     /// What the person allowed.
     pub access: Option<Access>,
     pub target: ide_contracts::ExecutionTarget,
@@ -327,6 +330,9 @@ struct Connection {
     settings: Arc<BTreeMap<String, String>>,
     /// Secret fields that have a value in the credential store.
     secrets: BTreeSet<String>,
+    /// Places its service goes to and the name there. Each has a secret
+    /// in the credential store.
+    sign_ins: Arc<BTreeMap<String, String>>,
     /// Where it is reached from.
     target: ide_contracts::ExecutionTarget,
     access: Option<Access>,
@@ -970,6 +976,8 @@ struct Reach<'a> {
     supervisor: &'a ide_process::Supervisor,
     slots: &'a Arc<exec::Slots>,
     files: &'a files::Files,
+    /// The workspace folders.
+    folders: Vec<PathBuf>,
 }
 
 impl Reach<'_> {
@@ -998,6 +1006,19 @@ impl Reach<'_> {
             }
             _ => CallSecrets::default(),
         };
+        let places = Arc::clone(&c.sign_ins);
+        let sign_ins = match self.secrets {
+            Some(lookup) if !places.is_empty() => {
+                let lookup = Arc::clone(lookup);
+                CallSecrets::new(move |place| {
+                    places
+                        .contains_key(place)
+                        .then(|| lookup(&connections::sign_in_name(id, place)))
+                        .flatten()
+                })
+            }
+            _ => CallSecrets::default(),
+        };
         let program = match (classes, self.kinds.get(&c.kind)) {
             (Some(classes), Some(kind)) => exec::Broker {
                 supervisor: self.supervisor.clone(),
@@ -1011,6 +1032,10 @@ impl Reach<'_> {
                 deadline,
                 purpose,
                 slots: Arc::clone(self.slots),
+                sign_ins,
+                folders: self.folders.clone(),
+                signed_in: Mutex::default(),
+                call_folders: self.tools.call_folders(),
             }
             .into_program(),
             _ => CallProgram::default(),
@@ -1024,6 +1049,7 @@ impl Reach<'_> {
             files,
             input: Arc::default(),
             agreed: None,
+            sign_ins: Arc::clone(&c.sign_ins),
             connection: id,
             connection_kind: c.connection_kind.clone(),
             settings: Arc::clone(&c.settings),
@@ -1168,6 +1194,7 @@ impl ServicesState {
             supervisor: &self.supervisor,
             slots: &self.slots,
             files: &self.files,
+            folders: cx.root_paths(),
         }
         .context(
             p.connection,
@@ -1342,6 +1369,7 @@ impl ServicesState {
         id: ServiceConnectionId,
         c: &Connection,
         cancel: &CancelToken,
+        folders: Vec<PathBuf>,
     ) -> ConnectionContext {
         Reach {
             secrets: &self.secrets,
@@ -1350,6 +1378,7 @@ impl ServicesState {
             supervisor: &self.supervisor,
             slots: &self.slots,
             files: &self.files,
+            folders,
         }
         .context(
             id,
@@ -1396,7 +1425,7 @@ impl ServicesState {
         );
         let cancel = CancelToken::new();
         let context = CallContext::new(Caller::User, cancel.clone(), Deadline::NONE);
-        let to = self.context(id, c, &cancel);
+        let to = self.context(id, c, &cancel, cx.root_paths());
         let (answers, waker, epoch) = (self.answers.0.clone(), Arc::clone(cx.waker), c.epoch);
         std::thread::Builder::new()
             .name("services-follow".into())
@@ -2137,7 +2166,7 @@ impl ServicesState {
             epoch: c.epoch,
             nodes: known,
             asks: action.needs_confirmation(),
-            prepares: !action.may_need.is_empty(),
+            prepares: action.is_prepared(),
             terminal: action.terminal,
             input: Arc::default(),
             plan: None,
@@ -2421,6 +2450,7 @@ impl ServicesState {
                 c.allowed_place(),
                 &call,
                 &[ServiceClass::Execute],
+                None,
             )?;
             let target = op.view.targets.first().map_or("", String::as_str);
             Ok((line, format!("{target} · {}", c.name)))
@@ -2942,6 +2972,7 @@ impl Ide {
                     connection_kind: c.connection_kind.clone(),
                     settings: Arc::clone(&c.settings),
                     secrets: c.secrets.clone(),
+                    sign_ins: Arc::clone(&c.sign_ins),
                     access: c.access.clone(),
                     target: c.target.clone(),
                     tested: c.tested.clone(),

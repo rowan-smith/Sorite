@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ide_core::Ide;
 use ide_core::contracts::{
     ConnectionFieldKind, ExecutionTarget, ServiceClass, ServiceConnectionField,
-    ServiceConnectionId, ServiceConnectionKind,
+    ServiceConnectionId, ServiceConnectionKind, ServiceSignIns,
 };
 use ide_core::services::{
     AccessRequest, ConnectionDraft, ConnectionState, ConnectionView, REMOTE_REFUSED,
@@ -196,6 +196,65 @@ impl ConnectionForm {
                 None
             }
         }
+    }
+}
+
+/// The form for signing in to one place a service goes to.
+pub struct SignInForm {
+    pub connection: ServiceConnectionId,
+    pub words: ServiceSignIns,
+    /// The place is there already and only how one signs in changes.
+    pub changes: bool,
+    pub place: String,
+    pub user: String,
+    pub secret: String,
+    pub error: Option<String>,
+}
+
+impl std::fmt::Debug for SignInForm {
+    /// Without the secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInForm")
+            .field("connection", &self.connection)
+            .field("place", &self.place)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SignInForm {
+    /// `None`: the service needs no signing in, or the place is gone.
+    pub fn new(c: &ConnectionView, place: Option<&str>) -> Option<Self> {
+        let user = match place {
+            Some(place) => c.sign_ins.get(place)?.clone(),
+            None => String::new(),
+        };
+        Some(Self {
+            connection: c.id,
+            words: c.kind.sign_ins.clone()?,
+            changes: place.is_some(),
+            place: place.unwrap_or_default().to_owned(),
+            user,
+            secret: String::new(),
+            error: None,
+        })
+    }
+
+    /// Keep it. On an error the form stays, with the reason.
+    pub fn save(&mut self, ide: &mut Ide) -> bool {
+        let w = &self.words;
+        let empty = [
+            (&self.place, &w.place),
+            (&self.user, &w.user),
+            (&self.secret, &w.secret),
+        ];
+        if let Some((_, title)) = empty.into_iter().find(|(v, _)| v.trim().is_empty()) {
+            self.error = Some(format!("{title} is needed."));
+            return false;
+        }
+        let done = ide.service_sign_in(self.connection, &self.place, &self.user, &self.secret);
+        self.error = done.err().map(|why| format!("{why}."));
+        self.error.is_none()
     }
 }
 

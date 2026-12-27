@@ -327,6 +327,7 @@ impl ServicesState {
                         c.allowed_place(),
                         &plan.call,
                         &classes,
+                        None,
                     )?;
                     Ok(Preview::Ready(line.args, plan.elevated))
                 });
@@ -902,6 +903,7 @@ impl Ide {
             c.allowed_place(),
             &plan.call,
             &r.classes,
+            None,
         )
         .map_err(|e| service_line(&e.to_string()))?;
         let task = TaskConfig {

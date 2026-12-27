@@ -20,8 +20,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ide_contracts::{ExecutionTarget, ServiceConnectionKind};
+use ide_contracts::{ExecutionTarget, MAX_SIGN_INS, ServiceConnectionKind};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::*;
 
@@ -38,6 +39,8 @@ pub const MAX_SUGGESTIONS: usize = 16;
 /// time.
 pub const RETRY_FIRST: Duration = Duration::from_secs(2);
 pub const RETRY_MOST: Duration = Duration::from_secs(60);
+/// Longest secret for signing in, in bytes.
+const MAX_SECRET: usize = 16 * 1024;
 /// The namespace of secrets in the credential store.
 pub(crate) const SECRETS: &str = "services";
 /// Why a connection to another computer cannot be made.
@@ -75,6 +78,9 @@ pub(super) struct Stored {
     /// Secret fields that have a value.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub secrets: BTreeSet<String>,
+    /// Places its service goes to, and the name there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sign_ins: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
 }
@@ -283,6 +289,14 @@ pub(super) fn secret_name(id: ServiceConnectionId, field: &str) -> String {
     format!("{SECRETS}/{}.{field}", id.0)
 }
 
+/// The secret of a place somebody is signed in to. Its name is no secret,
+/// but can hold what a store does not take.
+pub(super) fn sign_in_name(id: ServiceConnectionId, place: &str) -> String {
+    let hash = Sha256::digest(place.as_bytes());
+    let hash: String = hash[..12].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{SECRETS}/{}.sign-in-{hash}", id.0)
+}
+
 impl Connection {
     pub(super) fn of(stored: Stored) -> Self {
         Self {
@@ -291,6 +305,7 @@ impl Connection {
             connection_kind: stored.kind,
             settings: Arc::new(stored.settings),
             secrets: stored.secrets,
+            sign_ins: Arc::new(stored.sign_ins),
             target: stored
                 .access
                 .as_ref()
@@ -359,6 +374,7 @@ impl ServicesState {
             kind: c.connection_kind.clone(),
             settings: (*c.settings).clone(),
             secrets: c.secrets.clone(),
+            sign_ins: (*c.sign_ins).clone(),
             access: c.access.clone(),
         }) else {
             return Ok(());
@@ -413,9 +429,10 @@ impl ServicesState {
                 || *c.settings != s.settings
                 || c.secrets != s.secrets;
             let access = c.access != s.access;
-            if !moved && !access && c.name == s.name {
+            if !moved && !access && c.name == s.name && *c.sign_ins == s.sign_ins {
                 continue;
             }
+            c.sign_ins = Arc::new(s.sign_ins);
             c.name = service_line(&s.name);
             if moved || access {
                 c.kind = s.service;
@@ -957,6 +974,7 @@ impl Ide {
                 kind: draft.connection_kind.clone(),
                 settings,
                 secrets,
+                sign_ins: BTreeMap::new(),
                 access: None,
             };
             *next += 1;
@@ -1000,12 +1018,16 @@ impl Ide {
     /// Forget a connection, its permission and its secrets. Its work is
     /// cancelled; nothing in the service is touched.
     pub fn remove_service_connection(&mut self, id: ServiceConnectionId) {
-        let secrets = self
+        let secrets: Vec<String> = self
             .service_connections
             .connections
             .get(&id)
-            .map(|c| c.secrets.clone())
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|c| {
+                let fields = c.secrets.iter().map(|f| secret_name(id, f));
+                fields.chain(c.sign_ins.keys().map(|p| sign_in_name(id, p)))
+            })
+            .collect();
         let removed = self.with_services(|state, cx| {
             let gone = state.store.update(|all, _| {
                 all.retain(|s| s.id != id.0);
@@ -1025,10 +1047,73 @@ impl Ide {
         if !removed {
             return;
         }
-        for field in secrets {
+        for name in secrets {
             // Reported by the credential service when it fails.
-            let _ = self.credentials.set(&secret_name(id, &field), None);
+            let _ = self.credentials.set(&name, None);
         }
+    }
+
+    /// Sign in to a place the service of a connection goes to, or change
+    /// how. Only the credential store gets the secret; the place is
+    /// contacted when something needs it.
+    pub fn service_sign_in(
+        &mut self,
+        id: ServiceConnectionId,
+        place: &str,
+        user: &str,
+        secret: &str,
+    ) -> Result<(), String> {
+        let state = &mut self.service_connections;
+        let words = state
+            .connections
+            .get(&id)
+            .and_then(|c| state.kinds.get(&c.kind))
+            .and_then(|k| k.descriptor.sign_ins.clone())
+            .ok_or("this service needs no signing in")?;
+        let (place, user) = (place.trim(), user.trim());
+        for (title, text) in [(&words.place, place), (&words.user, user)] {
+            // Both become part of an argument.
+            if text.is_empty()
+                || text.starts_with('-')
+                || text.contains(char::is_whitespace)
+                || service_line(text) != text
+            {
+                return Err(format!("{title} is one word"));
+            }
+        }
+        if secret.is_empty() || secret.len() > MAX_SECRET || secret.contains(['\n', '\r', '\0']) {
+            return Err(format!("{} is one line", words.secret));
+        }
+        state.store.update(|all, _| {
+            let c = all
+                .iter_mut()
+                .find(|s| s.id == id.0)
+                .ok_or("another window removed it")?;
+            if !c.sign_ins.contains_key(place) && c.sign_ins.len() >= MAX_SIGN_INS {
+                return Err(format!("at most {MAX_SIGN_INS} of them"));
+            }
+            c.sign_ins.insert(place.to_owned(), user.to_owned());
+            Ok(())
+        })?;
+        self.credentials.set(
+            &sign_in_name(id, place),
+            Some(crate::credentials::Secret::new(secret.to_owned())),
+        )?;
+        self.with_services(|state, cx| state.follow_file(cx));
+        Ok(())
+    }
+
+    /// Forget how the person is signed in to a place.
+    pub fn service_sign_out(&mut self, id: ServiceConnectionId, place: &str) -> Result<(), String> {
+        self.service_connections.store.update(|all, _| {
+            if let Some(c) = all.iter_mut().find(|s| s.id == id.0) {
+                c.sign_ins.remove(place);
+            }
+            Ok(())
+        })?;
+        self.credentials.set(&sign_in_name(id, place), None)?;
+        self.with_services(|state, cx| state.follow_file(cx));
+        Ok(())
     }
 
     /// Why the connections cannot be read or saved, if so.
@@ -1181,7 +1266,10 @@ impl Ide {
         }
         let state = &self.service_connections;
         if (state.shown || state.runs.active())
-            && state.connections.values().any(|c| !c.secrets.is_empty())
+            && state
+                .connections
+                .values()
+                .any(|c| !c.secrets.is_empty() || !c.sign_ins.is_empty())
         {
             self.credentials.ensure_started();
             let ready = self.credentials.status().loaded;
@@ -1224,7 +1312,7 @@ impl Ide {
             let install = state.install_of(&c.kind);
             let endpoint = state.providers.get(&c.kind).and_then(|p| {
                 let call = CallContext::new(Caller::User, CancelToken::new(), Deadline::NONE);
-                let to = state.context(id, c, call.cancel());
+                let to = state.context(id, c, call.cancel(), Vec::new());
                 clean_endpoint(p.endpoint(&call, &to)).ok()?
             });
             let c = state.connections.get_mut(&id).expect("looked up above");

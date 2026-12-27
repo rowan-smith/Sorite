@@ -79,3 +79,7 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 ## Amendment 2026-12-27: owner's conditions for Stage C
 
 Binding: /docs/docs/roadmap/docker-services-validation.md#ds-010-owner. For this package: 1, 5 and 9 (it reads and starts nothing). An operation whose outcome is unknown is never repeated by itself, and a real engine on Linux verifies the package.
+
+## Amendment 2026-12-27: from DS-012
+
+A Compose project that builds an image from a private base image is not signed in for that base image (/docs/docs/roadmap/docker-services-validation.md#ds-012-limits). This package reads Dockerfiles: name those images and their registries in the plan, and sign in for them.

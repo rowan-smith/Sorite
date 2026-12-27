@@ -27,16 +27,24 @@
 //!   `compose-profiles.out` for `config --profiles`. `compose-up.in` is
 //!   what it was given to read, and `calls` holds `set NAME=value` for the
 //!   variables that direct it.
+//! - It is Buildx too: `build.out` and so on, `build.in` and `set`.
+//! - `login.in` is what `login` was given to read. It writes a sign-in into
+//!   the settings folder as Docker does, and `push` and `pull` put into
+//!   `signed` what they find there.
+//! - `have/<name>`, with `_` for `/` and `:`: how `image inspect` describes
+//!   that image, which is not there without it. `tag`, `pull` (from
+//!   `pulled`), `rm` and a build (from `built`) change them.
 //! - `wait`: while it exists, no answer is given.
 //! - `calls`: every argument list it was started with is added here, one
 //!   argument on each line and an empty line after each list. The
 //!   environment follows as `env NAME`.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const COMMANDS: [&str; 8] = [
+const COMMANDS: [&str; 9] = [
+    "login",
     "version",
     "info",
     "context",
@@ -116,6 +124,33 @@ fn compose(args: &[String]) -> Option<String> {
     })
 }
 
+/// The file that describes an image.
+fn have(folder: &Path, name: &str) -> PathBuf {
+    folder.join("have").join(name.replace(['/', ':'], "_"))
+}
+
+/// What a command does to the images that are there, once it went well.
+fn change_images(folder: &Path, command: &str, args: &[String]) {
+    let after = args.iter().position(|a| a == "--").map_or(0, |i| i + 1);
+    let names = args.get(after..).unwrap_or_default();
+    let (from, to) = match (command, names) {
+        ("image-tag", [id, name]) => (have(folder, id), name.as_str()),
+        ("image-pull", [name]) => (folder.join("pulled"), name.as_str()),
+        ("build", _) => {
+            let name = args.iter().find_map(|a| a.strip_prefix("--tag="));
+            (folder.join("built"), name.unwrap_or_default())
+        }
+        ("image-rm", names) => {
+            for name in names {
+                let _ = std::fs::remove_file(have(folder, name));
+            }
+            return;
+        }
+        _ => return,
+    };
+    let _ = std::fs::copy(from, have(folder, to));
+}
+
 fn main() {
     let folder = std::env::current_exe()
         .ok()
@@ -124,10 +159,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut said: String = args.iter().map(|a| format!("{a}\n")).collect();
     let compose = compose(&args);
+    let builds = args.iter().any(|a| a == "--progress=rawjson");
+    let is_tool = compose.is_some() || builds;
     for (name, value) in std::env::vars_os() {
         let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
         said += &format!("env {name}\n");
-        if compose.is_some() && (name.starts_with("DOCKER_") || name.starts_with("COMPOSE_")) {
+        let directs = ["DOCKER_", "COMPOSE_", "BUILDX_"];
+        if is_tool && directs.iter().any(|d| name.starts_with(d)) {
             said += &format!("set {name}={value}\n");
         }
     }
@@ -144,8 +182,17 @@ fn main() {
     let at = args.iter().position(|a| COMMANDS.contains(&a.as_str()));
     let command = at.map_or("none", |i| args[i].as_str());
     let word = at.and_then(|i| args.get(i + 1)).map_or("", String::as_str);
-    if let Some(name) = &compose
-        && args.iter().any(|a| a == "--file=-")
+    let reads = if builds {
+        Some("build")
+    } else if command == "login" {
+        Some(command)
+    } else {
+        compose.as_deref()
+    };
+    if let Some(name) = reads
+        && args
+            .iter()
+            .any(|a| a == "--file=-" || a == "--password-stdin")
     {
         let mut given = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut given);
@@ -168,13 +215,36 @@ fn main() {
         ("container", "exec") => std::process::exit(exec(&folder, &args)),
         _ => {}
     }
+    let settings = args.iter().skip_while(|a| *a != "--config").nth(1);
+    let settings = settings.map(|s| Path::new(s).join("config.json"));
     let command = &if let Some(name) = compose {
         name
+    } else if builds {
+        "build".into()
     } else if matches!(command, "container" | "volume" | "image") && word != "ls" {
         format!("{command}-{word}")
     } else {
         command.to_owned()
     };
+    if command == "image-inspect" && !args.iter().any(|a| a.starts_with("--format")) {
+        let name = args.last().map_or("", String::as_str);
+        let Ok(said) = std::fs::read(have(&folder, name)) else {
+            eprintln!("Error response from daemon: No such image: {name}");
+            std::process::exit(1);
+        };
+        let _ = std::io::stdout().write_all(&said);
+        return;
+    }
+    match (&**command, &settings) {
+        ("login", Some(path)) => {
+            let _ = std::fs::write(path, "signed in");
+        }
+        ("image-push" | "image-pull", settings) => {
+            let found = settings.as_ref().map(std::fs::read_to_string);
+            let _ = std::fs::write(folder.join("signed"), format!("{found:?}"));
+        }
+        _ => {}
+    }
     let then = folder.join(format!("{command}.then"));
     if then.exists() {
         let _ = std::fs::rename(then, folder.join("container.out"));
@@ -195,5 +265,9 @@ fn main() {
     let code = read("code")
         .ok()
         .and_then(|c| String::from_utf8_lossy(&c).trim().parse().ok());
-    std::process::exit(code.unwrap_or(0));
+    let code = code.unwrap_or(0);
+    if code == 0 {
+        change_images(&folder, command, &args);
+    }
+    std::process::exit(code);
 }

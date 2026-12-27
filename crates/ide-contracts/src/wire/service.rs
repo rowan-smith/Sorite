@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 5);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 6);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -74,6 +74,8 @@ pub const MAX_ACTION_CHANGES: usize = 32;
 pub const MAX_PLAN: usize = 128;
 /// Names a kind of workspace file goes by.
 pub const MAX_FILE_NAMES: usize = 16;
+/// Places a person can be signed in to for one connection.
+pub const MAX_SIGN_INS: usize = 16;
 
 /// One typed cell of a row. Every string is plain text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -324,6 +326,10 @@ pub struct ServiceAction {
     /// What the person fills in first. Since 1.5.
     #[serde(default)]
     pub fields: Vec<ServiceRunField>,
+    /// The provider is asked what it would do ([`ActionNeeds`]) even when
+    /// it may need nothing more. Since 1.6.
+    #[serde(default)]
+    pub plans: bool,
 }
 
 fn one() -> u32 {
@@ -331,6 +337,11 @@ fn one() -> u32 {
 }
 
 impl ServiceAction {
+    /// The provider has to say first what it would do.
+    pub fn is_prepared(&self) -> bool {
+        self.plans || !self.may_need.is_empty()
+    }
+
     pub fn needs_confirmation(&self) -> bool {
         self.confirm.is_some() || self.classes.iter().any(|c| c.always_confirmed())
     }
@@ -372,6 +383,10 @@ pub struct ServiceFileKind {
     pub title: String,
     /// Its names; the first that is in a folder counts.
     pub names: Vec<String>,
+    /// Names with one `*` for any text (`*.farm`). Every file that has one
+    /// counts, besides the first of `names`. Since 1.6.
+    #[serde(default)]
+    pub every: Vec<String>,
     /// Names of files beside it that are read with it, unless the person
     /// chose others. The first that is there counts.
     #[serde(default)]
@@ -385,6 +400,17 @@ pub struct ServiceFileKind {
 }
 
 impl ServiceFileKind {
+    /// Whether one of the patterns in `every` is about this name.
+    pub fn takes_every(&self, name: &str) -> bool {
+        self.every.iter().any(|p| {
+            p.split_once('*').is_some_and(|(start, end)| {
+                name.len() > start.len() + end.len()
+                    && name.starts_with(start)
+                    && name.ends_with(end)
+            })
+        })
+    }
+
     pub fn field(&self, id: &str) -> Option<&ServiceRunField> {
         self.fields.iter().find(|f| f.id == id)
     }
@@ -627,6 +653,16 @@ pub struct ServiceCommand {
     /// that has some takes options. Since 1.5.
     #[serde(default)]
     pub then: Vec<String>,
+    /// It signs in to one of the connection's places, whose secret it
+    /// reads from its input. From then on the call has a settings folder
+    /// of its own, which goes with the call. Since 1.6.
+    #[serde(default)]
+    pub signs_in: bool,
+    /// It uses the person's own settings and what they name, such as a
+    /// program that keeps their passwords. The question has to say so.
+    /// Since 1.6.
+    #[serde(default)]
+    pub own_settings: bool,
 }
 
 /// A declared command with a provider's arguments.
@@ -744,7 +780,7 @@ impl ServiceProgram {
         }
         let mut before = Vec::new();
         if !command.local && command.tool.is_none() {
-            if !self.settings_args.is_empty() {
+            if !self.settings_args.is_empty() && !command.own_settings {
                 // Without the folder the person's settings would count.
                 let folder = settings.ok_or_else(|| ContractError::Unavailable {
                     reason: "the folder for its settings could not be made".into(),
@@ -919,6 +955,16 @@ impl ServiceProgram {
                 say(
                     &format!("commands.{i}.tool"),
                     "one of the service's other tools, for a command that is not local".into(),
+                );
+            }
+            if (c.signs_in && (c.local || c.own_settings || !self.takes_settings()))
+                || (c.own_settings && (c.local || c.tool.is_some()))
+            {
+                say(
+                    &format!("commands.{i}"),
+                    "signing in needs a settings folder, and only the first program that is not \
+                     local uses the person's own settings"
+                        .into(),
                 );
             }
             if c.local && c.classes != [ServiceClass::Inspect] {
@@ -1136,6 +1182,26 @@ pub struct ServiceKindDescriptor {
     /// Files of the workspace that describe its resources. Since 1.5.
     #[serde(default)]
     pub files: Vec<ServiceFileKind>,
+    /// Since 1.6.
+    #[serde(default)]
+    pub sign_ins: Option<ServiceSignIns>,
+}
+
+/// Places a service goes to by itself that want to know who asks. The
+/// person signs in to each for one connection; the secret is in the
+/// credential store, and only a command that signs in gets it. Every text
+/// is for people. Since 1.6.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceSignIns {
+    /// What they are called (`Registries`).
+    pub title: String,
+    /// One of them (`Registry`).
+    pub place: String,
+    #[serde(default)]
+    pub hint: Option<String>,
+    pub user: String,
+    pub secret: String,
 }
 
 impl ServiceKindDescriptor {
@@ -1203,6 +1269,19 @@ impl ServiceKindDescriptor {
         }
         if let Some(note) = &self.access_note {
             title("access_note".into(), note);
+        }
+        if let Some(s) = &self.sign_ins {
+            for (id, text) in [
+                ("title", &s.title),
+                ("place", &s.place),
+                ("user", &s.user),
+                ("secret", &s.secret),
+            ] {
+                title(format!("sign_ins.{id}"), text);
+            }
+            if let Some(hint) = &s.hint {
+                title("sign_ins.hint".into(), hint);
+            }
         }
         for (i, k) in self.resource_kinds.iter().enumerate() {
             title(format!("resource_kinds.{i}.title"), &k.title);
@@ -1309,6 +1388,17 @@ impl ServiceKindDescriptor {
                 ));
             }
         }
+        let signs_in = self
+            .program
+            .iter()
+            .flat_map(|p| &p.commands)
+            .any(|c| c.signs_in);
+        if signs_in != self.sign_ins.is_some() {
+            out.push((
+                "sign_ins".into(),
+                "goes together with a command that signs in".into(),
+            ));
+        }
         if let Some(program) = &self.program {
             program.problems(&mut out);
         } else if !self.run_types.is_empty() || self.actions.iter().any(|a| a.terminal) {
@@ -1407,6 +1497,19 @@ impl ServiceKindDescriptor {
                         format!("1 to {MAX_FILE_NAMES} names of files, without a folder"),
                     ));
                 }
+            }
+            let patterns = f.every.len() <= MAX_FILE_NAMES
+                && f.every.iter().all(|p| {
+                    one_line(p, 64)
+                        && p.len() > 1
+                        && p.matches('*').count() == 1
+                        && !p.contains(['/', '\\', ':'])
+                });
+            if !patterns {
+                out.push((
+                    format!("{at}.every"),
+                    format!("at most {MAX_FILE_NAMES} names with one `*`, without a folder"),
+                ));
             }
             if let Some(field) = &f.with_field
                 && f.field(field).is_none_or(|f| f.kind != RunFieldKind::Files)

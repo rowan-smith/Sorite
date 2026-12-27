@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use ide_contracts::services::{ConnectionContext, ExecRequest};
+use ide_contracts::services::{ConnectionContext, ExecRequest, ServiceFile};
 use ide_contracts::{
     Cell, ChildrenPage, ChildrenRequest, ContractError, DetailField, DetailSection,
     MAX_SERVICE_PAGE, NodeId, ProgramCall, ResourceNode, ServiceConnectionId, ServiceFilter,
@@ -18,12 +18,14 @@ use ide_contracts::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::build;
 use crate::compose::{Described, Known, Summary};
 
 /// The groups below a connection, in the order they are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Projects,
+    Builds,
     Containers,
     Images,
     Volumes,
@@ -31,8 +33,9 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Projects,
+        Self::Builds,
         Self::Containers,
         Self::Images,
         Self::Volumes,
@@ -43,6 +46,7 @@ impl Group {
     pub fn id(self) -> &'static str {
         match self {
             Self::Projects => "projects",
+            Self::Builds => "builds",
             Self::Containers => "containers",
             Self::Images => "images",
             Self::Volumes => "volumes",
@@ -53,6 +57,7 @@ impl Group {
     fn title(self) -> &'static str {
         match self {
             Self::Projects => "Compose projects",
+            Self::Builds => "Dockerfiles",
             Self::Containers => "Containers",
             Self::Images => "Images",
             Self::Volumes => "Volumes",
@@ -88,6 +93,8 @@ pub enum Target<'a> {
     Service(&'a str, &'a str),
     /// A Compose file nobody can read, by its id.
     Unread(&'a str),
+    /// A Dockerfile, by its id.
+    Dockerfile(&'a str),
 }
 
 pub const ENGINE: &str = "engine";
@@ -100,6 +107,7 @@ const NETWORK: &str = "n:";
 const PROJECT: &str = "p:";
 const SERVICE: &str = "s:";
 const UNREAD: &str = "f:";
+const DOCKERFILE: &str = "b:";
 
 impl<'a> Target<'a> {
     pub fn of(id: &'a NodeId) -> Option<Self> {
@@ -118,6 +126,7 @@ impl<'a> Target<'a> {
             NETWORK => is_id(rest).then_some(Self::Network(rest)),
             PROJECT => Some(Self::Project(rest)),
             UNREAD => Some(Self::Unread(rest)),
+            DOCKERFILE => Some(Self::Dockerfile(rest)),
             SERVICE => unpack(rest).map(|(project, service)| Self::Service(project, service)),
             _ => None,
         }
@@ -164,6 +173,19 @@ fn row(id: NodeId, kind: &str, label: String) -> ResourceNode {
         has_children: false,
         file: None,
     }
+}
+
+/// The row of a Dockerfile.
+pub fn of_file(file: &ServiceFile, kind: &str, about: String) -> Option<ResourceNode> {
+    Some(ResourceNode {
+        description: Some(about),
+        file: Some(file.id.clone()),
+        ..row(
+            NodeId::parse(&format!("{DOCKERFILE}{}", file.id)).ok()?,
+            kind,
+            file.label.clone(),
+        )
+    })
 }
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";
@@ -327,7 +349,7 @@ impl Wanted {
 }
 
 /// `sha256:` and the rest of a long id, as people write it.
-fn short(id: &str) -> &str {
+pub fn short(id: &str) -> &str {
     let id = id.strip_prefix("sha256:").unwrap_or(id);
     id.get(..12).unwrap_or(id)
 }
@@ -472,7 +494,12 @@ impl Image {
             cells,
             ..row(
                 id,
-                "image",
+                // Without a name it cannot be sent anywhere.
+                if name.is_empty() {
+                    "image-unnamed"
+                } else {
+                    "image"
+                },
                 if name.is_empty() {
                     "Without a name".into()
                 } else {
@@ -875,6 +902,12 @@ fn below(
             .filter(|i| wanted.takes(&[&i.name(), &i.id]))
             .filter_map(Image::node)
             .collect(),
+        // A file has no labels.
+        Target::Group(Group::Builds) if labels.is_empty() => build::files(to)
+            .iter()
+            .filter_map(|f| build::node(to, f))
+            .filter(|n| wanted.takes(&[&n.label, n.description.as_deref().unwrap_or_default()]))
+            .collect(),
         Target::Group(Group::Volumes) => Volume::list(to, &unused)?
             .iter()
             .filter(|v| wanted.takes(&[&v.name, &v.driver]))
@@ -1009,6 +1042,12 @@ pub fn nodes(
             Target::Image(..) => images = true,
             Target::Volume(_) => volumes = true,
             Target::Network(_) => networks = true,
+            Target::Dockerfile(file) => found.extend(
+                build::files(to)
+                    .iter()
+                    .find(|f| f.id == *file)
+                    .and_then(|f| build::node(to, f)),
+            ),
             Target::Engine => {}
         }
     }
@@ -1120,7 +1159,7 @@ pub fn detail(
         // Described by the engine itself.
         Target::Engine | Target::Container(_) => gone,
         // Its row says what is wrong with it.
-        Target::Unread(_) => gone,
+        Target::Unread(_) | Target::Dockerfile(_) => gone,
     }
 }
 

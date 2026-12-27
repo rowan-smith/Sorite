@@ -667,8 +667,21 @@ jobs:
         if: ${{ !cancelled() && matrix.slice == 'core' }}
         env:
           DOCKER_REAL_REQUIRED: "1"
+          SORITE_TEST_REGISTRY: 127.0.0.1:5055
         run: |
           docker version
+          docker compose version
+          docker buildx version
+          # A registry of this job that asks who one is (DS-012). The user
+          # and the password are the test's own and open nothing else.
+          mkdir "$RUNNER_TEMP/registry"
+          echo 'ana:$2y$05$JnRGEaZNJ/MQMsYYgo0yT.LGbHxTgLWZH6EF8FZvY0PcrS7HN/k3m' > "$RUNNER_TEMP/registry/users"
+          docker run --detach --name registry --publish 127.0.0.1:5055:5000 \
+            --volume "$RUNNER_TEMP/registry:/auth:ro" \
+            --env REGISTRY_AUTH=htpasswd --env REGISTRY_AUTH_HTPASSWD_REALM=test \
+            --env REGISTRY_AUTH_HTPASSWD_PATH=/auth/users \
+            registry@sha256:95c869e56b878d8b286aaac5ae39772c9ce0bb4fbfff740ab105ed4e3495f78e
+          curl --silent --output /dev/null --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:5055/v2/
           cargo test --locked -p ide-services --test docker_real -- --ignored --nocapture
       - name: Extension manifest fuzzing (long campaign, PF-013)
         if: ${{ !cancelled() && matrix.slice == 'fuzz' }}

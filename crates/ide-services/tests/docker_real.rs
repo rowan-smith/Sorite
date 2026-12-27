@@ -333,9 +333,12 @@ impl Made {
         for volume in volumes.lines() {
             docker(&["volume", "rm", volume]);
         }
-        let name = format!("reference={}", self.0);
-        for image in docker(&["image", "ls", "-q", "--filter", &name]).lines() {
-            docker(&["image", "rm", "--force", image]);
+        // With and without a registry in front.
+        for place in ["", "*/*/"] {
+            let name = format!("reference={place}{}", self.0);
+            for image in docker(&["image", "ls", "-q", "--filter", &name]).lines() {
+                docker(&["image", "rm", "--force", image]);
+            }
         }
     }
 }
@@ -1520,4 +1523,224 @@ fn a_plan_runs_builds_and_fetches_nothing() {
         .output()
         .unwrap();
     assert!(found.stdout.is_empty(), "{found:?}");
+}
+
+/// A registry on this computer that lets only this person in, as
+/// `SORITE_TEST_REGISTRY=127.0.0.1:5055`. CI starts one for the test.
+const REGISTRY_USER: &str = "ana";
+const REGISTRY_PASSWORD: &str = "kiwi-9431";
+
+/// DS-012: an image is built from a Dockerfile, gets a name of a registry
+/// that asks who one is, is sent there, removed, and comes back the same;
+/// a Compose project starts from it. The password is in no file, no
+/// argument and no output.
+#[test]
+#[ignore = "needs a Docker engine and SORITE_TEST_REGISTRY"]
+fn an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in() {
+    let Some(_engine) = engine() else { return };
+    let Ok(host) = std::env::var("SORITE_TEST_REGISTRY") else {
+        assert!(
+            std::env::var_os("DOCKER_REAL_REQUIRED").is_none(),
+            "SORITE_TEST_REGISTRY names none"
+        );
+        println!("skipped: no registry");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("images");
+    let first = made.shell_image(&base);
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(
+        root.join("Dockerfile"),
+        format!("FROM {first}\nCOPY word /word\nRUN --network=none echo said by it\nCMD [\"/bin/sh\", \"-c\", \"sleep 600\"]\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("word"), "plum").unwrap();
+    // Buildx would start this to say where the folder comes from.
+    let ran = base.join("ran");
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::write(
+        root.join(".git/config"),
+        format!("[core]\n\tfsmonitor = touch {}\n", ran.display()),
+    )
+    .unwrap();
+
+    let mut ide = session(&base);
+    // Any container opens the connection.
+    let waits = made.runs(&first, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &waits);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let find = |ide: &mut Ide, group: &str, label: &str| {
+        let parent = NodeId::parse(group).unwrap();
+        let mut found = None;
+        wait(ide, label, |ide| {
+            ide.service_expand(c, None);
+            ide.service_expand(c, Some(&parent));
+            let list = ide.service_children(c, Some(&parent));
+            found = list.and_then(|l| Some(l.nodes.iter().find(|n| n.label == label)?.id.clone()));
+            found.is_some()
+        });
+        found.unwrap()
+    };
+    let done = |end: OperationState| match end {
+        OperationState::Completed(said) => said,
+        other => panic!("{other:?}"),
+    };
+
+    let built = format!("{}:built", made.0);
+    let file = find(&mut ide, "builds", "Dockerfile");
+    let id = ide.service_files(ide_svc_docker::KIND)[0].file.id.clone();
+    let choice = [("image".to_owned(), built.clone())];
+    ide.service_choose_for_file(ide_svc_docker::KIND, &id, &choice.into())
+        .unwrap();
+    let stream = ide.service_open_stream(c, &file, "build").unwrap();
+    ide.service_streams_shown(&[stream].into());
+    let q = asked(&mut ide, c, "build", &file, &[]);
+    done(agreed(&mut ide, q.id));
+    wait(&mut ide, "the build output", |ide| {
+        let channel = ide.service_stream(stream).unwrap().channel.clone();
+        let lines = kept(ide, &channel);
+        lines.iter().any(|l| l.contains("COPY word /word"))
+            && lines.iter().any(|l| l.ends_with(" said by it"))
+            && lines.iter().any(|l| l.starts_with("Built "))
+    });
+    assert!(!ran.exists(), "nothing of the folder ran");
+    let id_of = |name: &str| docker(&["image", "inspect", name, "--format", "{{.Id}}"]);
+    let built_id = id_of(&built);
+
+    // Stopped on its way: nobody waits for the rest of it.
+    let dockerfile = std::fs::read_to_string(root.join("Dockerfile")).unwrap();
+    std::fs::write(
+        root.join("Dockerfile"),
+        format!("FROM {first}\nRUN --network=none echo begun; sleep 300\n"),
+    )
+    .unwrap();
+    let q = asked(&mut ide, c, "build", &file, &[]);
+    let op = ide.service_confirm(q.id).unwrap();
+    wait(&mut ide, "its first line", |ide| {
+        let channel = ide.service_stream(stream).unwrap().channel.clone();
+        kept(ide, &channel).iter().any(|l| l.ends_with(" begun"))
+    });
+    // The engine is on this computer, so what it runs is seen here.
+    let sleeps = || {
+        let all = Command::new("pgrep").args(["-fx", "sleep 300"]).output();
+        all.unwrap().status.success()
+    };
+    wait(&mut ide, "its program", |_| sleeps());
+    let since = Instant::now();
+    ide.service_cancel_operation(op);
+    wait(&mut ide, "the end", |ide| {
+        !ide.service_operation(op).unwrap().state.is_live()
+    });
+    println!("a build stopped after {:?}", since.elapsed());
+    let end = ide.service_operation(op).unwrap().state;
+    assert!(matches!(end, OperationState::Uncertain(_)), "{end:?}");
+    assert_eq!(id_of(&built), built_id, "the name stays where it was");
+    wait(&mut ide, "the builder to stop too", |_| !sleeps());
+    std::fs::write(root.join("Dockerfile"), dockerfile).unwrap();
+
+    // Without signing in the registry says no, and the person reads why.
+    let remote = format!("{host}/ana/{}:1", made.0);
+    let image = find(&mut ide, "images", &built);
+    let q = asked(&mut ide, c, "image-tag", &image, &[("name", &remote)]);
+    done(agreed(&mut ide, q.id));
+    assert_eq!(id_of(&remote), built_id);
+    let there = find(&mut ide, "images", &remote);
+    let q = asked(&mut ide, c, "image-push", &there, &[]);
+    let end = agreed(&mut ide, q.id);
+    assert!(matches!(&end, OperationState::Failed(_)), "{end:?}");
+
+    ide.service_sign_in(c, &host, REGISTRY_USER, "wrong-7")
+        .unwrap();
+    let push = |ide: &mut Ide| {
+        let there = find(ide, "images", &remote);
+        // The failed one before it is not looked at again.
+        ide.service_invoke(c, "image-push", &[there]).unwrap();
+        wait(ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let q = ide.service_confirmation().cloned().unwrap();
+        assert!(
+            q.changes
+                .contains(&format!("You are signed in to {host} as ana")),
+            "{q:?}"
+        );
+        agreed(ide, q.id)
+    };
+    let end = format!("{:?}", push(&mut ide));
+    assert!(end.contains("did not let ana in"), "{end}");
+    assert!(!end.contains("wrong-7"), "{end}");
+    ide.service_sign_in(c, &host, REGISTRY_USER, REGISTRY_PASSWORD)
+        .unwrap();
+    let said = done(push(&mut ide));
+    assert!(said.starts_with(&format!("{host} has it as ")), "{said}");
+
+    // Gone here, and back from there.
+    for name in [&remote, &built] {
+        let image = find(&mut ide, "images", name);
+        ide.service_invoke(c, "image-remove", &[image]).unwrap();
+        wait(&mut ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let q = ide.service_confirmation().unwrap().id;
+        done(agreed(&mut ide, q));
+    }
+    let left = docker(&["image", "ls", "-q", "--no-trunc"]);
+    assert!(!left.contains(&built_id));
+    let input = [("name".to_owned(), remote.clone())];
+    let group = NodeId::parse("images").unwrap();
+    ide.service_invoke_with(c, "image-pull", &[group], &input.into())
+        .unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let q = ide.service_confirmation().unwrap().id;
+    done(agreed(&mut ide, q));
+    assert_eq!(id_of(&remote), built_id, "the same image");
+
+    // A Compose project fetches it by itself, with the same sign-in.
+    docker(&["image", "rm", &remote]);
+    let project = made.0.clone();
+    std::fs::write(
+        root.join("compose.yaml"),
+        format!(
+            "name: {project}\nservices:\n  web:\n    image: {remote}\n    labels: [\"{}\"]\n    network_mode: none\n",
+            made.label()
+        ),
+    )
+    .unwrap();
+    let node = find(&mut ide, "projects", &project);
+    wait(&mut ide, "its file", |ide| {
+        let group = NodeId::parse("projects").unwrap();
+        ide.service_expand(c, Some(&group));
+        ide.service_children(c, Some(&group))
+            .is_some_and(|l| l.nodes.iter().any(|n| n.id == node && n.file.is_some()))
+    });
+    ide.service_invoke(c, "compose-up", &[node]).unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let q = ide.service_confirmation().cloned().unwrap();
+    let from = format!("Image {remote}: downloaded from {host}");
+    assert!(q.changes.contains(&from), "{q:?}");
+    assert_eq!(done(agreed(&mut ide, q.id)), "1 container runs");
+
+    // Nowhere in what Sorite keeps or wrote.
+    let mut folders = vec![base.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(path);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(!text.contains(REGISTRY_PASSWORD), "{}", path.display());
+            }
+        }
+    }
+    let said = format!("{:?}", ide.service_operations(c));
+    assert!(!said.contains(REGISTRY_PASSWORD));
 }
