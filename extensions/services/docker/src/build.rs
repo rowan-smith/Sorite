@@ -22,13 +22,14 @@ use ide_contracts::services::{
 };
 use ide_contracts::{
     ActionNeeds, CallContext, ContractError, DetailField, DetailSection, LineLevel, OperationEnd,
-    ProgramCall, ResourceNode, ServiceConnectionId,
+    ProgramCall, ResourceNode, RunRequest, ServiceConnectionId,
 };
 use serde::Deserialize;
 
 use crate::hash::{Hash, hex};
 use crate::images;
 use crate::registry::{self, SignIn};
+use crate::runs::{self, in_folder};
 use crate::tree::{self, short};
 
 /// The kind of file, as the manifest calls it.
@@ -112,18 +113,40 @@ fn usual_name(file: &Path) -> String {
 impl Source {
     fn of(to: &ConnectionContext, id: &str) -> Result<Self, ContractError> {
         let mut opened = to.files.open(id)?;
-        let file = opened.path;
+        let context = opened.files.remove("folder").and_then(|mut f| f.pop());
+        Self::read(opened.path, context, |key| {
+            let value = opened.settings.remove(key)?;
+            (!value.trim().is_empty()).then(|| value.trim().to_owned())
+        })
+    }
+
+    /// The Dockerfile of a run configuration. Its image has a name that no
+    /// other has, and goes with the run.
+    fn of_run(request: &RunRequest) -> Result<Self, ContractError> {
+        let one = |key: &str| {
+            let value = request.settings.get(key)?.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        };
+        let file = one("file").ok_or_else(|| unavailable("it names no Dockerfile"))?;
+        let context = one("context").map(|f| in_folder(request, &f)).transpose()?;
+        Self::read(in_folder(request, &file)?, context, |key| match key {
+            "image" => Some(runs::image_of(&request.mark)),
+            key => one(key),
+        })
+    }
+
+    fn read(
+        file: PathBuf,
+        context: Option<PathBuf>,
+        mut one: impl FnMut(&str) -> Option<String>,
+    ) -> Result<Self, ContractError> {
         if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_READ) {
             return Err(ContractError::limit("the text of a Dockerfile"));
         }
         let text = std::fs::read(&file)
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(|| unavailable("it cannot be read as text"))?;
-        let mut one = |key: &str| {
-            let value = opened.settings.remove(key)?;
-            (!value.trim().is_empty()).then(|| value.trim().to_owned())
-        };
+            .ok_or_else(|| unavailable("the Dockerfile cannot be read as text"))?;
         let name = one("image").unwrap_or_else(|| usual_name(&file));
         registry::image_name(&name)?;
         if name.contains('@') {
@@ -162,10 +185,7 @@ impl Source {
             return Err(ContractError::limit("build arguments"));
         }
         let newest = one("newest").is_some_and(|v| v == "true");
-        let context = opened
-            .files
-            .remove("folder")
-            .and_then(|mut f| f.pop())
+        let context = context
             .or_else(|| file.parent().map(Path::to_path_buf))
             .ok_or(ContractError::Stale)?;
         if !context.is_dir() {
@@ -444,6 +464,46 @@ fn plan(to: &ConnectionContext, source: &Source) -> Result<Plan, ContractError> 
         key: hex(&hash.end()),
         sign_ins,
     })
+}
+
+/// The build of a run configuration: what it does, the plan it is bound to,
+/// and what the person agrees to beyond the text of the Dockerfile.
+pub struct ForRun {
+    pub lines: Vec<String>,
+    pub key: String,
+    pub terms: Vec<String>,
+    /// The folder it is built from, for the person.
+    pub from: String,
+}
+
+pub fn for_run(to: &ConnectionContext, request: &RunRequest) -> Result<ForRun, ContractError> {
+    let source = Source::of_run(request)?;
+    let uses = source.uses();
+    let mut terms: Vec<String> = uses.images.iter().chain(&uses.reader).cloned().collect();
+    terms.push(uses.unclear.to_string());
+    let Plan { lines, key, .. } = plan(to, &source)?;
+    Ok(ForRun {
+        lines,
+        key,
+        terms,
+        from: source.context.display().to_string(),
+    })
+}
+
+/// Build the image of a run, as it was planned.
+pub fn begin_run(
+    cx: &CallContext,
+    to: &ConnectionContext,
+    request: &RunRequest,
+    outputs: &Arc<Outputs>,
+    progress: &OperationSink,
+) -> Result<OperationEnd, ContractError> {
+    let source = Source::of_run(request)?;
+    // Its output is that of the file, for whoever looks there.
+    let same = |f: &&ServiceFile| to.files.open(&f.id).is_ok_and(|o| o.path == source.file);
+    let id = files(to).iter().find(same).map(|f| f.id.clone());
+    let id = id.unwrap_or_else(|| source.file.display().to_string());
+    carry_out(cx, to, &id, source, outputs, progress)
 }
 
 pub fn needs(to: &ConnectionContext, file: &str) -> Result<ActionNeeds, ContractError> {
@@ -770,6 +830,18 @@ pub fn invoke(
     outputs: &Arc<Outputs>,
     progress: &OperationSink,
 ) -> Result<OperationEnd, ContractError> {
+    carry_out(cx, to, file, Source::of(to, file)?, outputs, progress)
+}
+
+/// Build what the person agreed to. What it writes is kept under `file`.
+fn carry_out(
+    cx: &CallContext,
+    to: &ConnectionContext,
+    file: &str,
+    source: Source,
+    outputs: &Arc<Outputs>,
+    progress: &OperationSink,
+) -> Result<OperationEnd, ContractError> {
     let key = (to.connection, file.to_owned());
     if !outputs.begin(&key) {
         return Err(unavailable("it is being built already"));
@@ -783,7 +855,6 @@ pub fn invoke(
     }
     let _ends = Ends(outputs, &key);
     let started = Instant::now();
-    let source = Source::of(to, file)?;
     let plan = plan(to, &source)?;
     if to.agreed.as_deref() != Some(&*plan.key) {
         return Err(ContractError::Stale);

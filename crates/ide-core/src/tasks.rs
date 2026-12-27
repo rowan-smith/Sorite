@@ -16,7 +16,7 @@ use crate::invalidations::Invalidation;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -768,6 +768,7 @@ impl Ide {
             env: Vec::new(),
             configuration: None,
             terminal: false,
+            problems: None,
         })
     }
 
@@ -2411,7 +2412,7 @@ fn prepare(
             args.clone(),
             root.to_path_buf(),
             Vec::new(),
-            Box::new(RawOutput),
+            crate::problem_format::parser(config.problems, &[]),
         ),
         (TaskCommand::Provider { task, .. }, Some((provider, project))) => {
             let descriptor = TaskDescriptor {
@@ -2742,7 +2743,12 @@ fn make(root: &Path, step: &Preparation) -> Result<(), String> {
 fn prepare_service(asked: &Preparing<'_>) -> Result<Prepared, String> {
     let config = asked.config;
     let TaskCommand::Service {
-        program, args, env, ..
+        program,
+        args,
+        env,
+        input,
+        folders,
+        ..
     } = &config.command
     else {
         return Err("not a service's command".into());
@@ -2769,12 +2775,15 @@ fn prepare_service(asked: &Preparing<'_>) -> Result<Prepared, String> {
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
         .collect();
     spec.env_policy = ide_process::EnvPolicy::Minimal;
-    spec.stdin = Input::Null;
+    spec.stdin = match input {
+        Some(_) => Input::Piped,
+        None => Input::Null,
+    };
     spec.stdout = OutputMode::Piped;
     spec.stderr = ErrorMode::Piped;
     Ok(Prepared {
         spec,
-        parser: Box::new(RawOutput),
+        parser: crate::problem_format::parser(config.problems, folders),
         before: Vec::new(),
         agent: None,
     })
@@ -2953,6 +2962,17 @@ fn launch(
         }
     }
     log::info!("task {} started: {}", run.config.id, program.display());
+    if let TaskCommand::Service {
+        input: Some(input), ..
+    } = &run.config.command
+        && let Some(mut pipe) = handle.take_stdin()
+    {
+        let input = input.clone();
+        // On its own: a program that does not read holds nothing up.
+        let _ = std::thread::Builder::new()
+            .name("task-input".into())
+            .spawn(move || pipe.write_all(input.bytes()));
+    }
     let readers: Vec<_> = [
         handle
             .take_stdout()

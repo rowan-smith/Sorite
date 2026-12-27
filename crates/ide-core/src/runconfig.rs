@@ -400,6 +400,10 @@ pub struct RunConfiguration {
     pub profile_kind: ProfileMeasure,
     #[serde(default)]
     pub console: Console,
+    /// Custom and service: how the command writes problems (DS-015); not
+    /// looked for when not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<crate::problem_format::ProblemFormat>,
     /// A page to open once started (the person's browser; never fetched).
     /// Page: the page to debug, on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -444,6 +448,7 @@ impl RunConfiguration {
             launch_profile: None,
             profile_kind: ProfileMeasure::Cpu,
             console: Console::default(),
+            problems: None,
             browser: None,
             process: None,
             endpoint: None,
@@ -474,6 +479,14 @@ impl RunConfiguration {
             (
                 self.console != Console::default() && !starts,
                 "the terminal",
+            ),
+            (
+                self.problems.is_some() && !matches!(self.kind, K::Custom | K::Service),
+                "how problems are written",
+            ),
+            (
+                self.problems.is_some() && starts && self.console == Console::Terminal,
+                "how problems are written, in a terminal",
             ),
             (
                 self.browser.is_some() && !starts && !matches!(self.kind, K::Service | K::Page),

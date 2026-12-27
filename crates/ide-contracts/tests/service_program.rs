@@ -27,6 +27,7 @@ fn program() -> ServiceProgram {
                 then: Vec::new(),
                 signs_in: false,
                 own_settings: false,
+                ends_options: false,
             },
             ServiceCommand {
                 id: "replace".into(),
@@ -38,6 +39,7 @@ fn program() -> ServiceProgram {
                 then: Vec::new(),
                 signs_in: false,
                 own_settings: false,
+                ends_options: false,
             },
         ],
     }
@@ -243,6 +245,7 @@ fn with_planner() -> ServiceProgram {
         then: vec!["plan".into(), "--no-clean".into()],
         signs_in: false,
         own_settings: false,
+        ends_options: false,
     });
     p
 }
@@ -285,6 +288,46 @@ fn options_before_the_last_words_are_options_and_none_that_is_refused() {
     // A command without such a place takes none.
     let call = ProgramCall::new("list", ["x"]).with_options(["--all"]);
     assert!(p.arguments("here", None, &call, &[]).is_err());
+}
+
+/// What comes after `--` is for the program inside, so nothing is refused
+/// there. Before it every option is whole: none can take the `--` away.
+#[test]
+fn a_command_that_starts_another_ends_its_options_first() {
+    let mut p = program();
+    p.commands.push(ServiceCommand {
+        id: "hand".into(),
+        words: vec!["hand".into()],
+        classes: vec![ServiceClass::Inspect],
+        refuse: vec!["--at".into(), "-c".into()],
+        local: false,
+        tool: None,
+        then: Vec::new(),
+        signs_in: false,
+        own_settings: false,
+        ends_options: true,
+    });
+    let arguments = |p: &ServiceProgram, args: &[&str]| {
+        let call = ProgramCall::new("hand", args.iter().copied());
+        p.arguments("here", None, &call, &[])
+    };
+    let good = ["--name=x", "--", "sh", "-c", "--at=there"];
+    let all = arguments(&p, &good).unwrap();
+    assert!(all.ends_with(&good.map(str::to_owned)), "{all:?}");
+    for wrong in [
+        &["--at=there", "--", "sh"][..],
+        &["--name", "--", "--at=there"],
+        &["-n=x", "--", "sh"],
+        &["x", "--", "sh"],
+        // Without an end nothing is for another program.
+        &["sh", "-c"],
+        &["--at=there"],
+    ] {
+        assert!(arguments(&p, wrong).is_err(), "{wrong:?}");
+    }
+    // Only a command that declares it.
+    p.commands.last_mut().unwrap().ends_options = false;
+    assert!(arguments(&p, &good).is_err());
 }
 
 #[test]

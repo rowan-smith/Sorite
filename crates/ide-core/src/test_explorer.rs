@@ -1839,6 +1839,7 @@ impl crate::Ide {
                     env: Vec::new(),
                     configuration: None,
                     terminal: false,
+                    problems: None,
                 };
                 let build = self.run_task_config(config)?;
                 let run = self.test_run_started(project, kind, Some(build));

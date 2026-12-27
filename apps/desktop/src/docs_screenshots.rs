@@ -4220,6 +4220,123 @@ fn volumes_and_networks(theme: &str) {
     agree(&mut h, q);
 }
 
+/// A check that runs in a container, and a database that starts before a
+/// program of this computer. Needs what [`compose_project`] needs.
+fn engine_runs(theme: &str) {
+    use ide_core::commands::ids;
+    use ide_core::problem_format::ProblemFormat;
+    use ide_core::run_sessions::RunMode;
+    use ide_core::runconfig::{Component, Readiness, RunConfiguration, RunKind, Scope, ServiceRun};
+    let ws = example(theme, "rust")
+        .file(
+            "compose.yaml",
+            "name: orders\n\
+             services:\n\
+             \x20 db:\n\
+             \x20   image: shop-db:16\n\
+             \x20   command: [\"/app\"]\n\
+             \x20   healthcheck: { test: [\"CMD\", \"/app\", \"0\"], interval: 1s }\n",
+        )
+        .file(
+            "check.sh",
+            "echo 'src/lib.rs:4:5: warning: this price is never rounded'\n",
+        );
+    let mut h = engine_with_files(&ws, "src/lib.rs");
+    let kind = h.state().ide.service_kinds()[0].descriptor.id.clone();
+    let in_engine = |id: &str, name: &str, run: &str, settings: &[(&str, &str)]| {
+        let mut c = RunConfiguration::new(id, name, RunKind::Service);
+        c.service = Some(ServiceRun {
+            service: kind.as_str().to_owned(),
+            run: Some(run.into()),
+            settings: settings
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..ServiceRun::default()
+        });
+        c
+    };
+    let mut check = in_engine(
+        "check",
+        "Check the shop",
+        "container",
+        &[
+            ("image", "shop-api:1.4"),
+            ("command", "sh\ncheck.sh"),
+            ("folder", "read"),
+            ("network", "none"),
+        ],
+    );
+    check.problems = Some(ProblemFormat::Colons);
+    let db = in_engine("db", "Database", "compose", &[("file", "compose.yaml")]);
+    let mut api = RunConfiguration::new("api", "Shop", RunKind::Custom);
+    api.program = Some("sh".into());
+    let script = "echo The shop is open; exec sleep 600";
+    api.args = vec!["-c".into(), script.into()];
+    let mut all = RunConfiguration::new("all", "Shop with its database", RunKind::Compound);
+    let part = |id: &str, after: &[&str], ready| Component {
+        configuration: id.into(),
+        after: after.iter().map(|a| (*a).to_owned()).collect(),
+        ready,
+        timeout: None,
+    };
+    all.components = vec![
+        part("db", &[], Readiness::Healthy),
+        part("api", &["db"], Readiness::Started),
+    ];
+    for c in [check, db, api, all] {
+        let ide = &mut h.state_mut().ide;
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    let ctx = h.ctx.clone();
+    for (id, shot) in [
+        ("check", "guides/services/run-container"),
+        ("db", "guides/services/run-compose"),
+    ] {
+        h.state_mut().ide.select_run_configuration(id).unwrap();
+        h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+        let terms = |app: &SoriteApp| {
+            let preview = app.ide.run_configuration_preview(id, RunMode::Run);
+            preview.ok().and_then(|p| p.components[0].agree.clone())
+        };
+        wait_until(&mut h, "the preview", |app| terms(app).is_some());
+        let terms = terms(h.state()).unwrap();
+        settle(&mut h);
+        if id == "check" {
+            shoot(&mut h, shot, theme);
+        }
+        h.get_by_label_contains("Agree for").scroll_to_me();
+        settle(&mut h);
+        shoot(&mut h, &format!("{shot}-preview"), theme);
+        let ide = &mut h.state_mut().ide;
+        ide.agree_to_service_run(id, &terms).unwrap();
+        h.state_mut().dialog = None;
+        settle(&mut h);
+    }
+    let ide = &mut h.state_mut().ide;
+    ide.select_run_configuration("all").unwrap();
+    let session = ide.start_run_configuration("all", RunMode::Run).unwrap();
+    let writes = |app: &SoriteApp, text: &str| {
+        let stream = ide_core::languages::provider::OutputStream::Stdout;
+        app.ide
+            .task_runs()
+            .iter()
+            .filter_map(|r| app.ide.task_output(r.id, stream))
+            .any(|t| t.contains(text))
+    };
+    h.state_mut().show_view("tasks");
+    wait_until(&mut h, "both", |app| {
+        writes(app, "listening on") && writes(app, "is open")
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/services/run-compound", theme);
+    h.state_mut().ide.stop_run_session(&session).unwrap();
+    wait_until(&mut h, "the end", |app| {
+        app.ide.run_session(&session).unwrap().is_finished()
+    });
+    service_done(&mut h);
+}
+
 /// What can be done with a container, on the connection of
 /// [`bundled_service`].
 fn containers(h: &mut Harness<'static, SoriteApp>, theme: &str) {
@@ -5038,6 +5155,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/services/compose", compose_project, BOTH),
     ("guides/services/build", images_and_registries, BOTH),
     ("guides/services/volume", volumes_and_networks, BOTH),
+    ("guides/services/run-container", engine_runs, BOTH),
     (
         "architecture/services/terminal-question",
         service_runs,

@@ -300,6 +300,15 @@ pub struct ConnectionInfo {
     pub summary: String,
 }
 
+/// How the first part of a run ended. Since 1.7.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunBegun {
+    pub end: OperationEnd,
+    /// What the run is about, when it is not only what it created: these
+    /// tell whether it is well.
+    pub about: Vec<NodeId>,
+}
+
 /// A service.
 pub trait ServiceProvider: Send + Sync {
     /// Where the connection leads right now, in words that change when it
@@ -441,6 +450,20 @@ pub trait ServiceProvider: Send + Sync {
         _connection: &ConnectionContext,
         _request: &RunRequest,
     ) -> Result<RunPlan, ContractError> {
+        Err(ContractError::Unsupported)
+    }
+
+    /// Do what has to be done before the command of a run whose plan says
+    /// so ([`RunPlan::begins`], in [`ConnectionContext::agreed`]), once.
+    /// Everything it creates carries the mark. The command runs only after
+    /// it completed. Since 1.7.
+    fn begin_run(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+        _request: &RunRequest,
+        _progress: &OperationSink,
+    ) -> Result<RunBegun, ContractError> {
         Err(ContractError::Unsupported)
     }
 

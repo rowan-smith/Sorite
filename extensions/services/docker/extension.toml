@@ -369,6 +369,67 @@ placement = ["context_menu"]
 confirm = "Only the networks named here are removed."
 plans = true
 
+# What a run configuration can start. Each is asked about once: it runs what
+# is in an image, a Dockerfile or a project. What it creates has its mark
+# and is removed when it ends.
+[[contributes.services.run_types]]
+id = "container"
+title = "A container"
+classes = ["operate", "execute", "destroy"]
+fields = [
+  { id = "image", title = "Image", required = true, hint = "For example node:24" },
+  { id = "command", title = "Command", kind = "lines", hint = "One argument on each line. Empty for the image's own" },
+  { id = "ports", title = "Ports", kind = "lines", hint = "8080:80, this computer's first, one on each line. Only this computer can reach them, unless an address comes before" },
+  { id = "folder", title = "The workspace folder", kind = "choice", values = [
+    { id = "none", title = "Not in the container" },
+    { id = "read", title = "It can read it" },
+    { id = "change", title = "It can change it" },
+  ] },
+  { id = "inside", title = "Where the folder is inside", hint = "Empty for /work" },
+  { id = "mounts", title = "Other mounts", kind = "lines", hint = "data:/var/lib/data for a volume or ./web:/srv:ro for a folder, one on each line" },
+  { id = "workdir", title = "Working folder inside", hint = "Empty for the workspace folder's, or the image's own" },
+  { id = "user", title = "User inside", hint = "Empty for the image's own, or for example 1000:1000" },
+  { id = "network", title = "Network", hint = "Empty for the usual one" },
+]
+
+[[contributes.services.run_types]]
+id = "dockerfile"
+title = "A Dockerfile, built first"
+classes = ["operate", "execute", "destroy"]
+fields = [
+  { id = "file", title = "Dockerfile", kind = "path", required = true, hint = "From the workspace folder" },
+  { id = "context", title = "Folder it is built from", kind = "path", hint = "From the workspace folder, . for all of it. Empty for the Dockerfile's own" },
+  { id = "stage", title = "Stage", hint = "Empty for the last one" },
+  { id = "platform", title = "Platform", hint = "Empty for the engine's own, or for example linux/arm64" },
+  { id = "args", title = "Build arguments", kind = "lines", hint = "NAME=value, one on each line. Never a password" },
+  { id = "newest", title = "Look for newer base images", kind = "flag" },
+  { id = "command", title = "Command", kind = "lines", hint = "One argument on each line. Empty for the image's own" },
+  { id = "ports", title = "Ports", kind = "lines", hint = "8080:80, this computer's first, one on each line. Only this computer can reach them, unless an address comes before" },
+  { id = "folder", title = "The workspace folder", kind = "choice", values = [
+    { id = "none", title = "Not in the container" },
+    { id = "read", title = "It can read it" },
+    { id = "change", title = "It can change it" },
+  ] },
+  { id = "inside", title = "Where the folder is inside", hint = "Empty for /work" },
+  { id = "mounts", title = "Other mounts", kind = "lines", hint = "data:/var/lib/data for a volume or ./web:/srv:ro for a folder, one on each line" },
+  { id = "workdir", title = "Working folder inside", hint = "Empty for the workspace folder's, or the image's own" },
+  { id = "user", title = "User inside", hint = "Empty for the image's own, or for example 1000:1000" },
+  { id = "network", title = "Network", hint = "Empty for the usual one" },
+]
+
+[[contributes.services.run_types]]
+id = "compose"
+title = "A Compose project"
+classes = ["operate", "execute", "destroy"]
+fields = [
+  { id = "file", title = "Compose file", kind = "path", required = true, hint = "From the workspace folder" },
+  { id = "services", title = "Services", hint = "With a comma between them. Empty for all, with what they need" },
+  { id = "files", title = "Other files", kind = "files", hint = "One on each line, each changes those before it. Empty for the usual override file" },
+  { id = "env", title = "Files with variables", kind = "files", hint = "One on each line. Empty for .env" },
+  { id = "profiles", title = "Profiles", hint = "With a comma between them" },
+  { id = "name", title = "Project name", hint = "Empty for the one Compose chooses" },
+]
+
 [[contributes.services.streams]]
 id = "build"
 title = "Build output"
@@ -529,6 +590,16 @@ id = "remove"
 words = ["container", "rm"]
 classes = ["destroy"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+# Attached, for a run configuration. What comes after `--` is the image and
+# the command inside it. Everything here that could give it more than the
+# question tells of is refused.
+[[contributes.services.program.commands]]
+id = "run"
+words = ["container", "run", "--rm", "--pull=never"]
+classes = ["operate", "execute"]
+ends_options = true
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--rm", "--pull", "--detach", "-d", "--restart", "--privileged", "--cap-add", "--security-opt", "--device", "--device-cgroup-rule", "--gpus", "--runtime", "--use-api-socket", "--volume", "-v", "--volumes-from", "--volume-driver", "--pid", "--ipc", "--uts", "--userns", "--cgroupns", "--cgroup-parent", "--env-file", "--label-file", "--cidfile", "--publish-all", "-P", "--log-driver", "--sysctl", "--link", "--tty", "-t"]
 
 [[contributes.services.program.commands]]
 id = "exec"
@@ -716,6 +787,15 @@ then = ["up", "--detach", "--no-build", "--pull=never", "--no-deps", "--remove-o
 classes = ["inspect"]
 refuse = ["--dry-run", "--build", "--pull", "--remove-orphans"]
 
+# The same for a run configuration, which replaces no container.
+[[contributes.services.program.commands]]
+id = "compose-try-run"
+tool = "docker-compose"
+words = ["--dry-run", "--progress=json"]
+then = ["up", "--detach", "--no-build", "--pull=never", "--no-deps", "--no-recreate", "--remove-orphans=false"]
+classes = ["inspect"]
+refuse = ["--dry-run", "--build", "--pull", "--no-recreate", "--force-recreate", "--remove-orphans"]
+
 [[contributes.services.program.commands]]
 id = "compose-try-down"
 tool = "docker-compose"
@@ -775,4 +855,12 @@ id = "compose-logs"
 tool = "docker-compose"
 words = ["--ansi=never"]
 then = ["logs", "--follow", "--timestamps", "--no-color"]
+classes = ["inspect"]
+
+# What the services of a run configuration write, until all have ended.
+[[contributes.services.program.commands]]
+id = "compose-run-logs"
+tool = "docker-compose"
+words = ["--ansi=never"]
+then = ["logs", "--follow", "--no-color", "--tail=1000"]
 classes = ["inspect"]

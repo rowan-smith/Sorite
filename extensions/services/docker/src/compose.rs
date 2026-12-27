@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex};
 
 use ide_contracts::services::{
     ConnectionContext, ExecBody, ExecEnd, ExecOutput, ExecRequest, LineSink, OperationSink,
-    ServiceFile,
+    RunBegun, ServiceFile,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Cell, ContractError, DetailField, DetailSection, OperationEnd,
-    ProgramCall, ServiceClass,
+    ProgramCall, RunPlan, RunRequest, ServiceClass,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ use crate::hash::{Hash, hex};
 use crate::inspect::said;
 use crate::reach;
 use crate::registry;
+use crate::runs::{MARK_LABEL, in_folder};
 use crate::tree::{self, Container};
 
 /// The kind of file, as the manifest calls it.
@@ -471,6 +472,9 @@ impl Known {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wish {
     Up,
+    /// For a run configuration: what is there stays as it is, and what is
+    /// created goes with the run.
+    Run,
     Rebuild,
     Scale(u32),
 }
@@ -532,6 +536,20 @@ fn prepare(
         Some(_) => return Err(ContractError::Stale),
         None => model.services.keys().map(String::as_str).collect(),
     };
+    let asked: Vec<String> = asked.into_iter().map(str::to_owned).collect();
+    arrange(&source, wish, &asked, text, model, warnings)
+}
+
+/// The order for these services of a resolved project.
+fn arrange(
+    source: &Source,
+    wish: Wish,
+    asked: &[String],
+    text: Vec<u8>,
+    model: Model,
+    warnings: Vec<String>,
+) -> Result<Prepared, ContractError> {
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
     if asked.is_empty() {
         return Err(unavailable(
             "it has no service to start. Its services may all belong to profiles you did not choose",
@@ -546,7 +564,7 @@ fn prepare(
         return Err(unavailable(why));
     }
     let mut options = vec![
-        format!("--project-name={project}"),
+        format!("--project-name={}", model.name),
         with_path("project-directory", &source.folder)?,
         "--file=-".to_owned(),
     ];
@@ -558,7 +576,7 @@ fn prepare(
         }
     }
     let mut args: Vec<String> = match (wish, asked.as_slice()) {
-        (Wish::Up, _) => Vec::new(),
+        (Wish::Up | Wish::Run, _) => Vec::new(),
         (Wish::Rebuild, _) => vec!["--build".into()],
         (Wish::Scale(n), [one]) => vec!["--no-deps".into(), format!("--scale={one}={n}")],
         (Wish::Scale(_), _) => return Err(ContractError::Unsupported),
@@ -682,6 +700,24 @@ impl Effects {
     }
 }
 
+/// The order with no service that waits for the end of another. Compose
+/// before 5 also waits for that when it only says what it would do, and
+/// what never starts never ends. The conditions change nothing of what is
+/// created or replaced.
+fn without_ends(text: &[u8]) -> Result<Vec<u8>, ContractError> {
+    let mut all: Value = serde_json::from_slice(text).map_err(|_| ContractError::Stale)?;
+    let services = all.get_mut("services").and_then(Value::as_object_mut);
+    for service in services.into_iter().flat_map(|all| all.values_mut()) {
+        let needs = service.get_mut("depends_on").and_then(Value::as_object_mut);
+        for need in needs.into_iter().flat_map(|all| all.values_mut()) {
+            if need["condition"] == "service_completed_successfully" {
+                need["condition"] = "service_started".into();
+            }
+        }
+    }
+    serde_json::to_vec(&all).map_err(|_| ContractError::Unsupported)
+}
+
 /// Ask Compose what it would do. Nothing happens, no registry is asked and
 /// no image is built: the manifest says so in the command itself.
 fn try_out(
@@ -691,7 +727,7 @@ fn try_out(
     args: Vec<String>,
 ) -> Result<Effects, ContractError> {
     let end = to.program.run(ExecRequest {
-        body: Some(ExecBody::new(order.text.clone())),
+        body: Some(ExecBody::new(without_ends(&order.text)?)),
         ..ExecRequest::new(
             ProgramCall::new(command, args).with_options(order.options.iter().cloned()),
         )
@@ -830,11 +866,43 @@ fn needs_with_file(
     project: &str,
     service: Option<&str>,
 ) -> Result<ActionNeeds, ContractError> {
+    let prepared = prepare(to, known, wish, project, service)?;
+    let Told {
+        effects, able, ids, ..
+    } = told(to, wish, &prepared)?;
+    let mut more = ids;
+    more.extend(able.iter().map(|(name, what)| format!("{name} {what}")));
+    let plan = agreed(&prepared.order, &effects, &more);
+    Ok(ActionNeeds {
+        classes: effects
+            .destroys
+            .then_some(ServiceClass::Destroy)
+            .into_iter()
+            .collect(),
+        elevated: reach::told(&able),
+        changes: effects.lines,
+        plan: Some(plan),
+    })
+}
+
+/// What an order does, in words.
+struct Told {
+    effects: Effects,
+    /// What each service can do outside itself.
+    able: Vec<(String, String)>,
+    /// The images it is about, and the text of what builds them.
+    ids: Vec<String>,
+    /// The containers of the project before it.
+    there: Vec<Container>,
+}
+
+fn told(to: &ConnectionContext, wish: Wish, prepared: &Prepared) -> Result<Told, ContractError> {
     let Prepared {
         order,
         resolved: model,
         warnings,
-    } = prepare(to, known, wish, project, service)?;
+    } = prepared;
+    let project = model.name.as_str();
     let there = tree::members(to, project)?;
     // What comes from elsewhere first is not tried out: Compose would ask
     // a registry even then.
@@ -847,7 +915,7 @@ fn needs_with_file(
     for name in &order.services {
         let service = &model.services[name];
         let wanted = model.image(name);
-        let (has, how) = image_first(to, &model, wish, name)?;
+        let (has, how) = image_first(to, model, wish, name)?;
         ids.push(format!("{wanted} {}", has.unwrap_or_default()));
         lines.push(match how {
             First::Nothing => {
@@ -890,6 +958,10 @@ fn needs_with_file(
         let mut any = false;
         for c in there.iter().filter(|c| c.service == *name) {
             any = true;
+            if wish == Wish::Run {
+                lines.push(format!("Container {}: stays the one it is", c.name()));
+                continue;
+            }
             effects.destroys = true;
             lines.push(format!(
                 "Container {}: replaced when its image is another one then. What was written \
@@ -908,7 +980,11 @@ fn needs_with_file(
         }
         args.push("--".into());
         args.extend(ready);
-        let tried = try_out(to, "compose-try-up", &order, args)?;
+        let command = match wish {
+            Wish::Run => "compose-try-run",
+            _ => "compose-try-up",
+        };
+        let tried = try_out(to, command, order, args)?;
         effects.destroys |= tried.destroys;
         lines.extend(tried.lines);
     }
@@ -923,23 +999,16 @@ fn needs_with_file(
             format!("Containers of {project} were started from {f}. They become this project's")
         })
         .collect();
-    first.extend(warnings);
+    first.extend(warnings.iter().cloned());
     first.append(&mut lines);
     first.extend(sign_ins);
     effects.lines = first;
-    let able = reach::of_project(to, &model, &order.services)?;
-    let mut more = ids;
-    more.extend(able.iter().map(|(name, what)| format!("{name} {what}")));
-    let plan = agreed(&order, &effects, &more);
-    Ok(ActionNeeds {
-        classes: effects
-            .destroys
-            .then_some(ServiceClass::Destroy)
-            .into_iter()
-            .collect(),
-        elevated: reach::told(&able),
-        changes: effects.lines,
-        plan: Some(plan),
+    let able = reach::of_project(to, model, &order.services)?;
+    Ok(Told {
+        effects,
+        able,
+        ids,
+        there,
     })
 }
 
@@ -1133,6 +1202,32 @@ pub fn invoke(
     if let Some((model, wish)) = model {
         sign_in(to, &model, wish, &order.services)?;
     }
+    let services = order.services.clone();
+    if let Some(unknown) = carry_out(to, command, order, progress)? {
+        return Ok(Some(unknown));
+    }
+    let Ok(mut now) = tree::members(to, project) else {
+        return Ok(Some(OperationEnd::Uncertain {
+            reason: "the engine did not answer afterwards".into(),
+        }));
+    };
+    now.retain(|c| services.contains(&c.service));
+    Ok(Some(OperationEnd::Completed {
+        message: if is_down {
+            taken_down(&now)
+        } else {
+            started(&now)
+        },
+    }))
+}
+
+/// Give Compose the order, once. `Some`: nobody knows how far it came.
+fn carry_out(
+    to: &ConnectionContext,
+    command: &str,
+    order: Order,
+    progress: &OperationSink,
+) -> Result<Option<OperationEnd>, ContractError> {
     progress.progress(None, "Waiting for Docker Compose");
     // Compose tells what it does in both outputs; what went wrong is kept.
     let wrong: Arc<Mutex<VecDeque<String>>> = Arc::default();
@@ -1192,19 +1287,303 @@ pub fn invoke(
             reason: format!("Docker Compose said: {wrong}. What it did before that stays"),
         });
     }
-    let Ok(mut now) = tree::members(to, project) else {
-        return Ok(Some(OperationEnd::Uncertain {
-            reason: "the engine did not answer afterwards".into(),
-        }));
+    Ok(None)
+}
+
+// ---- in a run configuration -------------------------------------------------
+
+/// The file that changes this one when nobody chose others.
+fn usual_override(file: &Path) -> Option<PathBuf> {
+    let stem = file.file_stem()?.to_str()?;
+    ["yaml", "yml"]
+        .into_iter()
+        .map(|end| file.with_file_name(format!("{stem}.override.{end}")))
+        .find(|f| f.is_file())
+}
+
+/// The project a run configuration describes.
+fn source_of_run(request: &RunRequest) -> Result<(Source, Vec<String>), ContractError> {
+    let one = |key: &str| request.settings.get(key).map_or("", |v| v.trim());
+    let words = |key: &str| -> Vec<String> {
+        one(key)
+            .split([',', ' ', '\n'])
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
-    now.retain(|c| order.services.contains(&c.service));
-    Ok(Some(OperationEnd::Completed {
-        message: if is_down {
-            taken_down(&now)
+    let files = |key: &str| -> Result<Vec<PathBuf>, ContractError> {
+        let lines = one(key).lines().map(str::trim).filter(|l| !l.is_empty());
+        lines.map(|l| in_folder(request, l)).collect()
+    };
+    if !request.variables.is_empty() {
+        return Err(unavailable(
+            "a Compose project takes its variables from its files, not from the configuration",
+        ));
+    }
+    let file = in_folder(request, one("file"))?;
+    let mut with = files("files")?;
+    if with.is_empty() {
+        with.extend(usual_override(&file));
+    }
+    let folder = file.parent().unwrap_or(&file).to_path_buf();
+    let mut env = files("env")?;
+    let usual = folder.join(".env");
+    if env.is_empty() && usual.is_file() {
+        env.push(usual);
+    }
+    let (profiles, services) = (words("profiles"), words("services"));
+    let name = Some(one("name").to_owned()).filter(|n| !n.is_empty());
+    if let Some(wrong) = profiles
+        .iter()
+        .chain(&services)
+        .chain(&name)
+        .find(|p| !is_word(p))
+    {
+        return Err(unavailable(format!(
+            "`{wrong}` is not a name Compose takes"
+        )));
+    }
+    let source = Source {
+        folder,
+        files: std::iter::once(file).chain(with).collect(),
+        env,
+        profiles,
+        name,
+    };
+    Ok((source, services))
+}
+
+/// The resolved project with the mark of a run on the containers and the
+/// networks it would create, and on nothing else.
+///
+/// A network that is there keeps what it has: with another label, Compose
+/// takes it for a changed one and replaces it, whoever is in it. One that
+/// another run made has that run's mark, which has to be written too.
+fn marked(
+    resolved: &[u8],
+    services: &[String],
+    mark: &str,
+    networks: &BTreeMap<String, String>,
+) -> Result<Vec<u8>, ContractError> {
+    let mut all: Value = serde_json::from_slice(resolved).map_err(|_| ContractError::Stale)?;
+    let label = |value: Option<&mut Value>, mark: &str| -> Result<(), ContractError> {
+        let value = value.and_then(Value::as_object_mut);
+        let value = value.ok_or(ContractError::Unsupported)?;
+        let labels = value.entry("labels").or_insert_with(|| json!({}));
+        if labels.is_null() {
+            *labels = json!({});
+        }
+        let labels = labels.as_object_mut().ok_or(ContractError::Unsupported)?;
+        labels.insert(MARK_LABEL.into(), json!(mark));
+        Ok(())
+    };
+    for name in services {
+        label(
+            all.pointer_mut("/services").and_then(|s| s.get_mut(name)),
+            mark,
+        )?;
+    }
+    let project = text(&all, "name").to_owned();
+    let made = all.get_mut("networks").and_then(Value::as_object_mut);
+    for (key, network) in made.into_iter().flatten() {
+        if network.get("external").is_some_and(|e| *e != json!(false)) {
+            continue;
+        }
+        let name = Some(text(network, "name")).filter(|n| !n.is_empty());
+        let name = name.map_or_else(|| format!("{project}_{key}"), str::to_owned);
+        match networks.get(&name) {
+            None => label(Some(network), mark)?,
+            Some(other) if !other.is_empty() => label(Some(network), other)?,
+            Some(_) => {}
+        }
+    }
+    serde_json::to_vec(&all).map_err(|_| ContractError::Unsupported)
+}
+
+/// A run of a project, as it would be now.
+struct Run {
+    prepared: Prepared,
+    told: Told,
+    begins: String,
+    terms: String,
+}
+
+fn run(to: &ConnectionContext, request: &RunRequest) -> Result<Run, ContractError> {
+    let (source, mut asked) = source_of_run(request)?;
+    let Resolved {
+        text,
+        model,
+        warnings,
+    } = resolve(to, &source)?;
+    if let Some(unknown) = asked.iter().find(|s| !model.services.contains_key(*s)) {
+        return Err(unavailable(format!(
+            "{} has no service {unknown}, or it belongs to a profile you did not choose",
+            model.name
+        )));
+    }
+    if asked.is_empty() {
+        asked = model.services.keys().cloned().collect();
+    }
+    // Whatever the project says, down to the value of a variable.
+    let mut terms = Hash::default();
+    terms.add(&text);
+    let all: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let services: Vec<String> = model
+        .with_what_they_need(&all)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let text = marked(
+        &text,
+        &services,
+        &request.mark,
+        &tree::networks_by_name(to)?,
+    )?;
+    let prepared = arrange(&source, Wish::Run, &asked, text, model, warnings)?;
+    let mut told = told(to, Wish::Run, &prepared)?;
+    if told.effects.destroys {
+        let lines = told.effects.lines.iter();
+        let what = lines
+            .filter(|l| l.contains("replaced") || l.ends_with(": removed"))
+            .cloned()
+            .collect::<Vec<_>>();
+        return Err(unavailable(format!(
+            "what is there would have to change first, which a run does not do. {}. Start it in \
+             Services once",
+            what.join(". ")
+        )));
+    }
+    for (name, what) in &told.able {
+        terms.add(name.as_bytes());
+        terms.add(what.as_bytes());
+        told.effects.lines.push(format!("Service {name} {what}"));
+    }
+    for name in &prepared.order.services {
+        // What a Dockerfile fetches, but not each word of it: it is the
+        // code of a folder the person trusts, and changes all day.
+        if let Some(recipe) = recipe(&prepared.resolved.services[name]) {
+            for part in recipe.uses.images.iter().chain(&recipe.uses.reader) {
+                terms.add(part.as_bytes());
+            }
+        }
+    }
+    let mut stopped: Vec<&str> = (told.there.iter())
+        .filter(|c| prepared.order.services.contains(&c.service) && c.state != "running")
+        .map(Container::name)
+        .collect();
+    stopped.sort_unstable();
+    if !stopped.is_empty() {
+        told.effects.lines.push(format!(
+            "{} was there before, so it runs on when this ends",
+            stopped.join(", ")
+        ));
+    }
+    told.effects.lines.push(
+        "When it ends, the containers and networks it created are removed. Volumes, images and \
+         what was there before stay"
+            .into(),
+    );
+    let begins = agreed(&prepared.order, &told.effects, &told.ids);
+    Ok(Run {
+        prepared,
+        told,
+        begins,
+        terms: hex(&terms.end()),
+    })
+}
+
+/// How a run configuration starts a project, and follows it.
+pub fn plan_run(to: &ConnectionContext, request: &RunRequest) -> Result<RunPlan, ContractError> {
+    let Run {
+        prepared,
+        told,
+        begins,
+        terms,
+    } = run(to, request)?;
+    let (order, model) = (prepared.order, prepared.resolved);
+    let services: serde_json::Map<String, Value> = order
+        .services
+        .iter()
+        .map(|name| (name.clone(), json!({ "image": "none" })))
+        .collect();
+    let follow = json!({ "name": model.name, "services": services }).to_string();
+    let builds = order.services.iter().any(|s| {
+        let line = format!("Image {}: built", model.image(s));
+        told.effects.lines.iter().any(|l| l.starts_with(&line))
+    });
+    let what = format!(
+        "This starts {} of the Compose project {}{}, which runs what is in {} on the engine",
+        order.services.join(", "),
+        model.name,
+        if builds { ", builds images" } else { "" },
+        if order.services.len() == 1 {
+            "its image"
         } else {
-            started(&now)
+            "their images"
         },
-    }))
+    );
+    let call = ProgramCall::new("compose-run-logs", Vec::<String>::new()).with_options([
+        format!("--project-name={}", model.name),
+        "--file=-".to_owned(),
+    ]);
+    Ok(RunPlan {
+        elevated: Some(crate::runs::words(what, reach::told(&told.able))),
+        terms: Some(terms),
+        changes: told.effects.lines,
+        begins: Some(begins),
+        input: Some(ExecBody::new(follow.into_bytes())),
+        ..RunPlan::new(call)
+    })
+}
+
+/// Start the project of a run, as it was planned.
+pub fn begin_run(
+    cx: &CallContext,
+    to: &ConnectionContext,
+    request: &RunRequest,
+    progress: &OperationSink,
+) -> Result<RunBegun, ContractError> {
+    let Run {
+        prepared, begins, ..
+    } = run(to, request)?;
+    if to.agreed.as_deref() != Some(&*begins) {
+        return Err(ContractError::Stale);
+    }
+    let nothing = |end| RunBegun {
+        end,
+        about: Vec::new(),
+    };
+    if cx.cancel().is_cancelled() {
+        return Ok(nothing(OperationEnd::CancelledLocally));
+    }
+    let Prepared {
+        order,
+        resolved: model,
+        ..
+    } = prepared;
+    sign_in(to, &model, Wish::Run, &order.services)?;
+    // What another waits for until it has ended says nothing by ending.
+    let done: BTreeSet<&str> = model
+        .services
+        .values()
+        .filter_map(|s| s.get("depends_on")?.as_object())
+        .flatten()
+        .filter(|(_, how)| text(how, "condition") == "service_completed_successfully")
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let mut services = order.services.clone();
+    services.retain(|s| !done.contains(&**s));
+    if let Some(unknown) = carry_out(to, "compose-up", order, progress)? {
+        return Ok(nothing(unknown));
+    }
+    let mut now = tree::members(to, &model.name)?;
+    now.retain(|c| services.contains(&c.service));
+    Ok(RunBegun {
+        end: OperationEnd::Completed {
+            message: started(&now),
+        },
+        about: now.iter().filter_map(Container::id_of_row).collect(),
+    })
 }
 
 fn taken_down(now: &[Container]) -> String {
@@ -1376,6 +1755,23 @@ mod tests {
                 "Volume shop_data: created",
             ]
         );
+    }
+
+    #[test]
+    fn a_trial_waits_for_no_service_to_end() {
+        let text = br#"{"services":{"a":{"depends_on":{"b":{"condition":"service_completed_successfully","required":true},"c":{"condition":"service_healthy"}}},"b":{"image":"x$$y"}}}"#;
+        let tried: Value = serde_json::from_slice(&without_ends(text).unwrap()).unwrap();
+        let needs = &tried["services"]["a"]["depends_on"];
+        assert_eq!(needs["b"]["condition"], "service_started");
+        assert_eq!(needs["b"]["required"], true);
+        assert_eq!(needs["c"]["condition"], "service_healthy");
+        assert_eq!(tried["services"]["b"]["image"], "x$$y");
+        // Without services, as for what is stopped, it stays as it is.
+        assert_eq!(
+            without_ends(br#"{"name":"x"}"#).unwrap(),
+            br#"{"name":"x"}"#
+        );
+        assert!(without_ends(b"services:").is_err());
     }
 
     #[test]

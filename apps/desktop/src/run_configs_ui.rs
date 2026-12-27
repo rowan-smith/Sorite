@@ -12,6 +12,7 @@
 use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::Ide;
 use ide_core::contracts::RunFieldKind;
+use ide_core::problem_format::ProblemFormat;
 use ide_core::run_configs::RunSelection;
 use ide_core::run_sessions::{RunMode, RunPreview};
 use ide_core::runconfig::{
@@ -67,7 +68,7 @@ enum Act {
     ConfirmEndpoint(String),
     /// Agree to what a run can do more than usual in its service, in the
     /// words that were shown (DS-005).
-    Agree(String, String),
+    Agree(String, ide_core::services::ServiceRunTerms),
     Discard,
     KeepEditing,
     Apply,
@@ -266,8 +267,8 @@ impl SoriteApp {
                         editor.errors = vec![e];
                     }
                 }
-                Act::Agree(id, words) => {
-                    if let Err(e) = self.ide.agree_to_service_run(&id, &words) {
+                Act::Agree(id, terms) => {
+                    if let Err(e) = self.ide.agree_to_service_run(&id, &terms) {
                         editor.errors = vec![e];
                     }
                 }
@@ -575,6 +576,16 @@ fn form(ui: &mut egui::Ui, d: &mut model::Draft, from: &Choices<'_>) {
                 let mut i = usize::from(d.console == Console::Terminal);
                 if components::setting_select(ui, label, &mut i, &options).changed() {
                     d.console = [Console::Integrated, Console::Terminal][i];
+                }
+            }
+            Field::Problems => {
+                let options: Vec<&str> = std::iter::once("Not looked for")
+                    .chain(ProblemFormat::ALL.map(ProblemFormat::example))
+                    .collect();
+                let at = |p| ProblemFormat::ALL.iter().position(|f| Some(*f) == p);
+                let mut i = at(d.problems).map_or(0, |i| i + 1);
+                if components::setting_select(ui, label, &mut i, &options).changed() {
+                    d.problems = i.checked_sub(1).map(|i| ProblemFormat::ALL[i]);
                 }
             }
             Field::Measure => {
@@ -1021,10 +1032,13 @@ fn previews(ui: &mut egui::Ui, preview: &Previews, acts: &mut Vec<Act>) {
                         for n in &c.notes {
                             ui.colored_label(style::colors(ui.ctx()).warning, n);
                         }
-                        if let Some(words) = &c.agree {
-                            ui.colored_label(style::colors(ui.ctx()).warning, words);
+                        for line in &c.does {
+                            ui.label(line);
+                        }
+                        if let Some(terms) = &c.agree {
+                            ui.colored_label(style::colors(ui.ctx()).warning, &terms.words);
                             if ui.button(format!("Agree for {}", c.name)).clicked() {
-                                acts.push(Act::Agree(c.configuration.clone(), words.clone()));
+                                acts.push(Act::Agree(c.configuration.clone(), terms.clone()));
                             }
                         }
                         if let Some(endpoint) = &c.confirm_endpoint

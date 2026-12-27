@@ -11,6 +11,8 @@ use std::time::Duration;
 use ide_languages::provider::{ProviderId, TaskAction, TaskDescriptor, TaskDiagnostic, TestResult};
 use ide_languages::testing::TestSelection;
 
+use crate::problem_format::ProblemFormat;
+
 /// Stable identity of a task configuration within a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TaskId(pub String);
@@ -43,6 +45,10 @@ pub enum TaskCommand {
         args: Vec<String>,
         /// What the program's installation needs.
         env: Vec<(String, String)>,
+        /// What it reads from its input.
+        input: Option<ide_contracts::services::ExecBody>,
+        /// Folders it writes in its output, and the ones they are here.
+        folders: Vec<(String, PathBuf)>,
     },
 }
 
@@ -88,6 +94,9 @@ pub struct TaskConfig {
     /// Run in a terminal, where the program can read input. Its output is
     /// the terminal's: the run keeps none and reads no problems from it.
     pub terminal: bool,
+    /// How the command writes problems (not for provider tasks, whose
+    /// provider knows).
+    pub problems: Option<ProblemFormat>,
 }
 
 impl TaskConfig {
@@ -112,6 +121,7 @@ impl TaskConfig {
             env: Vec::new(),
             configuration: None,
             terminal: false,
+            problems: None,
         }
     }
 
@@ -145,6 +155,7 @@ impl TaskConfig {
             env: Vec::new(),
             configuration: None,
             terminal: false,
+            problems: None,
         }
     }
 }

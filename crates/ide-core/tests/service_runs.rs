@@ -8,16 +8,17 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::contracts::services::{ExecEnd, ExecRequest};
+use ide_core::contracts::services::{ExecBody, ExecEnd, ExecRequest, RunBegun};
 use ide_core::contracts::{
-    ContractError, NodeId, OperationEnd, ProgramCall, ServiceClass, ServiceConnectionId,
+    ContractError, NodeId, OperationEnd, ProgramCall, RunPlan, ServiceClass, ServiceConnectionId,
     ServiceKindDescriptor,
 };
 use ide_core::credentials::{CredentialChoice, MemoryStore};
 use ide_core::run_sessions::{ComponentState, RunMode, RunSessionId};
 use ide_core::services::synthetic::{Control, KIND};
-use ide_core::services::{Invoked, OperationState};
+use ide_core::services::{Invoked, OperationState, ServiceRunTerms};
 use ide_core::{Ide, IdeOptions, terminals::TerminalId};
+use ide_languages::provider::OutputStream;
 
 const HERE: &str = "at the memory of Sorite";
 const WORKER: &[ServiceClass] = &[
@@ -104,6 +105,13 @@ fn alive(pid: u32) -> bool {
 
 fn id(text: &str) -> NodeId {
     NodeId::parse(text).unwrap()
+}
+
+fn terms(words: &str, exactly: Option<&str>) -> ServiceRunTerms {
+    ServiceRunTerms {
+        words: words.into(),
+        exactly: exactly.map(str::to_owned),
+    }
 }
 
 fn read(ide: &mut Ide, c: ServiceConnectionId) {
@@ -280,6 +288,7 @@ fn signing_kind() -> ServiceKindDescriptor {
         id: "own".into(),
         words: vec!["env:PATH".into()],
         own_settings: true,
+        ends_options: false,
         ..look
     });
     kind.sign_ins = Some(ServiceSignIns {
@@ -546,7 +555,11 @@ components = [
 "#;
 
 fn runs(classes: &[ServiceClass]) -> Fixture {
-    let mut f = fixture(&RUNS.replace("SERVICE", KIND), classes);
+    runs_of(RUNS, classes)
+}
+
+fn runs_of(text: &str, classes: &[ServiceClass]) -> Fixture {
+    let mut f = fixture(&text.replace("SERVICE", KIND), classes);
     f.ide.open_credentials();
     wait(&mut f.ide, "credentials", |ide| {
         ide.credential_status().loaded
@@ -772,8 +785,8 @@ fn the_preview_shows_the_command_and_what_the_person_must_agree_to() {
         c.env
     );
     assert_eq!(
-        c.agree.as_deref(),
-        Some("It can change files of this computer")
+        c.agree,
+        Some(terms("It can change files of this computer", None))
     );
     assert!(f.ide.task_runs().is_empty());
 
@@ -785,9 +798,16 @@ fn the_preview_shows_the_command_and_what_the_person_must_agree_to() {
         "{ended:?}"
     );
     assert!(f.ide.task_runs().is_empty());
-    assert!(f.ide.agree_to_service_run("worker", "Something").is_err());
+    assert!(
+        f.ide
+            .agree_to_service_run("worker", &terms("Something", None))
+            .is_err()
+    );
     f.ide
-        .agree_to_service_run("worker", "It can change files of this computer")
+        .agree_to_service_run(
+            "worker",
+            &terms("It can change files of this computer", None),
+        )
         .unwrap();
     let session = start(&mut f, "worker");
     wait(&mut f.ide, "the worker", |ide| {
@@ -835,4 +855,316 @@ fn an_action_can_wait_until_what_it_was_for_is_well() {
     assert_eq!(states(&f.ide, &session), [ComponentState::Started]);
     control.set_stopped("workers/1", false);
     assert_eq!(finished(&mut f, &session), [ComponentState::Exited]);
+}
+
+// ---- something before the command (DS-015) --------------------------------
+
+/// A run that has to do something first, which the person agrees to.
+fn beginning(args: &[&str]) -> RunPlan {
+    RunPlan {
+        elevated: Some("It builds a worker, which runs what its folder says".into()),
+        terms: Some("folder one".into()),
+        changes: vec!["Builds the worker from here".into()],
+        begins: Some("plan one".into()),
+        ..RunPlan::new(ProgramCall::new("run", args.iter().copied()))
+    }
+}
+
+/// What the preview says now, once the service has said.
+fn preview(f: &mut Fixture) -> (Vec<String>, Vec<String>, Option<ServiceRunTerms>) {
+    let mut seen = None;
+    wait(&mut f.ide, "the preview", |ide| {
+        ide.prepare_run_preview("worker");
+        let p = ide
+            .run_configuration_preview("worker", RunMode::Run)
+            .unwrap();
+        let c = p.components[0].clone();
+        let there = !c.args.is_empty();
+        seen = Some((c.args, c.does, c.agree));
+        there
+    });
+    seen.unwrap()
+}
+
+fn agree(f: &mut Fixture) {
+    let terms = preview(f).2.expect("something to agree to");
+    f.ide.agree_to_service_run("worker", &terms).unwrap();
+}
+
+/// Exactly what was agreed to is done, once, before the command, which
+/// reads what the service gave it.
+#[test]
+fn what_comes_before_a_command_is_done_once_as_it_was_agreed_to() {
+    let mut f = runs(WORKER);
+    *f.control.plan.lock().unwrap() = Some(RunPlan {
+        input: Some(ExecBody::new(*b"from the service\n")),
+        ..beginning(&["line", "out:up as {mark}", "sleep:600000"])
+    });
+    let (args, does, agree_to) = preview(&mut f);
+    assert!(args.iter().any(|a| a.contains("sorite-run")), "{args:?}");
+    assert_eq!(does, ["Builds the worker from here"]);
+    assert_eq!(
+        agree_to,
+        Some(terms(
+            "It builds a worker, which runs what its folder says",
+            Some("folder one")
+        ))
+    );
+
+    // Nothing happens before the person agreed.
+    let session = start(&mut f, "worker");
+    let ended = finished(&mut f, &session);
+    assert!(
+        matches!(&ended[0], ComponentState::Failed(w) if w.contains("Agree to that")),
+        "{ended:?}"
+    );
+    assert!(f.control.begun.lock().unwrap().is_empty());
+    assert!(f.control.cleaned.lock().unwrap().is_empty());
+
+    agree(&mut f);
+    let session = start(&mut f, "worker");
+    wait(&mut f.ide, "the worker", |ide| {
+        states(ide, &session) == [ComponentState::Ready]
+    });
+    let mark = f
+        .control
+        .planned
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .mark
+        .clone();
+    assert_eq!(
+        *f.control.begun.lock().unwrap(),
+        [(mark.clone(), Some("plan one".to_owned()))]
+    );
+    wait(&mut f.ide, "its output", |ide| {
+        let run = ide.task_runs().pop().unwrap();
+        let text = ide.task_output(run.id, OutputStream::Stdout).unwrap();
+        text.contains("from the service") && text.contains(&format!("up as {mark}"))
+    });
+    assert!(f.ide.service_operations(f.farm).iter().any(|o| {
+        o.title == "Prepare Worker" && o.state == OperationState::Completed("Ready".into())
+    }));
+    f.ide.stop_run_session(&session).unwrap();
+    finished(&mut f, &session);
+    assert_eq!(cleaned(&mut f).len(), 1);
+    assert_eq!(f.control.begun.lock().unwrap().len(), 1);
+}
+
+/// Whether it failed or nobody knows, the command does not start, it is
+/// not tried again, and what it left is removed.
+#[test]
+fn a_command_does_not_start_when_what_comes_before_it_did_not_work() {
+    for end in [
+        Err(ContractError::Failed {
+            reason: "it does not build".into(),
+        }),
+        Ok(RunBegun {
+            end: OperationEnd::Uncertain {
+                reason: "the connection ended".into(),
+            },
+            about: Vec::new(),
+        }),
+    ] {
+        let mut f = runs(WORKER);
+        *f.control.plan.lock().unwrap() = Some(beginning(&["out:up", "sleep:600000"]));
+        *f.control.begin_end.lock().unwrap() = Some(end.clone());
+        agree(&mut f);
+        let session = start(&mut f, "worker");
+        let ended = finished(&mut f, &session);
+        let why = if end.is_err() {
+            "does not build"
+        } else {
+            "connection ended"
+        };
+        assert!(
+            matches!(&ended[0], ComponentState::Failed(w) if w.contains(why)),
+            "{ended:?}"
+        );
+        assert!(f.ide.task_runs().is_empty());
+        assert_eq!(cleaned(&mut f).len(), 1);
+        assert_eq!(f.control.begun.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn stopping_a_run_stops_what_comes_before_its_command_too() {
+    let mut f = runs(WORKER);
+    *f.control.plan.lock().unwrap() = Some(beginning(&["out:up", "sleep:600000"]));
+    f.control.begin_stays.store(true, Ordering::SeqCst);
+    agree(&mut f);
+    let session = start(&mut f, "worker");
+    let control = Arc::clone(&f.control);
+    wait(&mut f.ide, "the beginning", |_| {
+        !control.begun.lock().unwrap().is_empty()
+    });
+    f.ide.stop_run_session(&session).unwrap();
+    finished(&mut f, &session);
+    assert_eq!(cleaned(&mut f).len(), 1);
+    assert!(f.ide.task_runs().is_empty());
+}
+
+/// The words can stay the same while they stand for something else.
+#[test]
+fn an_agreement_is_for_exactly_what_it_stood_for() {
+    let mut f = runs(WORKER);
+    *f.control.plan.lock().unwrap() = Some(beginning(&["out:up", "sleep:600000"]));
+    let old = preview(&mut f).2.unwrap();
+    f.ide.agree_to_service_run("worker", &old).unwrap();
+    assert_eq!(preview(&mut f).2, None, "agreed to");
+
+    let other = RunPlan {
+        terms: Some("folder two".into()),
+        changes: vec!["Builds the worker from there".into()],
+        ..beginning(&["out:up", "sleep:600000"])
+    };
+    *f.control.plan.lock().unwrap() = Some(other);
+    let session = start(&mut f, "worker");
+    let ended = finished(&mut f, &session);
+    assert!(
+        matches!(&ended[0], ComponentState::Failed(w) if w.contains("Agree to that")),
+        "{ended:?}"
+    );
+    assert!(f.control.begun.lock().unwrap().is_empty());
+
+    // The preview says what it is now, and only that can be agreed to.
+    let (_, does, now) = preview(&mut f);
+    assert_eq!(does, ["Builds the worker from there"]);
+    let now = now.unwrap();
+    assert_eq!(now.exactly.as_deref(), Some("folder two"));
+    assert!(f.ide.agree_to_service_run("worker", &old).is_err());
+    f.ide.agree_to_service_run("worker", &now).unwrap();
+    let session = start(&mut f, "worker");
+    wait(&mut f.ide, "the worker", |ide| {
+        states(ide, &session) == [ComponentState::Ready]
+    });
+    f.ide.stop_run_session(&session).unwrap();
+    finished(&mut f, &session);
+    nothing_left(&mut f);
+}
+
+/// A preview somebody comes back to is asked for again.
+#[test]
+fn a_preview_follows_what_would_happen_now() {
+    let mut f = runs(WORKER);
+    *f.control.plan.lock().unwrap() = Some(beginning(&["out:one"]));
+    preview(&mut f);
+    *f.control.plan.lock().unwrap() = Some(beginning(&["out:two"]));
+    let asked = |f: &Fixture| f.control.planned.lock().unwrap().len();
+    let before = asked(&f);
+    preview(&mut f);
+    assert_eq!(asked(&f), before, "not while it is looked at");
+    std::thread::sleep(Duration::from_millis(2100));
+    wait(&mut f.ide, "the new one", |ide| {
+        ide.prepare_run_preview("worker");
+        let p = ide
+            .run_configuration_preview("worker", RunMode::Run)
+            .unwrap();
+        // What was known is shown until then.
+        assert!(!p.components[0].args.is_empty());
+        p.components[0].args.contains(&"out:two".to_owned())
+    });
+    assert_eq!(asked(&f), before + 1);
+}
+
+/// A command that only follows something ends well also when that broke.
+#[test]
+fn a_run_failed_when_what_it_was_about_is_broken_at_its_end() {
+    for ill in [true, false] {
+        let mut f = runs(WORKER);
+        *f.control.plan.lock().unwrap() = Some(beginning(&["out:the end"]));
+        f.control.ill.store(ill, Ordering::SeqCst);
+        agree(&mut f);
+        let session = start(&mut f, "worker");
+        let ended = finished(&mut f, &session);
+        if ill {
+            assert!(
+                matches!(&ended[0], ComponentState::Failed(w) if w.contains("broken")),
+                "{ended:?}"
+            );
+        } else {
+            assert!(!matches!(&ended[0], ComponentState::Failed(_)), "{ended:?}");
+        }
+        assert_eq!(cleaned(&mut f).len(), 1);
+    }
+}
+
+/// What was there before the run counts for whether it is well, and is
+/// not removed.
+#[test]
+fn a_run_can_be_about_what_it_did_not_create() {
+    let mut f = runs(WORKER);
+    *f.control.plan.lock().unwrap() = Some(beginning(&["out:up", "sleep:600000"]));
+    *f.control.begin_end.lock().unwrap() = Some(Ok(RunBegun {
+        end: OperationEnd::Completed {
+            message: String::new(),
+        },
+        about: vec![id("workers/1")],
+    }));
+    f.control.set_stopped("workers/1", true);
+    agree(&mut f);
+    let session = start(&mut f, "both");
+    wait(&mut f.ide, "the worker to run", |ide| {
+        !ide.task_runs().is_empty()
+    });
+    // Its own things are well, but not the one it is about.
+    f.control.well.store(true, Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_millis(1300);
+    wait(&mut f.ide, "a look", |_| Instant::now() > until);
+    assert_ne!(states(&f.ide, &session)[0], ComponentState::Ready);
+    f.control.set_stopped("workers/1", false);
+    wait(&mut f.ide, "both", |ide| {
+        states(ide, &session) == [ComponentState::Ready, ComponentState::Ready]
+    });
+    f.ide.stop_run_session(&session).unwrap();
+    finished(&mut f, &session);
+    for (_, names) in cleaned(&mut f) {
+        assert!(names.iter().all(|n| n.starts_with("made/")), "{names:?}");
+    }
+}
+
+/// The person says how the command writes problems; a file is found where
+/// it is here, not where the command saw it.
+#[test]
+fn problems_are_found_in_the_output_of_a_command() {
+    let text = RUNS
+        .replace(
+            "name = \"Worker\"",
+            "name = \"Worker\"\nproblems = \"colons\"",
+        )
+        .replace(
+            "name = \"API\"",
+            "name = \"API\"\nproblems = \"parentheses\"",
+        )
+        .replace(
+            "\"out:listening\", \"sleep:600000\"",
+            "\"out:src/b.ts(3,1): error TS1: wrong\"",
+        )
+        .replace("before = [\"store\"]", "");
+    let mut f = runs_of(&text, WORKER);
+    std::fs::create_dir(f.root.join("src")).unwrap();
+    for name in ["a.c", "b.ts"] {
+        std::fs::write(f.root.join("src").join(name), "x\n").unwrap();
+    }
+    *f.control.plan.lock().unwrap() = Some(RunPlan {
+        folders: vec![("/work".into(), f.root.clone())],
+        ..RunPlan::new(ProgramCall::new(
+            "run",
+            [
+                "out:/work/src/a.c:2:4: error: wrong",
+                "out:/etc/x.c:1:1: error: y",
+            ],
+        ))
+    });
+    for (run, file) in [("worker", "src/a.c"), ("api", "src/b.ts")] {
+        let session = start(&mut f, run);
+        finished(&mut f, &session);
+        nothing_left(&mut f);
+        let view = f.ide.task_runs().pop().unwrap();
+        let problems = f.ide.task_result_snapshot(view.id).unwrap().problems;
+        let places: Vec<_> = problems.iter().filter_map(|p| p.location.clone()).collect();
+        assert_eq!(places, [f.root.join(file)], "{run}: {problems:?}");
+    }
 }

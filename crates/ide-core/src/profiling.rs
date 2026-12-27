@@ -756,6 +756,7 @@ impl Ide {
             env,
             configuration: None,
             terminal: false,
+            problems: None,
         };
         self.profiling.make_room()?;
         let started = SystemTime::now();

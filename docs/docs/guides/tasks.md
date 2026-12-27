@@ -59,6 +59,17 @@ Open **Run/Debug Configurations** (**Edit Configurations…** in the toolbar's s
 
 Output in a terminal is not searched for problems, and passwords your program prints are not hidden there.
 
+## Find problems in any output {#problems}
+
+A command of your own can report problems too. In its run configuration choose under **Problems in its output** how it writes them:
+
+| Choice | Written by |
+|---|---|
+| `file:line:column: error: message` | GCC, Clang, ShellCheck with `-f gcc` and many others |
+| `file(line,column): error CODE: message` | MSBuild and other tools from Microsoft |
+
+They appear with the run and in **Problems**. A path that exists only inside a container is shown without a link.
+
 ## Something in a service {#services}
 
 When an extension offers a service, a run configuration can use it. In **Run/Debug Configurations**, press **+** and choose **Service**. Pick the connection and what it does, and fill in the fields the service asks for.
@@ -69,4 +80,4 @@ When an extension offers a service, a run configuration can use it. In **Run/Deb
 - **Stop** also removes what this run created. Whatever was there before stays.
 - To start something before your program, add the configuration under **Before launch** of the other one, or combine both in a compound and choose **once its service says it is well**.
 
-No extension of Sorite offers a service yet; the picture shows a test service. More: [run configurations](../architecture/run-configurations.md#services).
+The picture shows a test service. For containers and Compose projects, see [Docker](./docker.md#run-configurations). More: [run configurations](../architecture/run-configurations.md#services).

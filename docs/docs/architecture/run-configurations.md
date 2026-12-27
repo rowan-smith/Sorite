@@ -125,6 +125,8 @@ until = "healthy"              # or "done", the default
 - **Checked twice:** in the editor against what the service declares, and again when it starts, together with the folder's trust and the connection's permission.
 - **A shared file names a connection, never defines one.** On a computer without that connection the configuration says so.
 - **Values stay here.** The provider learns the names of the variables, not what they hold.
+- **Something can come first.** A service may have to download, build or start something before the command. That is an operation of its own, asked for once and never repeated. When it fails, or nobody knows how it ended, the command does not start.
+- **`problems`** (`"colons"` or `"parentheses"`), also for `custom`, names how the command writes problems. A service says which folder inside is which one here; a path that leads nowhere known gets no file.
 - **What a run leaves** when Sorite itself ends while it runs is not removed afterwards. It carries a mark that starts with `sorite-`.
 
 ## Commands and presentation

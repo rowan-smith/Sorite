@@ -1769,6 +1769,20 @@ fn an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in() {
     assert_eq!(done(started(&mut ide)), "1 container runs");
     id_of(&again);
 
+    // A run configuration downloads its image first. The build above did
+    // not leave it under its name.
+    let names = docker(&["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+    assert!(!names.lines().any(|n| n == remote), "{names}");
+    let settings = format!("image = \"{remote}\", network = \"none\"");
+    configured(&mut ide, &root, &starts("it", "container", "", &settings));
+    let it = previewed(&mut ide, "it");
+    assert!(it.does.contains(&from), "{:?}", it.does);
+    let session = started_run(&mut ide, "it");
+    all_ready(&mut ide, &session);
+    ide.stop_run_session(&session).unwrap();
+    all_gone(&mut ide, c, &session);
+    assert_eq!(id_of(&remote), built_id, "it stays for the next one");
+
     // Nowhere in what Sorite keeps or wrote.
     let mut folders = vec![base.clone()];
     while let Some(folder) = folders.pop() {
@@ -2018,4 +2032,517 @@ fn volumes_and_networks_are_made_joined_and_removed_by_their_names() {
         std::fs::read_to_string(folder.join("more")).unwrap(),
         "pear\n"
     );
+}
+
+// ---- DS-015: run configurations --------------------------------------------
+
+use ide_core::languages::provider::OutputStream;
+use ide_core::run_sessions::{ComponentState, RunMode, RunSessionId};
+
+/// A trusted folder with these run configurations.
+fn configured(ide: &mut Ide, root: &Path, text: &str) {
+    std::fs::create_dir_all(root.join(".sorite")).unwrap();
+    std::fs::write(
+        root.join(".sorite/run.toml"),
+        format!("version = 1\n{text}"),
+    )
+    .unwrap();
+    ide.open_workspace(root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    for e in ide.run_configurations() {
+        assert!(e.runnable(), "{}: {:?}", e.config.id, e.issues);
+    }
+}
+
+/// A configuration that starts something in Docker.
+fn starts(id: &str, run: &str, more: &str, settings: &str) -> String {
+    format!(
+        "\n[[configuration]]\nid = \"{id}\"\nname = \"{id}\"\ntype = \"service\"\n{more}\n\
+         [configuration.service]\nservice = \"{KIND}\"\nrun = \"{run}\"\nsettings = {{ {settings} }}\n"
+    )
+}
+
+/// Read what a configuration would do, and agree to it when it asks.
+fn previewed(ide: &mut Ide, id: &str) -> ide_core::run_sessions::PreviewComponent {
+    let since = Instant::now();
+    let mut seen = None;
+    wait(ide, "the preview", |ide| {
+        ide.prepare_run_preview(id);
+        let p = ide.run_configuration_preview(id, RunMode::Run).unwrap();
+        let c = p.components[0].clone();
+        let asking = |n: &String| n.contains("is asked for the command");
+        assert!(c.notes.iter().all(asking), "{c:?}");
+        let there = !c.args.is_empty();
+        seen = Some(c);
+        there
+    });
+    let c = seen.unwrap();
+    println!(
+        "{id}: known after {:?}: {:?} {:#?} {:?}",
+        since.elapsed(),
+        c.args,
+        c.does,
+        c.agree
+    );
+    if let Some(terms) = &c.agree {
+        ide.agree_to_service_run(id, terms).unwrap();
+    }
+    c
+}
+
+fn components(ide: &Ide, session: &RunSessionId) -> Vec<ComponentState> {
+    let session = ide.run_session(session).unwrap();
+    session.components.iter().map(|c| c.state.clone()).collect()
+}
+
+fn started_run(ide: &mut Ide, id: &str) -> RunSessionId {
+    ide.start_run_configuration(id, RunMode::Run).unwrap()
+}
+
+/// Wait until every part of it is ready.
+fn all_ready(ide: &mut Ide, session: &RunSessionId) {
+    let since = Instant::now();
+    wait(ide, "everything to be ready", |ide| {
+        let all = components(ide, session);
+        assert!(
+            !all.iter().any(|s| matches!(s, ComponentState::Failed(_))),
+            "{all:?}"
+        );
+        all.iter().all(|s| *s == ComponentState::Ready)
+    });
+    println!("ready after {:?}", since.elapsed());
+}
+
+/// Wait until it ended and what it created was removed.
+fn all_gone(ide: &mut Ide, c: ServiceConnectionId, session: &RunSessionId) {
+    let since = Instant::now();
+    wait(ide, "the end", |ide| {
+        ide.run_session(session).unwrap().is_finished()
+            && ide.service_operations(c).iter().all(|o| !o.state.is_live())
+    });
+    // The clean-up may still have to be asked for.
+    wait(ide, "nothing with a mark", |ide| {
+        ide.service_operations(c).iter().all(|o| !o.state.is_live()) && marks().is_empty()
+    });
+    println!("gone after {:?}", since.elapsed());
+}
+
+/// Everything on the engine that a run created.
+fn marks() -> Vec<String> {
+    let mut all = String::new();
+    for what in ["container", "network"] {
+        let list: &[&str] = if what == "container" {
+            &["ls", "-a"]
+        } else {
+            &["ls"]
+        };
+        all += &docker(&[&[what], list, &["-q", "--filter", "label=dev.sorite.run"]].concat());
+        all.push('\n');
+    }
+    all += &docker(&["image", "ls", "-q", "--filter", "reference=sorite-run"]);
+    all.split_whitespace().map(str::to_owned).collect()
+}
+
+fn output_of(ide: &Ide, part: &str) -> String {
+    let runs = ide.task_runs();
+    let run = runs.iter().rev().find(|r| r.label.contains(part)).unwrap();
+    let read = |s| ide.task_output(run.id, s).unwrap_or_default();
+    format!(
+        "{}{}",
+        read(OutputStream::Stdout),
+        read(OutputStream::Stderr)
+    )
+}
+
+/// The acceptance case: a compound of a Compose database and a program of
+/// this computer starts in order, and stopping it removes what it created.
+/// A service that ran before runs on, in the same network.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_compound_of_a_compose_database_and_a_program_stops_only_what_it_owns() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("compound");
+    let image = made.shell_image(&base);
+    let project = made.0.clone();
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let label = format!("labels: {{ sorite.test: {project} }}");
+    let write = |also: &str| {
+        let text = format!(
+            r#"name: {project}
+services:
+  db:
+    image: {image}
+    command: ["/bin/sh", "-c", "trap 'echo db ends well; exit 0' TERM; echo db begins $$WORD; sleep 1; : > /ready; while :; do sleep 0.1; done{also}"]
+    environment: {{ WORD: "${{WORD}}" }}
+    {label}
+    volumes: ["data:/data"]
+    depends_on:
+      setup: {{ condition: service_completed_successfully }}
+    healthcheck: {{ test: ["CMD", "/bin/sh", "-c", "[ -e /ready ]"], interval: 1s }}
+  setup:
+    image: {image}
+    command: ["/bin/sh", "-c", "echo set up"]
+    {label}
+  cache:
+    image: {image}
+    command: ["/bin/sh", "-c", "while :; do sleep 1; done"]
+    stop_grace_period: 1s
+    {label}
+volumes:
+  data: {{ {label} }}
+networks:
+  default: {{ {label} }}
+"#
+        );
+        std::fs::write(root.join("compose.yaml"), text).unwrap();
+    };
+    write("");
+    std::fs::write(root.join(".env"), "WORD=plum\n").unwrap();
+    let app = root.join("app.sh");
+    std::fs::write(&app, "#!/bin/sh\necho app begins\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&app, PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut ide = session(&base);
+    let waits = made.runs(&image, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &waits);
+    let text = starts(
+        "db",
+        "compose",
+        "",
+        "file = \"compose.yaml\", services = \"db\"",
+    ) + "\n[[configuration]]\nid = \"app\"\nname = \"app\"\ntype = \"custom\"\nprogram = \"./app.sh\"\n"
+        + "\n[[configuration]]\nid = \"all\"\nname = \"all\"\ntype = \"compound\"\ncomponents = [\n"
+        + "  { configuration = \"db\", ready = \"healthy\" },\n  { configuration = \"app\", after = [\"db\"] },\n]\n";
+    configured(&mut ide, &root, &text);
+    let plan = previewed(&mut ide, "db");
+    assert!(marks().is_empty(), "a preview does nothing");
+    let words = plan.agree.unwrap().words;
+    assert!(words.starts_with(&format!(
+        "This starts db, setup of the Compose project {project}"
+    )));
+    assert!(!format!("{:?}", plan.does).contains("plum"));
+
+    // In order, and only what was asked for.
+    let session = started_run(&mut ide, "all");
+    let mut order = Vec::new();
+    wait(&mut ide, "both", |ide| {
+        let all = components(ide, &session);
+        if order.last() != Some(&all) {
+            order.push(all.clone());
+        }
+        all == [ComponentState::Ready, ComponentState::Ready]
+    });
+    println!("{order:?}");
+    assert!(
+        order
+            .iter()
+            .all(|s| s[0] == ComponentState::Ready || s[1] == ComponentState::Waiting),
+        "{order:?}"
+    );
+    let names = || {
+        let filter = format!("label=com.docker.compose.project={project}");
+        let all = docker(&[
+            "container",
+            "ls",
+            "-a",
+            "--filter",
+            &filter,
+            "--format",
+            "{{.Names}} {{.State}}",
+        ]);
+        let mut all: Vec<String> = all
+            .lines()
+            .map(|l| l.replace(&format!("{project}-"), ""))
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(names(), ["db-1 running", "setup-1 exited"]);
+    wait(&mut ide, "their output", |ide| {
+        output_of(ide, "db").contains("db begins plum")
+            && output_of(ide, "app").contains("app begins")
+    });
+    ide.stop_run_session(&session).unwrap();
+    all_gone(&mut ide, c, &session);
+    assert_eq!(names(), [""; 0]);
+    let of_project = format!("label=com.docker.compose.project={project}");
+    assert_eq!(
+        docker(&["network", "ls", "-q", "--filter", &of_project]),
+        ""
+    );
+    // Its data stays.
+    assert_ne!(docker(&["volume", "ls", "-q", "--filter", &of_project]), "");
+
+    // Now one of them runs before, started outside, in the same network.
+    let file = root.join("compose.yaml");
+    docker(&[
+        "compose",
+        "--file",
+        file.to_str().unwrap(),
+        "up",
+        "--detach",
+        "cache",
+    ]);
+    let cache = format!("{project}-cache-1");
+    let network = || docker(&["network", "ls", "-q", "--no-trunc", "--filter", &of_project]);
+    let is = |what: &str| docker(&["container", "inspect", &cache, "--format", what]);
+    let before = (network(), is("{{.Id}} {{.State.StartedAt}}"));
+    for services in ["db, cache", ""] {
+        let settings = format!("file = \"compose.yaml\", services = \"{services}\"");
+        configured(&mut ide, &root, &starts("db", "compose", "", &settings));
+        let plan = previewed(&mut ide, "db");
+        assert!(plan.agree.is_some(), "another thing than before");
+        let stays = format!("Container {cache}: stays as it is");
+        assert!(plan.does.contains(&stays), "{:?}", plan.does);
+        let session = started_run(&mut ide, "db");
+        all_ready(&mut ide, &session);
+        ide.stop_run_session(&session).unwrap();
+        all_gone(&mut ide, c, &session);
+        assert_eq!(names(), ["cache-1 running"]);
+        assert_eq!((network(), is("{{.Id}} {{.State.StartedAt}}")), before);
+    }
+
+    // Something other than what was agreed to is not started.
+    write("; echo more");
+    let session = started_run(&mut ide, "db");
+    wait(&mut ide, "the refusal", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    let end = components(&ide, &session);
+    assert!(
+        matches!(&end[0], ComponentState::Failed(why) if why.contains("Agree to that")),
+        "{end:?}"
+    );
+    assert_eq!(names(), ["cache-1 running"]);
+}
+
+/// Two runs of one project at once: neither takes from the other.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn two_runs_of_one_project_leave_each_other_alone() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("two");
+    let image = made.shell_image(&base);
+    let project = made.0.clone();
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let service = |name: &str| {
+        format!(
+            "  {name}:\n    image: {image}\n    command: [\"/bin/sh\", \"-c\", \"trap 'exit 0' TERM; while :; do sleep 0.1; done\"]\n    labels: {{ sorite.test: {project} }}\n"
+        )
+    };
+    let text = format!(
+        "name: {project}\nservices:\n{}{}networks:\n  default: {{ labels: {{ sorite.test: {project} }} }}\n",
+        service("one"),
+        service("two")
+    );
+    std::fs::write(root.join("compose.yaml"), text).unwrap();
+    let mut ide = session(&base);
+    let waits = made.runs(&image, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &waits);
+    let of = |s: &str| {
+        starts(
+            s,
+            "compose",
+            "",
+            &format!("file = \"compose.yaml\", services = \"{s}\""),
+        )
+    };
+    configured(&mut ide, &root, &(of("one") + &of("two")));
+    let network = || {
+        let filter = format!("label=com.docker.compose.project={project}");
+        docker(&["network", "ls", "-q", "--no-trunc", "--filter", &filter])
+    };
+    previewed(&mut ide, "one");
+    let one = started_run(&mut ide, "one");
+    all_ready(&mut ide, &one);
+    let made_first = network();
+    previewed(&mut ide, "two");
+    let two = started_run(&mut ide, "two");
+    all_ready(&mut ide, &two);
+    assert_eq!(network(), made_first, "nobody lost their network");
+    // The network belongs to the first and is still in use: that is said,
+    // and the second goes on.
+    ide.stop_run_session(&one).unwrap();
+    wait(&mut ide, "the first to be gone", |ide| {
+        ide.run_session(&one).unwrap().is_finished()
+            && ide
+                .service_operations(c)
+                .iter()
+                .any(|o| o.title == "Clean up after one" && !o.state.is_live())
+    });
+    println!("{:?}", ide.service_operations(c).last().unwrap().state);
+    assert_eq!(network(), made_first);
+    assert_eq!(components(&ide, &two), [ComponentState::Ready]);
+    ide.stop_run_session(&two).unwrap();
+    wait(&mut ide, "the second to be gone", |ide| {
+        ide.service_operations(c)
+            .iter()
+            .any(|o| o.title == "Clean up after two" && !o.state.is_live())
+    });
+}
+
+/// A container runs a command on the folder of the workspace: its problems
+/// are found here, a secret is in nothing Sorite writes, and what it is
+/// given is what the preview said.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_command_runs_in_a_container_as_its_preview_said() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("container");
+    let image = made.shell_image(&base);
+    let root = base.join("shop");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir(root.join("out")).unwrap();
+    std::fs::write(root.join("src/a.c"), "x\n").unwrap();
+    let volume = format!("{}-data", made.0);
+    docker(&["volume", "create", "--label", &made.label(), &volume]);
+    let script = "/bin/sh\\n-c\\necho /work/src/a.c:1:1: error: $WORD > /dev/stderr; echo $PWD; echo > src/b.c; echo > out/made; exit 3";
+    let settings = format!(
+        "image = \"{image}\", command = \"{script}\", folder = \"read\", network = \"none\", mounts = \"{volume}:/data\\n./out:/work/out\""
+    );
+    let more = "problems = \"colons\"\nenv = [{ name = \"WORD\", secret = \"word\" }]\n";
+    let waits_text = format!(
+        "image = \"{image}\", command = \"/bin/sh\\n-c\\ntrap 'echo ends well; exit 0' TERM; echo begins; while :; do sleep 0.1; done\", network = \"none\""
+    );
+    let mut ide = session(&base);
+    let waits = made.runs(&image, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &waits);
+    let text = starts("check", "container", more, &settings)
+        + &starts("waits", "container", "", &waits_text);
+    configured(&mut ide, &root, &text);
+    ide.open_credentials();
+    wait(&mut ide, "credentials", |ide| {
+        ide.credential_status().loaded
+    });
+    ide.set_run_secret("word", Some("kiwi-31".into())).unwrap();
+
+    let plan = previewed(&mut ide, "check");
+    let words = plan.agree.clone().unwrap().words;
+    assert!(
+        words.contains(&format!("can change {}", root.join("out").display())),
+        "{words}"
+    );
+    let session = started_run(&mut ide, "check");
+    all_gone(&mut ide, c, &session);
+    let end = components(&ide, &session);
+    assert!(
+        matches!(&end[0], ComponentState::Failed(why) if why.contains('3')),
+        "{end:?}"
+    );
+    let run = ide.task_runs().pop().unwrap().id;
+    let record = ide.task_launch(run).unwrap();
+    let mark = record
+        .args
+        .iter()
+        .find_map(|a| a.strip_prefix("--label=dev.sorite.run="));
+    let mark = mark.unwrap().to_owned();
+    let as_shown: Vec<_> = record
+        .args
+        .iter()
+        .map(|a| a.replace(&mark, "sorite-run"))
+        .collect();
+    assert_eq!(as_shown, plan.args);
+    assert!(!format!("{:?} {plan:?}", record.args).contains("kiwi"));
+    assert!(output_of(&ide, "check").lines().any(|l| l == "/work"));
+    let problems = ide.task_result_snapshot(run).unwrap().problems;
+    assert_eq!(
+        problems[0].location,
+        Some(root.join("src/a.c")),
+        "{problems:?}"
+    );
+    assert_eq!(problems[0].diagnostic.message, "******");
+    assert!(!root.join("src/b.c").exists(), "it could only read");
+    assert!(
+        root.join("out/made").exists(),
+        "and change what it was given"
+    );
+    docker(&["volume", "inspect", &volume]);
+
+    // Stopping it lets the program end by itself.
+    previewed(&mut ide, "waits");
+    let session = started_run(&mut ide, "waits");
+    all_ready(&mut ide, &session);
+    wait(&mut ide, "its output", |ide| {
+        output_of(ide, "waits").contains("begins")
+    });
+    ide.stop_run_session(&session).unwrap();
+    all_gone(&mut ide, c, &session);
+    assert!(output_of(&ide, "waits").contains("ends well"));
+}
+
+/// An image is built for a run and goes with it; one that does not build
+/// starts nothing, and a run that is stopped meanwhile leaves nothing.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_dockerfile_is_built_and_run_and_nothing_of_it_stays() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("dockerfile");
+    let image = made.shell_image(&base);
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let write = |step: &str| {
+        let text = format!(
+            "FROM {image}\nARG WORD\nRUN --network=none {step}\nCMD [\"/bin/sh\", \"-c\", \"read a < /word; echo it says $a\"]\n"
+        );
+        std::fs::write(root.join("Dockerfile"), text).unwrap();
+    };
+    write("echo $WORD > /word");
+    let mut ide = session(&base);
+    let waits = made.runs(&image, "waits", &[], "sleep 600");
+    let c = open(&mut ide, &waits);
+    let settings = "file = \"Dockerfile\", args = \"WORD=plum\", network = \"none\"";
+    configured(&mut ide, &root, &starts("shop", "dockerfile", "", settings));
+    previewed(&mut ide, "shop");
+    let session = started_run(&mut ide, "shop");
+    all_gone(&mut ide, c, &session);
+    assert!(output_of(&ide, "shop").contains("it says plum"));
+    assert!(!matches!(
+        components(&ide, &session)[0],
+        ComponentState::Failed(_)
+    ));
+
+    // Its text changes all day: that is not asked about again.
+    write("echo $WORD again > /word");
+    let session = started_run(&mut ide, "shop");
+    all_gone(&mut ide, c, &session);
+    assert!(output_of(&ide, "shop").contains("it says plum again"));
+
+    let runs = ide.task_runs().len();
+    write("exit 4");
+    let session = started_run(&mut ide, "shop");
+    all_gone(&mut ide, c, &session);
+    let end = components(&ide, &session);
+    assert!(
+        matches!(&end[0], ComponentState::Failed(why) if why.contains("the build failed")),
+        "{end:?}"
+    );
+    write("sleep 299");
+    let session = started_run(&mut ide, "shop");
+    let sleeps = || {
+        let all = Command::new("pgrep").args(["-fx", "sleep 299"]).output();
+        all.unwrap().status.success()
+    };
+    wait(&mut ide, "its build", |_| sleeps());
+    ide.stop_run_session(&session).unwrap();
+    all_gone(&mut ide, c, &session);
+    wait(&mut ide, "the builder to stop too", |_| !sleeps());
+    assert_eq!(ide.task_runs().len(), runs, "nothing was started");
 }

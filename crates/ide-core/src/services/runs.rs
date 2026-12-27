@@ -7,8 +7,13 @@
 //! creates carries its mark, and when the run ends exactly that is removed
 //! again. What an action works on existed before, so stopping leaves it.
 //!
+//! Some commands need something first: an image that is built, a project
+//! that is started. The plan says so, the person agrees to it, and the
+//! provider does exactly that once, as an operation, before the command
+//! (DS-015). Whatever becomes of it, what carries the mark is removed.
+//!
 //! ```text
-//! started:  Preparing -> Running (a task) -> Done | Failed | Stopped, then cleaned up
+//! started:  Preparing [-> an operation] -> Running (a task) -> Done | Failed | Stopped, then cleaned up
 //! action:   Preparing -> Running (an operation) -> Done | Failed | Stopped
 //! ```
 
@@ -17,6 +22,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ide_contracts::services::RunBegun;
 use ide_contracts::{
     ContractError, NodeId, OperationEnd, ResourceNode, RunPlan, RunRequest, ServiceClass,
     ServiceConnectionId, ServiceKindDescriptor, Tone, service_line,
@@ -39,6 +45,8 @@ pub const MAX_SERVICE_RUNS: usize = 32;
 const MAX_PREVIEWS: usize = 16;
 /// Between two looks at whether something is well.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// A preview nobody looked at for this long is asked for again.
+const PREVIEW_STAYS: Duration = Duration::from_secs(2);
 /// What a preview shows instead of the mark of a run.
 const PREVIEW_MARK: &str = "sorite-run";
 
@@ -87,10 +95,18 @@ enum What {
         request: Box<RunRequest>,
         /// What the preview of the same thing is known by.
         same: String,
-        planned: Option<RunPlan>,
+        planned: Option<Box<RunPlan>>,
+        /// The operation that does what comes before the command.
+        begun: Option<u64>,
+        /// What the run is about, when that is not only what carries its
+        /// mark.
+        about: Vec<NodeId>,
         task: Option<RunId>,
-        /// Its program may have created something.
+        /// Something may have been created.
         started: bool,
+        /// The command ended well, and what it was about is looked at
+        /// once more: whether that was done.
+        ended: Option<bool>,
         cleaning: Option<u64>,
     },
     Act {
@@ -128,10 +144,42 @@ impl Run {
     }
 }
 
+/// What the person has to agree to before something is started in a
+/// service: more than usual, or something done before the command.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ServiceRunTerms {
+    /// In the service's words.
+    pub words: String,
+    /// What exactly they stand for, for comparing.
+    pub exactly: Option<String>,
+}
+
+impl ServiceRunTerms {
+    fn of(plan: &RunPlan) -> Option<Self> {
+        plan.elevated.as_ref().map(|words| Self {
+            words: words.clone(),
+            exactly: plan.terms.clone(),
+        })
+    }
+}
+
 enum Preview {
     Asking,
-    Ready(Vec<String>, Option<String>),
+    Ready {
+        program: PathBuf,
+        args: Vec<String>,
+        terms: Option<ServiceRunTerms>,
+        changes: Vec<String>,
+    },
     Failed(String),
+}
+
+struct Previewed {
+    /// What the configuration was.
+    same: String,
+    now: Preview,
+    /// Somebody looked at it, or it changed.
+    seen: Instant,
 }
 
 /// What a preview shows of a configuration in a service.
@@ -143,16 +191,18 @@ pub(crate) enum ServicePreview {
         program: String,
         args: Vec<String>,
         /// What the person has to agree to first.
-        agree: Option<String>,
+        agree: Option<ServiceRunTerms>,
+        /// What it does, one line each.
+        changes: Vec<String>,
     },
 }
 
 #[derive(Default)]
 pub(super) struct Runs {
     all: BTreeMap<u64, Run>,
-    previews: BTreeMap<String, (String, Preview)>,
-    /// What the person agreed to: a run as it was, and the words.
-    agreed: BTreeSet<(String, String)>,
+    previews: BTreeMap<String, Previewed>,
+    /// What the person agreed to: a run as it was, and the terms.
+    agreed: BTreeSet<(String, ServiceRunTerms)>,
 }
 
 impl Runs {
@@ -307,13 +357,12 @@ impl ServicesState {
         cx: &mut Cx<'_>,
         id: ServiceConnectionId,
         asked: Asked,
-        plan: Result<RunPlan, ContractError>,
+        plan: Result<Box<RunPlan>, ContractError>,
     ) {
         cx.mark(Invalidation::RunConfigurations);
-        let line = plan.and_then(|mut plan| {
+        let line = plan.and_then(|plan| {
             let c = self.connections.get(&id).ok_or(ContractError::Stale)?;
             let kind = self.descriptor(&c.kind).ok_or(ContractError::Unsupported)?;
-            plan.elevated = plan.elevated.as_deref().map(service_line);
             Ok((kind, c, plan))
         });
         match asked {
@@ -329,13 +378,19 @@ impl ServicesState {
                         &classes,
                         None,
                     )?;
-                    Ok(Preview::Ready(line.args, plan.elevated))
+                    Ok(Preview::Ready {
+                        program: line.tool.program.clone(),
+                        args: line.args,
+                        terms: ServiceRunTerms::of(&plan),
+                        changes: plan.changes,
+                    })
                 });
-                if let Some((known, preview)) = self.runs.previews.get_mut(&config)
-                    && *known == same
+                if let Some(preview) = self.runs.previews.get_mut(&config)
+                    && preview.same == same
                 {
-                    *preview =
+                    preview.now =
                         now.unwrap_or_else(|e| Preview::Failed(service_line(&e.to_string())));
+                    preview.seen = Instant::now();
                 }
             }
             Asked::Run(run) => {
@@ -372,6 +427,13 @@ impl ServicesState {
         if r.state.is_over() {
             return;
         }
+        if let What::Start {
+            ended: Some(looked),
+            ..
+        } = &mut r.what
+        {
+            *looked = true;
+        }
         let begin = r.state == ServiceRunState::Preparing;
         let nodes = match nodes {
             Ok(nodes) => nodes,
@@ -402,7 +464,7 @@ impl ServicesState {
             return;
         }
         let all = match &r.what {
-            What::Start { .. } => true,
+            What::Start { about, .. } => about.len() <= nodes.len(),
             What::Act { resources, .. } => resources.len() == nodes.len(),
         };
         let mut said = nodes.iter().filter_map(|n| n.status.as_ref()).peekable();
@@ -480,6 +542,7 @@ impl ServicesState {
             }
         } else if r.next_look.is_some_and(|at| cx.now >= at) && !r.looking {
             match &r.what {
+                What::Start { about, .. } if !about.is_empty() => look(None, about.clone()),
                 What::Start { request, .. } => look(Some(request.mark.clone()), Vec::new()),
                 What::Act { resources, .. } => look(None, resources.clone()),
             }
@@ -498,6 +561,14 @@ impl ServicesState {
             (_, asked) => {
                 r.looking = asked.is_ok();
                 r.next_look = (!r.healthy && !r.state.is_over()).then(|| cx.now + LOOK_EVERY);
+                if let What::Start {
+                    ended: Some(looked),
+                    ..
+                } = &mut r.what
+                {
+                    r.next_look = None;
+                    *looked |= !r.looking;
+                }
             }
         }
     }
@@ -510,10 +581,80 @@ impl ServicesState {
         };
         let (id, mark) = (r.connection, request.mark.clone());
         let (title, classes) = (format!("Clean up after {}", r.name), r.classes.clone());
+        self.run_operation(cx, id, title, &classes, |operation, _| Call::CleanUp {
+            operation,
+            mark,
+            classes: classes.clone(),
+        })
+    }
+
+    /// Do what comes before the command of a run, as it was planned.
+    fn begin_run(&mut self, cx: &mut Cx<'_>, run: u64) -> Result<u64, ContractError> {
+        let r = self.runs.all.get(&run).ok_or(ContractError::Stale)?;
+        let What::Start {
+            request,
+            planned: Some(plan),
+            ..
+        } = &r.what
+        else {
+            return Err(ContractError::Unsupported);
+        };
+        let plan = plan.begins.clone().ok_or(ContractError::Unsupported)?;
+        let (id, request) = (r.connection, request.clone());
+        let (title, classes) = (format!("Prepare {}", r.name), r.classes.clone());
+        self.run_operation(cx, id, title, &classes, |operation, sink| Call::BeginRun {
+            operation,
+            run,
+            request,
+            plan,
+            classes: classes.clone(),
+            sink,
+        })
+    }
+
+    /// What came before the command of a run ended.
+    pub(super) fn run_begun(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        operation: u64,
+        run: u64,
+        result: Result<RunBegun, ContractError>,
+    ) {
+        cx.mark(Invalidation::RunConfigurations);
+        if let Ok(begun) = &result
+            && let Some(op) = self
+                .connections
+                .get_mut(&id)
+                .and_then(|c| c.operations.iter_mut().find(|o| o.view.id == operation))
+        {
+            op.nodes.clone_from(&begun.about);
+        }
+        let end = result.map(|begun| {
+            if let Some(r) = self.runs.all.get_mut(&run)
+                && let What::Start { about, .. } = &mut r.what
+            {
+                *about = begun.about;
+            }
+            begun.end
+        });
+        self.operation_ended(cx, id, operation, end);
+    }
+
+    /// An operation of a run, listed like every other one.
+    fn run_operation(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        title: String,
+        classes: &[ServiceClass],
+        call: impl FnOnce(u64, OperationSink) -> Call,
+    ) -> Result<u64, ContractError> {
         self.follow_file(cx);
         let operation = self.id();
         let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
-        c.may(&classes)?;
+        c.may(classes)?;
+        let sink = OperationSink::new(std::sync::Arc::clone(cx.waker));
         if c.operations.len() >= MAX_OPERATIONS
             && let Some(oldest) = c.operations.iter().position(|o| !o.view.state.is_live())
         {
@@ -531,17 +672,9 @@ impl ServicesState {
             },
             nodes: Vec::new(),
             ticket: 0,
-            sink: OperationSink::new(std::sync::Arc::clone(cx.waker)),
+            sink: sink.clone(),
         });
-        let ticket = self.call(
-            cx,
-            id,
-            Call::CleanUp {
-                operation,
-                mark,
-                classes,
-            },
-        );
+        let ticket = self.call(cx, id, call(operation, sink));
         let c = self.connections.get_mut(&id).ok_or(ContractError::Stale)?;
         match ticket {
             Ok(t) => {
@@ -591,6 +724,9 @@ impl ServicesState {
 
 /// How a run looks to the owner of the session, for one step of it.
 enum Step {
+    Begin,
+    /// See how what comes before the command is doing.
+    Begun(u64),
     Launch,
     Follow(RunId),
     Cleaning(u64),
@@ -673,8 +809,11 @@ impl Ide {
                 request: Box::new(self.service_request(config, folder, new_mark())),
                 same: state.same(meant.id, config),
                 planned: None,
+                begun: None,
+                about: Vec::new(),
                 task: None,
                 started: false,
+                ended: None,
                 cleaning: None,
             }
         };
@@ -743,7 +882,7 @@ impl Ide {
         r.state = ServiceRunState::Stopped;
         r.next_look = None;
         let (task, operation) = match &r.what {
-            What::Start { task, .. } => (*task, None),
+            What::Start { task, begun, .. } => (*task, begun.filter(|_| task.is_none())),
             What::Act { operation, .. } => (None, *operation),
         };
         if let Some(task) = task {
@@ -808,8 +947,20 @@ impl Ide {
                 ..
             } => Step::Follow(*task),
             What::Start {
-                planned: Some(_), ..
-            } if r.state == ServiceRunState::Preparing => Step::Launch,
+                begun: Some(op),
+                started: true,
+                ..
+            } => Step::Begun(*op),
+            What::Start {
+                planned: Some(plan),
+                ..
+            } if r.state == ServiceRunState::Preparing => {
+                if plan.begins.is_some() {
+                    Step::Begin
+                } else {
+                    Step::Launch
+                }
+            }
             What::Act {
                 operation: Some(op),
                 ..
@@ -818,8 +969,29 @@ impl Ide {
         };
         match step {
             Step::Wait => {}
+            Step::Begin => {
+                let begun = self.service_run_agreed(id).and_then(|()| {
+                    self.with_services(|state, cx| state.begin_run(cx, id))
+                        .map_err(|e| service_line(&e.to_string()))
+                });
+                let Some(r) = self.service_connections.runs.all.get_mut(&id) else {
+                    return;
+                };
+                match (begun, &mut r.what) {
+                    (Ok(op), What::Start { begun, started, .. }) => {
+                        *begun = Some(op);
+                        *started = true;
+                    }
+                    (Err(why), _) => r.state = ServiceRunState::Failed(why),
+                    _ => {}
+                }
+            }
+            Step::Begun(op) => self.service_run_begun(id, op),
             Step::Launch => {
-                if let Err(why) = self.service_run_launch(id)
+                let launched = self
+                    .service_run_agreed(id)
+                    .and_then(|()| self.service_run_launch(id));
+                if let Err(why) = launched
                     && let Some(r) = self.service_connections.runs.all.get_mut(&id)
                 {
                     r.state = ServiceRunState::Failed(why);
@@ -873,6 +1045,70 @@ impl Ide {
         }
     }
 
+    /// Whether the person agreed to what a run would do, as it would do it
+    /// now.
+    fn service_run_agreed(&mut self, id: u64) -> Result<(), String> {
+        let runs = &mut self.service_connections.runs;
+        let r = runs.all.get(&id).ok_or("it is gone")?;
+        let What::Start {
+            config,
+            same,
+            planned: Some(plan),
+            ..
+        } = &r.what
+        else {
+            return Ok(());
+        };
+        let Some(terms) = ServiceRunTerms::of(plan) else {
+            return Ok(());
+        };
+        let key = (same.clone(), terms);
+        if runs.agreed.contains(&key) {
+            return Ok(());
+        }
+        // A preview from before this changed has nothing to agree to.
+        let shows =
+            |p: &Previewed| matches!(&p.now, Preview::Ready { terms: Some(t), .. } if *t == key.1);
+        if !runs.previews.get(&config.id).is_some_and(shows) {
+            runs.previews.remove(&config.id);
+        }
+        Err(format!(
+            "{}. Agree to that in the preview of the configuration first",
+            key.1.words
+        ))
+    }
+
+    /// See how what comes before the command is doing; the command starts
+    /// when it is done, and nothing else does.
+    fn service_run_begun(&mut self, id: u64, op: u64) {
+        let now = self.service_connections.operation_now(op).map(|(s, _)| s);
+        let Some(r) = self.service_connections.runs.all.get_mut(&id) else {
+            return;
+        };
+        let over = r.state.is_over();
+        match now {
+            Some(s) if s.is_live() => {
+                if over && s != OperationState::Cancelling {
+                    self.with_services(|state, cx| state.cancel_operation(cx, op));
+                }
+                return;
+            }
+            Some(OperationState::Completed(_)) if !over => {
+                if let Err(why) = self.service_run_launch(id)
+                    && let Some(r) = self.service_connections.runs.all.get_mut(&id)
+                {
+                    r.state = ServiceRunState::Failed(why);
+                } else {
+                    return;
+                }
+            }
+            _ if over => {}
+            Some(s) => r.state = ServiceRunState::Failed(s.text()),
+            None => r.state = ServiceRunState::Failed("what became of it is not known".into()),
+        }
+        self.service_run_clean(id);
+    }
+
     /// Hand the planned command to the task runner.
     fn service_run_launch(&mut self, id: u64) -> Result<(), String> {
         use crate::tasks::{TaskCommand, TaskConfig, TaskId};
@@ -881,20 +1117,12 @@ impl Ide {
         let What::Start {
             config,
             folder,
-            same,
             planned: Some(plan),
             ..
         } = &r.what
         else {
             return Ok(());
         };
-        if let Some(words) = &plan.elevated
-            && !state.runs.agreed.contains(&(same.clone(), words.clone()))
-        {
-            return Err(format!(
-                "{words}. Agree to that in the preview of the configuration first"
-            ));
-        }
         let c = state.connections.get(&r.connection).ok_or("it is gone")?;
         let kind = state.descriptor(&c.kind).ok_or("it is gone")?;
         let line = exec::line(
@@ -917,13 +1145,16 @@ impl Ide {
                 service: c.kind.clone(),
                 program: line.tool.program.clone(),
                 args: line.args,
-                env: line.tool.env.clone(),
+                env: line.tool.env.iter().cloned().chain(line.env).collect(),
+                input: plan.input.clone(),
+                folders: plan.folders.clone(),
             },
             extra_args: Vec::new(),
             cwd: None,
             env: self.resolved_env(config)?,
             configuration: None,
             terminal: false,
+            problems: config.problems,
         };
         let folder = folder.clone();
         let run = self.run_task_config_in(task, Some(&folder))?;
@@ -957,6 +1188,28 @@ impl Ide {
             return;
         }
         if let Some(r) = self.service_connections.runs.all.get_mut(&id) {
+            // A command that only follows something ends well also when
+            // that did not: look once more before it goes.
+            if !r.state.is_over()
+                && matches!(now, Some(RunState::Exited { success: true, .. }))
+                && let What::Start {
+                    begun: Some(_),
+                    ended,
+                    ..
+                } = &mut r.what
+            {
+                match ended {
+                    // One that is on its way says how it was before.
+                    None if r.looking => return,
+                    None => {
+                        *ended = Some(false);
+                        r.next_look = Some(Instant::now());
+                        return;
+                    }
+                    Some(false) => return,
+                    Some(true) => {}
+                }
+            }
             r.next_look = None;
             if !r.state.is_over() {
                 r.state = match now {
@@ -1042,13 +1295,17 @@ impl Ide {
             return;
         }
         let same = state.same(meant.id, &config);
-        if state
-            .runs
-            .previews
-            .get(id)
-            .is_some_and(|(known, _)| *known == same)
-        {
-            return;
+        let runs = &mut self.service_connections.runs;
+        let known = runs.previews.get_mut(id).filter(|p| p.same == same);
+        let again = known.is_some();
+        if let Some(known) = known {
+            // What it would do can change without the configuration: ask
+            // again when somebody comes back to it.
+            let away = known.seen.elapsed() >= PREVIEW_STAYS;
+            known.seen = Instant::now();
+            if !away || matches!(known.now, Preview::Asking) {
+                return;
+            }
         }
         let request = Box::new(self.service_request(&config, &folder, PREVIEW_MARK.into()));
         let id = id.to_owned();
@@ -1063,15 +1320,20 @@ impl Ide {
                 },
             );
             let previews = &mut state.runs.previews;
+            // What was known stays until the answer.
+            if again && asked.is_ok() {
+                return;
+            }
             if previews.len() >= MAX_PREVIEWS && !previews.contains_key(&id) {
                 previews.pop_first();
             }
             // Only waiting: what can answer at once has done so already.
-            let preview = match asked {
+            let now = match asked {
                 Ok(_) => Preview::Asking,
                 Err(err) => Preview::Failed(service_line(&err.to_string())),
             };
-            previews.insert(id, (same, preview));
+            let seen = Instant::now();
+            previews.insert(id, Previewed { same, now, seen });
         });
     }
 
@@ -1093,46 +1355,50 @@ impl Ide {
                 ),
                 args: service.resources.clone(),
                 agree: None,
+                changes: Vec::new(),
             });
         }
         let same = state.same(meant.id, config);
-        match state.runs.previews.get(&config.id) {
-            Some((known, Preview::Ready(args, elevated))) if *known == same => {
-                Ok(ServicePreview::Line {
-                    program: state
-                        .tools
-                        .get(&service.service, meant.kind.program.as_ref())
-                        .main?
-                        .program
-                        .display()
-                        .to_string(),
-                    args: args.clone(),
-                    agree: elevated
-                        .clone()
-                        .filter(|w| !state.runs.agreed.contains(&(same, w.clone()))),
-                })
-            }
-            Some((known, Preview::Failed(why))) if *known == same => Err(why.clone()),
-            _ => Ok(ServicePreview::Asking),
+        let known = state.runs.previews.get(&config.id);
+        match known.filter(|p| p.same == same).map(|p| &p.now) {
+            Some(Preview::Ready {
+                program,
+                args,
+                terms,
+                changes,
+            }) => Ok(ServicePreview::Line {
+                program: program.display().to_string(),
+                args: args.clone(),
+                agree: terms
+                    .clone()
+                    .filter(|t| !state.runs.agreed.contains(&(same, t.clone()))),
+                changes: changes.clone(),
+            }),
+            Some(Preview::Failed(why)) => Err(why.clone()),
+            Some(Preview::Asking) | None => Ok(ServicePreview::Asking),
         }
     }
 
     /// The person agrees to what the preview of `id` says it can do more
-    /// than usual, in exactly those `words`, until Sorite ends or the
+    /// than usual, in exactly those `terms`, until Sorite ends or the
     /// configuration changes.
-    pub fn agree_to_service_run(&mut self, id: &str, words: &str) -> Result<(), String> {
+    pub fn agree_to_service_run(
+        &mut self,
+        id: &str,
+        terms: &ServiceRunTerms,
+    ) -> Result<(), String> {
         let config = self
             .run_configuration(id)
             .map(|e| e.config.for_platform(crate::runconfig::current_platform()))
             .ok_or("no such configuration")?;
         match self.service_run_preview(&config)? {
-            ServicePreview::Line { agree: Some(w), .. } if w == words => {}
+            ServicePreview::Line { agree: Some(t), .. } if t == *terms => {}
             _ => return Err("the preview says something else now".into()),
         }
         let service = config.service.as_ref().ok_or("it names no service")?;
         let state = &mut self.service_connections;
         let same = state.same(state.meant(service)?.id, &config);
-        state.runs.agreed.insert((same, words.to_owned()));
+        state.runs.agreed.insert((same, terms.clone()));
         self.mark(Invalidation::RunConfigurations);
         Ok(())
     }

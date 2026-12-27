@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use ide_contracts::services::{
     CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress,
-    OperationSink, ServiceFiles, ServiceProvider,
+    OperationSink, RunBegun, ServiceFiles, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline,
@@ -57,7 +57,7 @@ pub use connections::{
 };
 pub use files::{MAX_SERVICE_FILES, ServiceFileView};
 pub(crate) use runs::ServicePreview;
-pub use runs::{MAX_SERVICE_RUNS, ServiceRunState, ServiceRunView};
+pub use runs::{MAX_SERVICE_RUNS, ServiceRunState, ServiceRunTerms, ServiceRunView};
 pub use streams::{
     MAX_SAMPLES, MAX_SERIES, MAX_STREAMS, MAX_STREAMS_ALL, MeasuredView, STREAM_GRACE,
     STREAM_INTERVAL, SeriesView, StreamState, StreamView,
@@ -471,6 +471,15 @@ enum Call {
         request: Box<RunRequest>,
         classes: Vec<ServiceClass>,
     },
+    /// What a run needs done before its command, exactly as planned.
+    BeginRun {
+        operation: u64,
+        run: u64,
+        request: Box<RunRequest>,
+        plan: String,
+        classes: Vec<ServiceClass>,
+        sink: OperationSink,
+    },
     /// How what a run waits for is doing: what carries its mark, or these.
     Look {
         run: u64,
@@ -490,14 +499,20 @@ impl Call {
     fn outlives_views(&self) -> bool {
         matches!(
             self,
-            Self::Invoke { .. } | Self::PlanRun { .. } | Self::Look { .. } | Self::CleanUp { .. }
+            Self::Invoke { .. }
+                | Self::PlanRun { .. }
+                | Self::BeginRun { .. }
+                | Self::Look { .. }
+                | Self::CleanUp { .. }
         )
     }
 
     /// The operation it carries out, which has no deadline.
     fn operation(&self) -> Option<u64> {
         match self {
-            Self::Invoke { operation, .. } | Self::CleanUp { operation, .. } => Some(*operation),
+            Self::Invoke { operation, .. }
+            | Self::BeginRun { operation, .. }
+            | Self::CleanUp { operation, .. } => Some(*operation),
             _ => None,
         }
     }
@@ -508,7 +523,9 @@ impl Call {
         match self {
             Self::Endpoint { .. } => None,
             Self::Invoke { plan, .. } => Some(&plan.view.classes),
-            Self::PlanRun { classes, .. } | Self::CleanUp { classes, .. } => Some(classes),
+            Self::PlanRun { classes, .. }
+            | Self::BeginRun { classes, .. }
+            | Self::CleanUp { classes, .. } => Some(classes),
             _ => Some(&[ServiceClass::Inspect]),
         }
     }
@@ -546,7 +563,9 @@ enum Reply {
     Invoke(u64, Result<OperationEnd, ContractError>),
     /// The command of the terminal an operation opens.
     Terminal(u64, Result<ProgramCall, ContractError>),
-    PlanRun(runs::Asked, Result<RunPlan, ContractError>),
+    PlanRun(runs::Asked, Result<Box<RunPlan>, ContractError>),
+    /// The operation and the run it is for.
+    BeginRun(u64, u64, Result<RunBegun, ContractError>),
     Look(u64, Result<Vec<ResourceNode>, ContractError>),
     /// What was there to remove, and how that went.
     CleanUp(u64, Vec<ResourceNode>, Result<OperationEnd, ContractError>),
@@ -691,6 +710,7 @@ fn given_up(what: &Call) -> Reply {
         Call::Detail { node } => Reply::Detail(node.clone(), Err(late)),
         Call::Invoke { operation, .. } => Reply::Invoke(*operation, Err(late)),
         Call::PlanRun { run, .. } => Reply::PlanRun(run.clone(), Err(late)),
+        Call::BeginRun { operation, run, .. } => Reply::BeginRun(*operation, *run, Err(late)),
         Call::Look { run, .. } => Reply::Look(*run, Err(late)),
         Call::CleanUp { operation, .. } => Reply::CleanUp(*operation, Vec::new(), Err(late)),
     }
@@ -789,9 +809,10 @@ fn carry_out(
     let check = match &call {
         // Which service it is, is compared with the answer.
         Call::Connect | Call::Test | Call::Look { .. } => still_there(provider, cx, to),
-        Call::Needs { .. } | Call::PlanRun { .. } | Call::CleanUp { .. } => {
-            still_the_same(provider, cx, to, known)
-        }
+        Call::Needs { .. }
+        | Call::PlanRun { .. }
+        | Call::BeginRun { .. }
+        | Call::CleanUp { .. } => still_the_same(provider, cx, to, known),
         Call::Invoke { plan, .. } => checked_again(provider, kind, cx, to, plan),
         _ => Ok(None),
     };
@@ -929,9 +950,45 @@ fn answer(
             ),
             None => Reply::Invoke(operation, provider.invoke(cx, to, &action, &nodes, &sink)),
         },
-        Call::PlanRun { run, request, .. } => {
-            Reply::PlanRun(run, provider.plan_run(cx, to, &request))
-        }
+        Call::PlanRun { run, request, .. } => Reply::PlanRun(
+            run,
+            provider.plan_run(cx, to, &request).and_then(|mut plan| {
+                plan.bound();
+                let long = |text: &Option<String>| {
+                    text.as_ref()
+                        .is_some_and(|p| p.is_empty() || p.len() > MAX_PLAN)
+                };
+                if long(&plan.begins) || long(&plan.terms) {
+                    return Err(ContractError::limit("the plan of a run"));
+                }
+                if plan
+                    .input
+                    .as_ref()
+                    .is_some_and(|i| i.bytes().len() > ide_contracts::services::MAX_EXEC_INPUT)
+                {
+                    return Err(ContractError::limit("the input of a program"));
+                }
+                Ok(Box::new(plan))
+            }),
+        ),
+        Call::BeginRun {
+            operation,
+            run,
+            request,
+            sink,
+            ..
+        } => Reply::BeginRun(
+            operation,
+            run,
+            provider
+                .begin_run(cx, to, &request, &sink)
+                .and_then(|begun| {
+                    if begun.about.len() > ide_contracts::MAX_SERVICE_PAGE {
+                        return Err(ContractError::limit("what a run is about"));
+                    }
+                    Ok(begun)
+                }),
+        ),
         Call::Look { run, mark, ids } => {
             let mut found = match mark {
                 Some(mark) => provider.created_by(cx, to, &mark),
@@ -1213,6 +1270,9 @@ impl ServicesState {
         if let Call::Needs { plan } | Call::Invoke { plan, .. } = &p.call {
             to.input = Arc::clone(&plan.input);
             to.agreed = plan.plan.clone();
+        }
+        if let Call::BeginRun { plan, .. } = &p.call {
+            to.agreed = Some(plan.as_str().into());
         }
         let known = connection.access.as_ref().and_then(|a| a.identity.clone());
         let files = to.files.clone();
@@ -1496,6 +1556,9 @@ impl ServicesState {
                 return self.open_terminal(cx, id, operation, result);
             }
             Reply::PlanRun(run, result) => return self.run_planned(cx, id, run, result),
+            Reply::BeginRun(operation, run, result) => {
+                return self.run_begun(cx, id, operation, run, result);
+            }
             Reply::Look(run, result) => return self.run_looked(cx, run, result),
             Reply::CleanUp(operation, made, result) => {
                 return self.cleaned_up(cx, id, operation, made, result);
@@ -1516,6 +1579,7 @@ impl ServicesState {
             Reply::Invoke(..)
             | Reply::Terminal(..)
             | Reply::PlanRun(..)
+            | Reply::BeginRun(..)
             | Reply::Look(..)
             | Reply::CleanUp(..) => {}
             Reply::Endpoint(ask, result) => self.take_endpoint(cx, id, ask, result),
@@ -2562,6 +2626,7 @@ fn with_error(reply: Reply, err: ContractError) -> Reply {
         Reply::Invoke(op, _) => Reply::Invoke(op, Err(err)),
         Reply::Terminal(op, _) => Reply::Terminal(op, Err(err)),
         Reply::PlanRun(run, _) => Reply::PlanRun(run, Err(err)),
+        Reply::BeginRun(op, run, _) => Reply::BeginRun(op, run, Err(err)),
         Reply::Look(run, _) => Reply::Look(run, Err(err)),
         Reply::CleanUp(op, made, _) => Reply::CleanUp(op, made, Err(err)),
         Reply::FollowEnded(f, _) => Reply::FollowEnded(f, Err(err)),

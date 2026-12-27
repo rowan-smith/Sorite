@@ -625,6 +625,7 @@ impl Ide {
             env: Vec::new(),
             configuration: None,
             terminal: false,
+            problems: None,
         }
     }
 

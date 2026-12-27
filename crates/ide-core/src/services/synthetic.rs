@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ide_contracts::services::{
     CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, ExecEnd, ExecRequest,
-    LineSink, OpenedFile, OperationSink, SampleSink, ServiceFile, ServiceProvider,
+    LineSink, OpenedFile, OperationSink, RunBegun, SampleSink, ServiceFile, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest,
@@ -66,6 +66,14 @@ pub struct Control {
     pub command: Mutex<Option<ProgramCall>>,
     /// Why a run can do more than usual.
     pub elevated: Mutex<Option<String>>,
+    /// The whole plan of a run instead, with `{mark}` for its mark.
+    pub plan: Mutex<Option<RunPlan>>,
+    /// The runs that were begun: their marks, and what was agreed.
+    pub begun: Mutex<Vec<(String, Option<String>)>>,
+    /// How beginning a run ends, when not well.
+    pub begin_end: Mutex<Option<Result<RunBegun, ContractError>>>,
+    /// Beginning a run takes until it is cancelled.
+    pub begin_stays: AtomicBool,
     /// What the provider was asked to start.
     pub planned: Mutex<Vec<RunRequest>>,
     /// The marks whose resources were asked to be removed, and which.
@@ -627,14 +635,44 @@ impl ServiceProvider for Synthetic {
         request: &RunRequest,
     ) -> Result<RunPlan, ContractError> {
         lock(&self.0.planned).push(request.clone());
+        if let Some(mut plan) = lock(&self.0.plan).clone() {
+            for arg in &mut plan.call.args {
+                *arg = arg.replace("{mark}", &request.mark);
+            }
+            return Ok(plan);
+        }
         let call = lock(&self.0.command).clone().unwrap_or_else(|| {
             let queue = request.settings.get("queue").map_or("", String::as_str);
             let up = format!("out:worker for {queue} is up ({})", request.mark);
             ProgramCall::new("run", [up.as_str(), "sleep:600000"])
         });
         Ok(RunPlan {
-            call,
             elevated: lock(&self.0.elevated).clone(),
+            ..RunPlan::new(call)
+        })
+    }
+
+    fn begin_run(
+        &self,
+        cx: &CallContext,
+        connection: &ConnectionContext,
+        request: &RunRequest,
+        _: &OperationSink,
+    ) -> Result<RunBegun, ContractError> {
+        let agreed = connection.agreed.as_deref().map(str::to_owned);
+        lock(&self.0.begun).push((request.mark.clone(), agreed));
+        if self.0.begin_stays.load(Ordering::SeqCst) {
+            until_cancelled(cx);
+            return Err(ContractError::Cancelled);
+        }
+        let end = lock(&self.0.begin_end).clone();
+        end.unwrap_or_else(|| {
+            Ok(RunBegun {
+                end: OperationEnd::Completed {
+                    message: "Ready".into(),
+                },
+                about: Vec::new(),
+            })
         })
     }
 
@@ -739,6 +777,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
         then: Vec::new(),
         signs_in: false,
         own_settings: false,
+        ends_options: false,
     };
     ServiceKindDescriptor {
         program: Some(ServiceProgram {

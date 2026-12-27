@@ -404,6 +404,29 @@ pub fn needs(
     }))
 }
 
+/// Download an image that is not there, for something that needs it.
+pub fn fetch(
+    to: &ConnectionContext,
+    name: &str,
+    progress: &OperationSink,
+) -> Result<OperationEnd, ContractError> {
+    if let Some(sign_in) = registry::sign_in(to, &registry::of_image(name)) {
+        progress.progress(None, "Signing in");
+        sign_in.enter(to)?;
+    }
+    let stopped = "it was stopped on its way. The engine may have it, or parts of it";
+    match work::run(
+        to,
+        ProgramCall::new("pull", ["--", name]),
+        progress,
+        stopped,
+    )? {
+        Ran::Well(_) => Ok(completed(format!("{name} is there"))),
+        Ran::Badly(wrong) => Err(work::failed(&wrong)),
+        Ran::Unknown(end) => Ok(end),
+    }
+}
+
 /// `None`: not an action on images.
 pub fn invoke(
     cx: &CallContext,

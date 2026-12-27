@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 
 use ide_core::Ide;
+use ide_core::problem_format::ProblemFormat;
 use ide_core::run_sessions::{RunMode, RunPreview};
 use ide_core::runconfig::{
     self, Component, Console, Entry, EnvEntry, EnvEntryValue, Issue, PlatformOverride,
@@ -42,6 +43,8 @@ pub enum Field {
     Measure,
     Adapter,
     Console,
+    /// How a command writes problems (DS-015).
+    Problems,
     Browser,
     Process,
     /// Attach: a loopback endpoint instead of a process (P4-026).
@@ -71,6 +74,7 @@ impl Field {
             Field::Measure => "Measure",
             Field::Adapter => "Debug adapter",
             Field::Console => "Console",
+            Field::Problems => "Problems in its output",
             Field::Browser if *kind == RunKind::Page => "Page",
             Field::Browser => "Open in browser",
             Field::Process => "Process id",
@@ -140,11 +144,12 @@ pub fn fields(kind: &RunKind) -> &'static [Field] {
             Environment,
             Toolchain,
             Console,
+            Problems,
             Browser,
             Before,
         ],
         RunKind::Compound => &[Components],
-        RunKind::Service => &[Service, Environment, Browser, Before],
+        RunKind::Service => &[Service, Environment, Problems, Browser, Before],
         RunKind::Profile => &[
             Project,
             Target,
@@ -206,7 +211,8 @@ pub fn new_kinds(ide: &Ide) -> Vec<RunKind> {
     NEW_KINDS
         .into_iter()
         .filter(|k| {
-            let starts = |s: &ServiceKindView| !s.descriptor.run_types.is_empty();
+            let starts =
+                |s: &ServiceKindView| s.off.is_none() && !s.descriptor.run_types.is_empty();
             *k != RunKind::Service || ide.service_kinds().iter().any(starts)
         })
         .collect()
@@ -433,6 +439,7 @@ pub struct Draft {
     pub profile_kind: ProfileMeasure,
     pub adapter: String,
     pub console: Console,
+    pub problems: Option<ProblemFormat>,
     pub browser: String,
     pub process: String,
     pub endpoint: String,
@@ -521,6 +528,7 @@ impl Draft {
             profile_kind: config.profile_kind,
             adapter: text(&config.adapter),
             console: config.console,
+            problems: config.problems,
             browser: text(&config.browser),
             process: config.process.map(|p| p.to_string()).unwrap_or_default(),
             endpoint: text(&config.endpoint),
@@ -554,11 +562,16 @@ impl Draft {
 
     /// Whether the form shows `field`.
     pub fn shows(&self, field: Field) -> bool {
-        // An action has no program that could read a variable.
-        if self.kind == RunKind::Service && field == Field::Environment {
-            return self.service.action.is_none();
+        match field {
+            // An action has no program that could read a variable or
+            // write anything.
+            Field::Environment | Field::Problems if self.kind == RunKind::Service => {
+                self.service.action.is_none()
+            }
+            // A terminal keeps its output for itself.
+            Field::Problems => self.console != Console::Terminal,
+            _ => true,
         }
-        true
     }
 
     /// A form for a configuration in the list.
@@ -629,6 +642,9 @@ impl Draft {
         }
         if has(Field::Console) {
             c.console = self.console;
+        }
+        if has(Field::Problems) && self.shows(Field::Problems) {
+            c.problems = self.problems;
         }
         if has(Field::Browser) {
             c.browser = optional(&self.browser);
@@ -1143,6 +1159,19 @@ mod tests {
         d.kind = RunKind::Attach;
         let c = d.to_config().unwrap();
         assert_eq!((c.program, c.process), (None, Some(42)));
+    }
+
+    #[test]
+    fn problems_are_looked_for_only_in_output_that_sorite_reads() {
+        let mut d = Draft::new(RunKind::Custom, &[]);
+        d.program = "make".into();
+        d.problems = Some(ProblemFormat::Colons);
+        assert!(d.shows(Field::Problems));
+        assert_eq!(d.to_config().unwrap().problems, d.problems);
+        d.console = Console::Terminal;
+        assert!(!d.shows(Field::Problems));
+        assert_eq!(d.to_config().unwrap().problems, None);
+        assert!(!fields(&RunKind::Launch).contains(&Field::Problems));
     }
 
     #[test]

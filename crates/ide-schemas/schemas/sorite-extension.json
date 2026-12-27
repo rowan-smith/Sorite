@@ -535,7 +535,8 @@
                         "tool": {"$ref": "#/definitions/serviceLocalId", "description": "Runs this one of `tools` instead."},
                         "then": {"type": "array", "items": {"type": "string"}, "description": "Words after the options of the provider."},
                         "signs_in": {"type": "boolean", "description": "It signs in to a place in `sign_ins` with the secret it reads from its input."},
-                        "own_settings": {"type": "boolean", "description": "It uses the person's own settings of the program, and what they name."}
+                        "own_settings": {"type": "boolean", "description": "It uses the person's own settings of the program, and what they name."},
+                        "ends_options": {"type": "boolean", "description": "`--` ends its options, and what follows is for something else. Before it every argument is `--name=value`."}
                       }
                     }
                   }

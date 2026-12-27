@@ -5,7 +5,7 @@
 //! Compose projects are read from the labels Compose puts on its
 //! containers, as `docker compose ls` does, so its plugin is not needed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -409,6 +409,11 @@ impl Container {
             .map_or("", |(code, _)| code)
     }
 
+    /// Its row among the containers.
+    pub fn id_of_row(&self) -> Option<NodeId> {
+        NodeId::parse(&format!("{CONTAINER}{}", self.id)).ok()
+    }
+
     /// Without how long ago: that would be wrong a minute later.
     fn status(&self) -> Status {
         let (label, tone) = match self.state.as_str() {
@@ -609,6 +614,41 @@ pub fn members(to: &ConnectionContext, project: &str) -> Result<Vec<Container>, 
     let mut all = Container::list(to, &[format!("label={PROJECT_LABEL}={project}")])?;
     all.retain(|c| c.project == project);
     Ok(all)
+}
+
+/// The mark of a run on something it created.
+const MARK_FIELD: &str = r#"{{json (.Label "dev.sorite.run")}}"#;
+
+/// Every network by its name, with the mark of the run that made it, empty
+/// when none did.
+pub fn networks_by_name(to: &ConnectionContext) -> Result<BTreeMap<String, String>, ContractError> {
+    #[derive(Deserialize)]
+    struct Marked {
+        name: String,
+        mark: String,
+    }
+    let format = format!(r#"{{"name":{{{{json .Name}}}},"mark":{MARK_FIELD}}}"#);
+    let all: Vec<Marked> = list(to, "networks", &format, &[])?;
+    Ok(all.into_iter().map(|n| (n.name, n.mark)).collect())
+}
+
+/// What carries the mark of a run: its containers and networks, and the
+/// image that was built for it.
+pub fn marked(to: &ConnectionContext, mark: &str) -> Result<Vec<ResourceNode>, ContractError> {
+    let label = [format!("label={}={mark}", crate::runs::MARK_LABEL)];
+    let mut out: Vec<ResourceNode> = Container::list(to, &label)?
+        .iter()
+        .filter_map(|c| c.node(CONTAINER))
+        .collect();
+    out.extend(Network::list(to, &label)?.iter().filter_map(Network::node));
+    let name = crate::runs::image_of(mark);
+    out.extend(
+        list::<Image>(to, "images", IMAGE_FORMAT, &[format!("reference={name}")])?
+            .iter()
+            .filter(|i| i.name() == name)
+            .filter_map(Image::node),
+    );
+    Ok(out)
 }
 
 /// The networks Compose made for a project: what its files call each, and

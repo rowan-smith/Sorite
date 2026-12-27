@@ -961,6 +961,7 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
     use ide_core::runconfig::RunKind;
     let ws = Workspace::new().file("a.txt", "a\n");
     let mut h = ws.open();
+    h.state_mut().ide.turn_off_bundled_services();
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     let ctx = h.ctx.clone();
     h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
@@ -981,7 +982,12 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
     h.state_mut()
         .ide
         .service_program_for_test(ide_core::services::synthetic::KIND, super::fake_proc());
-    *control.elevated.lock().unwrap() = Some("It can change files of this computer".into());
+    let call = ide_core::contracts::ProgramCall::new("run", ["sleep:600000"]);
+    *control.plan.lock().unwrap() = Some(ide_core::contracts::RunPlan {
+        elevated: Some("It can change files of this computer".into()),
+        changes: vec!["The barn door is opened first".into()],
+        ..ide_core::contracts::RunPlan::new(call)
+    });
     if h.state().dialog.is_none() {
         h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
         frames(&mut h, 2);
@@ -1007,6 +1013,8 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
     );
     enter(&mut h, egui::accesskit::Role::TextInput, "Queue", "queue-1");
     choose(&mut h, "Size", "Large");
+    let written = ide_core::problem_format::ProblemFormat::Colons;
+    choose(&mut h, "Problems in its output", written.example());
     h.get_by_label("Apply").click();
     frames(&mut h, 3);
     let saved = h.state().ide.run_configurations()[0].config.clone();
@@ -1016,6 +1024,7 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
     assert_eq!(service.run.as_deref(), Some("worker"));
     assert_eq!(service.settings["queue"], "queue-1");
     assert_eq!(service.settings["size"], "large");
+    assert_eq!(saved.problems, Some(written));
 
     // The preview: what would run, and what to agree to.
     let agree = format!("Agree for {}", saved.name);
@@ -1028,13 +1037,20 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
         h.query_by_label("It can change files of this computer")
             .is_some()
     );
+    assert!(h.query_by_label("The barn door is opened first").is_some());
     assert_every_control_named(h.root().accesskit_node());
     if let Some(Dialog::RunConfigurations(e)) = &h.state().dialog {
         assert!(!e.changed());
     }
     let app = h.state_mut();
     app.ide
-        .agree_to_service_run(&saved.id, "It can change files of this computer")
+        .agree_to_service_run(
+            &saved.id,
+            &ide_core::services::ServiceRunTerms {
+                words: "It can change files of this computer".into(),
+                exactly: None,
+            },
+        )
         .unwrap();
     frames(&mut h, 3);
     assert!(h.query_by_label(&agree).is_none());

@@ -84,7 +84,9 @@ pub struct PreviewComponent {
     pub confirm_endpoint: Option<String>,
     /// What it can do more than usual in its service, in the service's
     /// words, which the person has to agree to first (DS-005).
-    pub agree: Option<String>,
+    pub agree: Option<crate::services::ServiceRunTerms>,
+    /// What it does in its service, one line each (DS-015).
+    pub does: Vec<String>,
 }
 
 /// What a person reads before a debugger attaches to an endpoint.
@@ -356,7 +358,7 @@ impl Ide {
                     (e.name.clone(), value)
                 })
                 .collect();
-            let mut agree = None;
+            let (mut agree, mut does) = (None, Vec::new());
             let command = if config.kind == RunKind::Service {
                 match self.service_run_preview(&config) {
                     Ok(crate::services::ServicePreview::Asking) => {
@@ -366,9 +368,10 @@ impl Ide {
                     Ok(crate::services::ServicePreview::Line {
                         program,
                         args,
-                        agree: words,
+                        agree: terms,
+                        changes,
                     }) => {
-                        agree = words;
+                        (agree, does) = (terms, changes);
                         Ok((program, args, None))
                     }
                     Err(e) => Err(e),
@@ -416,6 +419,7 @@ impl Ide {
                 notes,
                 confirm_endpoint,
                 agree,
+                does,
             });
         }
         Ok(RunPreview {
@@ -1201,6 +1205,7 @@ impl Ide {
                 env,
                 configuration: None,
                 terminal,
+                problems: config.problems,
             });
         }
         let project = config
@@ -1231,6 +1236,7 @@ impl Ide {
                 env,
                 configuration: config.build_configuration.clone(),
                 terminal,
+                problems: None,
             });
         }
         let report = self
@@ -1279,6 +1285,7 @@ impl Ide {
             env,
             configuration: config.build_configuration.clone(),
             terminal,
+            problems: None,
         })
     }
 

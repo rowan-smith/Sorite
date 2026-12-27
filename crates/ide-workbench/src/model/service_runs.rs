@@ -64,6 +64,8 @@ pub fn form(ide: &Ide, service: &ServiceRun) -> ServiceForm {
     let mut form = ServiceForm {
         services: kinds
             .iter()
+            // One that is off stays only where it was chosen before.
+            .filter(|k| k.off.is_none() || k.descriptor.id.as_str() == service.service)
             .filter(|k| !k.descriptor.run_types.is_empty())
             .map(|k| (k.descriptor.id.to_string(), k.descriptor.title.clone()))
             .collect(),

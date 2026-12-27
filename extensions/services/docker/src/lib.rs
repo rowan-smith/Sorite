@@ -15,6 +15,7 @@ mod logs;
 mod place;
 mod reach;
 mod registry;
+mod runs;
 mod stores;
 mod tree;
 mod version;
@@ -24,13 +25,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ide_contracts::services::{
-    ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, LineSink, OperationSink,
+    ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, LineSink, OperationSink, RunBegun,
     ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
-    DetailField, DetailSection, NodeId, OperationEnd, ProgramCall, ResourceNode, Status,
-    TerminalPlan, Tone,
+    DetailField, DetailSection, NodeId, OperationEnd, ProgramCall, ResourceNode, RunPlan,
+    RunRequest, Status, TerminalPlan, Tone,
 };
 
 use place::Address;
@@ -381,6 +382,44 @@ impl ServiceProvider for Docker {
             return Ok(end);
         }
         actions::invoke(cx, to, action, nodes, progress)
+    }
+
+    fn plan_run(
+        &self,
+        _: &CallContext,
+        to: &ConnectionContext,
+        request: &RunRequest,
+    ) -> Result<RunPlan, ContractError> {
+        runs::plan(to, request)
+    }
+
+    fn begin_run(
+        &self,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        request: &RunRequest,
+        progress: &OperationSink,
+    ) -> Result<RunBegun, ContractError> {
+        runs::begin(cx, to, request, &self.built, progress)
+    }
+
+    fn created_by(
+        &self,
+        _: &CallContext,
+        to: &ConnectionContext,
+        mark: &str,
+    ) -> Result<Vec<ResourceNode>, ContractError> {
+        tree::marked(to, mark)
+    }
+
+    fn clean_up(
+        &self,
+        _: &CallContext,
+        to: &ConnectionContext,
+        mark: &str,
+        nodes: &[NodeId],
+    ) -> Result<OperationEnd, ContractError> {
+        runs::clean_up(to, mark, nodes)
     }
 
     fn terminal(

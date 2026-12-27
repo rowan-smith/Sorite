@@ -220,6 +220,51 @@ For each Dockerfile you open it runs `docker buildx build --call=check`. That us
 
 Sorite turns off the server's usage reports. Compose files stay with Sorite.
 
+## Run your program with Docker {#run-configurations}
+
+A [run configuration](./tasks.md#services) can start something in the engine. In **Run/Debug Configurations**, press **+**, choose **Service** and then **Docker**. There are three kinds:
+
+| What it does | For example | When it ends |
+|---|---|---|
+| **A container** | A check with the tools of an image | The container is removed |
+| **A Dockerfile, built first** | Your program as it will be shipped | The container and the image are removed |
+| **A Compose project** | The database your program needs | The containers and networks it created are removed |
+
+![A configuration that runs a check in a container: image, command with one argument on each line, the workspace folder that it can read, and the network none.](/img/docs/guides/services/run-container-dark.png)
+
+### Read what it does first
+
+Below the fields, **What Run starts** shows the exact command and everything that comes with it. Read it, then press **Agree**.
+
+![The same configuration further down. The command, the image that is there, that the container can read the project folder, that it is removed when it ends, and the button Agree for Check the shop.](/img/docs/guides/services/run-container-preview-dark.png)
+
+- **You agree once.** Sorite asks again when something else would run or the container could do more: another image name, another mount, another port, or any change of the Compose project. A change of a Dockerfile's own steps does not ask again, because you change those all day.
+- **An agreement ends with Sorite.** Nothing is kept from one day to the next.
+- **Ports are for this computer only.** `8080:80` cannot be reached from others. Write `0.0.0.0:8080:80` for that, and the question says so.
+- **Passwords belong into Environment**, as secrets. Sorite hands them to Docker without writing them into the command. The engine keeps a container's variables while it exists, and everybody who may use the engine can read them.
+- **Find problems.** Choose under **Problems in its output** how your tool writes them. Paths inside the container are turned into files of your folder.
+
+### A database, then your program
+
+![What a Compose project would do: the container orders-db-1 and the network orders_default are created, and removed when it ends. Volumes, images and what was there before stay.](/img/docs/guides/services/run-compose-preview-dark.png)
+
+1. Add a configuration for the Compose project. Under **Services** name the ones you need; what they need starts with them.
+2. Add one for your program.
+3. Combine both in a **Compound**: your program after the database, and the database ready **once its service says it is well**. That is the health check of its container.
+
+![The Run window with the output of the database. Shop with its database is running.](/img/docs/guides/services/run-compound-dark.png)
+
+- **Stopping removes only what this run created.** A container that ran before runs on, in the same network. One that existed but was stopped is started, and then runs on too.
+- **Volumes and images stay**, so your data is there next time.
+- **Nothing is replaced.** When a container is there but its description changed, the run refuses and says so. Start it once in **Services**, where you see what would be lost.
+- **The database is asked to end** and gets the time its container allows, so it can finish what it is writing.
+
+:::tip[Files that belong to somebody else]
+
+A container that can change your folder writes with the user inside it, often `root`. Set **User inside** to your own number, such as `1000:1000`.
+
+:::
+
 ## Work with images
 
 Select an image to see its names, how it starts, its variables and the layers it is made of. The values of variables are hidden until you choose the eye.
@@ -341,4 +386,7 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 - While Docker signs in, it writes the password into a folder that only you can open. Sorite deletes the folder with the call.
 - You type the name of a container to connect. There is no list to choose from yet.
 - A new volume has no options and a new network is a `bridge`. Use the `docker` program for others.
+- A run configuration has no terminal: a program that asks questions cannot be answered. Open a terminal in the container instead.
+- A run configuration cannot run a command in a container that is already there.
+- When Sorite itself ends while something runs, it is not removed afterwards. Look for the label `dev.sorite.run`.
 - Tried with Docker Engine 29.9.3, Docker Buildx 0.39.0 and Docker Compose 5.7.1 and 2.38.2 on Linux. Docker Desktop, macOS and Windows engines have not been tried.

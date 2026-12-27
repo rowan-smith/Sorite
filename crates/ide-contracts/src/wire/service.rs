@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 6);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 7);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -663,6 +663,13 @@ pub struct ServiceCommand {
     /// Since 1.6.
     #[serde(default)]
     pub own_settings: bool,
+    /// The program takes `--` as the end of its options, and what follows
+    /// is for something else, such as a program it starts: `refuse` does
+    /// not count there. Before it every argument has the form
+    /// `--name=value`, so that nothing can take the `--` for its value.
+    /// Since 1.7.
+    #[serde(default)]
+    pub ends_options: bool,
 }
 
 /// A declared command with a provider's arguments.
@@ -764,10 +771,29 @@ impl ServiceProgram {
         if !call.options.is_empty() && command.then.is_empty() {
             return Err(ContractError::invalid("option", "this command takes none"));
         }
-        for arg in call.options.iter().chain(&call.args) {
-            if arg.contains('\0') {
-                return Err(ContractError::invalid("argument", "it holds a NUL"));
+        let end = call.args.iter().position(|a| a == "--");
+        let own = match end.filter(|_| command.ends_options) {
+            Some(end) => {
+                let whole = |a: &&String| a.starts_with("--") && a[2..].contains('=');
+                if let Some(option) = call.args[..end].iter().find(|a| !whole(a)) {
+                    return Err(ContractError::invalid(
+                        "argument",
+                        format!("`{}` is not one whole option", one_word(option)),
+                    ));
+                }
+                end
             }
+            None => call.args.len(),
+        };
+        if call
+            .options
+            .iter()
+            .chain(&call.args)
+            .any(|a| a.contains('\0'))
+        {
+            return Err(ContractError::invalid("argument", "it holds a NUL"));
+        }
+        for arg in call.options.iter().chain(&call.args[..own]) {
             let refused = command.refuse.iter().find(|r| {
                 // `-H` takes its value without a space too.
                 let short = r.len() == 2 && r.starts_with('-');
@@ -1136,6 +1162,43 @@ pub struct RunPlan {
     /// Why it can do more than usual. The person has to agree to these
     /// words first.
     pub elevated: Option<String>,
+    /// Another text whenever the person agrees to something else, also
+    /// where the words are the same. Since 1.7.
+    pub terms: Option<String>,
+    /// What it would do now, one line each, for the preview. Since 1.7.
+    pub changes: Vec<String>,
+    /// Something has to be done before the command, which may change the
+    /// service: the provider is asked to begin the run with exactly this
+    /// plan (`ServiceProvider::begin_run`), or not at all. Another text
+    /// whenever anything that decides what happens is another one. Since
+    /// 1.7.
+    pub begins: Option<String>,
+    /// What the command reads from its input. Since 1.7.
+    pub input: Option<crate::services::ExecBody>,
+    /// Folders the command writes in its output, and the folders of this
+    /// computer they are. Since 1.7.
+    pub folders: Vec<(String, std::path::PathBuf)>,
+}
+
+impl RunPlan {
+    /// Only this command.
+    pub fn new(call: ProgramCall) -> Self {
+        Self {
+            call,
+            elevated: None,
+            terms: None,
+            changes: Vec::new(),
+            begins: None,
+            input: None,
+            folders: Vec::new(),
+        }
+    }
+
+    /// Bound and clean what a provider says. What does not fit is counted.
+    pub fn bound(&mut self) {
+        self.elevated = self.elevated.as_deref().map(service_line);
+        bound_changes(&mut self.changes);
+    }
 }
 
 /// A terminal inside a resource.
@@ -1733,15 +1796,18 @@ pub fn bound_nodes(nodes: &mut Vec<ResourceNode>, kind: &ServiceKindDescriptor) 
 impl ActionNeeds {
     /// Bound and clean what a provider says. What does not fit is counted.
     pub fn bound(&mut self) {
-        let mut cut = false;
-        let more = self.changes.len().saturating_sub(MAX_ACTION_CHANGES);
-        self.changes.truncate(MAX_ACTION_CHANGES);
-        for line in &mut self.changes {
-            *line = clean(line, MAX_SERVICE_TEXT, &mut cut);
-        }
-        if more > 0 {
-            self.changes.push(format!("And {more} more."));
-        }
+        bound_changes(&mut self.changes);
+    }
+}
+
+fn bound_changes(changes: &mut Vec<String>) {
+    let more = changes.len().saturating_sub(MAX_ACTION_CHANGES);
+    changes.truncate(MAX_ACTION_CHANGES);
+    for line in changes.iter_mut() {
+        *line = clean(line, MAX_SERVICE_TEXT, &mut false);
+    }
+    if more > 0 {
+        changes.push(format!("And {more} more."));
     }
 }
 

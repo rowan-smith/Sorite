@@ -1070,7 +1070,7 @@ Two checks of the push before this one were wrong and are corrected here, see [t
 | Run | Result |
 |---|---|
 | Push `52111584800` | Everything passed on Linux except **Licences and advisories** |
-| Extended `52111605186` | The same check failed. The rest had not finished when this was written |
+| Extended `52111605186` | The same check failed. **Rust on Windows** failed in one test, `what_a_crash_left_of_a_signed_in_call_goes_later`: the known fault of the test itself, corrected in the next commit (`9b20118f`). Everything else that ran passed, with Rust on macOS and the real tools on Linux. **Cancelled, so not verified:** the WebView candidate on macOS and the native dev build for Intel Macs |
 
 **The failed check** is a new notice, RUSTSEC-2026-0724, about `zbus` 5.19.0: something on the session bus can make a program use very much memory. It is fixed only in 6.9.0. The accessibility libraries (`accesskit_unix`, `atspi`) still need version 5. Sorite's code did not change here. Whether the notice may be accepted until they move is the owner's decision; the check stays red until then.
 
@@ -1163,4 +1163,104 @@ Session 34 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 
 ### CI {#ds-014-ci}
 
-The runs of this commit are recorded with the next package.
+Commit `9b20118f`.
+
+| Run | Result |
+|---|---|
+| Push `52118270426` | Everything passed on Linux except **Licences and advisories**, the same notice as [before](#ds-013-ci). The preview host on macOS was cancelled (**not verified**) |
+| Extended `52118382907` | On Linux Rust, the experimental builds and all real tools passed, with Docker's real engine tests. On Windows the experimental builds passed; Rust had not finished when this was written. **Cancelled, so not verified:** Rust on macOS and three experimental builds for Macs |
+
+## DS-015: Run configurations {#ds-015}
+
+Done on 2026-12-27 on Linux. What people see is in the [Docker guide](../guides/docker.md#run-configurations), the contract in [services](../architecture/platform/services.md#runs).
+
+![What a run of a Compose project would do, before the person agrees to it.](/img/docs/guides/services/run-compose-preview-dark.png)
+
+### What changed {#ds-015-changes}
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts`, `ide-schemas` | Services contract 1.7: a run plan says what it does, its terms, what comes first, its input and which folder inside is which here; `begin_run`; `ends_options` for a command that starts another program |
+| `crates/ide-core/src/services/runs.rs` | What comes first is one operation, asked for once. An agreement is for exact terms. The preview is asked for again when the person comes back to it |
+| `crates/ide-core/src/problem_format.rs` | Two common ways to write problems, for commands of a person and in services |
+| `extensions/services/docker/src/runs.rs`, `compose.rs`, `build.rs` | The run types `container`, `dockerfile` and `compose` |
+| Run configuration editor | What a run does, and **Problems in its output** |
+
+No new dependency, no new process boundary and no unsafe code.
+
+### Decisions {#ds-015-decisions}
+
+- **What Sorite made has its mark, and only that goes.** Containers and networks get the label `dev.sorite.run`, an image a name of its own.
+- **A run never replaces anything.** When a container there would have to change, the run refuses and points to **Services**, where the question names what is lost.
+- **A network that is there is never marked.** Compose replaces a network when a label of it changes, which would take it from containers that run (tried with both versions).
+- **Asked again for what matters.** The terms cover the image names, what a container can reach, where a build begins and the whole resolved Compose project. The steps of a Dockerfile are not among them: they change all day. An image that has the same name but other content does not ask either; the preview names its id.
+- **`up` first, then `logs`.** The state before the run and what it added can be told apart only when starting is an operation of its own.
+- **Only this computer by default.** A port without an address is bound to `127.0.0.1`.
+- **Not offered:** a command in a container that is already there, and a run with a terminal.
+
+### Found by the real programs {#ds-015-found}
+
+- **Compose before 5 can wait for ever in a dry run**, when a service waits for another one to complete. The plan of such a project ended with "timed out". This also concerned **Start** of [DS-011](#ds-011). The text for a dry run now has no such condition; what is carried out is unchanged. Compose's own hashes of the services are the same with and without it.
+- **`./.config` as a mount became `config`**: too many dots were cut off. It never led out of the folder.
+- **A service whose extension is off was still offered** for a new run configuration, and in the list of services.
+
+### The owner's conditions {#ds-015-owner}
+
+| Condition ([list](#ds-010-owner)) | How |
+|---|---|
+| 1. Shared contracts and limits | Run types and the task runner of DS-005; no second way to run a program |
+| 2. What an approval is bound to | `an_agreement_is_for_exactly_what_it_stood_for`; it ends when the address, the engine or the configuration changes |
+| 3. An exchanged engine | The id of the engine is asked for before each start, as for every action (DS-011) |
+| 4. Unknown drivers and settings | A volume with a foreign driver, a mount and the host's network are named in the question |
+| 5. The effective plan of a project | Resolved with its other files, variables and profiles, then a dry run |
+| 6. Building and starting is running code | The run types need Execute, and the folder's trust |
+| 7. Explicit approval | Every type asks before it starts for the first time |
+| 8. Uncertain outcomes | `a_run_whose_download_was_interrupted_starts_nothing`, `what_comes_before_a_command_is_done_once_as_it_was_agreed_to` |
+| 9. Credentials | Variables are only named in the command. The registry test looks for the password in everything Sorite wrote |
+
+### Requirements {#ds-015-requirements}
+
+R7 of the [plan](docker-services.md).
+
+| Requirement | State | Evidence |
+|---|---|---|
+| **A compound of a Compose database and a local app starts in order and stops only what it owns** | Done | `a_compound_of_a_compose_database_and_a_program_stops_only_what_it_owns`, real engine, Compose 5.7.1 and 2.38.2 |
+| **The preview is what runs** | Done | `a_command_runs_in_a_container_as_its_preview_said` compares every argument |
+| A Dockerfile is built and run | Done | `a_dockerfile_is_built_and_run_and_nothing_of_it_stays` |
+| A command in a container with its problems | Done | The same test: a path inside leads to the file here. `problems_are_found_in_the_output_of_a_command` |
+| Before launch, with a readiness rule | Done | The compound above; DS-005 for actions |
+| Stopping never touches what is not its own | Done | The compound above, and `two_runs_of_one_project_leave_each_other_alone` |
+| A shared file holds no secret | Done | Secrets by name, as for every configuration. Build arguments are not secret, and the field says so |
+| What leads elsewhere is refused | Done | `a_run_that_is_not_what_it_seems_is_refused`, 19 cases |
+| An image of a private registry | Done | `an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in` |
+
+### Measurements {#ds-015-measurements}
+
+Linux VM, 4 cores, Docker Engine 29.9.3, Compose 5.7.1, debug build, one run each. The images are small and were there.
+
+| What | Time |
+|---|---|
+| A preview of a container or a Dockerfile | 0.08 to 0.09 s |
+| A preview of a Compose project | 0.18 to 0.26 s |
+| From Run to ready, one service | 0.5 s |
+| From Run to healthy, a database whose check needs a second | 1.3 s |
+| From Stop until all is removed | 0.5 to 1.2 s |
+
+Nothing runs for a configuration nobody looks at or starts.
+
+### Used with Sorite itself {#ds-015-dogfooding}
+
+Session 35 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 4 calls, none refused, 108 s waiting, of which 107 s while rust-analyzer loaded. The question came from a defect: who else reads the list of services without asking whether one is off? The references of `service_kinds` (0.9 s) named six places outside the tests and the screenshots. A second one had the same gap, the list of services in the editor, and is corrected. A text search finds the same places here. No saving of time or tokens is claimed.
+
+### Limits {#ds-015-limits}
+
+- **What a run leaves** when Sorite itself ends is not removed later. It can be found by its label.
+- **Two runs of one project** share a network that the first one made. When the first ends, its network cannot be removed; that is said, and the second goes on.
+- **A stopped container that a run started** runs on afterwards.
+- **Variables of a container** can be read by everybody who may use the engine, while it exists.
+- **Paths inside Windows containers** are not supported.
+- **Not tried:** Docker Desktop, and real engines on macOS and Windows.
+
+### CI {#ds-015-ci}
+
+The runs of this commit are recorded with the checkpoint.

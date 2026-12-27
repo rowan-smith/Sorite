@@ -2452,3 +2452,264 @@ fn unused_images_go_in_parts_that_a_question_can_name() {
     let q = f.invoke(c, "images-unused", &node("images"), &[("named", "true")]);
     assert!(q.changes.iter().any(|l| l.contains("shop:1")), "{q:?}");
 }
+
+// ---- DS-015: run configurations --------------------------------------------
+
+use ide_core::run_sessions::{ComponentState, PreviewComponent, RunMode};
+
+impl Fixture {
+    /// Make this the configuration `it` of the workspace, whose folder is
+    /// trusted.
+    fn configures(&mut self, run: &str, settings: &[(&str, &str)]) {
+        // Compose has its variables from its files.
+        let env = if run == "compose" {
+            ""
+        } else {
+            "env = [{ name = \"TOKEN\", value = \"plum\" }]\n"
+        };
+        let root = self.base.join("work");
+        std::fs::create_dir_all(root.join(".sorite")).unwrap();
+        let settings: Vec<String> = settings
+            .iter()
+            .map(|(k, v)| format!("{k} = {v:?}"))
+            .collect();
+        let text = format!(
+            "version = 1\n[[configuration]]\nid = \"it\"\nname = \"It\"\ntype = \"service\"\n{env}\
+             [configuration.service]\nservice = \"{KIND}\"\nrun = \"{run}\"\nsettings = {{ {} }}\n",
+            settings.join(", ")
+        );
+        std::fs::write(root.join(".sorite/run.toml"), text).unwrap();
+        self.ide.open_workspace(&root).unwrap();
+        self.ide.set_workspace_trust(true).unwrap();
+        for e in self.ide.run_configurations() {
+            assert!(e.runnable(), "{:?}", e.issues);
+        }
+    }
+
+    /// What it would do, or why it cannot.
+    fn previews(&mut self) -> Result<PreviewComponent, String> {
+        let mut seen = None;
+        self.wait("the preview", |ide| {
+            ide.prepare_run_preview("it");
+            let preview = ide.run_configuration_preview("it", RunMode::Run).unwrap();
+            let c = preview.components[0].clone();
+            let why = c
+                .notes
+                .iter()
+                .find(|n| !n.contains("is asked for the command"));
+            seen = match (why, c.args.is_empty()) {
+                (Some(why), _) => Some(Err(why.clone())),
+                (None, false) => Some(Ok(c)),
+                (None, true) => None,
+            };
+            seen.is_some()
+        });
+        seen.unwrap()
+    }
+
+    /// Agree to it, start it, and return its session.
+    fn starts(&mut self) -> ide_core::run_sessions::RunSessionId {
+        if let Some(terms) = self.previews().unwrap().agree {
+            self.ide.agree_to_service_run("it", &terms).unwrap();
+        }
+        self.ide
+            .start_run_configuration("it", RunMode::Run)
+            .unwrap()
+    }
+
+    /// How it ended, once nothing of it goes on.
+    fn finished(
+        &mut self,
+        c: ServiceConnectionId,
+        session: &ide_core::run_sessions::RunSessionId,
+    ) -> ComponentState {
+        self.wait("the end", |ide| {
+            ide.run_session(session).unwrap().is_finished()
+                && ide.service_operations(c).iter().all(|o| !o.state.is_live())
+        });
+        let session = self.ide.run_session(session).unwrap();
+        session.components[0].state.clone()
+    }
+}
+
+/// Each setting becomes exactly one argument, whatever is in it, and what
+/// gives a container more than others is said before it starts.
+#[test]
+fn a_run_of_a_container_is_what_its_configuration_says() {
+    let mut f = fixture();
+    let (_engine, _, _) = f.with_images();
+    let root = f.base.join("work");
+    std::fs::create_dir_all(root.join(".web")).unwrap();
+    let image = format!("{HOST}/ana/shop:1");
+    f.configures(
+        "container",
+        &[
+            ("image", &image),
+            ("command", "sh\n-c\n--privileged; echo 'a b'"),
+            ("folder", "change"),
+            ("inside", "/shop"),
+            ("mounts", "data:/data:ro\n./.web:/srv:ro"),
+            ("ports", "8080:80\n0.0.0.0:53:53/udp\n9000"),
+            ("network", "host"),
+            ("workdir", "/srv"),
+            ("user", "1000:1000"),
+        ],
+    );
+    let it = f.previews().unwrap();
+    let run = it.args.iter().position(|a| a == "run").unwrap();
+    let here = |p: &Path| p.display().to_string();
+    assert_eq!(
+        it.args[run + 1..],
+        [
+            "--rm",
+            "--pull=never",
+            "--label=dev.sorite.run=sorite-run",
+            &format!("--mount=type=bind,source={},target=/shop", here(&root)),
+            "--mount=type=volume,source=data,target=/data,readonly",
+            &format!(
+                "--mount=type=bind,source={},target=/srv,readonly",
+                here(&root.join(".web"))
+            ),
+            "--publish=127.0.0.1:8080:80/tcp",
+            "--publish=0.0.0.0:53:53/udp",
+            "--publish=127.0.0.1::9000/tcp",
+            "--network=host",
+            "--workdir=/srv",
+            "--user=1000:1000",
+            "--env=TOKEN",
+            "--",
+            &image,
+            "sh",
+            "-c",
+            "--privileged; echo 'a b'",
+        ]
+    );
+    let terms = it.agree.unwrap().words;
+    for more in ["answers other computers at 0.0.0.0, 53", "can change "] {
+        assert!(terms.contains(more), "{terms}");
+    }
+    assert!(!format!("{:?}{:?}", it.args, it.does).contains("plum"));
+}
+
+/// What would be read as something else, or leads out of the folder, is
+/// refused with a reason, and nothing is started.
+#[test]
+fn a_run_that_is_not_what_it_seems_is_refused() {
+    let mut f = fixture();
+    f.with_images();
+    let root = f.base.join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    let image = format!("{HOST}/ana/shop:1");
+    let mut cases = vec![
+        ("mounts", "../secrets:/x"),
+        ("mounts", "./../secrets:/x"),
+        ("mounts", "./missing:/x"),
+        ("mounts", "-v:/x"),
+        ("mounts", "data"),
+        ("mounts", "data:/x,volume-driver=evil"),
+        ("mounts", "data:/x/../../y"),
+        ("ports", "80:80:80:80"),
+        ("ports", "99999:80"),
+        ("ports", "example.com:80:80"),
+        ("network", "container:other"),
+        ("network", "--privileged"),
+        ("workdir", "srv"),
+        ("inside", "/"),
+        ("user", "-u"),
+        ("user", "a b"),
+        ("image", "--privileged"),
+        ("image", "a b"),
+    ];
+    std::fs::create_dir(f.base.join("secrets")).unwrap();
+    if cfg!(unix) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(f.base.join("secrets"), root.join("link")).unwrap();
+        cases.push(("mounts", "./link:/x"));
+    }
+    for (key, value) in cases {
+        let mut settings = vec![("folder", "read"), (key, value)];
+        if key != "image" {
+            settings.push(("image", &image));
+        }
+        f.configures("container", &settings);
+        let why = f.previews().map(|p| p.args).expect_err(value);
+        assert!(!why.is_empty(), "{value}");
+        println!("{key} = {value}: {why}");
+    }
+    assert!(f.did("run").is_empty());
+}
+
+/// A download comes first. When it is stopped nobody knows how far it
+/// came: nothing is started, and it is not repeated.
+#[test]
+fn a_run_whose_download_was_interrupted_starts_nothing() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_images();
+    let image = format!("{HOST}/ana/tool:1");
+    f.configures("container", &[("image", &image)]);
+    f.says("image-pull.hold", "");
+    let it = f.previews().unwrap();
+    let from = format!("Image {image}: downloaded from {HOST}");
+    assert!(it.does.contains(&from), "{:?}", it.does);
+    assert!(f.ran("pull").is_empty(), "a preview downloads nothing");
+    let session = f.starts();
+    let bin = f.bin.clone();
+    f.wait("the download", |_| bin.join("signed").exists());
+    f.ide.stop_run_session(&session).unwrap();
+    f.finished(c, &session);
+    let all = f.ide.service_operations(c);
+    let uncertain =
+        |o: &ide_core::services::OperationView| matches!(o.state, OperationState::Uncertain(_));
+    assert!(all.iter().any(uncertain), "{all:?}");
+    assert_eq!(f.ran("pull").len(), 1);
+    assert!(f.did("run").is_empty());
+
+    // One that fails says why, and starts nothing either.
+    std::fs::remove_file(f.bin.join("image-pull.hold")).unwrap();
+    f.says("image-pull.code", "1");
+    f.says("image-pull.err", "manifest unknown\n");
+    let session = f.starts();
+    let end = f.finished(c, &session);
+    assert!(
+        matches!(&end, ComponentState::Failed(why) if why.contains("manifest unknown")),
+        "{end:?}"
+    );
+    assert!(f.did("run").is_empty());
+
+    // And one that came is run once, with the variable only named.
+    std::fs::remove_file(f.bin.join("image-pull.code")).unwrap();
+    std::fs::remove_file(f.bin.join("image-pull.err")).unwrap();
+    let there = f
+        .bin
+        .join("have")
+        .join(format!("{HOST}/ana/shop:1").replace(['/', ':'], "_"));
+    std::fs::copy(there, f.bin.join("pulled")).unwrap();
+    let session = f.starts();
+    let end = f.finished(c, &session);
+    assert!(!matches!(end, ComponentState::Failed(_)), "{end:?}");
+    let ran = f.did("run");
+    assert_eq!(ran.len(), 1);
+    assert!(ran[0].contains(&"--env=TOKEN".to_owned()), "{ran:?}");
+    assert!(!format!("{:?}", f.calls()).contains("plum"));
+}
+
+/// A run never replaces what is there: that is for the person to do.
+#[test]
+fn a_run_that_would_replace_a_container_is_refused() {
+    let mut f = fixture();
+    let (_engine, _, _) = f.with_project(&container("a1", "shop-web-1", "running", "shop"));
+    for (web, services, sound) in [("Recreated", "web", false), ("Running", "web, db", true)] {
+        f.says("compose-try-up.out", &tried(web));
+        f.configures(
+            "compose",
+            &[("file", "compose.yaml"), ("services", services)],
+        );
+        let seen = f.previews();
+        assert_eq!(seen.is_ok(), sound, "{seen:?}");
+        if let Err(why) = seen {
+            assert!(why.contains("shop-web-1"), "{why}");
+        }
+    }
+    let up = f.composed("up");
+    assert!(up.iter().all(|c| c.contains(&"--dry-run".to_owned())));
+}

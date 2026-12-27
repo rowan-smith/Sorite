@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.6
+## Contract `sorite.services.resources` 1.7
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -194,6 +194,8 @@ Since 1.5, for services whose tools are more than one program:
 - **Options.** `ProgramCall::options` go between a command's fixed words (`words` and `then`), for programs that take options before the command. The same options are refused there.
 - **`ExecBody`** is input that may hold secrets, up to 8 MiB. It has no printed form.
 
+- **`ends_options`** (since 1.7) marks a command that starts another program, such as one in a container. What follows `--` belongs to that program, so `refuse` does not count there. Before it every argument has the form `--name=value`: none can take the `--` for its value and turn what follows back into options.
+
 ### Files that describe resources {#files}
 
 A service may declare names of files (`files`). The core looks for them in open folders that may run programs, three folders deep, and hands a provider at most 32 of them as opaque ids. Nothing is read before a call opens one (`ConnectionContext::files`).
@@ -259,7 +261,12 @@ sequenceDiagram
   S->>C: start
   C->>C: folder trusted, permission, fields
   C->>P: plan_run(fields, mark)
-  P-->>C: declared command
+  P-->>C: declared command, what it does, terms
+  C->>C: agreed to exactly these terms?
+  opt something has to come first
+    C->>P: begin_run(fields, mark, agreed)
+    P-->>C: how it ended
+  end
   C->>C: run it as a task
   loop once a second, until well
     C->>P: created_by(mark)
@@ -270,6 +277,10 @@ sequenceDiagram
 
 - **The mark** is random and made for each run. The provider puts it on everything the run creates. Afterwards the core asks which resources carry it and has exactly those removed. Whatever existed before does not carry it.
 - **More than usual.** When the provider says that a run can do more than usual, it starts only once the person agreed to those words in the preview. The agreement ends with Sorite, or when the configuration, the address or the words change.
+- **Terms** (since 1.7). Words cannot say everything. `RunPlan::terms` is a short text only the provider understands; when it is another one, the person is asked again although the words are the same. `changes` are the lines the preview shows.
+- **What comes first** (since 1.7). `begins` says that something has to be done before the command. The core then calls `begin_run` once, as an operation the person sees, with the plan they agreed to. The command starts only when that ended well. Stopping the run stops it too, and what was made is cleaned up in every case.
+- **Well at the end.** `begin_run` can name resources the run is about. When one of them is broken as the command ends, the run failed, whatever the command says.
+- **Input and folders.** A plan can give the command its input, and say which folder inside is which here, for paths in its output.
 - **When cleaning up is not possible**, because the permission ended or the service does not answer, a notification says that something may be left.
 - **Agents** cannot start one, nor a configuration with such a step before it.
 
@@ -492,5 +503,6 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Compose (built) | project and service kinds | as above | Docker Compose as a program of its own, not as a plugin: `config --format json` resolves the files once; that text goes to `up --dry-run` for the plan and to `up` through its input. `stop`, `start`, `restart`, `down` and `logs` get a project made of the containers that are there |
 | Build (built) | `dockerfile` | Operate and Execute | Docker Buildx as a program of its own: `build --progress=rawjson --file=- …` with the text the person agreed to as its input, on the engine's own builder. `BUILDX_GIT_INFO=false`, or it would start `git` in the folder |
 | Pull, tag, push, remove (built) | image actions | Operate; Destroy (remove) | `docker image pull`, `tag`, `push`, `rm`. The question names the registry and who is signed in. `docker login --password-stdin` before it, in the folder of the call |
+| Run configurations (built) | run types `container`, `dockerfile`, `compose` | Operate, Execute and Destroy | `docker container run --rm --pull=never …` as the command. For Compose, `up --no-recreate` first and `logs --follow` as the command. Everything made carries the label `dev.sorite.run`; an image is named `sorite-run:<mark>` |
 
 Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. The two rows marked as built and a detail made from the same lists exist; the rest of the table is DS-009 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.
