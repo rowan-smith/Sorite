@@ -1076,7 +1076,10 @@ detect_indentation = false
 
 [[template]]
 prefix = "iflet"
-body = "if let ${1:Some(x)} = ${2:value} {\n\t$1$0\n}"
+body = """
+if let ${1:Some(x)} = ${2:value} {
+\t$1$0
+}"""
 description = "if let"
 languages = ["rust"]
 
@@ -1089,6 +1092,8 @@ languages = ["python"]
 prefix = "dbg"
 body = "dbg!(${TM_SELECTED_TEXT:expr})"
 "#;
+    // As an editor on Windows saves it.
+    let settings = &settings.replace('\n', "\r\n");
     let source = "fn main() {\n    iflet\n    a + b;\n}\n";
     let mut f = fixture_with_settings(&[], &[("src/main.rs", source)], settings);
     let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();

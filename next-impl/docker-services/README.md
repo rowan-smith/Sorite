@@ -30,8 +30,7 @@
 ## Order
 
 - DS-010, checkpoint B, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-010). **Accepted by the owner on 2026-12-27; 011 to 015 may proceed under the conditions of #ds-010-owner, stop at 016.**
-- 016 — Checkpoint C: Compose and development workflows (`016-checkpoint-c.md`)
-  - **Checkpoint: stop for owner review.**
+- DS-016, checkpoint C, is reported (/docs/docs/roadmap/docker-services-validation.md#ds-016). **Stop: 017 waits for the owner.**
 - 017 — Resource statistics (`017-statistics.md`)
 - 018 — Port forwarding and container debugging (`018-ports-debugging.md`)
 - 019 — Remote connections and multiple execution targets (`019-remote-connections.md`)

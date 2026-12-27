@@ -165,6 +165,9 @@ pub const MAX_LIVE_BODY: usize = 4096;
 pub struct LiveTemplateContribution {
     pub id: String,
     pub prefix: String,
+    /// Its lines end in `\n`, also when the manifest's end in `\r\n`, as
+    /// they do in a file written on Windows.
+    #[serde(deserialize_with = "lines")]
     pub body: String,
     #[serde(default)]
     pub description: String,
@@ -173,6 +176,10 @@ pub struct LiveTemplateContribution {
     /// Only in files these patterns name, when there are any.
     #[serde(default)]
     pub files: Vec<String>,
+}
+
+fn lines<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    Ok(String::deserialize(from)?.replace("\r\n", "\n"))
 }
 
 /// Why `pattern` cannot name an extension's files.

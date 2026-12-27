@@ -280,6 +280,8 @@ impl Ide {
             "\t".to_owned()
         };
         let body = body
+            // Settings written on Windows.
+            .replace("\r\n", "\n")
             .replace('\t', &tab)
             .replace('\n', &format!("\n{indent}"));
         let variable = |name: &str| match name {

@@ -407,13 +407,14 @@ fn bundled_languages_use_only_public_contribution_points() {
             .expect("a bundled language's id");
         let folder = dir.path().join(id);
         fs::create_dir_all(&folder).unwrap();
-        fs::write(
-            folder.join("extension.toml"),
-            text.replacen(&format!("\"sorite.{id}\""), &format!("\"example.{id}\""), 1),
-        )
-        .unwrap();
-        let (report, passed) = ide_core::extension_packages::check_report(&folder);
-        assert!(passed, "{id}: {report}");
+        let theirs = text.replacen(&format!("\"sorite.{id}\""), &format!("\"example.{id}\""), 1);
+        // Git writes the second kind of line ends on Windows.
+        let lines = theirs.replace("\r\n", "\n");
+        for ends in [lines.replace('\n', "\r\n"), lines] {
+            fs::write(folder.join("extension.toml"), ends).unwrap();
+            let (report, passed) = ide_core::extension_packages::check_report(&folder);
+            assert!(passed, "{id}: {report}");
+        }
     }
     assert_eq!(checked, 9, "every language folder has a manifest");
     // The Roslyn server takes the place of the named C# server while its

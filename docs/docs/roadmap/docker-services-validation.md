@@ -1168,7 +1168,7 @@ Commit `9b20118f`.
 | Run | Result |
 |---|---|
 | Push `52118270426` | Everything passed on Linux except **Licences and advisories**, the same notice as [before](#ds-013-ci). The preview host on macOS was cancelled (**not verified**) |
-| Extended `52118382907` | On Linux Rust, the experimental builds and all real tools passed, with Docker's real engine tests. On Windows the experimental builds passed; Rust had not finished when this was written. **Cancelled, so not verified:** Rust on macOS and three experimental builds for Macs |
+| Extended `52118382907` | On Linux Rust, the experimental builds and all real tools passed, with Docker's real engine tests. On Windows the experimental builds passed and **Rust failed: a product defect, corrected with [DS-016](#ds-016-ci)**. **Cancelled, so not verified:** Rust on macOS and three experimental builds for Macs |
 
 ## DS-015: Run configurations {#ds-015}
 
@@ -1264,3 +1264,61 @@ Session 35 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 ### CI {#ds-015-ci}
 
 The runs of this commit are recorded with the checkpoint.
+
+## DS-016: checkpoint C, Compose and development workflows {#ds-016}
+
+Done on 2026-12-27. This is the review of DS-011 to DS-015. It adds no feature. **Docker work stops here until the owner has decided.**
+
+### Result {#ds-016-result}
+
+A person can start, scale and take down Compose projects, build and send images, sign in to registries, manage volumes and networks, write Dockerfiles and Compose files with checks and completion, and use all of it in run configurations. Everything that changes something shows its effect first. The shared crates name no product. The Services contract grew from 1.4 to 1.7, each time for something Docker needed and in general words.
+
+All of it was used with a real engine **on Linux only**. On Windows and macOS a stand-in for the Docker program is used, so there the engine is **not verified**.
+
+### Security review {#ds-016-security}
+
+| Question | Finding | Evidence |
+|---|---|---|
+| Can a setting of a Compose project reach further than the question says? | Not found. Settings Sorite does not know are named, `provider` and `models` are refused, the Docker socket (`use_api_socket`), hooks, secrets and builds count | [DS-011](#ds-011-decisions); the table in `reach.rs` with a case for each |
+| Can a shared run configuration start something by itself? | No. The folder has to be trusted, the connection allowed, and the exact terms agreed to on this computer | `nothing_starts_without_permission_or_trust`, `an_agreement_is_for_exactly_what_it_stood_for` |
+| Can its variables or arguments redirect Docker, or run code here? | No. `PATH`, `HOME`, `LD_*`, `DYLD_*`, `DOCKER_*`, `COMPOSE_*`, `BUILDX_*` and proxies are refused. Arguments for a container stand after `--` | `variables_that_redirect_a_program_are_refused_in_any_case`, `a_command_that_starts_another_ends_its_options_first` |
+| Can it mount what is outside the folder unseen? | No. `./` may not lead out, also not by a link. A full path is allowed and named in the question | `a_run_that_is_not_what_it_seems_is_refused` |
+| Where does a password go? | Credential store, then the input of `docker login` in a folder that goes with the call | `an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in` searches everything Sorite wrote |
+| What if the engine is exchanged? | Its id is asked for before each plan, action, start and clean-up. A copied data folder has the same id | [DS-011](#ds-011-limits) |
+| What if the outcome is unknown? | It is called uncertain, the engine is read again, nothing is repeated | A test in each package |
+| Can AI use any of it? | No | Unchanged since [DS-006](#ds-006-security) |
+
+### Remaining gaps {#ds-016-open}
+
+- **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried.
+- **Docker Hub and other public registries** have not been tried, only a registry on the same computer that asks for a password.
+- **Drivers other than `local` and `bridge`** are treated with caution but were not tried. Traffic between containers was not tried either: this engine has no network of its own.
+- **What a run leaves when Sorite crashes** stays, with its label.
+- **While Docker signs in**, the password is in a file that only the person can open, until the call ends.
+- **`docker info`** starts plugins that are installed for all users.
+- **Not offered:** a run configuration in a container that is already there, one with a terminal, options for new volumes and networks, build secrets and SSH, builders other than the engine's own.
+- **Not verified:** a screen reader, and any physical machine (FINAL-000).
+
+### Measurements {#ds-016-measurements}
+
+Linux VM (4 cores), Docker Engine 29.9.3, optimised build of `00f993b7`. Docker on and off in turns, medians and ranges of five starts after one to warm up, and three idle runs. A project without Compose files, no connection.
+
+| | Docker on, not connected | Docker off |
+|---|---|---|
+| Usable after start | 107.6 ms (105.9 to 109.8) | 107.6 ms (105.2 to 109.8) |
+| Memory after 10 s idle | 152.6 MiB (151.3 to 153.4) | 152.3 MiB (152.0 to 153.4) |
+| Processes | 1 | 1 |
+
+The differences are smaller than the spread. An idle connection is still one program that waits (`an_idle_connection_is_one_program_that_waits`). What people wait for is in [DS-011](#ds-011-measurements), [DS-012](#ds-012-measurements), [DS-013](#ds-013-measurements), [DS-014](#ds-014-measurements) and [DS-015](#ds-015-measurements).
+
+### CI {#ds-016-ci}
+
+**Rust on Windows failed for DS-014** (13 tests, one cause): Git writes text files there with other line ends (`\r\n`). The templates of the new extension for Dockerfiles and Compose files then held a character that a manifest may not have, and Sorite **turned the whole extension away on Windows**. A manifest written by hand on Windows would have met the same. Line ends in templates are now read as one kind.
+
+Looking for the same elsewhere found an older defect: **a person's own template saved on Windows put its line ends into the document**, mixed with the others. It is corrected too. Both failed on Linux first: `bundled_languages_use_only_public_contribution_points` checks every bundled manifest with both kinds of line ends on every system, and `live_and_surround_templates_expand_with_tab_stops_and_undo_as_one_step` has settings as Windows saves them. With all 21 manifests changed to Windows line ends the suites that had failed pass on Linux. Windows itself is **not verified** until a run there has passed.
+
+The runs on `00f993b7` were started before this correction, so Rust on Windows will fail in them for the same reason. The licence check stays red until the owner has decided about [the notice](#ds-013-ci).
+
+### Owner decision {#ds-016-owner}
+
+Waiting. After approval, Stage D goes on with DS-017. Remote engines and Docker for agents keep their own gates (DS-019, AG-016).
