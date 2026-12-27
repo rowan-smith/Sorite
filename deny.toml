@@ -11,6 +11,11 @@ all-features = false
 # warnings so they can be triaged without blocking unrelated work.
 unmaintained = "workspace"
 yanked = "deny"
+# One by one, each approved by the owner until a date that CI holds to
+# (tools/ci/advisories.py). Accepting a notice does not correct it.
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 under the accessibility libraries, which have no release on zbus 6; owner approval of 2026-12-27 for development CI, review by 2027-01-26 (docs/docs/development/dependencies.md#accepted-advisories)" },
+]
 
 [licenses]
 confidence-threshold = 0.9

@@ -18,7 +18,7 @@
 //! and never appear in `Debug` output or errors.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use keyring_core::{CredentialStore, Entry, Error};
 
@@ -128,7 +128,7 @@ fn convert(error: Error) -> StoreError {
 /// The platform's store, through `keyring-core`.
 pub struct SystemStore {
     name: &'static str,
-    store: Arc<CredentialStore>,
+    store: Mutex<Arc<CredentialStore>>,
 }
 
 impl fmt::Debug for SystemStore {
@@ -144,6 +144,14 @@ impl SystemStore {
     /// Service and fails when there is none (no D-Bus session, no keyring
     /// daemon).
     pub fn open() -> Result<Self, StoreError> {
+        let (name, store) = Self::connect()?;
+        Ok(Self {
+            name,
+            store: Mutex::new(store),
+        })
+    }
+
+    fn connect() -> Result<(&'static str, Arc<CredentialStore>), StoreError> {
         #[cfg(windows)]
         let (name, store) = (
             "Windows Credential Manager",
@@ -162,12 +170,38 @@ impl SystemStore {
             zbus_secret_service_keyring_store::Store::new().map_err(classify_open)?
                 as Arc<CredentialStore>,
         );
-        Ok(Self { name, store })
+        Ok((name, store))
     }
 
-    fn entry(&self, account: &str) -> Result<Entry, StoreError> {
-        check_account(account)?;
-        Entry::new_in_store(&self.store, SERVICE, account).map_err(convert)
+    /// Do `work` with the entry of `account`. On Linux the store is one
+    /// connection to the session bus, and one that was cut (the bus started
+    /// again, RUSTSEC-2026-0724) never works again: a failure is tried once
+    /// more on a new connection. Every use of an entry may be repeated: it
+    /// reads, sets the same value, or deletes. A refusal is not tried again.
+    fn with_entry<T>(
+        &self,
+        account: &str,
+        work: impl Fn(&Entry) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let store = |new: Option<Arc<CredentialStore>>| {
+            let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(new) = new {
+                *store = new;
+            }
+            Arc::clone(&store)
+        };
+        let attempt = |on: &Arc<CredentialStore>| {
+            Entry::new_in_store(on, SERVICE, account).and_then(|entry| work(&entry))
+        };
+        match attempt(&store(None)) {
+            Err(Error::PlatformFailure(why)) if cfg!(all(unix, not(target_os = "macos"))) => {
+                let Ok((_, again)) = Self::connect() else {
+                    return Err(Error::PlatformFailure(why));
+                };
+                attempt(&store(Some(again)))
+            }
+            other => other,
+        }
     }
 }
 
@@ -241,7 +275,8 @@ impl SecretStore for SystemStore {
     }
 
     fn get(&self, account: &str) -> Result<Option<Secret>, StoreError> {
-        match self.entry(account)?.get_password() {
+        check_account(account)?;
+        match self.with_entry(account, Entry::get_password) {
             Ok(value) => Ok(Some(Secret::new(value))),
             Err(Error::NoEntry) => Ok(None),
             Err(e) => Err(convert(e)),
@@ -249,14 +284,15 @@ impl SecretStore for SystemStore {
     }
 
     fn set(&self, account: &str, value: &Secret) -> Result<(), StoreError> {
+        check_account(account)?;
         check_value(value)?;
-        self.entry(account)?
-            .set_password(value.expose())
+        self.with_entry(account, |entry| entry.set_password(value.expose()))
             .map_err(convert)
     }
 
     fn delete(&self, account: &str) -> Result<(), StoreError> {
-        match self.entry(account)?.delete_credential() {
+        check_account(account)?;
+        match self.with_entry(account, Entry::delete_credential) {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(e) => Err(convert(e)),
         }
@@ -266,7 +302,7 @@ impl SecretStore for SystemStore {
 /// A store in memory, for tests and for a session that must keep nothing.
 #[derive(Debug, Default)]
 pub struct MemoryStore {
-    values: std::sync::Mutex<std::collections::BTreeMap<String, Secret>>,
+    values: Mutex<std::collections::BTreeMap<String, Secret>>,
 }
 
 impl SecretStore for MemoryStore {

@@ -73,3 +73,9 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
 
 - Gated by the owner's P4-039 decision. If that decision is still open, defer with a blocker note and continue; never block Phase 4.
+
+## Carried over from DS-016 (owner, 2026-12-27)
+
+See /docs/docs/roadmap/docker-services-validation.md#ds-016-owner.
+
+- An engine is known by its address and the id that it gives itself. Find an identity that a program in its place cannot copy, or keep sensitive operations refused after a change.

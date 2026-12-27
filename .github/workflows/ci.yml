@@ -1626,6 +1626,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Accepted advisories are the approved ones, and not overdue
+        run: python3 tools/ci/advisories.py
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check

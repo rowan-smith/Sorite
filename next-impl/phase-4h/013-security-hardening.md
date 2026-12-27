@@ -91,3 +91,13 @@ From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 - The residual risks of P4-041 (#p4-041-residual).
 - One request to the owner for the Windows calls: names of child processes, the owner of a pipe, an access list of its own for the audit and conversations. Nothing is added before it is approved.
 - Ask again about removing the experimental window hosts that hold the last four dependency alerts; the owner has not answered.
+
+## Carried over from DS-016 (owner, 2026-12-27)
+
+See /docs/docs/roadmap/docker-services-validation.md#ds-016-owner.
+
+- `docker info` starts CLI plugins that are installed for all users, before any permission: decide between a call that starts none and saying so.
+
+## Also
+
+- Look again at the accepted advisory RUSTSEC-2026-0724 (/docs/docs/development/dependencies.md#rustsec-2026-0724), due 2027-01-26.

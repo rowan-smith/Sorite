@@ -92,3 +92,10 @@ The owner approved moving backlog P2-8, the intermittent macOS IPC fuzz timeout,
 From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 
 - Three failures seen once and not explained: `the_branch_selector_follows_the_repository` (Windows), the end status of the WebView window check (Linux), `an_agents_build_is_approved_from_the_agents_window` (Windows).
+
+## Carried over from DS-016 (owner, 2026-12-27)
+
+See /docs/docs/roadmap/docker-services-validation.md#ds-016-owner.
+
+- Containers, networks and images that a run leaves when Sorite crashes: find them by their label at the next start and offer to remove them, never on their own.
+- The password file of a registry sign-in that a crash interrupts: show that it goes, also when the same project is not opened again.

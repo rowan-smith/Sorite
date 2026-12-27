@@ -72,3 +72,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
 
 - Sampling only for shown views; measure the subprocess and attributable daemon-side overhead of statistics.
+
+## Condition (owner, 2026-12-27)
+
+DS-016 is accepted under conditions: do not start before they are met (/docs/docs/roadmap/docker-services-validation.md#ds-016-owner).

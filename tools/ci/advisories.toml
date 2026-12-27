@@ -1,0 +1,12 @@
+# Security notices that the owner accepted for a while in development CI.
+# Accepting one is not a correction. `advisories.py` fails when the review
+# is late, when a version changes, or when `deny.toml` names anything else.
+# The reasons: docs/docs/development/dependencies.md#accepted-advisories
+
+[[accepted]]
+id = "RUSTSEC-2026-0724"
+crate = "zbus"
+version = "5.19.0"
+fixed = "6.9.0"
+approved = 2026-12-27
+review_by = 2027-01-26

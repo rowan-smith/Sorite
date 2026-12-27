@@ -76,3 +76,10 @@ The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/ro
 - Security suite adds: elevated container options classified as Execute, Compose changes that recreate resources classified as Destroy, endpoint changed outside Sorite withdraws the grant, `DOCKER_*` environment and CLI configuration cannot redirect, confirmation re-validation, AI refused beyond Inspect, revocation drops cached sensitive data.
 - Lifecycle: stopping a run configuration leaves pre-existing and independent resources untouched; uncertain outcomes are reconciled.
 - Measurements: total process tree including CLI subprocesses, plus daemon-side overhead where attributable (for example the daemon's own CPU while one events stream is open), recorded as advisory.
+
+## Carried over from DS-016 (owner, 2026-12-27)
+
+See /docs/docs/roadmap/docker-services-validation.md#ds-016-owner.
+
+- The limits of an engine's identity on this computer: show what a replaced engine can and cannot do with an approval that was given before.
+- Traffic between containers on an engine that has its own network, drivers other than `local` and `bridge`, a public registry, engines on Windows and macOS, Docker Desktop. What cannot be tried stays not verified.

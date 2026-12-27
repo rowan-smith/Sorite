@@ -1072,7 +1072,7 @@ Two checks of the push before this one were wrong and are corrected here, see [t
 | Push `52111584800` | Everything passed on Linux except **Licences and advisories** |
 | Extended `52111605186` | The same check failed. **Rust on Windows** failed in one test, `what_a_crash_left_of_a_signed_in_call_goes_later`: the known fault of the test itself, corrected in the next commit (`9b20118f`). Everything else that ran passed, with Rust on macOS and the real tools on Linux. **Cancelled, so not verified:** the WebView candidate on macOS and the native dev build for Intel Macs |
 
-**The failed check** is a new notice, RUSTSEC-2026-0724, about `zbus` 5.19.0: something on the session bus can make a program use very much memory. It is fixed only in 6.9.0. The accessibility libraries (`accesskit_unix`, `atspi`) still need version 5. Sorite's code did not change here. Whether the notice may be accepted until they move is the owner's decision; the check stays red until then.
+**The failed check** is a new notice, RUSTSEC-2026-0724, about `zbus` 5.19.0. This page first said that it was about memory; that was wrong. One message that the library does not know cuts a program off from D-Bus. It is corrected only in 6.9.0, and the accessibility libraries (`accesskit_unix`, `atspi`) still need version 5. Sorite's code did not change here. The owner accepted the notice on 2026-12-27 for 30 days, in development CI only: [what it means and when it goes](../development/dependencies.md#rustsec-2026-0724).
 
 ## DS-014: Dockerfiles and Compose files in the editor {#ds-014}
 
@@ -1324,8 +1324,27 @@ Looking for the same elsewhere found an older defect: **a person's own template 
 - **A problem in the output of a command in a container had a path with both kinds of separators** (`/home/me/app\src/a.c`). A defect of the product, small: Windows opens such a path, but it is not equal to the same file written otherwise. The path is now put together one name after the other.
 - **The question about a run of a container was shorter than the test expected.** The paths there are longer, so the question went over its limit of 250 characters and said "It can do more on this computer than others, as said above", as it should. A wrong assumption of the test: it now looks for the full text where it always is, in what the run does, and accepts either question.
 
-No machine was given to these, so they are **not verified**: Rust on macOS, the preview host on macOS and the three builds for Apple. On `00f993b7` the push run failed only by the sign-in and the licence check, and its extended run was stopped in favour of this one. The licence check stays red until the owner has decided about [the notice](#ds-013-ci).
+No machine was given to these, so they are **not verified**: Rust on macOS, the preview host on macOS and the three builds for Apple. On `00f993b7` the push run failed only by the sign-in and the licence check, and its extended run was stopped in favour of this one. The licence check was red by [the notice](#ds-013-ci), which the owner has accepted for a while since.
 
 ### Owner decision {#ds-016-owner}
 
-Waiting. After approval, Stage D goes on with DS-017. Remote engines and Docker for agents keep their own gates (DS-019, AG-016).
+**Accepted under conditions on 2026-12-27.** Before DS-017 and DS-018:
+
+| Condition | State |
+|---|---|
+| A passing extended run of the Rust tests on Windows | Waiting for run [52139823682](https://github.com/rowan-smith/sorite/actions/runs/52139823682) on `0e96e189` |
+| The path separators in diagnostics and the run of a container, looked into | Done: a small defect of the product and a wrong assumption of a test ([CI](#ds-016-ci)) |
+| The registry sign-in with the real engine, resolved | Corrected in the product; the same run has to show it with the real engine |
+| Regression tests kept, no assertion weakened and no time limit raised to pass | Held. The test of the container's run now looks for the full text where it always is, and still for a question that says there is more |
+
+The open findings go on in these packages:
+
+| Finding | Package |
+|---|---|
+| An engine is known by its address and the id it gives itself, and a program that takes its place can give the same | DS-019 for engines elsewhere, DS-021 for this computer |
+| `docker info` starts plugins that are installed for all users | P4H-013 |
+| What a run leaves when Sorite crashes, and the password file of a sign-in that a crash interrupts | P4H-014 |
+| Traffic between containers, drivers other than `local` and `bridge`, public registries | DS-021 |
+| Engines on Windows and macOS, Docker Desktop | DS-021, and FINAL-000 for physical machines |
+
+Phase 4H and the independent work on the extension runtime go on meanwhile. Remote engines and Docker for agents keep their own gates (DS-019, AG-016).

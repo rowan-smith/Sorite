@@ -75,3 +75,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
 
 - Needs an ADR 0066 amendment approved by the owner; without it this package is deferred and the queue continues.
+
+## Condition (owner, 2026-12-27)
+
+DS-016 is accepted under conditions: do not start before they are met (/docs/docs/roadmap/docker-services-validation.md#ds-016-owner).
