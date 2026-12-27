@@ -46,3 +46,13 @@ Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
 5. Keep apart: approved plan, origin of results, successful compilation, a reviewed change in the program.
 6. Apply what matters to agent test runs, which product builds have.
 7. An amendment to ADR 0118, an independent review, and a decision card. No activation before.
+
+## Design to be tested (2026-12-27, nothing of it is built or shown yet)
+
+1. **An output folder of the agent's own**, private to Sorite, for each project and approved plan. The person's `target/` is neither used nor written. The program the agent debugs is the one there, so the approved configuration needs a rule for the other path.
+2. **A sealed record of that folder.** After a build Sorite lists every file the next build could use: compiled build scripts, libraries, macros, what scripts wrote, Cargo's own notes. Before the next one it compares. Anything changed, missing or new: the folder is emptied and everything is built again. To measure: digests of all of it, against device, file number, size and change time, which a program without administrator rights cannot set on Linux; on Windows it can, so digests there.
+3. **Looked at again after the build**, because another program can write while it runs. A difference makes the result *not known*.
+4. **Libraries a script links:** Cargo names the folders and libraries (`build-script-executed`: `linked_paths`, `linked_libs`). Those in the project are inputs like sources. One that cannot be found or changed makes the program *not known* or is built again.
+5. **Scripts at worked-out paths:** when a build script or macro starts or reads something whose name the source does not spell out, every file of the project that is not an ordinary source is part of the plan. It asks more often, and nothing changes unseen.
+6. **Freshness by content:** Cargo goes by times. A source whose content differs from the last build while Cargo finds nothing to do is built again.
+7. What stays open and has to be said: a program with the person's rights that writes between the last look and the start, the system's own programs and libraries, Cargo's download cache.
