@@ -377,6 +377,8 @@ pub fn contributed(m: &Manifest) -> Vec<(&'static str, Vec<String>)> {
         ("status items", names(&c.status_items, |s| &s.id)),
         ("schemas", names(&c.schemas, |s| &s.label)),
         ("run templates", names(&c.run_templates, |t| &t.title)),
+        ("references", names(&c.references, |r| &r.id)),
+        ("templates", names(&c.templates, |t| &t.prefix)),
         ("services", names(&c.services, |s| &s.title)),
         ("settings", names(&c.settings, |s| &s.id)),
         ("decorations", names(&c.decorations, |d| &d.id)),

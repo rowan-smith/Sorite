@@ -129,6 +129,10 @@ pub fn classify(path: &Path) -> Option<Classified> {
     if let Some((_, c)) = FILE_NAMES.iter().find(|(n, _)| *n == name) {
         return Some(*c);
     }
+    // Docker reads `web.Dockerfile.dockerignore` before `.dockerignore`.
+    if name.ends_with(".dockerignore") {
+        return Some(plain(ids::GITIGNORE));
+    }
     // tsconfig.*.json, appsettings.*.json and friends are JSONC too.
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".json")

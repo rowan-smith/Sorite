@@ -106,6 +106,28 @@ impl Pattern {
     }
 }
 
+/// Files named by patterns written as in `[schemas] associations`.
+pub struct FilePatterns(Vec<Pattern>);
+
+impl std::fmt::Debug for FilePatterns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|p| &p.glob))
+            .finish()
+    }
+}
+
+impl FilePatterns {
+    /// A pattern that cannot be read names nothing.
+    pub fn new(globs: &[String]) -> Self {
+        Self(globs.iter().filter_map(|g| Pattern::new(g)).collect())
+    }
+
+    pub fn matches(&self, path: &Path) -> bool {
+        self.0.iter().any(|p| p.matches(path))
+    }
+}
+
 /// Where a project keeps its schema associations, relative to a workspace
 /// folder: a TOML file with an `[associations]` table of glob = schema.
 pub const PROJECT_FILE: &str = ".sorite/schemas.toml";

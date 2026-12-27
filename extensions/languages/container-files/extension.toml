@@ -1,0 +1,239 @@
+# Bundled support for Dockerfiles, Compose files and Bake files. Data only: the analyser
+# named here is compiled into the IDE and reads the text of one file. The
+# language server below is a program the person installs; it starts only
+# after they allow it (PF-014). Plan: docs/docs/roadmap/docker-services.md
+# (DS-014).
+manifest_version = 6
+id = "sorite.container-files"
+name = "Dockerfiles and Compose files"
+version = "0.1.0"
+publisher = "sorite"
+description = "Dockerfiles: checks, outline, completion, colours, and going from a stage or variable to where it is defined. Compose files: from a service, network or volume to its definition, and to the files they name. Docker does not have to be installed."
+categories = ["languages"]
+tags = ["docker", "dockerfile", "containerfile", "compose", "bake", "buildkit"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy (EM-007): opening one of its files activates it.
+activation = []
+
+# Only for the language server at the end of this file. Nothing starts
+# before the person allows the program itself.
+permissions = [{ name = "process.languageServer", reason = "Runs the docker-language-server you installed. It asks registries about images and has Docker check your Dockerfiles, for which a build reader they name is downloaded and run" }]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "dockerfile"
+name = "Dockerfile"
+comments = { line = "#" }
+icon = { badge = "DF", tone = "blue" }
+extensions = ["dockerfile", "containerfile"]
+file_names = ["Dockerfile", "Containerfile", "Dockerfile.*", "Containerfile.*"]
+
+[contributes.languages.providers]
+analysis = "sorite.container-files/analysis"
+
+# HCL, without a grammar: plain text until the language server below runs.
+[[contributes.languages]]
+id = "dockerbake"
+name = "Docker Bake"
+comments = { line = "#", block = ["/*", "*/"] }
+icon = { badge = "BK", tone = "blue" }
+file_names = ["docker-bake.hcl", "docker-bake.override.hcl"]
+
+# Docker's language server (Apache-2.0), for a person who installed it. It
+# looks images up in registries, and runs `docker buildx build --call=check`
+# on each Dockerfile, which runs the image a `# syntax=` line names. Compose files
+# stay with the schema and the references below.
+[[contributes.adapters]]
+id = "docker-language-server"
+kind = "language-server"
+languages = ["dockerfile", "dockerbake"]
+tool = "docker-language-server"
+args = ["start", "--stdio"]
+initialization_options = { telemetry = "off" }
+
+# What the names in a Compose file stand for. A name that is not there is no
+# mistake: an override or an included file can define it.
+[[contributes.references]]
+id = "compose"
+files = ["compose.yaml", "compose.yml", "compose.*.yaml", "compose.*.yml", "docker-compose.yaml", "docker-compose.yml", "docker-compose.*.yaml", "docker-compose.*.yml"]
+
+[[contributes.references.names]]
+from = [
+    "services/*/depends_on/[]",
+    "services/*/depends_on/{key}",
+    "services/*/extends",
+]
+to = "services"
+
+[[contributes.references.names]]
+from = ["services/*/extends/service"]
+to = "services"
+unless = "file"
+
+[[contributes.references.names]]
+from = ["services/*/links/[]", "services/*/volumes_from/[]"]
+to = "services"
+until = ":"
+
+[[contributes.references.names]]
+from = ["services/*/network_mode", "services/*/ipc", "services/*/pid"]
+to = "services"
+after = "service:"
+
+[[contributes.references.names]]
+from = ["services/*/networks/[]", "services/*/networks/{key}"]
+to = "networks"
+
+[[contributes.references.names]]
+from = ["services/*/volumes/[]"]
+to = "volumes"
+until = ":"
+
+[[contributes.references.names]]
+from = ["services/*/volumes/[]/source"]
+to = "volumes"
+
+[[contributes.references.names]]
+from = [
+    "services/*/secrets/[]",
+    "services/*/secrets/[]/source",
+    "services/*/build/secrets/[]",
+    "services/*/build/secrets/[]/source",
+]
+to = "secrets"
+
+[[contributes.references.names]]
+from = ["services/*/configs/[]", "services/*/configs/[]/source"]
+to = "configs"
+
+[[contributes.references.paths]]
+from = ["services/*/build", "services/*/build/context"]
+index = ["{dockerfile}", "Dockerfile", "Containerfile"]
+
+[[contributes.references.paths]]
+from = ["services/*/build/dockerfile"]
+folder = "context"
+
+[[contributes.references.paths]]
+from = [
+    "include/[]",
+    "include/[]/path",
+    "include/[]/path/[]",
+    "include/[]/env_file",
+    "services/*/env_file",
+    "services/*/env_file/[]",
+    "services/*/env_file/[]/path",
+    "services/*/extends/file",
+    "configs/*/file",
+    "secrets/*/file",
+]
+
+[[contributes.references.paths]]
+from = ["services/*/volumes/[]"]
+until = ":"
+
+[[contributes.references.paths]]
+from = ["services/*/volumes/[]/source"]
+
+# Live templates: a prefix, then Tab.
+[[contributes.templates]]
+id = "stages"
+prefix = "stages"
+description = "Two stages: build, then only the result"
+languages = ["dockerfile"]
+body = """
+FROM ${1:image} AS build
+WORKDIR /src
+COPY . .
+RUN ${2:command}
+
+FROM ${3:image}
+COPY --from=build ${4:/src/app} /app
+CMD ["/app"]
+$0"""
+
+[[contributes.templates]]
+id = "cache"
+prefix = "cache"
+description = "A command with a cache that stays between builds"
+languages = ["dockerfile"]
+body = "RUN --mount=type=cache,target=${1:/root/.cache} ${2:command}"
+
+[[contributes.templates]]
+id = "secret"
+prefix = "secret"
+description = "A command that reads a secret the image does not keep"
+languages = ["dockerfile"]
+body = "RUN --mount=type=secret,id=${1:token} ${2:command}"
+
+[[contributes.templates]]
+id = "user"
+prefix = "user"
+description = "A user of its own instead of root"
+languages = ["dockerfile"]
+body = """
+RUN useradd --system --no-create-home ${1:app}
+USER ${1:app}"""
+
+[[contributes.templates]]
+id = "healthcheck"
+prefix = "healthcheck"
+description = "How Docker finds out that the container works"
+languages = ["dockerfile"]
+body = "HEALTHCHECK --interval=${1:30s} --timeout=${2:3s} CMD ${3:command}"
+
+[[contributes.templates]]
+id = "service"
+prefix = "service"
+description = "A service that is built here"
+languages = ["yaml"]
+files = ["compose.yaml", "compose.yml", "compose.*.yaml", "compose.*.yml", "docker-compose.yaml", "docker-compose.yml", "docker-compose.*.yaml", "docker-compose.*.yml"]
+body = """
+${1:app}:
+  build: ${2:.}
+  ports:
+    - "${3:8080}:${4:8080}"
+  $0"""
+
+[[contributes.templates]]
+id = "database"
+prefix = "database"
+description = "A PostgreSQL service with a volume and a health check"
+languages = ["yaml"]
+files = ["compose.yaml", "compose.yml", "compose.*.yaml", "compose.*.yml", "docker-compose.yaml", "docker-compose.yml", "docker-compose.*.yaml", "docker-compose.*.yml"]
+body = """
+${1:db}:
+  image: postgres:${2:18}
+  environment:
+    POSTGRES_PASSWORD_FILE: /run/secrets/${3:db_password}
+  secrets:
+    - ${3:db_password}
+  volumes:
+    - ${4:db_data}:/var/lib/postgresql
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+  $0"""
+
+[[contributes.templates]]
+id = "depends"
+prefix = "depends"
+description = "Wait until another service is healthy"
+languages = ["yaml"]
+files = ["compose.yaml", "compose.yml", "compose.*.yaml", "compose.*.yml", "docker-compose.yaml", "docker-compose.yml", "docker-compose.*.yaml", "docker-compose.*.yml"]
+body = """
+depends_on:
+  ${1:db}:
+    condition: service_healthy"""

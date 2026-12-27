@@ -1729,6 +1729,46 @@ fn an_image_is_built_sent_and_fetched_through_a_registry_with_a_sign_in() {
     assert!(q.changes.contains(&from), "{q:?}");
     assert_eq!(done(agreed(&mut ide, q.id)), "1 container runs");
 
+    // And one that is built from it, by a Dockerfile in the project.
+    docker(&["container", "rm", "--force", &format!("{project}-web-1")]);
+    docker(&["image", "rm", &remote]);
+    let again = format!("{project}:again");
+    std::fs::write(
+        root.join("compose.yaml"),
+        format!(
+            "name: {project}\nservices:\n  web:\n    image: {again}\n    build:\n      context: .\n      args: {{ BASE: \"{remote}\" }}\n      dockerfile_inline: |\n        ARG BASE=none\n        FROM $${{BASE}}\n        COPY word /again\n    labels: [\"{}\"]\n    network_mode: none\n",
+            made.label()
+        ),
+    )
+    .unwrap();
+    let node = find(&mut ide, "projects", &project);
+    let started = |ide: &mut Ide| {
+        // What was removed from outside has to be noticed first.
+        wait(ide, "nothing of it to run", |ide| {
+            rows(ide, c, "projects", &project) == [format!("{project} Not started")]
+        });
+        ide.service_invoke(c, "compose-up", std::slice::from_ref(&node))
+            .unwrap();
+        wait(ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let q = ide.service_confirmation().cloned().unwrap();
+        let from = format!("Uses {remote}: downloaded from {host}");
+        assert!(q.changes.iter().any(|l| l.contains(&from)), "{q:?}");
+        agreed(ide, q.id)
+    };
+    // Not without who one is.
+    ide.service_sign_out(c, &host).unwrap();
+    let end = started(&mut ide);
+    assert!(
+        matches!(&end, OperationState::Failed(why) if why.contains("401 Unauthorized")),
+        "{end:?}"
+    );
+    ide.service_sign_in(c, &host, REGISTRY_USER, REGISTRY_PASSWORD)
+        .unwrap();
+    assert_eq!(done(started(&mut ide)), "1 container runs");
+    id_of(&again);
+
     // Nowhere in what Sorite keeps or wrote.
     let mut folders = vec![base.clone()];
     while let Some(folder) = folders.pop() {

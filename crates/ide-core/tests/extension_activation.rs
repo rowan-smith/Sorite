@@ -29,6 +29,7 @@ const BUNDLED: &[(&str, &str, &str, &[&str])] = &[
     ),
     ("sorite.python", "python", "a.py", &["python"]),
     ("sorite.sql", "sql", "a.sql", &[]),
+    ("sorite.container-files", "dockerfile", "Dockerfile", &[]),
 ];
 
 struct Fixture {
@@ -91,7 +92,7 @@ fn every_bundled_language_detects_while_inactive_and_wakes_on_its_language() {
             .languages()
             .get(&LanguageId::new(language))
             .unwrap_or_else(|| panic!("{language} registered while {id} is inactive"));
-        if *language != "sql" {
+        if !["sql", "dockerfile"].contains(language) {
             assert!(
                 registered.providers.get(ProviderRole::Project).is_some(),
                 "{language}: project provider is detection data"

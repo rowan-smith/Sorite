@@ -662,6 +662,72 @@
             }
           }
         },
+        "references": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: values of JSON, YAML and TOML files that stand for a key of the same file or for another file. Go to Definition, Find References and completion use them.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "files"],
+            "anyOf": [{"required": ["names"]}, {"required": ["paths"]}],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "files": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 200}, "description": "File patterns as in `[schemas] associations`."},
+              "names": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["from", "to"],
+                  "properties": {
+                    "from": {"$ref": "#/definitions/referencePlaces"},
+                    "to": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The object that has the keys, from the top of the file: keys between `/`."},
+                    "after": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Only a value that begins with this; the rest is the name."},
+                    "until": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The name ends before this."},
+                    "unless": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Not where this key stands beside the value."}
+                  }
+                }
+              },
+              "paths": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["from"],
+                  "properties": {
+                    "from": {"$ref": "#/definitions/referencePlaces"},
+                    "after": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "until": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "unless": {"type": "string", "minLength": 1, "maxLength": 256},
+                    "folder": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The key beside the value that names the folder it is in."},
+                    "index": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 256}, "description": "The file to open when the value names a folder: the first that is there. `{name}` is the value of that key beside it."}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "templates": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 6: live templates, inserted for a prefix like the person's own.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "prefix", "body", "languages"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "prefix": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^\\S+$"},
+              "body": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Text with tab stops such as `${1:name}` and `$0`."},
+              "description": {"type": "string", "maxLength": 256},
+              "languages": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 64}},
+              "files": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 200}, "description": "Only in files these patterns name."}
+            }
+          }
+        },
         "icon_packs": {
           "type": "array",
           "maxItems": 64,
@@ -695,7 +761,7 @@
   "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 5}}},
-      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}, "views": {"not": {}}, "tabs": {"not": {}}, "status_items": {"not": {}}, "schemas": {"not": {}}, "run_templates": {"not": {}}, "services": {"not": {}}, "commands": {"items": {"properties": {"menu_group": {"not": {}}, "action": {"properties": {"open_view": {"not": {}}, "open_tab": {"not": {}}}}}}}}}}}
+      "then": {"properties": {"contributes": {"properties": {"icon_packs": {"not": {}}, "color_themes": {"not": {}}, "typography": {"not": {}}, "appearance_bundles": {"not": {}}, "views": {"not": {}}, "tabs": {"not": {}}, "status_items": {"not": {}}, "schemas": {"not": {}}, "run_templates": {"not": {}}, "references": {"not": {}}, "templates": {"not": {}}, "services": {"not": {}}, "commands": {"items": {"properties": {"menu_group": {"not": {}}, "action": {"properties": {"open_view": {"not": {}}, "open_tab": {"not": {}}}}}}}}}}}
     },
     {
       "if": {"properties": {"manifest_version": {"minimum": 4}}},
@@ -795,6 +861,7 @@
     "serviceClasses": {"type": "array", "maxItems": 4, "description": "What it may do: read, change, remove for good, run code.", "items": {"enum": ["inspect", "operate", "destroy", "execute"]}},
     "serviceField": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/serviceLocalId"}, "title": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}, "kind": {"enum": ["text", "lines", "choice", "flag", "path", "number", "files"]}, "values": {"$ref": "#/definitions/serviceValues"}, "required": {"type": "boolean"}, "hint": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\n\\r]+$"}}},
     "serviceValues": {"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/serviceLocalId"}, "title": {"type": "string", "minLength": 1, "maxLength": 256}}}},
+    "referencePlaces": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 256}, "description": "Where the values stand: keys between `/`, `*` for any key, `[]` for any item of a list, and `{key}` at the end for the key itself."},
     "localId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*$"},
     "providerId": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+/[a-z0-9]+([_-][a-z0-9]+)*$"},
     "colour": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"},

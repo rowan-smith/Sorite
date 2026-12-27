@@ -45,6 +45,16 @@ pub(crate) struct SupportingState {
     pub(crate) schema_associations: ide_schemas::Associations,
     /// What the enabled extensions add to them.
     pub(crate) contributed_schemas: Vec<ide_schemas::ContributedSchema>,
+    /// What the enabled extensions say about references inside files, as
+    /// written and compiled.
+    pub(crate) contributed_references: Vec<ide_extensions::project_data::ReferenceContribution>,
+    pub(crate) references: Vec<super::file_references::FileReferences>,
+    /// Live templates of the enabled extensions, with the files they are
+    /// for (every file of their languages when `None`).
+    pub(crate) templates: Vec<(
+        ide_extensions::project_data::LiveTemplateContribution,
+        Option<ide_schemas::FilePatterns>,
+    )>,
     /// The extensions' schemas and run templates that were refused.
     pub(crate) contribution_problems: Vec<(String, String)>,
     pub(crate) schema_cache: SchemaCache,
@@ -465,10 +475,16 @@ impl Ide {
     /// inside its workspace folder. `None` for other formats and for files
     /// outside the workspace (their links are not checked).
     fn link_base(&self, id: DocumentId) -> Option<LinkBase> {
+        let format = self.documents.get(&id)?.structured.as_ref()?.format;
+        (format == Format::Markdown)
+            .then(|| self.workspace_base(id))
+            .flatten()
+    }
+
+    /// Where paths relative to a document's folder resolve, inside its
+    /// workspace folder.
+    pub(crate) fn workspace_base(&self, id: DocumentId) -> Option<LinkBase> {
         let doc = self.documents.get(&id)?;
-        if doc.structured.as_ref()?.format != Format::Markdown {
-            return None;
-        }
         let root = self.owner_root(&doc.path)?.root().to_path_buf();
         let dir = doc.path.parent()?.to_path_buf();
         Some(LinkBase { dir, root })
@@ -795,12 +811,19 @@ impl Ide {
                 (other, doc.text.line_to_char(first_line))
             }
         };
-        let set = self.loaded_schema(id)?;
         let before = doc.text.rope().slice(from..caret).to_string();
         let ctx = structured::context::context(format, &before, Some(&analysis))?;
         let after_quote = ctx.in_quotes && doc.text.char_at(caret) == Some('"');
-        let items = structured::context::proposals(format, &set, &ctx, Some(&analysis))
+        let names = self.reference_completions(id, format, &analysis, &ctx, &before);
+        let of_schema = self
+            .loaded_schema(id)
+            .map(|set| structured::context::proposals(format, &set, &ctx, Some(&analysis)));
+        if of_schema.is_none() && names.is_empty() {
+            return None;
+        }
+        let of_schema = of_schema
             .into_iter()
+            .flatten()
             .map(|p| StructuredCompletion {
                 label: p.label.trim_matches('"').to_owned(),
                 insert: p.insert,
@@ -812,8 +835,8 @@ impl Ide {
                 detail: p.detail,
                 documentation: p.documentation,
                 deprecated: p.deprecated,
-            })
-            .collect();
+            });
+        let items = names.into_iter().chain(of_schema).collect();
         Some((ctx.typed, after_quote, items))
     }
 

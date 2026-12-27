@@ -2199,6 +2199,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-container-files"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-language-api",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-lang-cpp"
 version = "0.1.0"
 dependencies = [
@@ -2323,6 +2332,7 @@ dependencies = [
  "crossbeam-channel",
  "ide-artifacts",
  "ide-contracts",
+ "ide-lang-container-files",
  "ide-lang-cpp",
  "ide-lang-dotnet",
  "ide-lang-java",

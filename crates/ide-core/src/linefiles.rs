@@ -665,53 +665,78 @@ impl Ide {
     }
 
     /// Go to Definition in a structured file: a YAML alias goes to its
-    /// anchor. Returns `false` when there is nothing to do here.
+    /// anchor, a value an extension describes to what it names. Returns `false` when there is nothing to do here.
     pub(crate) fn structured_definition(&mut self, id: DocumentId) -> bool {
-        let Some((anchor, _)) = self.yaml_anchor_at(id) else {
-            return false;
-        };
         let Some((_, analysis)) = self.structured_analysis(id) else {
             return false;
         };
+        let Some((anchor, _)) = self.yaml_anchor_at(id) else {
+            let analysis = std::sync::Arc::clone(analysis);
+            return self.reference_definition(id, &analysis);
+        };
         let at = analysis.nodes[anchor].range.start;
+        self.go_to_char(id, at);
+        true
+    }
+
+    /// Put the caret at `at` and show it.
+    pub(crate) fn go_to_char(&mut self, id: DocumentId, at: usize) {
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.selection = ide_text::Selection::caret(at.min(doc.text.len_chars()));
         }
         self.pending_events.push(crate::IdeEvent::Navigate(id));
         (self.waker)();
-        true
     }
 
-    /// References in a structured file: a YAML anchor and its aliases.
+    /// A list of the places in one document that use a name: where it is
+    /// defined first.
+    pub(crate) fn locations_in(
+        &self,
+        id: DocumentId,
+        title: &str,
+        definition: std::ops::Range<usize>,
+        uses: &[std::ops::Range<usize>],
+    ) -> crate::semantics::LocationList {
+        let doc = &self.documents[&id];
+        let items = std::iter::once(&definition)
+            .chain(uses)
+            .map(|range| {
+                let position = doc
+                    .text
+                    .char_to_utf16(range.start.min(doc.text.len_chars()));
+                crate::semantics::LocationItem {
+                    path: doc.path.clone(),
+                    position,
+                    preview: doc
+                        .text
+                        .line(position.line as usize)
+                        .map(|l| l.to_string().trim().chars().take(200).collect()),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        crate::semantics::LocationList {
+            title: format!("{title}: {} uses", uses.len()),
+            references: true,
+            items,
+            ..Default::default()
+        }
+    }
+
+    /// References in a structured file: a YAML anchor and its aliases, or
+    /// a key and the values that name it.
     pub(crate) fn structured_references(
         &self,
         id: DocumentId,
     ) -> Option<crate::semantics::LocationList> {
-        let (anchor, aliases) = self.yaml_anchor_at(id)?;
         let (_, analysis) = self.structured_analysis(id)?;
-        let doc = self.documents.get(&id)?;
-        let item = |node: usize| {
-            let at = analysis.nodes[node].range.start.min(doc.text.len_chars());
-            let position = doc.text.char_to_utf16(at);
-            crate::semantics::LocationItem {
-                path: doc.path.clone(),
-                position,
-                preview: doc
-                    .text
-                    .line(position.line as usize)
-                    .map(|l| l.to_string().trim().chars().take(200).collect()),
-                ..Default::default()
-            }
+        let Some((anchor, aliases)) = self.yaml_anchor_at(id) else {
+            return self.reference_uses(id, analysis);
         };
-        let name = analysis.nodes[anchor].anchor.clone().unwrap_or_default();
-        let mut items = vec![item(anchor)];
-        items.extend(aliases.into_iter().map(item));
-        Some(crate::semantics::LocationList {
-            title: format!("&{name}: {} uses", items.len() - 1),
-            references: true,
-            items,
-            ..Default::default()
-        })
+        let range = |node: usize| analysis.nodes[node].range.clone();
+        let name = analysis.nodes[anchor].anchor.as_deref().unwrap_or_default();
+        let uses: Vec<_> = aliases.into_iter().map(range).collect();
+        Some(self.locations_in(id, &format!("&{name}"), range(anchor), &uses))
     }
 
     /// Format a JSON or JSONC document in the core (one undoable edit).

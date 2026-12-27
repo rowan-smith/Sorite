@@ -9,6 +9,8 @@ The files around your code (configuration, documentation, lock files, Git files 
 | Files | What you get |
 |---|---|
 | JSON, JSONC, YAML, TOML | syntax and duplicate-key problems, schema checks, completion and hover from the schema, outline, folding; JSON and JSONC formatting that keeps comments |
+| Dockerfiles (`Dockerfile`, `Containerfile`, `api.Dockerfile`, `Dockerfile.dev`, …) | mistakes with quick fixes, outline by stage, completion, colours, going to stages and variables ([below](#dockerfiles)) |
+| Compose files | the schema checks of YAML, and going to services, networks, volumes and files ([below](#compose)) |
 | Markdown | outline by heading, link and anchor completion, links that open their file, lint (heading levels, empty links), a live preview in its own window |
 | Lock files (`Cargo.lock`, `package-lock.json`, `yarn.lock`, `poetry.lock`, …) | an outline of their packages |
 | `.gitignore`, `.gitattributes`, `.gitmodules`, Git config | completion of attribute names and keys; ignore patterns list the files they match |
@@ -22,6 +24,38 @@ Common files are checked against bundled schemas (GitHub workflows, Cargo, `pypr
 [schemas]
 associations = { "deploy/*.yaml" = "kubernetes-service" }
 ```
+
+## Dockerfiles {#dockerfiles}
+
+![A Dockerfile with two stages. Problems says that MAINTAINER is deprecated, and Quick Fix offers to change it to a label.](/img/docs/guides/editor/image-recipe-dark.png)
+
+- **Mistakes** appear while you type: a word that is no instruction, `FROM` with a variable nobody defines, two stages with one name, `RUN` text that never ends, a password in `ARG` or `ENV`, and older ways of writing things. Where one change settles it, **Quick Fix** offers it.
+- **Go to Definition** and **Find References** work on the names of stages (`FROM build`, `COPY --from=build`) and on variables of `ARG` and `ENV`.
+- **Completion** offers instructions, their options, the stages above, and the variables that can be used at that place.
+- **Templates:** `stages`, `cache`, `secret`, `user` and `healthcheck`, then **Tab**.
+
+A file without problems still can fail to build: Sorite reads the text and does not look at images. To check it with Docker, build it ([Docker guide](../guides/docker.md#build-an-image)) or use [Docker's language server](../guides/docker.md#language-server).
+
+Docker Bake files (`docker-bake.hcl`) are recognised and can be commented and edited; anything more needs that language server.
+
+## Compose files {#compose}
+
+![A Compose file: under depends_on, completion offers the services db, web and worker.](/img/docs/guides/editor/compose-names-dark.png)
+
+Press **F12** on a name or a path, or hold Ctrl and click:
+
+| On | Goes to |
+|---|---|
+| a service in `depends_on`, `extends`, `links`, `volumes_from` or `network_mode: service:…` | the service |
+| a network, volume, secret or config of a service | where it is defined |
+| `build`, `context` and `dockerfile` | the Dockerfile |
+| `env_file`, `include`, the `file` of `extends`, of a secret or a config, and a mounted file | the file |
+
+**Find References** on a definition lists the services that use it. Completion offers the names that fit. A name that is not in the file is not marked as wrong, because another file of the project can define it.
+
+**Templates:** `service`, `database` and `depends`, then **Tab**. `database` uses a password from a secret, not one written into the file; Sorite does not create the secret or its file for you.
+
+Paths that begin with `/` and paths with variables are not followed.
 
 ## EditorConfig
 

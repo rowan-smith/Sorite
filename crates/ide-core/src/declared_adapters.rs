@@ -13,6 +13,8 @@
 //!    `process.debugAdapter` grant for this workspace, given in a native
 //!    prompt that shows the resolved program, its arguments and that it
 //!    runs with the user's full privileges, unsandboxed;
+//!    A built-in extension is asked about only when the person wants its
+//!    program, and does its own work without it;
 //! 4. compares the program's path and identity, and the launch
 //!    configuration, with what the user approved. Any change withdraws the
 //!    grant, so the extension waits for the user's approval again.
@@ -38,9 +40,7 @@ use ide_languages::lsp::ServerConfig;
 pub enum AdapterRefusal {
     #[error("{extension}: no active extension declares `{provider}`")]
     NotDeclared { extension: String, provider: String },
-    #[error(
-        "{extension} does not hold `{permission}` in this workspace; enable it again to approve"
-    )]
+    #[error("{extension} does not hold `{permission}` in this workspace; approve it in Extensions")]
     NotGranted {
         extension: String,
         permission: String,
@@ -61,7 +61,7 @@ pub enum AdapterRefusal {
     },
     #[error("{extension}: `{}` is inside the extension's own folder; Sorite never runs a program shipped in an extension", path.display())]
     InsidePackage { extension: String, path: PathBuf },
-    #[error("{extension}: {change}; enable it again to approve the {kind}")]
+    #[error("{extension}: {change}; approve the {kind} again in Extensions")]
     Changed {
         extension: String,
         kind: &'static str,
@@ -126,6 +126,12 @@ impl Ide {
         let mut out = BTreeMap::new();
         for contributed in &contributions.adapters {
             let adapter = &contributed.item;
+            // A built-in extension works without its programs: one the
+            // person did not approve here is not there at all.
+            let id = &contributed.extension_id;
+            if self.extensions.program_request(id).is_some() {
+                continue;
+            }
             let warn = |notices: &mut Vec<crate::Notice>, message: String| {
                 notices.push(crate::Notice::Warning(format!(
                     "{}: adapter `{}`: {message}",
@@ -394,13 +400,12 @@ impl Ide {
         let permission = adapter.kind.permission().name();
         let install = record.install.clone();
         let workspace = self.extensions.workspace().to_owned();
-        let granted = !record.is_built_in()
-            && install.as_ref().is_some_and(|install| {
-                self.extensions
-                    .grants()
-                    .granted(install.key(), &workspace)
-                    .is_some_and(|g| g.contains(&permission))
-            });
+        let granted = install.as_ref().is_some_and(|install| {
+            self.extensions
+                .grants()
+                .granted(install.key(), &workspace)
+                .is_some_and(|g| g.contains(&permission))
+        });
         let Some(install) = install.filter(|_| granted) else {
             return Err(AdapterRefusal::NotGranted {
                 extension,

@@ -124,6 +124,7 @@ impl Analyser for SqlAnalyser {
             source: SOURCE.into(),
             completion: true,
             formatting: true,
+            navigation: false,
             state_bytes: 0,
         }
     }
@@ -140,6 +141,7 @@ impl Analyser for SqlAnalyser {
                 // Lexical only: never a claim that the SQL is valid.
                 message: format!("Lexical: {}", e.message),
                 code: Some(e.code.into()),
+                fix: None,
             })
             .collect();
         request.budget.check()?;
@@ -153,6 +155,7 @@ impl Analyser for SqlAnalyser {
             diagnostics,
             outline,
             folds,
+            names: Vec::new(),
             state: None,
             truncated: lexed.truncated,
         })

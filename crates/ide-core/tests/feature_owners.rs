@@ -48,6 +48,7 @@ impl Analyser for Own {
             source: "own".into(),
             completion: false,
             formatting: false,
+            navigation: false,
             state_bytes: 0,
         }
     }
@@ -63,6 +64,7 @@ impl Analyser for Own {
                     severity: DiagnosticSeverity::Error,
                     message: "own error".into(),
                     code: None,
+                    fix: None,
                 });
             }
             if let Some(rest) = line.strip_prefix("fn ") {

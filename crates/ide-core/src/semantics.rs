@@ -2521,6 +2521,9 @@ impl Ide {
         if self.serves_structure(id) && self.structured_definition(id) {
             return Ok(());
         }
+        if self.analysis_navigates(id) {
+            return self.analysis_definition(id);
+        }
         // A dependency in a manifest goes to its lockfile entry, and back.
         if self.go_to_dependency_counterpart(id).is_ok() {
             return Ok(());
@@ -2634,6 +2637,15 @@ impl Ide {
         if self.serves_structure(id) {
             if let Some(list) = self.structured_references(id) {
                 self.semantic.locations = Some(list);
+            }
+            return Ok(());
+        }
+        if self.analysis_navigates(id) {
+            match self.analysis_references(id)? {
+                Some(list) => self.semantic.locations = Some(list),
+                None => self
+                    .notices
+                    .push(Notice::Info("No references found".into())),
             }
             return Ok(());
         }
@@ -3025,9 +3037,13 @@ impl Ide {
         } else {
             doc.selection.range()
         };
-        if self.serves_structure(id) {
+        let own = if self.serves_structure(id) {
             // Structured files the core serves get its own quick fixes.
-            let actions = self.structured_code_actions(id, range);
+            Some(self.structured_code_actions(id, range.clone()))
+        } else {
+            self.analysis_code_actions(id, &range)
+        };
+        if let Some(actions) = own {
             let key = ServiceKey {
                 root: PathBuf::new(),
                 server_id: "Sorite".into(),

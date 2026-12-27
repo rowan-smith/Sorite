@@ -50,6 +50,7 @@ impl Analyser for Lines {
             source: "lines".into(),
             completion: true,
             formatting: true,
+            navigation: false,
             state_bytes: 64,
         }
     }
@@ -78,6 +79,7 @@ impl Analyser for Lines {
                     severity: DiagnosticSeverity::Error,
                     message: format!("bang: {body}"),
                     code: Some("bang".into()),
+                    fix: None,
                 });
             }
             if let Some(name) = body.strip_prefix("# ") {

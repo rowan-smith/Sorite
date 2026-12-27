@@ -29,6 +29,7 @@ ide-lang-java = { workspace = true, optional = true }
 ide-lang-javascript = { workspace = true, optional = true }
 ide-lang-sql = { workspace = true, optional = true }
 ide-lang-regex = { workspace = true, optional = true }
+ide-lang-container-files = { workspace = true, optional = true }
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
@@ -64,7 +65,7 @@ tempfile.workspace = true
 # Language ecosystems compiled in (ADR 0042). A build without one leaves
 # its providers, probes and requirement readers out; the registry still
 # works with what remains.
-default = ["rust", "dotnet", "python", "java", "javascript", "cpp", "sql", "regex"]
+default = ["rust", "dotnet", "python", "java", "javascript", "cpp", "sql", "regex", "container-files"]
 rust = ["dep:ide-lang-rust"]
 dotnet = ["dep:ide-lang-dotnet"]
 python = ["dep:ide-lang-python"]
@@ -75,6 +76,8 @@ cpp = ["dep:ide-lang-cpp"]
 sql = ["dep:ide-lang-sql"]
 # Regular expressions (sorite.regex): Rust-engine syntax checks in strings.
 regex = ["dep:ide-lang-regex"]
+# Dockerfiles (sorite.container-files): read from their text alone.
+container-files = ["dep:ide-lang-container-files"]
 
 [lints]
 workspace = true

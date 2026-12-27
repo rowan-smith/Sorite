@@ -206,6 +206,8 @@ pub mod extension_surfaces;
 #[path = "feature_owners.rs"]
 pub mod feature_owners;
 
+#[path = "file_references.rs"]
+pub(crate) mod file_references;
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
 #[path = "project_requirements.rs"]
@@ -253,6 +255,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/cpp/extension.toml"),
     include_str!("../../../extensions/languages/sql/extension.toml"),
     include_str!("../../../extensions/languages/regex/extension.toml"),
+    include_str!("../../../extensions/languages/container-files/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
     include_str!("../../../extensions/version-control/git/extension.toml"),
@@ -1005,6 +1008,9 @@ impl Ide {
                 structured_pending: BTreeSet::new(),
                 schema_associations: ide_schemas::Associations::new(&settings.schemas.associations),
                 contributed_schemas: Vec::new(),
+                contributed_references: Vec::new(),
+                references: Vec::new(),
+                templates: Vec::new(),
                 contribution_problems: Vec::new(),
                 schema_cache: supporting::SchemaCache::default(),
                 project_schemas: HashMap::new(),

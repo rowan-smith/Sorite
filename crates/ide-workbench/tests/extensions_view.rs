@@ -233,3 +233,50 @@ fn permissions_are_granted_only_through_the_prompt_it_showed() {
     );
     assert!(r.config.join("extensions").exists());
 }
+
+/// A built-in extension's program is offered on its page and nowhere else
+/// (DS-014): turning the extension on asks nothing.
+#[test]
+fn an_optional_program_is_allowed_and_withdrawn_on_the_extensions_page() {
+    const ID: &str = "sorite.container-files";
+    let mut r = rig();
+    let mut pane = Pane::default();
+    pane.select("sorite.rust");
+    pane.refresh(&r.ide);
+    assert_eq!(pane.programs, None, "it has none");
+
+    let tool = r.config.join("docker-language-server");
+    fs::write(&tool, "").unwrap();
+    r.ide
+        .set_tool_override("docker-language-server", Some(&tool))
+        .unwrap();
+    pane.select(ID);
+    pane.set_enabled(&mut r.ide, ID, false);
+    pane.refresh(&r.ide);
+    assert_eq!(pane.programs, None, "nothing to allow while it is off");
+    pane.set_enabled(&mut r.ide, ID, true);
+    assert_eq!(pane.consent, None);
+    pane.refresh(&r.ide);
+    let programs = pane.programs.clone().unwrap();
+    assert!(programs.found && !programs.allowed, "{programs:?}");
+    assert!(programs.lines[0].contains("not sandboxed"));
+
+    pane.review_permissions(&r.ide, ID);
+    let prompt = pane.consent.clone().unwrap();
+    assert!(prompt.optional);
+    assert_eq!(prompt.permissions[0].0, "process.languageServer");
+    pane.answer_consent(&mut r.ide, false);
+    pane.refresh(&r.ide);
+    assert!(!pane.programs.as_ref().unwrap().allowed);
+
+    pane.review_permissions(&r.ide, ID);
+    pane.answer_consent(&mut r.ide, true);
+    pane.refresh(&r.ide);
+    assert_eq!(pane.error, None);
+    assert!(pane.programs.as_ref().unwrap().allowed);
+    pane.withdraw(&mut r.ide, ID);
+    pane.refresh(&r.ide);
+    assert!(!pane.programs.as_ref().unwrap().allowed);
+    let status = &pane.details.as_ref().unwrap().row.status;
+    assert!(status.status.is_enabled());
+}

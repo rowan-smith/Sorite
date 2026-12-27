@@ -469,3 +469,71 @@ fn a_declared_debug_adapter_debugs_a_file_after_consent() {
     let err = ide.debug_program(&project, &file).unwrap_err();
     assert!(err.contains("changed since it was approved"), "{err}");
 }
+
+/// A built-in extension with a program it can do without (DS-014).
+#[test]
+fn a_built_in_extension_uses_a_program_only_after_the_person_asked_for_it() {
+    const BUILT_IN: &str = "sorite.container-files";
+    let f = fixture();
+    let file = f.work.join("Dockerfile");
+    fs::write(&file, "FROM a AS build\n").unwrap();
+    let mut ide = new_ide(&f);
+    ide.set_workspace_trust(true).unwrap();
+    let registered = |ide: &Ide| {
+        ide.provider_headers()
+            .iter()
+            .any(|h| h.id.to_string() == format!("{BUILT_IN}/docker-language-server"))
+    };
+
+    // Not installed: nothing to ask, and nobody is told of it.
+    // The computer of the test can have it.
+    let program = install_tool(
+        &f.tools,
+        "docker-language-server",
+        "ide-languages",
+        "ide-fake-lsp",
+    );
+    ide.set_tool_override("docker-language-server", Some(&program))
+        .unwrap();
+    let away = program.with_extension("away");
+    fs::rename(&program, &away).unwrap();
+    let doc = ide.open_file(&file).unwrap();
+    let events = ide.poll(Instant::now());
+    assert!(warnings(&events).is_empty(), "{events:?}");
+    assert!(ide.extension_program_consent(BUILT_IN).is_none());
+    assert!(ide.grant_extension(BUILT_IN, true).is_err());
+
+    // Installed: still nothing until the person wants it. It never waits.
+    fs::rename(&away, &program).unwrap();
+    ide.set_extension_enabled(BUILT_IN, false).unwrap();
+    ide.set_extension_enabled(BUILT_IN, true).unwrap();
+    assert!(ide.extension_consent(BUILT_IN).is_none());
+    ide.poll(Instant::now());
+    assert!(!registered(&ide) && ide.services_spawned() == 0);
+    assert!(
+        ide.grant_extension(BUILT_IN, false).is_err(),
+        "not without a yes"
+    );
+
+    let asked = ide.extension_program_consent(BUILT_IN).unwrap();
+    assert_eq!(asked.missing, ["process.languageServer"]);
+    ide.grant_extension(BUILT_IN, true).unwrap();
+    assert!(ide.extension_program_consent(BUILT_IN).is_none());
+    // The file that is open gets it at once.
+    let runs = |ide: &Ide| {
+        let all = ide.service_statuses();
+        all.iter().any(|s| s.state == ServiceState::Running)
+    };
+    poll_until(&mut ide, "the server", runs);
+    assert!(registered(&ide));
+
+    // Taken back: the server goes, the extension stays and does its own work.
+    ide.revoke_extension(BUILT_IN).unwrap();
+    poll_until(&mut ide, "the server to stop", |ide| !runs(ide));
+    assert!(!registered(&ide));
+    assert!(ide.extensions().get(BUILT_IN).unwrap().is_enabled());
+    ide.request_outline(doc).unwrap();
+    poll_until(&mut ide, "the outline", |ide| {
+        ide.outline(doc).is_some_and(|o| !o.entries.is_empty())
+    });
+}

@@ -23,7 +23,8 @@
 //!
 //! Misbehaviour flags: `--fail-launch`, `--malformed-after-init`,
 //! `--oversized-after-init`, `--truncate-after-init`, `--truncate-at-exit`
-//! (the output stops partway through a message), `--reverse-requests`, `--crash-on-continue`,
+//! (the output stops partway through a message), `--stays` (the end of the
+//! program ends nothing, as a page in a browser), `--reverse-requests`, `--crash-on-continue`,
 //! `--duplicate-responses`, `--ignore-disconnect`, `--no-terminate`,
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
 //! `--record <file>` (every received message, one JSON per line), `--note
@@ -101,6 +102,8 @@ struct Adapter {
     record: Option<String>,
     duplicate: bool,
     truncate_at_exit: bool,
+    /// What is debugged stays open at its end, as a browser does.
+    stays: bool,
     program: Vec<String>,
     program_path: String,
     breakpoints: BTreeMap<String, Vec<Value>>,
@@ -285,6 +288,9 @@ impl Adapter {
             }
             line += 1;
         }
+        if self.stays {
+            return;
+        }
         self.event(
             "output",
             json!({ "category": "stdout", "output": "done\n" }),
@@ -401,6 +407,7 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
         record: value("--record"),
         duplicate: flag("--duplicate-responses"),
         truncate_at_exit: flag("--truncate-at-exit"),
+        stays: flag("--stays"),
         program: Vec::new(),
         program_path: String::new(),
         breakpoints: BTreeMap::new(),

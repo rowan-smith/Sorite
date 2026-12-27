@@ -207,6 +207,18 @@ Delivered by package 016.
 
 <!-- language-matrix:end -->
 
+## Container files {#container-files}
+
+These are no programming languages, so most rows above do not apply to them (DS-014).
+
+| Files | Without any program | With `docker-language-server` 0.20.2 | Checked on |
+|---|---|---|---|
+| Dockerfile | Verified: checks, quick fixes, outline, folding, completion, highlighting, definition and references of stages and variables, templates | Verified: its diagnostics and hovers are added; it has no definitions here, so Sorite's stay | Linux x86_64 (development VM) |
+| Compose | Verified: schema checks, definition, references and completion of services, networks, volumes, secrets, configs and files, templates | Not used for Compose | Linux x86_64 (development VM) |
+| Bake (`docker-bake.hcl`) | Partial: recognised, comments; no highlighting | Implemented: the server is started for it; what it answers was not checked | Linux x86_64 (development VM) |
+
+Evidence: [the ledger of DS-014](docker-services-validation.md#ds-014). Not supported: warnings about names a Compose file does not define, and formatting of Dockerfiles.
+
 ## Agentic debugging
 
 An agent session may debug only where the platform, adapter, version and protocol request are all verified ([ADR 0077](../adr/0077-controlled-agentic-debugging.md#normal-session-authorisation-2026-12-22)). Everything else is refused before it starts.

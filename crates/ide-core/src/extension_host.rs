@@ -376,6 +376,20 @@ impl Ide {
         self.extensions.consent_request(id)
     }
 
+    /// What a built-in extension asks before it may start the programs it
+    /// declares, when they are installed. It works without them, so only
+    /// the person's own wish leads here, never enabling it.
+    pub fn extension_program_consent(&self, id: &str) -> Option<ConsentRequest> {
+        let request = self.extensions.program_request(id)?;
+        let mut found = self.extension_adapters(id).into_iter();
+        found.any(|a| a.program.is_ok()).then_some(request)
+    }
+
+    fn asked_of(&self, id: &str) -> Option<ConsentRequest> {
+        self.extension_consent(id)
+            .or_else(|| self.extension_program_consent(id))
+    }
+
     /// The operation a confirmation of granting `id`'s permissions names:
     /// the installation and, when it declares adapters, the programs and
     /// launch configurations the prompt showed, so approving one program
@@ -413,7 +427,7 @@ impl Ide {
     /// in its own native prompt (never web content).
     pub fn grant_extension(&mut self, id: &str, confirmed: bool) -> Result<(), String> {
         let cx = crate::access::user();
-        let confirmation = match (confirmed, self.extension_consent(id)) {
+        let confirmation = match (confirmed, self.asked_of(id)) {
             (true, Some(request)) => {
                 let key = self.extension_grant_key(&request);
                 Some(self.confirm_for_user(&cx, &key, None))
@@ -433,7 +447,7 @@ impl Ide {
         confirmation: Option<Confirmation>,
     ) -> Result<(), String> {
         let request = self
-            .extension_consent(id)
+            .asked_of(id)
             .ok_or_else(|| format!("`{id}` asks for nothing that is not granted"))?;
         if cx.chain().any(|c| *c != Caller::User) {
             return Err("only you can grant an extension's permissions".into());
@@ -458,13 +472,14 @@ impl Ide {
     }
 
     /// Withdraw what `id` was granted in this workspace; it stops until
-    /// the user approves again.
+    /// the user approves again. A built-in extension only stops using the
+    /// programs it declares.
     pub fn revoke_extension(&mut self, id: &str) -> Result<(), String> {
         let install = self
             .extensions
             .records()
             .iter()
-            .find(|r| r.id == id && r.install.is_some() && !r.is_built_in())
+            .find(|r| r.id == id && (!r.is_built_in() || !self.extension_adapters(id).is_empty()))
             .and_then(|r| r.install.clone())
             .ok_or_else(|| format!("`{id}` is not an installed extension"))?;
         self.extensions.revoke(&install);

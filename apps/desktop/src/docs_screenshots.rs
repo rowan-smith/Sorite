@@ -1318,6 +1318,66 @@ fn extension_git(theme: &str) {
     shoot(&mut h, "guides/extensions/git-extension", theme);
 }
 
+/// The page of an extension with a program it can use (DS-014).
+fn extension_program(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    command(&mut h, ids::MANAGE_EXTENSIONS);
+    frames(&mut h, 3);
+    h.state_mut().extensions.select("sorite.container-files");
+    frames(&mut h, 4);
+    h.get_by_label("Allow…").scroll_to_me();
+    settle(&mut h);
+    shoot(&mut h, "guides/extensions/optional-program", theme);
+}
+
+/// The Dockerfile and the Compose file of a small shop.
+fn shop_recipes(theme: &str) -> Workspace {
+    example(theme, "rust")
+        .file(
+            "Dockerfile",
+            "ARG RUST=1.92\n\nFROM rust:$RUST AS build\nWORKDIR /src\nCOPY . .\nRUN cargo build --release\n\nFROM debian:stable-slim\nMAINTAINER shop@example.com\nCOPY --from=build /src/target/release/shop /usr/local/bin/shop\nUSER nobody\nCMD [\"shop\"]\n",
+        )
+        .file(
+            "compose.yaml",
+            "services:\n  web:\n    build: .\n    ports: [\"8080:8080\"]\n    depends_on:\n      - \n  worker:\n    build: .\n    command: [\"shop\", \"work\"]\n  db:\n    image: postgres:18\n    volumes:\n      - data:/var/lib/postgresql\n\nvolumes:\n  data:\n",
+        )
+}
+
+/// A Dockerfile's problem with its quick fix.
+fn image_recipe(theme: &str) {
+    let ws = shop_recipes(theme);
+    let mut h = launch_trusted(&ws);
+    let path = ws.path("Dockerfile");
+    open_file(&mut h, &path);
+    wait_until(&mut h, "the problem", |app| {
+        let mut all = app.ide.documents();
+        all.any(|d| d.path.ends_with("Dockerfile") && !d.diagnostics.is_empty())
+    });
+    command(&mut h, "view.toggleProblems");
+    settle(&mut h);
+    caret_on(&mut h, 9, "MAINTAINER");
+    command(&mut h, ids::QUICK_FIX);
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/image-recipe", theme);
+}
+
+/// The names a Compose file can use where the caret is.
+fn compose_names(theme: &str) {
+    let ws = shop_recipes(theme);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("compose.yaml"));
+    caret_on(&mut h, 6, "- ");
+    h.key_press(Key::End);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+    wait_until(&mut h, "the services", |app| {
+        let list = app.ide.completion();
+        list.is_some_and(|c| c.entries.iter().any(|e| e.label == "db"))
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/compose-names", theme);
+}
+
 /// The disable prompt (EM-008): a dependent and an unsaved file.
 fn extension_disable(theme: &str) {
     let ws = example(theme, "rust");
@@ -4879,6 +4939,13 @@ const BOTH: &[&str] = &["dark", "light"];
 const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
+    (
+        "guides/extensions/optional-program",
+        extension_program,
+        BOTH,
+    ),
+    ("guides/editor/image-recipe", image_recipe, BOTH),
+    ("guides/editor/compose-names", compose_names, BOTH),
     ("guides/inspections/inspections", inspections, BOTH),
     (
         "guides/search-and-problems/structural-search",

@@ -28,6 +28,7 @@ use ide_contracts::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::build::Uses;
 use crate::hash::{Hash, hex};
 use crate::inspect::said;
 use crate::reach;
@@ -303,12 +304,24 @@ fn reason(errors: &[String]) -> String {
     out.join(" ")
 }
 
+/// Longest reason told whole, in characters.
+const MAX_REASON: usize = 200;
+
 /// A build tells its whole file; what went wrong is the last of it.
 fn short(message: &str) -> String {
     let message = message
         .rsplit_once("failed to solve: ")
         .map_or(message, |(_, why)| why);
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
+    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= MAX_REASON {
+        return line;
+    }
+    // It begins with what failed and ends with why, such as a refusal.
+    let text = |part: &[char]| part.iter().collect::<String>();
+    let begins = MAX_REASON / 3;
+    let ends = chars.len() - (MAX_REASON - begins);
+    format!("{} … {}", text(&chars[..begins]), text(&chars[ends..]))
 }
 
 fn warnings(errors: &[String]) -> Vec<String> {
@@ -330,7 +343,10 @@ fn resolve(to: &ConnectionContext, source: &Source) -> Result<Resolved, Contract
             reason(&end.errors)
         )));
     }
-    let model: Model = serde_json::from_slice(&end.output)
+    // Written to be read by Compose once more, which is what happens to it:
+    // each `$` is doubled there.
+    let once = String::from_utf8_lossy(&end.output).replace("$$", "$");
+    let model: Model = serde_json::from_str(&once)
         .ok()
         .filter(|m: &Model| is_word(&m.name))
         .ok_or_else(|| {
@@ -436,11 +452,18 @@ impl Known {
 
     /// The file whose project has this name.
     fn file_of(&self, to: &ConnectionContext, project: &str) -> Result<String, ContractError> {
-        self.described(to)?
-            .into_iter()
-            .find(|d| d.project.as_ref().is_ok_and(|s| s.name == project))
-            .map(|d| d.file.id)
-            .ok_or(ContractError::Stale)
+        let all = self.described(to)?;
+        let named = |d: &&Described| d.project.as_ref().is_ok_and(|s| s.name == project);
+        if let Some(found) = all.iter().find(named) {
+            return Ok(found.file.id.clone());
+        }
+        // It was there a moment ago: a file that cannot be read any more
+        // is why, and the person can do something about that.
+        let broken = all.iter().find_map(|d| {
+            let why = d.project.as_ref().err()?;
+            Some(unavailable(format!("{}: {why}", d.file.label)))
+        });
+        Err(broken.unwrap_or(ContractError::Stale))
     }
 }
 
@@ -710,6 +733,46 @@ enum First {
     Downloaded,
 }
 
+/// What the build of a service fetches, as its Dockerfile says.
+struct Recipe {
+    uses: Uses,
+    /// Another one when the Dockerfile changes.
+    key: String,
+}
+
+/// The Dockerfile Compose would give to the build of a service: written in
+/// the project, or a file of this computer. `None` when it comes from
+/// elsewhere or cannot be read.
+fn recipe(service: &Value) -> Option<Recipe> {
+    let build = service.get("build")?;
+    let written = text(build, "dockerfile_inline");
+    let read = if written.is_empty() {
+        // Compose resolved the folder; an address is no folder.
+        let context = Path::new(text(build, "context"));
+        let named = Some(text(build, "dockerfile")).filter(|d| !d.is_empty());
+        let file = context.join(named.unwrap_or("Dockerfile"));
+        let sound = file.is_absolute()
+            && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_READ);
+        sound
+            .then(|| std::fs::read_to_string(&file).ok())
+            .flatten()?
+    } else {
+        written.to_owned()
+    };
+    let args = build.get("args").and_then(Value::as_object);
+    let args = args
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect();
+    let mut hash = Hash::default();
+    hash.add(read.as_bytes());
+    Some(Recipe {
+        uses: Uses::read(&read, &args),
+        key: hex(&hash.end()),
+    })
+}
+
 /// The image of a service that is there, and what comes first.
 fn image_first(
     to: &ConnectionContext,
@@ -730,7 +793,8 @@ fn image_first(
     Ok((has, first))
 }
 
-/// Sign in to where the images that are not there come from.
+/// Sign in to where the images that are not there come from, and those a
+/// build begins with.
 fn sign_in(
     to: &ConnectionContext,
     model: &Model,
@@ -742,8 +806,15 @@ fn sign_in(
     }
     let mut hosts = BTreeSet::new();
     for name in services {
-        if let (_, First::Downloaded) = image_first(to, model, wish, name)? {
-            hosts.insert(registry::of_image(&model.image(name)));
+        match image_first(to, model, wish, name)?.1 {
+            First::Downloaded => {
+                hosts.insert(registry::of_image(&model.image(name)));
+            }
+            First::Built => {
+                let recipe = recipe(&model.services[name]);
+                hosts.extend(recipe.into_iter().flat_map(|r| r.uses.places()));
+            }
+            First::Nothing => {}
         }
     }
     for sign_in in hosts.iter().filter_map(|h| registry::sign_in(to, h)) {
@@ -785,7 +856,30 @@ fn needs_with_file(
             }
             First::Built => {
                 let from = service.get("build").map_or("", |b| text(b, "context"));
-                format!("Image {wanted}: built from {from}. That runs what its Dockerfile says")
+                let mut told =
+                    format!("Image {wanted}: built from {from}. That runs what its Dockerfile says");
+                match recipe(service) {
+                    Some(recipe) => {
+                        // The person agrees to this text of it.
+                        ids.push(recipe.key);
+                        let newest = service
+                            .get("build")
+                            .and_then(|b| b.get("pull"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or_default();
+                        for line in recipe.uses.told(to, newest)? {
+                            told.push_str(". ");
+                            told.push_str(&line);
+                        }
+                        let hosts = recipe.uses.places();
+                        let mine = hosts.iter().filter_map(|h| registry::sign_in(to, h));
+                        sign_ins.extend(mine.map(|s| s.told()));
+                    }
+                    None => told.push_str(
+                        ". Sorite cannot read that file, so it does not know which images it begins with",
+                    ),
+                }
+                told
             }
             First::Downloaded => {
                 let host = registry::of_image(&wanted);
@@ -1149,8 +1243,8 @@ pub fn detail(
 ) -> Result<Vec<DetailSection>, ContractError> {
     let source = match known.file_of(to, project) {
         Ok(file) => Source::of(to, &file)?,
-        // It has none here.
-        Err(ContractError::Stale) => return Ok(Vec::new()),
+        // It has none here, or a broken one, which its own row tells.
+        Err(ContractError::Stale | ContractError::Unavailable { .. }) => return Ok(Vec::new()),
         Err(other) => return Err(other),
     };
     let Resolved {

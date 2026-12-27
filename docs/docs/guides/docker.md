@@ -170,7 +170,7 @@ The **Logs** tab of a project or a service shows the lines of all its containers
 - **Containers the file does not mention stay** when you start the project. **Take Down…** lists every container it removes.
 - **Files from the network are not included** (`include` with a Git or registry address).
 - **A service with `provider` or `models` is not started**: Compose would run another program on your computer for it.
-- **Private registries.** Sorite signs in with what you [saved for them](#registries). It does this for images that are not there yet; a private image that only a `Dockerfile` of the project begins with has to be there already.
+- **Private registries.** Sorite signs in with what you [saved for them](#registries). It does this for images that are not there yet, also for those that a `Dockerfile` of the project begins with. The plan names them.
 
 ## Build an image
 
@@ -202,6 +202,23 @@ Choose **File Settings…**. Your choice is kept in your own settings, never in 
 | **Build arguments** | None. Never put a password here: the image keeps them |
 
 Secrets, SSH keys and other builders cannot be given to a build yet. Use a terminal for those.
+
+### Write Dockerfiles and Compose files {#write}
+
+Sorite checks both while you type, completes them, and goes from a name to its definition. It does not need Docker for that. See [Dockerfiles](../languages/supporting-files.md#dockerfiles) and [Compose files](../languages/supporting-files.md#compose).
+
+### Use Docker's language server {#language-server}
+
+Docker's own `docker-language-server` can add hints about images, such as newer versions, and support for Bake files. Sorite neither includes nor downloads it.
+
+1. Install it from [its project page](https://github.com/docker/docker-language-server), so that it is on your `PATH`.
+2. Open **Extensions**, choose **Dockerfiles and Compose files**, and press **Allow…** under **Optional Programs**.
+
+:::warning It does more than read
+For each Dockerfile you open it runs `docker buildx build --call=check`. That uses your own Docker settings and your current engine, not the one you chose in Sorite. If the file begins with a `# syntax=` line, Docker downloads the image named there and runs it. The server also asks registries and Docker Scout about images. Do not allow it in a folder whose Dockerfiles you do not trust.
+:::
+
+Sorite turns off the server's usage reports. Compose files stay with Sorite.
 
 ## Work with images
 

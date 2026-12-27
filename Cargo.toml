@@ -24,6 +24,7 @@ members = [
     "extensions/languages/javascript",
     "extensions/languages/sql",
     "extensions/languages/regex",
+    "extensions/languages/container-files",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -72,6 +73,7 @@ default-members = [
     "extensions/languages/javascript",
     "extensions/languages/sql",
     "extensions/languages/regex",
+    "extensions/languages/container-files",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -121,6 +123,7 @@ ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-lang-sql = { path = "extensions/languages/sql" }
 ide-lang-regex = { path = "extensions/languages/regex" }
+ide-lang-container-files = { path = "extensions/languages/container-files" }
 ide-svc-docker = { path = "extensions/services/docker" }
 ide-services = { path = "crates/ide-services" }
 ide-text = { path = "crates/ide-text" }

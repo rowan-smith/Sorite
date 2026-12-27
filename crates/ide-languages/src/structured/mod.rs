@@ -17,6 +17,7 @@ mod json;
 pub mod lines;
 pub mod lockfile;
 pub mod markdown;
+pub mod references;
 pub mod schema;
 mod service;
 mod toml;

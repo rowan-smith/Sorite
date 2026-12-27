@@ -983,12 +983,14 @@ Commit `bc02f51d`.
 | Run | Result |
 |---|---|
 | Push `52106630966` | **Failed** on Linux in one test, see below |
-| Extended `52106644713` | **Failed** on Linux in the same test, and the real tools of the core did not run. Windows and macOS had not finished when this was written |
+| Extended `52106644713` | **Failed**: on Linux, Windows and macOS in the same test, once more on Windows and once more on macOS, see below. The real tools of the core did not run. Cancelled and so **not verified**: the WebView candidate on macOS, and two of the macOS builds |
 
 | Finding | Kind | What was done |
 |---|---|---|
 | `tools_are_found_only_through_the_toolchain_service`: `services/exec.rs` read `PATH` itself to leave the workspace's folders out of it | Defect against the repository's own rule, not in what it does | The value is made in `ide-process` (`child_path`), where a child's environment is made; the core only says which folders may stay. The local checks before a push now run the tests of `ide-process` and `ide-toolchains` too: they were not among them, which is why this reached CI |
 | The step that starts the test registry ended with curl's error 56, so **no real engine test ran in this run** | Race in the harness: the port answers and closes before the registry is up, and curl repeated only refused connections | It repeats every error until the registry answers |
+| Windows: `what_a_crash_left_of_a_signed_in_call_goes_later` could not make its folder look old | The test: Windows opens a folder only when it is asked to in a special way. The product was not at fault | The test opens it that way, so the clean-up is really checked there. Until a Windows run has passed it is not verified (DS-014) |
+| macOS: `a_page_is_debugged_with_a_profile_that_is_deleted_afterwards` found the profile gone too early | Race in the harness: the pretended page ended by itself, and then its profile is rightly deleted | The pretended page stays open, as a browser does (DS-014) |
 | `a_plan_runs_builds_and_fetches_nothing` still expected the wording from before DS-012 | The test was not updated with the text; no product defect | Updated. It was found here, not by CI, which never came to it |
 
 ## DS-013: Volumes and networks {#ds-013}
@@ -1063,4 +1065,102 @@ Session 33 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by t
 
 ### CI {#ds-013-ci}
 
-Two checks of the push before this one were wrong and are corrected here, see [the CI of DS-012](#ds-012-ci). The runs of this commit are recorded with the next package.
+Two checks of the push before this one were wrong and are corrected here, see [the CI of DS-012](#ds-012-ci). Commit `71c4f89e`.
+
+| Run | Result |
+|---|---|
+| Push `52111584800` | Everything passed on Linux except **Licences and advisories** |
+| Extended `52111605186` | The same check failed. The rest had not finished when this was written |
+
+**The failed check** is a new notice, RUSTSEC-2026-0724, about `zbus` 5.19.0: something on the session bus can make a program use very much memory. It is fixed only in 6.9.0. The accessibility libraries (`accesskit_unix`, `atspi`) still need version 5. Sorite's code did not change here. Whether the notice may be accepted until they move is the owner's decision; the check stays red until then.
+
+## DS-014: Dockerfiles and Compose files in the editor {#ds-014}
+
+Done on 2026-12-27 on Linux. What people see is in [supporting files](../languages/supporting-files.md#dockerfiles) and the [Docker guide](../guides/docker.md#write).
+
+![A Dockerfile with a deprecated instruction: Quick Fix offers to change it to a label.](/img/docs/guides/editor/image-recipe-light.png)
+
+### What changed {#ds-014-changes}
+
+| Where | What |
+|---|---|
+| `extensions/languages/container-files` | A new bundled extension, `sorite.container-files`: the analyser and highlighter for Dockerfiles, and as data the references of Compose files, eight templates and `docker-language-server` |
+| `crates/ide-language-api` | Provider contract 3.48: an analyser can report names with their uses, and a fix for a diagnostic |
+| `crates/ide-extensions`, `ide-schemas` | Manifest tables `references` and `templates`, and file names that end in `*` |
+| `crates/ide-languages`, `ide-core` | Matching references on JSON, YAML and TOML; opening the file a value names; definitions and uses from an analyser |
+| `declared_adapters.rs`, `extension_host.rs`, the Extensions page | A program that a **built-in** extension can use is asked for like any other: section **Optional Programs** |
+| `extensions/services/docker` | A Compose build names the images its Dockerfiles begin with, and signs in for them |
+
+No new dependency and no unsafe code. The shared crates do not know a product: another extension can use the same tables.
+
+### Decisions {#ds-014-decisions}
+
+- **No Tree-sitter grammar** (decision D7 foresaw one after a review). The checks and names need a reader that knows continued lines, `escape` and here-documents. It colours the text as well, so a grammar would have added C code for nothing new.
+- **Compose is described with data, not with code.** What `depends_on` means is a line in the manifest.
+- **Unknown names in Compose files are not marked.** Another file of the project can define them, and Sorite does not know which files belong together until a plan is made.
+- **Built-in is not permission.** The language server is the person's program and does more than read, so it needs their yes. Before this, a built-in extension could not declare a program at all.
+- **Sorite's names stay beside the server.** The real server says it offers definitions and answers with nothing for a Dockerfile, so Sorite goes on answering for the names it knows.
+- **The checks use BuildKit's own names** where they mean the same.
+
+### Review of `docker-language-server` {#ds-014-server}
+
+Version 0.20.2, Apache-2.0, built from source and watched with `strace` on 2026-12-27.
+
+| Question | Found |
+|---|---|
+| What does it start? | `docker buildx build --call=check` with the text of each open Dockerfile. This uses the person's own Docker settings and current engine, and an image that `# syntax=` names is fetched and run. It also runs `git` to read the address of the repository |
+| Where does it go? | Registries and Docker Scout, about images that are named |
+| Usage reports | On by default. Sorite starts it with `telemetry` set to `off` |
+| Shipped or downloaded by Sorite? | Neither |
+
+The prompt and the [guide](../guides/docker.md#language-server) say this.
+
+### Found by the real programs {#ds-014-found}
+
+- **A `$` in a Compose project was read wrongly.** Compose writes `$$` for one `$` in the resolved project, and Sorite's own reading took both. A build argument with a `$` could name a wrong base image in the question. Sorite now reads it as one; what Compose gets is unchanged.
+- **A broken Compose file was reported as "out of date".** The plan now gives Compose's own reason.
+- **The extension did not load at first**, because its manifest lacked the permission its program needs. The test with the real server showed it.
+
+### The owner's conditions {#ds-014-owner}
+
+| Condition ([list](#ds-010-owner)) | How |
+|---|---|
+| 1. Shared contracts and limits | An analyser under ADR 0095 with its limits; a declared adapter under PF-014 |
+| 5. Effective plan before approval | The images that Dockerfiles begin with are in the plan now |
+| 6. Building is running code | The server's own checks are named as such in its prompt |
+| 9. Credentials | Sign-ins go to Compose as in DS-012: `a_build_in_a_project_names_and_signs_in_for_what_it_begins_with` looks for the password in what is recorded |
+
+### Requirements {#ds-014-requirements}
+
+R6 and R5.3 of the [plan](docker-services.md).
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Dockerfile language, highlighting, checks, completion, quick fixes | Done | `what_is_wrong_is_named_with_its_place_and_its_fix`, `what_may_be_right_is_not_reported`, `completion_offers_what_fits_there`, `colours_follow_the_parts_of_a_line` |
+| Bounded with any text | Done | `any_text_is_read_within_its_bounds`, `a_large_file_is_read_in_time_and_cut_at_its_limit` |
+| Without a server it still works | Done | `a_dockerfile_is_checked_and_navigated_without_a_server` |
+| `docker-language-server` as an adapter the person installs | Done for Dockerfiles and Bake. **Not for Compose**: Sorite's schema and names already answer there | `the_real_server_joins_what_the_text_says` (needs the program; run here, not in CI), `a_built_in_extension_uses_a_program_only_after_the_person_asked_for_it` |
+| Compose: `build`, `dockerfile`, services, networks and volumes | Done | `compose_names_and_files_lead_where_they_mean`, `compose_names_are_offered_where_they_fit` |
+| Templates as data | Done | `templates_of_an_extension_come_after_the_persons_own` |
+| Private base images of a Compose build (from DS-012) | Done | The test above, and on the real engine with a registry that asks for a password, with Compose 5.7.1 and 2.38.2 |
+
+### Measurements {#ds-014-measurements}
+
+A Dockerfile of 144 KB with 12,000 lines is analysed in 17 ms (Linux VM, 4 cores, debug build, one run). Nothing runs until a Dockerfile is open.
+
+### Used with Sorite itself {#ds-014-dogfooding}
+
+Session 34 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent: 4 calls, none refused, 107 s waiting, of which 106 s while rust-analyzer loaded. The question was for the next package: which ways lead to a terminal for a run configuration, because one that uses another program has to pass on the size of the window. The references of `open_run_terminal` (0.4 s) named one caller, in `tasks.rs`, so one place is enough. A text search gives the same here. No saving of time or tokens is claimed.
+
+### Limits {#ds-014-limits}
+
+- **A Dockerfile without problems can still fail.** Sorite does not look into images. Checking that needs the build, or the server.
+- **Not followed:** paths that begin with `/`, paths with variables, and names defined in another Compose file.
+- **`depends_on` offers the service itself** among the others.
+- **Bake files** have no highlighting, and what the server answers for them was not checked.
+- **Agents that ask where a name is defined** still need a language server.
+- **Not tried:** the server on macOS or Windows, and Docker Desktop. The rest is tested on those systems by CI, see below.
+
+### CI {#ds-014-ci}
+
+The runs of this commit are recorded with the next package.

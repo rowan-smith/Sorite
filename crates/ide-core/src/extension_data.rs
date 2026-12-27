@@ -108,6 +108,11 @@ pub(crate) fn check(m: &Manifest, files: &Contents) -> Vec<String> {
             out.push(format!("run template `{}`: {p}", t.id));
         }
     }
+    for r in &m.contributes.references {
+        if let Err(p) = crate::session::file_references::compile(r) {
+            out.push(format!("reference `{}`: {p}", r.id));
+        }
+    }
     out
 }
 
@@ -163,6 +168,30 @@ impl Ide {
                 )),
             }
         }
+        let mut references = Vec::new();
+        for r in &c.references {
+            match crate::session::file_references::compile(&r.item) {
+                Ok(compiled) => references.push((r.item.clone(), compiled)),
+                Err(e) => problems.push((
+                    r.extension_id.clone(),
+                    format!("reference `{}`: {e}", r.item.id),
+                )),
+            }
+        }
+        let (written, compiled) = references.into_iter().unzip();
+        if self.supporting.contributed_references != written {
+            self.supporting.contributed_references = written;
+            self.supporting.references = compiled;
+        }
+        self.supporting.templates = c
+            .templates
+            .iter()
+            .map(|t| {
+                let files = (!t.item.files.is_empty())
+                    .then(|| ide_schemas::FilePatterns::new(&t.item.files));
+                (t.item.clone(), files)
+            })
+            .collect();
         if schemas != self.supporting.contributed_schemas {
             self.supporting.contributed_schemas = schemas;
             self.rebuild_schema_associations();

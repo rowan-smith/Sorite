@@ -231,6 +231,10 @@ impl LanguageProvider for FakeLang {
             }
         };
         let _ = program;
+        let mut flags = vec!["--echo-launch", "--threads", "--blocked"];
+        if matches!(config.request, DebugRequest::Page { .. }) {
+            flags.push("--stays");
+        }
         let mut arguments = arguments;
         if let Some(adapter) = &config.adapter {
             arguments["env"]["ADAPTER"] = serde_json::json!(adapter);
@@ -238,9 +242,7 @@ impl LanguageProvider for FakeLang {
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: self.dap.clone(),
-                args: ["--echo-launch", "--threads", "--blocked"]
-                    .map(String::from)
-                    .into(),
+                args: flags.into_iter().map(String::from).collect(),
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },

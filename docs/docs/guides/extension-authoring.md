@@ -156,6 +156,42 @@ schema = { file = "schemas/release.json" }   # or { bundled = "…" }, a schema 
 - Associations of the person, of the project and Sorite's own come before yours.
 - Sorite downloads nothing for your schema, so put everything it needs in that one file (at most 1 MiB).
 
+## Names and files in data files {#references}
+
+With format 6, your extension can say what a value in a JSON, YAML or TOML file stands for. **Go to Definition**, **Find References** and completion then work on it:
+
+```toml
+[[contributes.references]]
+id = "release"
+files = ["release.yaml"]
+
+[[contributes.references.names]]     # a key of the same file
+from = ["steps/*/needs/[]"]          # * any key, [] any item of a list
+to = "steps"
+
+[[contributes.references.paths]]     # another file
+from = ["steps/*/script"]
+```
+
+A name can stand in a longer value: `after = "step:"` takes what follows it, `until = ":"` what comes before. A name that is not found is not marked as a mistake. Paths begin at the folder of the file and stay inside the workspace.
+
+## Live templates {#templates}
+
+```toml
+[[contributes.templates]]
+id = "step"
+prefix = "step"
+description = "A step that waits for another"
+languages = ["yaml"]
+files = ["release.yaml"]             # leave out for every file of the languages
+body = """
+${1:name}:
+  needs: [${2:build}]
+  $0"""
+```
+
+The person types `step` and presses **Tab**. Their own template with the same prefix comes first.
+
 ## Run configurations {#run-templates}
 
 With format 6, your extension can offer a run configuration to start from:

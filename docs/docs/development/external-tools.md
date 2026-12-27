@@ -37,6 +37,8 @@ Programs Sorite starts but does not contain. Libraries built into Sorite are in 
 | typescript-language-server, TypeScript | language server, checks | Apache-2.0 | npm 6.1.0, installed copy | find |
 | js-debug | debugging | MIT | project index | find |
 | Vitest, Jest | tests | MIT | npm 5.1.2, 30.5.2 | find, in the project |
+| **Containers** | | | | |
+| docker-language-server | Dockerfiles and Bake files, optional | Apache-2.0 | licence file of v0.20.2, read 2026-12-27 | find; asks first, see [what it runs](../guides/docker.md#language-server) |
 | **Python** | | | | |
 | CPython | everything | Python Software Foundation licence | installed copy | find |
 | Pyright | language server | MIT | npm 1.1.414 | find |

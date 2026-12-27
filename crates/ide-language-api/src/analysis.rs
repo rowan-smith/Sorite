@@ -43,6 +43,10 @@ pub struct AnalysisLimits {
     pub max_folds: usize,
     pub max_completions: usize,
     pub max_edits: usize,
+    /// Names, and uses of all of them together.
+    pub max_names: usize,
+    /// Edits of one quick fix.
+    pub max_fix_edits: usize,
     /// Largest retained state the host stores per document, whatever the
     /// analyser declares.
     pub max_state_bytes: usize,
@@ -61,6 +65,8 @@ impl AnalysisLimits {
         max_folds: 5000,
         max_completions: 500,
         max_edits: 10_000,
+        max_names: 10_000,
+        max_fix_edits: 32,
         max_state_bytes: 256 * 1024,
         max_text_bytes: 1024,
         max_skipped: 100,
@@ -157,6 +163,25 @@ pub struct AnalysisDiagnostic {
     pub message: String,
     /// A stable code the user's inspection profile can match.
     pub code: Option<String>,
+    /// The change that settles it, offered as a quick fix (3.48). The
+    /// person reviews it like any other edit.
+    pub fix: Option<AnalysisFix>,
+}
+
+/// A quick fix of one diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisFix {
+    /// What it does, as a command (`Change to FROM`).
+    pub title: String,
+    pub edits: Vec<TextEdit>,
+}
+
+/// A name the text defines and every place that uses it (3.48).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSymbol {
+    pub definition: Range<usize>,
+    /// In text order. A use can be the definition of another name.
+    pub uses: Vec<Range<usize>>,
 }
 
 /// One outline entry. `kind` is an LSP `SymbolKind` number.
@@ -188,6 +213,9 @@ pub struct AnalysisResult {
     pub diagnostics: Vec<AnalysisDiagnostic>,
     pub outline: Vec<OutlineItem>,
     pub folds: Vec<FoldRange>,
+    /// For Go to Definition and Find References inside this file, from
+    /// analysers with [`AnalyserInfo::navigation`] (3.48).
+    pub names: Vec<NamedSymbol>,
     /// State to pass back on the next call for this document, kept by the
     /// host up to the analyser's declared size (amendment 5).
     pub state: Option<Vec<u8>>,
@@ -356,6 +384,8 @@ pub struct AnalyserInfo {
     pub source: String,
     pub completion: bool,
     pub formatting: bool,
+    /// [`AnalysisResult::names`] says where names are defined and used.
+    pub navigation: bool,
     /// Retained state it needs per document; the host stores at most
     /// this much, capped by [`AnalysisLimits::max_state_bytes`].
     pub state_bytes: usize,
@@ -416,13 +446,26 @@ impl AnalysisResult {
     /// the limits, texts clipped, state over `state_cap` dropped. Returns
     /// the number of entries dropped for invalid ranges.
     pub fn bound(&mut self, text: &str, limits: &AnalysisLimits, state_cap: usize) -> usize {
-        let before = self.diagnostics.len() + self.outline.len() + self.folds.len();
+        let count =
+            |r: &Self| r.diagnostics.len() + r.outline.len() + r.folds.len() + r.names.len();
+        let before = count(self);
         self.diagnostics.retain(|d| valid_range(text, &d.range));
         self.outline
             .retain(|o| valid_range(text, &o.range) && valid_range(text, &o.selection));
         self.folds.retain(|f| valid_range(text, &f.range));
-        let invalid = before - (self.diagnostics.len() + self.outline.len() + self.folds.len());
-        let cut = self.diagnostics.len() > limits.max_diagnostics
+        self.names.retain(|n| {
+            valid_range(text, &n.definition) && n.uses.iter().all(|u| valid_range(text, u))
+        });
+        let invalid = before - count(self);
+        let mut room = limits.max_names;
+        let names = self.names.len();
+        self.names.retain(|n| {
+            let fits = n.uses.len() < room;
+            room = room.saturating_sub(n.uses.len() + 1);
+            fits
+        });
+        let cut = self.names.len() < names
+            || self.diagnostics.len() > limits.max_diagnostics
             || self.outline.len() > limits.max_outline
             || self.folds.len() > limits.max_folds;
         self.diagnostics.truncate(limits.max_diagnostics);
@@ -433,6 +476,12 @@ impl AnalysisResult {
             if let Some(code) = &mut d.code {
                 clip(code, 64);
             }
+            // A fix that is not whole is none.
+            d.fix = d.fix.take().filter(|fix| {
+                fix.edits.len() <= limits.max_fix_edits
+                    && fix.title.len() <= limits.max_text_bytes
+                    && check_edits(&mut fix.edits.clone(), text, limits).is_ok()
+            });
         }
         for o in &mut self.outline {
             clip(&mut o.name, limits.max_text_bytes);
@@ -500,6 +549,7 @@ mod tests {
                     severity: DiagnosticSeverity::Error,
                     message: "x".repeat(5000),
                     code: None,
+                    fix: None,
                 },
                 // Inside the two bytes of `é`.
                 AnalysisDiagnostic {
@@ -507,22 +557,70 @@ mod tests {
                     severity: DiagnosticSeverity::Error,
                     message: "split".into(),
                     code: None,
+                    fix: None,
                 },
                 AnalysisDiagnostic {
                     range: 3..99,
                     severity: DiagnosticSeverity::Error,
                     message: "out".into(),
                     code: None,
+                    fix: None,
+                },
+            ],
+            names: vec![
+                NamedSymbol {
+                    definition: 0..1,
+                    uses: std::iter::once(3..4).collect(),
+                },
+                NamedSymbol {
+                    definition: 0..1,
+                    uses: std::iter::once(2..3).collect(),
                 },
             ],
             state: Some(vec![0; 100]),
             ..AnalysisResult::default()
         };
         let limits = AnalysisLimits::DEFAULT;
-        assert_eq!(result.bound(text, &limits, 10), 2);
+        assert_eq!(result.bound(text, &limits, 10), 3);
+        assert_eq!(result.names.len(), 1);
         assert_eq!(result.diagnostics.len(), 1);
         assert!(result.diagnostics[0].message.len() <= limits.max_text_bytes + 3);
         assert!(result.state.is_none());
+        assert!(result.truncated);
+    }
+
+    #[test]
+    fn a_fix_that_is_not_whole_and_names_past_the_limit_are_left_out() {
+        let limits = AnalysisLimits {
+            max_names: 3,
+            ..AnalysisLimits::DEFAULT
+        };
+        let diagnostic = |range: Range<usize>| AnalysisDiagnostic {
+            range: 0..1,
+            severity: DiagnosticSeverity::Warning,
+            message: "m".into(),
+            code: None,
+            fix: Some(AnalysisFix {
+                title: "Change it".into(),
+                edits: vec![TextEdit {
+                    range,
+                    text: "x".into(),
+                }],
+            }),
+        };
+        let name = |uses: usize| NamedSymbol {
+            definition: 0..1,
+            uses: vec![1..2; uses],
+        };
+        let mut result = AnalysisResult {
+            diagnostics: vec![diagnostic(0..1), diagnostic(1..9)],
+            names: vec![name(2), name(1)],
+            ..AnalysisResult::default()
+        };
+        assert_eq!(result.bound("abc", &limits, 0), 0);
+        assert!(result.diagnostics[0].fix.is_some());
+        assert!(result.diagnostics[1].fix.is_none());
+        assert_eq!(result.names, [name(2)]);
         assert!(result.truncated);
     }
 

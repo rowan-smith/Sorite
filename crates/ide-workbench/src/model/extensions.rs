@@ -131,6 +131,8 @@ pub struct ConsentPrompt {
     pub programs: Vec<String>,
     /// What the prompt showed; granting re-checks it.
     pub key: String,
+    /// The extension works without what this allows.
+    pub optional: bool,
 }
 
 /// Permissions and programs a prompt lists, at most.
@@ -139,8 +141,15 @@ const MAX_PROMPT_PROGRAMS: usize = 8;
 
 /// The prompt for what enabling `id` asks, if anything.
 pub fn consent_prompt(ide: &Ide, id: &str) -> Option<ConsentPrompt> {
-    let request = ide.extension_consent(id)?;
-    Some(ConsentPrompt {
+    Some(prompt_for(ide, ide.extension_consent(id)?, false))
+}
+
+fn prompt_for(
+    ide: &Ide,
+    request: ide_core::extensions::ConsentRequest,
+    optional: bool,
+) -> ConsentPrompt {
+    ConsentPrompt {
         extension: request.extension.clone(),
         title: format!("Allow {}?", request.name),
         intro: format!(
@@ -160,12 +169,42 @@ pub fn consent_prompt(ide: &Ide, id: &str) -> Option<ConsentPrompt> {
             })
             .collect(),
         programs: ide
-            .extension_adapters(id)
+            .extension_adapters(&request.extension)
             .iter()
             .take(MAX_PROMPT_PROGRAMS)
             .map(|a| a.text())
             .collect(),
         key: ide.extension_grant_key(&request),
+        optional,
+    }
+}
+
+/// The programs a built-in extension can use and does without until the
+/// person allows them in this workspace (DS-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionalPrograms {
+    pub allowed: bool,
+    /// One of them is installed, so there is something to allow.
+    pub found: bool,
+    /// What each would start, or why it cannot.
+    pub lines: Vec<String>,
+}
+
+fn optional_programs(ide: &Ide, id: &str) -> Option<OptionalPrograms> {
+    let extensions = ide.extensions();
+    let record = extensions.get(id)?;
+    let programs = ide.extension_adapters(id);
+    if !record.is_built_in() || !record.is_enabled() || programs.is_empty() {
+        return None;
+    }
+    Some(OptionalPrograms {
+        allowed: extensions.program_request(id).is_none(),
+        found: programs.iter().any(|p| p.program.is_ok()),
+        lines: programs
+            .iter()
+            .take(MAX_PROMPT_PROGRAMS)
+            .map(|p| p.text())
+            .collect(),
     })
 }
 
@@ -175,11 +214,10 @@ pub fn consent_prompt(ide: &Ide, id: &str) -> Option<ConsentPrompt> {
 pub fn grant(ide: &mut Ide, prompt: &ConsentPrompt) -> Result<(), String> {
     let now = ide
         .extension_consent(&prompt.extension)
+        .or_else(|| ide.extension_program_consent(&prompt.extension))
         .map(|request| ide.extension_grant_key(&request));
     if now.as_deref() != Some(prompt.key.as_str()) {
-        return Err(
-            "what the prompt showed has changed; enable the extension again to review it".into(),
-        );
+        return Err("what the prompt showed has changed; open it again to review it".into());
     }
     ide.grant_extension(&prompt.extension, true)
 }
@@ -324,6 +362,8 @@ pub struct Pane {
     pub diagnostics: Option<ExtensionDiagnostics>,
     /// What of the selection's themes and icon packs is not used, and why.
     pub appearance_notes: Vec<String>,
+    /// Programs the selection can use when the person allows them.
+    pub programs: Option<OptionalPrograms>,
     /// Authors and publishers over every installed extension, for the
     /// pickers.
     pub authors: Vec<String>,
@@ -361,6 +401,7 @@ impl Default for Pane {
             enablement: None,
             diagnostics: None,
             appearance_notes: Vec::new(),
+            programs: None,
             authors: Vec::new(),
             publishers: Vec::new(),
             consent: None,
@@ -467,6 +508,11 @@ impl Pane {
             .selected
             .as_deref()
             .and_then(|id| ide.extension_details(id));
+        self.programs = self
+            .list
+            .selected
+            .as_deref()
+            .and_then(|id| optional_programs(ide, id));
         self.enablement = self
             .list
             .selected
@@ -1023,9 +1069,19 @@ impl Pane {
         self.stale = true;
     }
 
-    /// Show the consent prompt for an extension awaiting permissions.
+    /// Show the consent prompt for an extension awaiting permissions, or
+    /// for the programs a built-in one can use.
     pub fn review_permissions(&mut self, ide: &Ide, id: &str) {
-        self.consent = consent_prompt(ide, id);
+        self.consent = consent_prompt(ide, id).or_else(|| {
+            let request = ide.extension_program_consent(id)?;
+            Some(prompt_for(ide, request, true))
+        });
+    }
+
+    /// Stop using what the person allowed `id` in this workspace.
+    pub fn withdraw(&mut self, ide: &mut Ide, id: &str) {
+        self.error = ide.revoke_extension(id).err();
+        self.stale = true;
     }
 
     /// Answer the consent prompt. Declining leaves the extension waiting.

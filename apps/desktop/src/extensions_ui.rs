@@ -35,6 +35,7 @@ enum Act {
     Enable(String, bool),
     Preference(String, EnablementScope, Option<bool>),
     Review(String),
+    Withdraw(String),
     Settings(String),
     Install,
     Profiles,
@@ -193,6 +194,7 @@ impl SoriteApp {
                 self.extensions.enablement.as_ref(),
                 self.extensions.diagnostics.as_ref(),
                 &self.extensions.appearance_notes,
+                self.extensions.programs.as_ref(),
                 &mut acts,
             );
         } else {
@@ -219,6 +221,7 @@ impl SoriteApp {
                     pane.set_preference(&mut self.ide, &id, scope, value)
                 }
                 Act::Review(id) => pane.review_permissions(&self.ide, &id),
+                Act::Withdraw(id) => pane.withdraw(&mut self.ide, &id),
                 Act::Settings(id) => pane.open_settings(&self.ide, &id),
                 Act::Install => install = true,
                 Act::Profiles => pane.open_profiles(&mut self.ide),
@@ -476,10 +479,12 @@ impl SoriteApp {
                     }
                     ui.add_space(t.spacing.s);
                 }
-                ui.weak(
+                ui.weak(if prompt.optional {
+                    "The extension works without this. You can withdraw it on the same page."
+                } else {
                     "The reasons come from the extension itself. You can withdraw these \
-                     permissions by turning the extension off.",
-                );
+                     permissions by turning the extension off."
+                });
             },
             |ui| {
                 if ui.button("Allow").clicked() {
@@ -753,6 +758,7 @@ fn details_pane(
     enablement: Option<&EnablementView>,
     diagnostics: Option<&Diagnostics>,
     appearance_notes: &[String],
+    programs: Option<&ext::OptionalPrograms>,
     acts: &mut Vec<Act>,
 ) {
     let t = style::tokens(ui.ctx());
@@ -846,6 +852,11 @@ fn details_pane(
                     ui.weak(format!("Granted in {place}: {}", permissions.join(", ")));
                 }
             });
+            if let Some(programs) = programs {
+                section(ui, "Optional Programs", false, |ui| {
+                    optional_programs(ui, &row.id, programs, acts);
+                });
+            }
             let deps_empty = details.requires.is_empty()
                 && details.dependents.is_empty()
                 && details.conflicts.is_empty();
@@ -933,6 +944,31 @@ fn details_pane(
                 })
             });
         });
+}
+
+/// Programs the extension works without: what they are, and the person's
+/// answer for this workspace.
+fn optional_programs(
+    ui: &mut egui::Ui,
+    id: &str,
+    programs: &ext::OptionalPrograms,
+    acts: &mut Vec<Act>,
+) {
+    for line in &programs.lines {
+        ui.label(line);
+    }
+    if programs.allowed {
+        ui.weak("Allowed in this workspace.");
+        if ui.button("Withdraw").clicked() {
+            acts.push(Act::Withdraw(id.to_owned()));
+        }
+    } else {
+        ui.weak("The extension works without it.");
+        let allow = ui.add_enabled(programs.found, egui::Button::new("Allow…"));
+        if allow.clicked() {
+            acts.push(Act::Review(id.to_owned()));
+        }
+    }
 }
 
 /// What the extension runs now and its bounded history (EM-014).

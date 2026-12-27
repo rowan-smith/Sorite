@@ -415,7 +415,7 @@ fn bundled_languages_use_only_public_contribution_points() {
         let (report, passed) = ide_core::extension_packages::check_report(&folder);
         assert!(passed, "{id}: {report}");
     }
-    assert_eq!(checked, 8, "every language folder has a manifest");
+    assert_eq!(checked, 9, "every language folder has a manifest");
     // The Roslyn server takes the place of the named C# server while its
     // experiment is on (ADR 0108); a manifest cannot offer two.
     named.push_str("\"sorite.csharp/roslyn\"");

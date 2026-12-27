@@ -808,10 +808,17 @@ mod tests {
         }
         let long_ago = std::time::SystemTime::now() - 2 * LEFT_OVER;
         for folder in [&old, &other] {
-            let made = std::fs::File::open(folder).unwrap();
-            if made.set_modified(long_ago).is_err() {
-                return; // Windows does not open a folder like this.
+            let mut how = std::fs::OpenOptions::new();
+            #[cfg(unix)]
+            how.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                // A folder opens only with FILE_FLAG_BACKUP_SEMANTICS, and
+                // its times change with FILE_WRITE_ATTRIBUTES.
+                how.access_mode(0x100).custom_flags(0x0200_0000);
             }
+            how.open(folder).unwrap().set_modified(long_ago).unwrap();
         }
         remove_left_over(base.path());
         assert!(!old.exists() && new.exists() && other.exists());

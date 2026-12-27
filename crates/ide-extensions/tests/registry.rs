@@ -56,11 +56,9 @@ fn bundled_manifests_are_of_a_current_format_and_clean() {
         let manifest = Manifest::parse(&text).unwrap();
         // Format 6 only where a contribution needs it, so that the others
         // still load in a Sorite that knows format 5.
-        let format = if manifest.contributes.services.is_empty() {
-            5
-        } else {
-            6
-        };
+        let c = &manifest.contributes;
+        let newer = !c.services.is_empty() || !c.references.is_empty() || !c.templates.is_empty();
+        let format = if newer { 6 } else { 5 };
         assert_eq!(manifest.manifest_version, format, "{}", path.display());
         assert!(manifest.id.starts_with("sorite."), "{}", path.display());
     }
@@ -948,5 +946,82 @@ fn a_service_declares_its_program_and_run_types() {
         ),
     ] {
         assert!(Manifest::parse(&text(program, action)).is_err(), "{why}");
+    }
+}
+
+/// A format 6 manifest with `tables` at its end.
+fn v6(tables: &str) -> String {
+    let text = v4("acme.data", "1.0.0", "").replace("manifest_version = 4", "manifest_version = 6");
+    format!("{text}\n{tables}\n")
+}
+
+#[test]
+fn references_and_templates_are_checked_and_need_format_6() {
+    let reference = |rest: &str| {
+        v6(&format!(
+            "[[contributes.references]]\nid = \"jobs\"\n{rest}"
+        ))
+    };
+    let name = "[[contributes.references.names]]\nfrom = [\"jobs/*/needs\"]\nto = \"jobs\"";
+    let template = |rest: &str| v6(&format!("[[contributes.templates]]\nid = \"job\"\n{rest}"));
+    let body = "prefix = \"job\"\nbody = \"job:\\n\\trun: ${1:x}\"\nlanguages = [\"yaml\"]";
+
+    let good = [
+        reference(&format!("files = [\"jobs.yaml\"]\n{name}")),
+        template(body),
+    ];
+    for text in &good {
+        assert_eq!(ide_extensions::validate(text), []);
+        let old = text.replace("manifest_version = 6", "manifest_version = 5");
+        let why = Manifest::parse(&old).unwrap_err().to_string();
+        assert!(
+            why.contains("format 6") || why.contains("manifest_version"),
+            "{why}"
+        );
+    }
+    let long = "x".repeat(5000);
+    for (text, field) in [
+        (reference(&format!("files = []\n{name}")), "files"),
+        (reference("files = [\"jobs.yaml\"]"), "names"),
+        (
+            reference(
+                "files = [\"a.yaml\"]\n[[contributes.references.names]]\nfrom = []\nto = \"jobs\"",
+            ),
+            "names",
+        ),
+        (
+            reference(&format!(
+                "files = [\"a.yaml\"]\n[[contributes.references.paths]]\nfrom = [\"{long}\"]"
+            )),
+            "paths",
+        ),
+        (
+            template(&body.replace("\"job\"", "\"two words\"")),
+            "prefix",
+        ),
+        (template(&body.replace("run:", &long)), "body"),
+        (template(&body.replace("run:", "\\u0007")), "body"),
+        (template(&body.replace("[\"yaml\"]", "[]")), "languages"),
+    ] {
+        let found = ide_extensions::validate(&text);
+        assert!(
+            found.iter().any(|d| d.path.contains(field)),
+            "{field}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_file_name_ends_in_a_star_or_has_none() {
+    let language = |name: &str| {
+        v6(&format!(
+            "[[contributes.languages]]\nid = \"zz\"\nname = \"ZZ\"\nfile_names = [\"{name}\"]"
+        ))
+    };
+    for good in ["Recipe", "Recipe.*", "docker-bake.hcl"] {
+        assert_eq!(ide_extensions::validate(&language(good)), [], "{good}");
+    }
+    for bad in ["*", ".*", "*.zz", "a*b", "Recipe*", "dir/Recipe", "Re*.*"] {
+        assert_ne!(ide_extensions::validate(&language(bad)), [], "{bad}");
     }
 }

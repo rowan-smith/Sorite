@@ -273,6 +273,17 @@ impl LanguageRegistry {
         {
             return language;
         }
+        let begins = |name: &String| {
+            name.strip_suffix('*')
+                .is_some_and(|start| file_name.len() > start.len() && file_name.starts_with(start))
+        };
+        if let Some(language) = self
+            .languages
+            .iter()
+            .find(|l| l.file_names.iter().any(begins))
+        {
+            return language;
+        }
         path.extension()
             .and_then(|e| e.to_str())
             .and_then(|extension| self.by_extension(extension))
@@ -423,6 +434,42 @@ mod tests {
             "lockish",
             "a contributed exact file name wins over the built-in classification"
         );
+    }
+
+    #[test]
+    fn a_name_with_anything_after_it_comes_after_whole_names() {
+        let named = |id: &str, extensions: &[&str], names: &[&str]| LanguageDefinition {
+            id: LanguageId::new(id),
+            name: id.into(),
+            extensions: extensions.iter().map(|e| (*e).into()).collect(),
+            file_names: names.iter().map(|n| (*n).into()).collect(),
+            grammar: None,
+            server: None,
+            providers: LanguageProviders::default(),
+            source: DefinitionSource::Extension("example".into()),
+            icon: None,
+            classify: Vec::new(),
+            comments: None,
+        };
+        let mut registry = LanguageRegistry::with_builtins();
+        let recipe = named("recipe", &["recipe"], &["Recipe", "Recipe.*"]);
+        registry.register(recipe).unwrap();
+        registry
+            .register(named("exact", &[], &["Recipe.lock"]))
+            .unwrap();
+        for (name, language) in [
+            ("Recipe", "recipe"),
+            ("Recipe.dev", "recipe"),
+            // Before the extension: this one is no JSON.
+            ("Recipe.json", "recipe"),
+            ("Recipe.lock", "exact"),
+            ("web.recipe", "recipe"),
+            ("Recipe.", "plaintext"),
+            ("Recipes.json", "json"),
+        ] {
+            let found = registry.detect(Path::new(name)).id.as_str();
+            assert_eq!(found, language, "{name}");
+        }
     }
 
     #[test]

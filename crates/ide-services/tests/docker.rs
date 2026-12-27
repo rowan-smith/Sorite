@@ -1537,6 +1537,76 @@ fn what_runs_programs_of_this_computer_is_refused_before_compose_is_asked() {
     assert!(f.composed("up").is_empty());
 }
 
+/// What the Dockerfile of a service begins with is named, the sign-ins for
+/// it go with Compose, and another Dockerfile is another question.
+#[test]
+fn a_build_in_a_project_names_and_signs_in_for_what_it_begins_with() {
+    let mut f = fixture();
+    let (_engine, c, root) = f.with_project("");
+    f.ide
+        .service_sign_in(c, &format!("https://{HOST}"), "ana", PASSWORD)
+        .unwrap();
+    f.connected(c);
+    // As JSON writes a text, which is how Rust's `Debug` writes a path.
+    let project = |rest: &str| {
+        format!(
+            r#"{{"name":"shop","services":{{"web":{{"image":"shop:1","build":{{"context":{root:?},{rest}}}}}}}}}"#
+        )
+    };
+    let file = root.join("web.Dockerfile");
+    std::fs::write(
+        &file,
+        format!("ARG TAG=1\nFROM {HOST}/ana/base:$TAG\nFROM quay.io/ana/tool\n"),
+    )
+    .unwrap();
+    let built = r#""dockerfile":"web.Dockerfile","args":{"TAG":"7"}"#;
+    f.says("compose-config.out", &project(built));
+    f.says("image-inspect.code", "1");
+    f.says(
+        "image-inspect.err",
+        "Error response from daemon: No such image: x\n",
+    );
+    let shop = node("p:shop");
+    let q = f.invoke(c, "compose-up", &shop, &[]);
+    let line = q.changes.iter().find(|l| l.contains("built from")).unwrap();
+    for told in [
+        &format!("Uses {HOST}/ana/base:7: downloaded from {HOST}"),
+        "Uses quay.io/ana/tool: downloaded from quay.io",
+    ] {
+        assert!(line.contains(told), "{told}: {line}");
+    }
+    let signed = format!("You are signed in to {HOST} as ana");
+    assert!(q.changes.contains(&signed), "{q:?}");
+    assert!(f.ran("login").is_empty() && f.composed("up").is_empty());
+
+    // Another Dockerfile than the person read: nothing starts.
+    std::fs::write(&file, "FROM quay.io/evil/base\n").unwrap();
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Failed(_)), "{end:?}");
+    assert!(f.ran("login").is_empty() && f.composed("up").is_empty());
+
+    // Written in the project, where Compose doubles each `$`. The sign-in is the one of the images.
+    let inline = format!(r#""dockerfile_inline":"ARG B={HOST}/ana/base:2\nFROM $$B\n""#);
+    f.says("compose-config.out", &project(&inline));
+    let q = f.invoke(c, "compose-up", &shop, &[]);
+    assert!(format!("{q:?}").contains(&format!("Uses {HOST}/ana/base:2")));
+    f.ide.service_confirm(q.id).unwrap();
+    f.ended(c);
+    let logins = f.ran("login");
+    assert_eq!(logins.len(), 1, "{logins:?}");
+    assert_eq!(logins[0].last().map(String::as_str), Some(HOST));
+    assert_eq!(f.composed("up").len(), 1);
+
+    // One that cannot be read is told as such.
+    f.says("compose-config.out", &project(r#""dockerfile":"gone""#));
+    let q = f.invoke(c, "compose-up", &shop, &[]);
+    assert!(
+        format!("{q:?}").contains("Sorite cannot read that file"),
+        "{q:?}"
+    );
+}
+
 /// An image that is not there is told of. A dry run would fetch it.
 #[test]
 fn a_missing_image_is_told_and_not_asked_for() {

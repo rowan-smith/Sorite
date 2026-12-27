@@ -339,6 +339,13 @@ pub struct Contributes {
     /// Run configurations to start from (format 6).
     #[serde(default)]
     pub run_templates: Vec<crate::project_data::RunTemplateContribution>,
+    /// Values that name a key of their file or another file (format 6,
+    /// DS-014).
+    #[serde(default)]
+    pub references: Vec<crate::project_data::ReferenceContribution>,
+    /// Live templates (format 6, DS-014).
+    #[serde(default)]
+    pub templates: Vec<crate::project_data::LiveTemplateContribution>,
     /// Services shown in the Services window (format 6, DS-002).
     #[serde(default)]
     pub services: Vec<crate::services::ServiceContribution>,
@@ -717,6 +724,8 @@ pub struct LanguageContribution {
     pub name: String,
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// Whole names, or `Name.*` for a name with anything after it. A whole
+    /// name of any language comes first.
     #[serde(default)]
     pub file_names: Vec<String>,
     /// Name of a built-in grammar to reuse (e.g. `javascript`), if any.
@@ -1445,7 +1454,7 @@ impl RawManifest {
         }
         if format < 6 {
             let c = &self.contributes;
-            let gates: [(&'static str, bool); 10] = [
+            let gates: [(&'static str, bool); 12] = [
                 ("contributes.icon_packs", !c.icon_packs.is_empty()),
                 ("contributes.color_themes", !c.color_themes.is_empty()),
                 ("contributes.typography", !c.typography.is_empty()),
@@ -1458,6 +1467,8 @@ impl RawManifest {
                 ("contributes.status_items", !c.status_items.is_empty()),
                 ("contributes.schemas", !c.schemas.is_empty()),
                 ("contributes.run_templates", !c.run_templates.is_empty()),
+                ("contributes.references", !c.references.is_empty()),
+                ("contributes.templates", !c.templates.is_empty()),
                 ("contributes.services", !c.services.is_empty()),
             ];
             for (field, used) in gates {
@@ -1843,6 +1854,18 @@ impl Manifest {
         );
         check_ids(
             p,
+            "reference",
+            "references",
+            c.references.iter().map(|r| r.id.as_str()),
+        );
+        check_ids(
+            p,
+            "template",
+            "templates",
+            c.templates.iter().map(|t| t.id.as_str()),
+        );
+        check_ids(
+            p,
             "service",
             "services",
             c.services.iter().map(|s| s.id.as_str()),
@@ -2117,6 +2140,21 @@ impl Manifest {
                         "language",
                         &language.id,
                         "extensions are written without dots or slashes".into(),
+                    ),
+                );
+            }
+            if language.file_names.iter().any(|name| {
+                name.strip_suffix(".*")
+                    .unwrap_or(name)
+                    .contains(['*', '/', '\\'])
+                    || name == ".*"
+            }) {
+                p.error(
+                    &path,
+                    invalid(
+                        "language",
+                        &language.id,
+                        "a file name has no slash, and `*` only as a last part: `Name.*`".into(),
                     ),
                 );
             }

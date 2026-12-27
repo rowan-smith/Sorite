@@ -4,7 +4,7 @@ title: Language analysers
 
 # Language analysers
 
-A language analyser is compiled-in code from a trusted bundled extension. It gives a language diagnostics, an outline, folding, completion and formatting without a language server. It runs inside the IDE process, under limits the core sets ([ADR 0095](../adr/0095-in-process-language-analysers.md)). The first one is SQL (`sorite.sql`).
+A language analyser is compiled-in code from a trusted bundled extension. It gives a language diagnostics, an outline, folding, completion and formatting without a language server. It runs inside the IDE process, under limits the core sets ([ADR 0095](../adr/0095-in-process-language-analysers.md)). There are three: SQL (`sorite.sql`), regular expressions (`sorite.regex`) and Dockerfiles (`sorite.container-files`).
 
 :::info Trusted, compiled-in code only
 Only bundled extensions can provide an analyser, and their code is reviewed and compiled into Sorite. User extensions cannot, because there is still no executable extension runtime (P4-036).
@@ -23,6 +23,7 @@ flowchart LR
 
 - **Contract.** The analyser implements `Analyser` from `ide_language_api::analysis`: `analyse`, plus optional `complete` and `format`. It gets the text, the document revision, the extension's own settings and a budget. It returns owned data and reads no file, starts no process and calls nothing back.
 - **Binding.** The extension's manifest names it like any other provider role: `providers.analysis = "sorite.sql/analysis"`. The role contract is `sorite.language.analysis`. Its version follows the language provider contract (3.13: formatting returns an outcome).
+- **Names and fixes (3.48).** A result can also list `names`: where each is defined and used. Go to Definition and Find References use them if the analyser says `navigation`, and beside a language server too when the caret is on such a name. A server that offers definitions can still have none here: Docker's does so for Dockerfiles. A diagnostic can carry one `fix`, at most 32 edits, which goes through the same review as other quick fixes. A fix with an edit outside the text is dropped whole.
 - **Subsystem.** `crates/ide-core/src/analysis.rs` owns the work (ADR 0054). Nothing runs until a document of the language is open. Each analyser has one worker thread, which stops when its last document closes. One job runs at a time per analyser. Only the newest waiting text is kept per document and kind of call.
 - **Stamps.** A result is applied only if the document revision, the settings and the analyser's activation are all unchanged since the job started. Completion and formatting also need the caret or text they were asked for. Formatting edits are checked (no overlaps, nothing outside the text, none inside a skipped region) and applied as one undo step.
 - **Formatting outcomes.** Formatting answers complete, partial, unchanged or refused; the host adds cancelled, timed out and failed. A partial or refused outcome lists the regions left as written and why (at most 100 listed, all counted). The outcome is reported in one notification per document, which opens the first skipped region, and is kept as `Ide::analysis_format_report` for frontends and other consumers. A stale outcome is dropped without a notice. See the [ADR 0095 amendment](../adr/0095-in-process-language-analysers.md#amendment-formatting-outcome-2026-12-16-contract-313).
@@ -75,7 +76,7 @@ The host enforces these on every call (`AnalysisLimits::DEFAULT`):
 | Limit | Value |
 | --- | --- |
 | Input | 4 MiB of text; larger documents are not analysed, and the status says so |
-| Output | 1,000 diagnostics, 5,000 outline entries and folds, 500 completions, 10,000 edits |
+| Output | 1,000 diagnostics, 5,000 outline entries and folds, 10,000 names with their uses, 500 completions, 10,000 edits |
 | Retained state | the analyser's declared size, at most 256 KiB, held by the host |
 | Time | 2 s per call |
 
@@ -118,6 +119,15 @@ When a server starts or stops, or the extension is disabled, the analyser's resu
 - **One engine, named.** Only the Rust `regex` engine is checked, with `regex-syntax`: the parser that engine itself uses, already in the build through `regex`. A pattern is checked when the annotation says `dialect=rust`, or when it has no dialect and sits in a Rust file. Diagnostics start with "Rust regex:".
 - **No guesses.** Patterns for Python `re`, JavaScript, PCRE, Java or .NET are not checked: each gets one hint over the whole pattern, `Not checked: the <engine> regex engine is not supported` (code `unchecked-engine`), so it is never mistaken for a pattern that passed. Their rules differ (look-behind, named groups, escapes), so another engine's verdict would be a guess shown as a fact. Checking them needs each runtime or a verified port (decision D-6, P4-023).
 - **Never run.** Nothing is matched or executed. Nesting is bounded (128 levels), and the core's region limits apply as for any analyser.
+
+## Dockerfiles {#dockerfiles}
+
+`sorite.container-files/analysis` lives in `extensions/languages/container-files`, with no dependency beyond the shared contracts.
+
+- **One reader for everything.** `parse.rs` splits the text into instructions, with continued lines, the `escape` directive, comments inside an instruction and here-documents. Checks, outline, folds, completion and names all use it. The highlighter reads a line at a time and carries what is open.
+- **No grammar was added.** The checks need this reader in any case, so a Tree-sitter grammar would have been a second one, with C code to build and to keep current.
+- **Checks** carry the names BuildKit gives its own where the two agree (`StageNameCasing`, `UndefinedArgInFrom`, …), so its documentation applies. They read one text and no image, so they say nothing about what a base image contains.
+- **Variables follow stages.** An `ARG` above the first `FROM` counts only in `FROM` lines, until a stage names it again. A stage inherits those of the stage it begins with.
 
 ## SQL
 

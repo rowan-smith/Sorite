@@ -189,6 +189,12 @@ pub enum FormatFailure {
     Failed(String),
 }
 
+/// A name of a document and its places, in chars.
+struct Name {
+    definition: Range<usize>,
+    uses: Vec<Range<usize>>,
+}
+
 enum Output {
     Analysis(AnalysisResult),
     Completions(Vec<CompletionItem>),
@@ -1355,6 +1361,122 @@ impl Ide {
             });
         }
         true
+    }
+
+    /// Whether the analyser answers for the caret in `id`. A name it knows
+    /// it knows from the text, so it answers for that one even beside a
+    /// language server; for anything else a server is asked, if there is
+    /// one.
+    pub(crate) fn analysis_navigates(&self, id: DocumentId) -> bool {
+        let info = self
+            .analysis
+            .docs
+            .get(&id)
+            .and_then(|d| self.analysis.info(&d.provider));
+        info.is_some_and(|i| i.navigation)
+            && (self.documents.get(&id).is_some_and(|d| d.service.is_none())
+                || matches!(self.analysis_name_at(id), Ok(Some(_))))
+    }
+
+    /// The name at the caret: what it stands for first where a definition
+    /// is itself a use. Chars.
+    fn analysis_name_at(&self, id: DocumentId) -> Result<Option<Name>, String> {
+        let result = self
+            .analysis_current(id)
+            .ok_or("This file is still being read; try again in a moment")?;
+        let text = &self.documents[&id].text;
+        let caret = text.char_to_byte(self.documents[&id].selection.head);
+        let holds = |r: &Range<usize>| r.start <= caret && caret <= r.end;
+        let chars = |r: &Range<usize>| text.byte_to_char(r.start)..text.byte_to_char(r.end);
+        let found = result
+            .names
+            .iter()
+            .find(|n| n.uses.iter().any(holds))
+            .or_else(|| result.names.iter().find(|n| holds(&n.definition)));
+        Ok(found.map(|n| Name {
+            definition: chars(&n.definition),
+            uses: n.uses.iter().map(chars).collect(),
+        }))
+    }
+
+    /// Go to Definition from the analysis.
+    pub(crate) fn analysis_definition(&mut self, id: DocumentId) -> Result<(), String> {
+        match self.analysis_name_at(id)? {
+            Some(name) => self.go_to_char(id, name.definition.start),
+            None => self
+                .notices
+                .push(super::Notice::Info("No definition found".into())),
+        }
+        Ok(())
+    }
+
+    /// Find References from the analysis: the definition and its uses.
+    pub(crate) fn analysis_references(
+        &self,
+        id: DocumentId,
+    ) -> Result<Option<crate::semantics::LocationList>, String> {
+        Ok(self.analysis_name_at(id)?.map(|name| {
+            let title = self.documents[&id]
+                .text
+                .slice_to_string(name.definition.clone());
+            self.locations_in(id, &title, name.definition, &name.uses)
+        }))
+    }
+
+    /// The quick fixes of the analyser's diagnostics at `range`.
+    pub(crate) fn analysis_code_actions(
+        &self,
+        id: DocumentId,
+        range: &Range<usize>,
+    ) -> Option<Vec<ide_languages::lsp::lsp_types::CodeActionOrCommand>> {
+        use ide_languages::lsp::lsp_types;
+        if self.documents.get(&id)?.service.is_some() || !self.analysis.docs.contains_key(&id) {
+            return None;
+        }
+        let result = self.analysis_current(id)?;
+        let doc = &self.documents[&id];
+        let uri = ide_languages::lsp::path_to_uri(&doc.path)?;
+        let position = |byte: usize| {
+            let p = doc.text.char_to_utf16(doc.text.byte_to_char(byte));
+            lsp_types::Position::new(p.line, p.character)
+        };
+        let lsp_range =
+            |r: &Range<usize>| lsp_types::Range::new(position(r.start), position(r.end));
+        let (start, end) = (
+            doc.text.char_to_byte(range.start),
+            doc.text.char_to_byte(range.end),
+        );
+        let actions = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.range.start <= end && start <= d.range.end)
+            .filter_map(|d| d.fix.as_ref().map(|fix| (d, fix)))
+            .map(|(d, fix)| {
+                let edits = fix
+                    .edits
+                    .iter()
+                    .map(|e| lsp_types::TextEdit {
+                        range: lsp_range(&e.range),
+                        new_text: e.text.clone(),
+                    })
+                    .collect();
+                lsp_types::CodeActionOrCommand::CodeAction(lsp_types::CodeAction {
+                    title: fix.title.clone(),
+                    kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![lsp_types::Diagnostic {
+                        range: lsp_range(&d.range),
+                        message: d.message.clone(),
+                        ..Default::default()
+                    }]),
+                    edit: Some(lsp_types::WorkspaceEdit {
+                        changes: Some(HashMap::from([(uri.clone(), edits)])),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        Some(actions)
     }
 
     fn analysis_fill_outline(&mut self, id: DocumentId) -> bool {

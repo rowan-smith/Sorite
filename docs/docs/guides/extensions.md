@@ -52,6 +52,14 @@ An extension that asks for permissions waits until you allow them in this worksp
 The reasons come from the extension itself. Turning the extension off withdraws its permissions.
 :::
 
+### Programs a built-in extension can use {#optional-programs}
+
+Some built-in extensions do more with a program you installed yourself. Their page then has a section **Optional Programs**. Nothing starts until you press **Allow…**, and the extension works without it.
+
+![Dockerfiles and Compose files in the Extensions view: its optional program docker-language-server, with Allow….](/img/docs/guides/extensions/optional-program-dark.png)
+
+The prompt names the program, where it is and what it does. It counts for this workspace. **Withdraw** stops the program and asks again next time. If the program changes, for example after an update, you are asked again too.
+
 ### Why it runs and what went wrong
 
 The **Diagnostics** section of an extension's details answers four questions:

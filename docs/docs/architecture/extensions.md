@@ -277,6 +277,7 @@ sequenceDiagram
 | Permission | `process.languageServer` or `process.debugAdapter`, required by the manifest and granted per workspace in the native prompt, which lists each resolved program |
 | Trust | The root must allow running programs, as for every language server and debugger |
 | Identity | The approval records the program's path and identity (SHA-256 for programs up to 4 MiB, else size and modification time; the record says which) and a digest of the launch configuration. A difference in any of them, including the tool resolving elsewhere, withdraws the grant before the start; the supervisor re-checks the identity before each automatic restart too |
+| Built-in extensions | A bundled extension is trusted, but a program the person installed is not part of it. Its adapter does nothing until the person allows it on the extension's page (**Optional Programs**), per workspace, in the same prompt. The rest of the extension works without it, and nobody is asked by themselves |
 | Precedence | An adapter serves only languages its own extension contributes. Built-in languages keep their providers, and a binding to a compiled-in provider wins over an adapter for the same role |
 | Labels | Results are marked "third-party, from (extension name)" in the language status and in diagnostic sources |
 | Debugging | A declared debug adapter discovers a project per folder that holds files of its language and debugs single files; attaching is not supported |
@@ -319,12 +320,15 @@ Consent and supervision are not a sandbox. An approved program runs with your fu
 | `files` | Files of the workspace that describe resources: `id`, `title`, `names`, `every` (names with one `*`), `with` (names read with it), `with_field` (the field that replaces those) and `fields` the person fills in. See [files](./platform/services.md#files) |
 | `access_note` | One sentence, quoted when the person is asked to allow the service: what somebody with access can do |
 
-### Schemas and run templates {#project-data}
+### Schemas, run templates, references and templates {#project-data}
 
-`[[contributes.schemas]]` and `[[contributes.run_templates]]` (format 6) live in `ide_extensions::project_data` and `ide_core::extension_data`.
+`[[contributes.schemas]]`, `[[contributes.run_templates]]`, `[[contributes.references]]` and `[[contributes.templates]]` (format 6) live in `ide_extensions::project_data` and `ide_core::extension_data`.
 
 - A schema file is at most 1 MiB, inside the package, and read when a matching file is opened. The order is the person's associations, the project's, the built-in ones, then extensions. An unreadable schema is reported on the extension.
 - A template becomes a run configuration only when the person saves it. It then belongs to them and stays when the extension goes. Execution permission and every check of [run configurations](./run-configurations.md) apply unchanged.
+- References say which values of JSON, YAML and TOML files stand for something else. `names` point to a key of the object `to` in the same file; `paths` point to a file, looked for from the folder of the file, or from the value of a sibling (`folder`), with `index` naming what to open in a folder. `from` is a place such as `services/*/depends_on/[]`: `*` is any key, `[]` any item, `{key}` at the end the key itself. `after`, `until` and `unless` cut the value or leave it out. At most 32 rules each. A target that does not exist is not reported as a mistake.
+- Templates are live templates with a `prefix`, a `body` with tab stops, and the `languages` and `files` they are for. A person's own template with the same prefix comes first.
+- A language's `file_names` can end in one `*` (`Dockerfile.*`). A whole name wins over such a pattern.
 
 ### Colour themes {#colour-themes}
 
@@ -367,6 +371,7 @@ All are format 5, built in (trusted, no consent) and active from start-up. Each 
 | `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
 | `sorite.csharp` | C# files, solution and project discovery, `dotnet` detection. |
 | `sorite.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |
+| `sorite.container-files` | Dockerfiles (checks, names, highlighting), references and templates for Compose files, Bake file names, `docker-language-server` as an optional program. |
 | `sorite.java`, `sorite.javascript`, `sorite.cpp` | Their languages, projects, toolchains, servers, tasks and debuggers. |
 
 ### Source layout

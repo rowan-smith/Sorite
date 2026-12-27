@@ -34,7 +34,7 @@ use crate::tree::{self, short};
 /// The kind of file, as the manifest calls it.
 pub const FILE: &str = "dockerfile";
 /// Longest Dockerfile read.
-const MAX_READ: u64 = 1024 * 1024;
+pub(crate) const MAX_READ: u64 = 1024 * 1024;
 /// Builds whose output is kept.
 const MAX_KEPT: usize = 8;
 /// Most images one Dockerfile may begin with.
@@ -225,22 +225,58 @@ impl Source {
 
     /// The images it begins with, and one that reads it in Docker's place.
     fn uses(&self) -> Uses {
-        Uses::read(&self.text)
+        let args = self.args.iter().filter_map(|a| a.split_once('='));
+        let args = args.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        Uses::read(&self.text, &args)
     }
 }
 
 /// What a Dockerfile fetches, as far as its text says so.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Uses {
+pub(crate) struct Uses {
     /// `# syntax=`: a program from a registry that reads the Dockerfile.
-    reader: Option<String>,
-    images: BTreeSet<String>,
-    /// Some name holds a variable.
-    unclear: bool,
+    pub reader: Option<String>,
+    pub images: BTreeSet<String>,
+    /// Some name holds a variable this cannot tell the value of.
+    pub unclear: bool,
+}
+
+/// `text` with its `$NAME`, `${NAME}` and `${NAME:-other}` filled in.
+/// `None` when one has no value here.
+fn filled(text: &str, values: &BTreeMap<String, String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let (name, other);
+        if let Some(inner) = rest.strip_prefix('{') {
+            let (inside, after) = inner.split_once('}')?;
+            (name, other) = inside
+                .split_once(":-")
+                .map_or((inside, None), |(n, o)| (n, Some(o)));
+            rest = after;
+        } else {
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(rest.len());
+            (name, other) = (&rest[..end], None);
+            rest = &rest[end..];
+        }
+        let value = values.get(name).map(String::as_str);
+        let value = value.filter(|v| !v.is_empty()).or(other)?;
+        if value.contains('$') {
+            return None;
+        }
+        out.push_str(value);
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 impl Uses {
-    fn read(text: &str) -> Self {
+    /// `given`: the build arguments, which come before what the text says.
+    pub(crate) fn read(text: &str, given: &BTreeMap<String, String>) -> Self {
         let mut out = Self::default();
         let mut stages = BTreeSet::new();
         for line in text.lines() {
@@ -255,18 +291,29 @@ impl Uses {
                 out.reader = Some(value.trim().to_owned());
             }
         }
+        // Only an `ARG` above the first `FROM` counts in one.
+        let mut values = BTreeMap::new();
+        let mut above = true;
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let first = words.next().unwrap_or_default();
-            let from = if first.eq_ignore_ascii_case("FROM") {
+            let from = if first.eq_ignore_ascii_case("ARG") && above {
+                for word in words {
+                    let (name, value) = word.split_once('=').unwrap_or((word, ""));
+                    let value = value.trim_matches(['"', '\'']).to_owned();
+                    let value = given.get(name).cloned().or_else(|| filled(&value, &values));
+                    values.insert(name.to_owned(), value.unwrap_or_default());
+                }
+                None
+            } else if first.eq_ignore_ascii_case("FROM") {
+                above = false;
                 let mut words = words.skip_while(|w| w.starts_with("--"));
                 let image = words.next();
                 if words.next().is_some_and(|w| w.eq_ignore_ascii_case("AS"))
                     && let Some(stage) = words.next()
                 {
                     // Named after its image was looked at.
-                    let image = image.map(str::to_owned);
-                    out.image(image.as_deref(), &stages);
+                    out.image(image, &stages, &values);
                     stages.insert(stage.to_lowercase());
                     continue;
                 }
@@ -276,30 +323,70 @@ impl Uses {
             } else {
                 None
             };
-            out.image(from, &stages);
+            out.image(from, &stages, &values);
         }
         out
     }
 
-    fn image(&mut self, name: Option<&str>, stages: &BTreeSet<String>) {
+    fn image(
+        &mut self,
+        name: Option<&str>,
+        stages: &BTreeSet<String>,
+        values: &BTreeMap<String, String>,
+    ) {
         let Some(name) = name else { return };
-        if name.contains('$') {
+        let Some(name) = filled(name, values) else {
             self.unclear = true;
-        } else if name != "scratch"
+            return;
+        };
+        if name != "scratch"
             && !stages.contains(&name.to_lowercase())
             && !name.bytes().all(|b| b.is_ascii_digit())
         {
-            self.images.insert(name.to_owned());
+            self.images.insert(name);
         }
     }
 
     /// The registries it goes to.
-    fn places(&self) -> BTreeSet<String> {
+    pub(crate) fn places(&self) -> BTreeSet<String> {
         self.images
             .iter()
             .chain(&self.reader)
             .map(|i| registry::of_image(i))
             .collect()
+    }
+
+    /// What it fetches, for the person. `newest`: a newer image replaces
+    /// one that is there.
+    pub(crate) fn told(
+        &self,
+        to: &ConnectionContext,
+        newest: bool,
+    ) -> Result<Vec<String>, ContractError> {
+        let mut lines = Vec::new();
+        if let Some(reader) = &self.reader {
+            lines.push(format!(
+                "{reader} is downloaded if it is not there, and reads the Dockerfile"
+            ));
+        }
+        if self.images.len() > MAX_IMAGES {
+            return Err(ContractError::limit("the images a Dockerfile begins with"));
+        }
+        for image in &self.images {
+            let host = registry::of_image(image);
+            lines.push(match images::find(to, image)? {
+                Some(i) if newest => format!(
+                    "Uses {image}, {} now. Downloaded from {host} when that has a newer one",
+                    short(&i.id)
+                ),
+                Some(i) => format!("Uses {image}, {}, which is there", short(&i.id)),
+                None => format!("Uses {image}: downloaded from {host}"),
+            });
+        }
+        if self.unclear {
+            lines.push("It uses an image whose name the Dockerfile puts together".into());
+        }
+        Ok(lines)
     }
 }
 
@@ -335,28 +422,7 @@ fn plan(to: &ConnectionContext, source: &Source) -> Result<Plan, ContractError> 
             "All files of the folder may be read when it starts: it has no .dockerignore".into()
         }
     });
-    if let Some(reader) = &uses.reader {
-        lines.push(format!(
-            "{reader} is downloaded if it is not there, and reads the Dockerfile"
-        ));
-    }
-    if uses.images.len() > MAX_IMAGES {
-        return Err(ContractError::limit("the images a Dockerfile begins with"));
-    }
-    for image in &uses.images {
-        let host = registry::of_image(image);
-        lines.push(match images::find(to, image)? {
-            Some(i) if source.newest => format!(
-                "Uses {image}, {} now. Downloaded from {host} when that has a newer one",
-                short(&i.id)
-            ),
-            Some(i) => format!("Uses {image}, {}, which is there", short(&i.id)),
-            None => format!("Uses {image}: downloaded from {host}"),
-        });
-    }
-    if uses.unclear {
-        lines.push("It uses an image whose name the Dockerfile puts together".into());
-    }
+    lines.extend(uses.told(to, source.newest)?);
     let sign_ins: Vec<SignIn> = uses
         .places()
         .iter()
@@ -817,6 +883,7 @@ mod tests {
              RUN cargo build\nfrom build as test\nFROM ghcr.io/ana/base\n\
              COPY --from=build /a /a\nCOPY --from=0 /a /a\nCOPY --from=tools:2 /b /b\n\
              FROM scratch\nFROM $BASE\n",
+            &BTreeMap::new(),
         );
         assert_eq!(uses.reader.as_deref(), Some("docker/dockerfile:1"));
         let images: Vec<&str> = uses.images.iter().map(String::as_str).collect();
@@ -825,7 +892,28 @@ mod tests {
         let places: Vec<String> = uses.places().into_iter().collect();
         assert_eq!(places, ["docker.io", "ghcr.io"]);
         // Not at the top it is a remark.
-        assert_eq!(Uses::read("FROM a\n# syntax=x\n").reader, None);
+        let late = Uses::read("FROM a\n# syntax=x\n", &BTreeMap::new());
+        assert_eq!(late.reader, None);
+    }
+
+    #[test]
+    fn arguments_above_the_first_from_are_filled_in() {
+        let text = "ARG HOST=ghcr.io\nARG TAG\nARG BASE=$HOST/ana/base\n\
+                    FROM ${BASE}:${TAG:-1}\nARG LATE=x\nFROM $LATE\n";
+        let read = |given: &[(&str, &str)]| {
+            let given = given
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            let uses = Uses::read(text, &given);
+            (uses.images.into_iter().collect::<Vec<_>>(), uses.unclear)
+        };
+        // `LATE` stands below a `FROM`, so nobody knows it there.
+        assert_eq!(read(&[]), (vec!["ghcr.io/ana/base:1".into()], true));
+        assert_eq!(
+            read(&[("HOST", "quay.io"), ("TAG", "2")]),
+            (vec!["quay.io/ana/base:2".into()], true)
+        );
     }
 
     #[test]

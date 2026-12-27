@@ -23,7 +23,8 @@ use ide_language_api::support::builtin_id;
         feature = "javascript",
         feature = "cpp",
         feature = "sql",
-        feature = "regex"
+        feature = "regex",
+        feature = "container-files"
     )),
     allow(unused_mut)
 )]
@@ -48,6 +49,8 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     providers.extend(ide_lang_sql::providers());
     #[cfg(feature = "regex")]
     providers.extend(ide_lang_regex::providers());
+    #[cfg(feature = "container-files")]
+    providers.extend(ide_lang_container_files::providers());
     providers
 }
 

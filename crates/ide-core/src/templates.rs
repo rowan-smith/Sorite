@@ -176,9 +176,10 @@ impl Ide {
             .get_or_init(|| read_template_sets(&self.paths.template_sets()))
     }
 
-    /// The templates that apply to a document's language: the user's from
+    /// The templates that apply to a document: the user's from
     /// `settings.toml`, then those of enabled sets in name order (together
-    /// bounded by [`MAX_TEMPLATES`]), then the built-in surround templates.
+    /// bounded by [`MAX_TEMPLATES`]), those of enabled extensions, then the
+    /// built-in surround templates.
     fn template_bodies(&self, id: DocumentId) -> Vec<(String, String, String)> {
         let Some(doc) = self.documents.get(&id) else {
             return Vec::new();
@@ -205,6 +206,20 @@ impl Ide {
             })
             .map(|t| (t.prefix.clone(), t.body.clone(), t.description.clone()))
             .collect();
+        // One of the person's own with the same prefix stands in for an
+        // extension's.
+        let contributed: Vec<_> = self
+            .supporting
+            .templates
+            .iter()
+            .filter(|(t, files)| {
+                t.languages.iter().any(|l| l == language)
+                    && files.as_ref().is_none_or(|f| f.matches(&doc.path))
+                    && !out.iter().any(|(prefix, _, _)| *prefix == t.prefix)
+            })
+            .map(|(t, _)| (t.prefix.clone(), t.body.clone(), t.description.clone()))
+            .collect();
+        out.extend(contributed);
         out.extend(
             BUILT_IN
                 .iter()

@@ -266,6 +266,8 @@ pub struct ActiveContributions {
     /// Schemas and run templates (data; enabled extensions).
     pub schemas: Vec<Contributed<project_data::SchemaContribution>>,
     pub run_templates: Vec<Contributed<project_data::RunTemplateContribution>>,
+    pub references: Vec<Contributed<project_data::ReferenceContribution>>,
+    pub templates: Vec<Contributed<project_data::LiveTemplateContribution>>,
 }
 
 impl ActiveContributions {
@@ -290,6 +292,8 @@ impl ActiveContributions {
             || self.status_items.iter().any(|c| by(&c.extension_id))
             || self.schemas.iter().any(|c| by(&c.extension_id))
             || self.run_templates.iter().any(|c| by(&c.extension_id))
+            || self.references.iter().any(|c| by(&c.extension_id))
+            || self.templates.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -1099,6 +1103,37 @@ impl ExtensionRegistry {
         })
     }
 
+    /// What the user must approve before a built-in extension may start the
+    /// programs it declares, if they did not here. The extension itself
+    /// works without them, so its state does not wait for this.
+    pub fn program_request(&self, id: &str) -> Option<ConsentRequest> {
+        let record = self
+            .records
+            .iter()
+            .find(|r| r.id == id && r.is_built_in() && r.is_enabled())?;
+        let (manifest, install) = (record.manifest.as_ref()?, record.install.as_ref()?);
+        let granted = self.grants.granted(install.key(), &self.workspace);
+        let approved = self.grants.approvals(install.key(), &self.workspace);
+        let missing: BTreeSet<String> = manifest
+            .contributes
+            .adapters
+            .iter()
+            .filter(|a| {
+                let needed = a.kind.permission().name();
+                !granted.is_some_and(|g| g.contains(&needed))
+                    || !approved.iter().any(|p| p.adapter == a.id)
+            })
+            .map(|a| a.kind.permission().name())
+            .collect();
+        (!missing.is_empty()).then(|| ConsentRequest {
+            extension: id.to_owned(),
+            name: manifest.name.clone(),
+            install: install.clone(),
+            permissions: manifest.permissions.clone(),
+            missing: missing.into_iter().collect(),
+        })
+    }
+
     /// Record the user's consent for `install` in this workspace: every
     /// permission its manifest asks for. Only the host calls this, after
     /// the user approved the request in a native prompt.
@@ -1216,6 +1251,16 @@ impl ExtensionRegistry {
                 }));
             out.run_templates
                 .extend(c.run_templates.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.references
+                .extend(c.references.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.templates
+                .extend(c.templates.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),
                     item,
                 }));

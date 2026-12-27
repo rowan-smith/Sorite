@@ -124,7 +124,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`crate::build_definition::BuildDefinition::absent`]), after the
 /// independent review of AG-020. 3.47 added why a debugger is not asked for
 /// every thread's call stack ([`LanguageProvider::stacks_on_request`]),
-/// P4-042.
+/// P4-042. 3.48 added the names an analyser finds in a text and the quick fix
+/// of a diagnostic ([`crate::analysis::AnalysisResult::names`],
+/// [`crate::analysis::AnalysisDiagnostic::fix`]), DS-014.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -133,7 +135,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 47);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 48);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

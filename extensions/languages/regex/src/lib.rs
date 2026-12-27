@@ -90,6 +90,7 @@ impl Analyser for RegexAnalyser {
             source: "regex".into(),
             completion: false,
             formatting: false,
+            navigation: false,
             state_bytes: 0,
         }
     }
@@ -117,6 +118,7 @@ impl Analyser for RegexAnalyser {
                     "Not checked: the {named} regex engine is not supported. Only the Rust engine is checked."
                 ),
                 code: Some("unchecked-engine".into()),
+                fix: None,
             });
             return Ok(result);
         };
@@ -131,6 +133,7 @@ impl Analyser for RegexAnalyser {
                 severity: DiagnosticSeverity::Error,
                 message: format!("Rust regex: {message}"),
                 code: Some(code.into()),
+                fix: None,
             }
         };
         match parser.parse(text) {
