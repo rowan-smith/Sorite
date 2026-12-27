@@ -251,15 +251,9 @@ The file then appears in the message's preview before anything is sent, like any
 
 Your choice is tied to the text you reviewed. When the file changes, Sorite leaves it out and says so until you review it and choose it again. **Stop Using** ends it. You can choose up to 32 files per workspace.
 
-Chosen files go to conversations and edit requests. [Agent runs](#the-agent) do not get them.
+Chosen files go to conversations and edit requests. [Agent runs](#the-agent) do not get them; you choose files for each run [below](#use-files-in-an-agent-run).
 
 #### Use files in an agent run
-
-:::info[Not in releases yet]
-
-This is built and tested, and releases do not offer it. The project's owner turns it on after a security review.
-
-:::
 
 ![The dialog "Project files for this run" with an instruction file and a skill ticked and an agent definition left out](/img/docs/guides/ai/run-files-dark.png)
 

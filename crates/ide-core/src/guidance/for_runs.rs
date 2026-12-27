@@ -2,7 +2,6 @@
 //! person may choose for one run, the review before anything is sent, and
 //! the check before each request.
 //!
-//! Test builds only until the owner turns it on ([`RUN_FILES_AVAILABLE`]).
 //! The text itself lives in the run ([`ide_ai::run_guidance`]).
 
 use std::fmt::Write as _;
@@ -15,10 +14,6 @@ use ide_ai::run_guidance::{RunFile, RunGuidance};
 use super::formats::{self, GuidanceFormat, GuidanceKind};
 use super::{MAX_BODY_BYTES, digest, too_large};
 use crate::Ide;
-
-/// Whether agent runs take project files in this build: only one compiled
-/// for tests. A compile-time fact, like the agent build permission.
-pub const RUN_FILES_AVAILABLE: bool = crate::access::AGENT_TEST_BUILD;
 
 /// Lines longer than this are named in the review: their end is easy to
 /// miss.
@@ -168,11 +163,6 @@ impl Ide {
     /// shared: an open folder, no links, sharing, exclusions. Files of the
     /// personal folders are refused wherever they lie.
     fn run_source(&self, path: &Path) -> Result<Source, HostError> {
-        if !RUN_FILES_AVAILABLE {
-            return Err(HostError::Unavailable(
-                "project files in agent runs are not available in this build".into(),
-            ));
-        }
         self.not_personal(path)?;
         let relative = self
             .relative_in_root(path)

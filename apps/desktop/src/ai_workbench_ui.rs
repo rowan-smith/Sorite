@@ -1175,15 +1175,12 @@ fn composer(
         if ui.small_button("Reference File").clicked() || enter {
             acts.push(TabAct::Reference);
         }
-        // Not offered where the owner has not turned it on.
-        if ide_core::guidance::RUN_FILES_AVAILABLE {
-            let text = match composer.files.len() {
-                0 => "Project Files…".to_owned(),
-                n => format!("Project Files ({n})…"),
-            };
-            if ui.small_button(text).clicked() {
-                acts.push(TabAct::Files);
-            }
+        let text = match composer.files.len() {
+            0 => "Project Files…".to_owned(),
+            n => format!("Project Files ({n})…"),
+        };
+        if ui.small_button(text).clicked() {
+            acts.push(TabAct::Files);
         }
     });
     let r = ui.add(

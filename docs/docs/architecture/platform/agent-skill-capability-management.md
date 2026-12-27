@@ -106,7 +106,7 @@ The normal application must not acquire the dev bridge feature, start an adapter
 
 ## 7. Chosen files in agent runs {#agent-runs}
 
-**Test builds only** until the owner turns it on ([amendment of ADR 0115](../../adr/0115-agent-skill-capability-management.md#agent-runs-amendment), [evidence](../../roadmap/agentic-workbench-validation.md#aw-015-built)).
+In every build since the owner's decision of 2026-12-27 ([amendment of ADR 0115](../../adr/0115-agent-skill-capability-management.md#agent-runs-amendment), [evidence](../../roadmap/agentic-workbench-validation.md#aw-015-built)).
 
 ```mermaid
 sequenceDiagram
@@ -137,7 +137,7 @@ sequenceDiagram
 - A start with files answers with a review and starts nothing. The second start carries the digest of the reviewed request, its address and its model. The files are read again for it, so a changed file gives another digest and another review.
 - The block of files stands at the end of the user message, never in the system text, so the part of a request that is the same for every run stays the same.
 - Tools, limits, charter and approvals are computed without the files.
-- One place reads files into a run and one replaces them. Both use the rules of the context pipeline, and both refuse in product builds.
+- One place reads files into a run and one replaces them. Both use the rules of the context pipeline.
 
 ## 8. Delivery and evidence
 

@@ -28,6 +28,8 @@ use ide_core::access::{
 use ide_core::agent_debug_tools::AGENT_TOOLS;
 use ide_core::agent_observe::{adapter_policies, verified_adapter};
 use ide_core::agent_sessions::RouteBinding;
+use ide_core::ai_session::StartRefusal;
+use ide_core::ai_workbench::{ActivationCause, RunFiles};
 use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::provider::{
@@ -121,6 +123,10 @@ fn main() -> std::process::ExitCode {
             unauthorised_operations,
         ),
         ("AI switched off: no session, no tools, no process", ai_off),
+        (
+            "project files go with a run only after their review, personal ones never",
+            run_files,
+        ),
     ];
     if real {
         checks.push((
@@ -150,8 +156,6 @@ fn build_facts() {
     // which skip the checks instead.
     let fact = std::hint::black_box;
     assert!(!fact(AGENT_TEST_BUILD));
-    // Project files in agent runs wait for the owner's decision (AW-015).
-    assert!(!fact(ide_core::guidance::RUN_FILES_AVAILABLE));
     let authorised = cfg!(any(target_os = "linux", target_os = "windows"));
     assert_eq!(fact(AGENT_DEBUG_PLATFORM), authorised);
     assert_eq!(
@@ -166,6 +170,53 @@ fn classes() {
         let want = AGENT_DEBUG_PLATFORM && LANDED.contains(&class);
         assert_eq!(agent_class_allowed(class), want, "{}", class.id());
     }
+}
+
+/// AW-015, on in product builds since the owner's decision of 2026-12-27.
+/// The full set of its tests is `ide-core`'s `agent_guidance`.
+fn run_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let (root, config) = (base.join("work"), base.join("config"));
+    // A personal folder in the open one, so that only its being personal
+    // keeps it back.
+    let personal = root.join("me");
+    for folder in [&root, &personal, &config] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("AGENTS.md"), "Use tabs.\n").unwrap();
+    }
+    // Nobody listens there: a request would fail, and there must be none.
+    fs::write(
+        config.join("settings.toml"),
+        format!(
+            "[ai]\n\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"http://127.0.0.1:9/v1\"\nmodels = [\"m\"]\n\n[ai.providers.model_options.\"m\"]\ntools = true\n\n[ai.routes]\nchat = \"local/m\"\nagent = \"local/m\"\n\n[ai.guidance]\nuser_folders = ['{}']\n",
+            personal.display()
+        ),
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.set_workspace_sharing(true).unwrap();
+    ide.activate_ai_workbench(ActivationCause::ConversationTab)
+        .unwrap();
+    let mut start = |file: PathBuf| {
+        let files = RunFiles {
+            chosen: vec![file],
+            approved: None,
+        };
+        ide.conversation_new_run_with("Look", true, true, &files)
+    };
+    let Err(StartRefusal::Review(review)) = start(root.join("AGENTS.md")) else {
+        panic!("a run with a file starts with its review");
+    };
+    assert!(review.request.contains("Use tabs."));
+    assert!(matches!(
+        start(personal.join("AGENTS.md")),
+        Err(StartRefusal::Other(_))
+    ));
+    assert_eq!(ide.ai().agent_runs().count(), 0, "nothing was started");
+    assert!(!agent_class_allowed(OperationClass::BuildRun));
 }
 
 fn adapter_table() {

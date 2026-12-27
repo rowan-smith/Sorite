@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-CHECKS = 6
+CHECKS = 7
 
 
 def main() -> int:

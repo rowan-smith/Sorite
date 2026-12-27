@@ -1,6 +1,6 @@
 # 0115: Agent, skill and capability management
 
-- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Chosen files in agent runs: [amendment below](#agent-runs-amendment), accepted on 2026-12-26 and built for test builds only.
+- Status: **Accepted** by the owner on 2026-12-26 at the AW-014 checkpoint ([decision](../roadmap/agentic-workbench-validation.md#aw-014-owner)). Implemented as P4-035A ([evidence](../roadmap/phase-4-validation.md#p4-035a)). Files of personal folders are never sent. Chosen files in agent runs: [amendment below](#agent-runs-amendment), accepted on 2026-12-26, built, reviewed, and on in product builds since the owner's decision of 2026-12-27 ([record](../roadmap/agentic-workbench-validation.md#aw-015-activation)).
 - Date: 2026-12-25
 - Specification: [Agent, skill and capability management](../architecture/platform/agent-skill-capability-management.md).
 - Builds on ADRs 0051/0053/0054/0055/0056, 0072, 0076/0077, 0080–0082, 0092/0098 and 0112. Preserves open ADR 0093 decision.

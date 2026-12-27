@@ -24,7 +24,7 @@ Evidence for the [unified agentic workbench queue](./agentic-workbench.md) (`/ne
 | AW-012 | Concurrency, conflicts, worktree evaluation | Done; owner decision 2026-12-24 ([below](#aw-012-owner)) |
 | AW-013 | Performance and resources | Done ([below](#aw-013)) |
 | AW-014 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#aw-014-owner)) |
-| AW-015 | Chosen instructions, skills and one agent definition in agent runs | Built for test builds ([below](#aw-015-built)); independent review (P4-041) and the owner's decision to turn it on are open |
+| AW-015 | Chosen instructions, skills and one agent definition in agent runs | Done; [on in product builds](#aw-015-activation) since the owner's decision of 2026-12-27 |
 
 ## AW-001: Reconcile the baseline {#aw-001}
 
@@ -942,9 +942,15 @@ Design only, 2026-12-26: a [proposed amendment to ADR 0115](../adr/0115-agent-sk
 
 It is turned on in product builds by a separate decision.
 
+### On in product builds (2026-12-27) {#aw-015-activation}
+
+**The owner approved it for product builds**, with the choice for each run, the review of the exact content, the binding to the revision, taking back, and the limits as delivered. Files of personal folders stay on this computer. Nothing is run by itself, no provider changes and no authority grows. Tokens, prompt caches and the effect on real tasks are measured in P4H-018 after its separate approval. A screen reader stays with FINAL-000.
+
+`RUN_FILES_AVAILABLE` is now true in every build. `ide-agent-product` checks in a product build that files can be reviewed there, that a personal file is refused, and that nothing of agent builds came with it.
+
 ### Built {#aw-015-built}
 
-2026-12-26, test builds only. In product builds the button is not shown and the core refuses every file (`RUN_FILES_AVAILABLE`, checked by `ide-agent-product`). How it works: [architecture](../architecture/platform/agent-skill-capability-management.md#agent-runs). Differences from the design: [ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-as-built).
+2026-12-26, first for test builds only. How it works: [architecture](../architecture/platform/agent-skill-capability-management.md#agent-runs). Differences from the design: [ADR 0115](../adr/0115-agent-skill-capability-management.md#agent-runs-as-built).
 
 | Requirement | How | Evidence |
 |---|---|---|
