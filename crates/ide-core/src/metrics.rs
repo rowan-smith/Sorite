@@ -89,6 +89,42 @@ pub fn sample_tree(root: u32, limit: usize) -> Option<(Vec<ProcessSample>, bool)
     imp::sample_tree(root, limit)
 }
 
+/// This process alone, in the measures its platform gives (Linux `/proc`,
+/// Windows and macOS E-06): what the measuring runs report about
+/// themselves where no process table can be walked.
+pub fn own_usage() -> Option<ProcessSample> {
+    let own = std::process::id();
+    if let Some((mut samples, _)) = sample_tree(own, 1) {
+        return samples.pop();
+    }
+    ide_sys::process_metrics::read(own)
+        .or_else(|_| ide_sys::process_metrics::Process::current().and_then(|p| p.read()))
+        .ok()
+        .map(|u| sample_from_usage(&u))
+}
+
+impl ProcessSample {
+    /// The measures this sample has, by name, as one JSON object. A
+    /// measure the platform does not give is left out, never zero.
+    pub fn measures_json(&self) -> String {
+        let measures = [
+            ("pss_kib", self.pss_kib),
+            ("private_kib", self.private_kib),
+            ("rss_kib", self.rss_kib),
+            ("working_set_kib", self.working_set_kib),
+            ("private_commit_kib", self.private_commit_kib),
+            ("phys_footprint_kib", self.phys_footprint_kib),
+            ("cpu_ms", self.cpu_ns.map(|ns| ns / 1_000_000)),
+            ("threads", self.threads.map(u64::from)),
+        ];
+        let given: Vec<String> = measures
+            .iter()
+            .filter_map(|(name, value)| value.map(|v| format!("\"{name}\":{v}")))
+            .collect();
+        format!("{{{}}}", given.join(","))
+    }
+}
+
 /// CPU time the calling thread has used, in nanoseconds (Linux only): how
 /// the resource monitor measures its own cost.
 pub fn thread_cpu_ns() -> Option<u64> {
@@ -672,5 +708,28 @@ mod e06_integration {
         assert_eq!(by(10).cpu_ns, Some(5_000));
         assert_eq!(by(11).cpu_ns, None);
         assert_eq!(by(11).cpu_counted_with, Some(10));
+    }
+}
+
+#[cfg(test)]
+mod own_usage_tests {
+    /// Memory and CPU time of this process on every system Sorite runs on:
+    /// before, Windows and macOS measuring runs printed no memory at all.
+    #[test]
+    fn this_process_reads_itself_on_every_platform() {
+        let own = super::own_usage().expect("this process can read itself");
+        assert_eq!(own.pid, std::process::id());
+        let memory = own
+            .pss_kib
+            .or(own.phys_footprint_kib)
+            .or(own.private_commit_kib);
+        assert!(memory.is_some_and(|kib| kib > 500), "{own:?}");
+        assert!(own.cpu_ns.is_some(), "{own:?}");
+        let json: serde_json::Value = serde_json::from_str(&own.measures_json()).unwrap();
+        assert!(json.get("cpu_ms").is_some(), "{json}");
+        assert!(
+            json.as_object().unwrap().values().all(|v| v.is_u64()),
+            "{json}"
+        );
     }
 }

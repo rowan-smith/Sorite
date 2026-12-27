@@ -943,8 +943,11 @@ impl SoriteApp {
                     .map_or_else(String::new, |p| {
                         format!(",\"click\":[{:.0},{:.0}]", p.x, p.y)
                     });
+                // What the kit reads where it cannot sample from outside.
+                let own = ide_core::metrics::own_usage()
+                    .map_or_else(|| "null".to_owned(), |u| u.measures_json());
                 println!(
-                    "{{\"progress\":\"{name}\",\"ms\":{:.0}{button}}}",
+                    "{{\"progress\":\"{name}\",\"ms\":{:.0},\"own\":{own}{button}}}",
                     self.perf.process_start.elapsed().as_secs_f64() * 1000.0
                 );
             }

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::lsp::{ServerConfig, ServiceState};
-use ide_core::metrics::process_tree_memory;
+use ide_core::metrics::{own_usage, process_tree_memory};
 use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
@@ -390,7 +390,15 @@ fn memory_json(label: &str) -> Value {
             "pss_mib": tree.total_pss_kib().map(|k| k as f64 / 1024.0),
             "by_process": tree.processes.iter().map(|p| json!({"name": p.name, "rss_mib": p.rss_kib as f64 / 1024.0, "pss_mib": p.pss_kib.map(|k| k as f64 / 1024.0)})).collect::<Vec<_>>(),
         }),
-        None => json!({ "name": label, "unsupported_platform": true }),
+        // No process table to walk (Windows, macOS): this process alone.
+        None => match own_usage() {
+            Some(own) => json!({
+                "name": label,
+                "processes": 1,
+                "own": serde_json::from_str::<Value>(&own.measures_json()).unwrap_or_default(),
+            }),
+            None => json!({ "name": label, "unsupported_platform": true }),
+        },
     }
 }
 

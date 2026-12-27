@@ -174,3 +174,8 @@ Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf
 
 - The index starts a new set of threads for each batch, and gives way only to input in an editor: not to terminal output, a search or a language server that starts.
 - The first index of Arrow takes 3.8 s (954 files a second), and a changed file is indexed 104 ms after it was written, 100 of them the watcher's wait.
+
+## Measured by P4H-003 (2026-12-27)
+
+- Ten idle seconds with one file open cost 1.5 % of a processor and seven frames (workload `idle`, software rendering).
+- With 5,000 files opened a few seconds ago, three idle seconds cost 0.47 s of processor time, after a second under 20 ms (`sorite-perf --corpus`, step `idle`). Find out what starts so late.

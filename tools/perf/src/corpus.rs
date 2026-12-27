@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
-use ide_core::metrics::sample_tree;
+use ide_core::metrics::{own_usage, sample_tree};
 use ide_core::search::{SearchLimits, SearchQuery, SearchState};
 use ide_core::symbols::SYNTAX_SOURCE;
 use ide_core::text::Selection;
@@ -123,7 +123,10 @@ const SETTLE_QUIET: Duration = Duration::from_millis(20);
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 
 pub fn tree_cpu_ns() -> Option<u64> {
-    let (samples, _) = sample_tree(std::process::id(), 512)?;
+    let Some((samples, _)) = sample_tree(std::process::id(), 512) else {
+        // Windows, macOS: this process alone.
+        return own_usage()?.cpu_ns;
+    };
     Some(samples.iter().filter_map(|s| s.cpu_ns).sum())
 }
 

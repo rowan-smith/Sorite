@@ -2288,6 +2288,10 @@ jobs:
         run: |
           cargo build --release --locked -p sorite-desktop --target ${{ matrix.target }}
           cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
+          # The measurement kit's programs (P4H-003), each built alone: in
+          # one build Cargo would join their features to the workbench's.
+          cargo build --release --locked -p sorite-perf --target ${{ matrix.target }}
+          cargo build --release --locked -p ide-languages --bin ide-fake-lsp --target ${{ matrix.target }}
       - name: Smoke test (first frame presented)
         id: smoke
         env:
@@ -2315,6 +2319,8 @@ jobs:
           host="apps/preview-host/target/${{ matrix.target }}/release/sorite-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
           "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
             --preview-host "$host" \
+            --perf "target/${{ matrix.target }}/release/sorite-perf${{ contains(matrix.target, 'windows') && '.exe' || '' }}" \
+            --fake-lsp "target/${{ matrix.target }}/release/ide-fake-lsp${{ contains(matrix.target, 'windows') && '.exe' || '' }}" \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
       - name: Verify the archive (SHA-256, licence, notices, honest build info)
@@ -2327,6 +2333,28 @@ jobs:
           path: ${{ runner.temp }}/dev-build/*
           retention-days: 14
           if-no-files-found: error
+      - name: Measurement kit, run from the finished archive (P4H-003; a dry run, not hardware)
+        # What a person does with the archive: unpack it anywhere and run
+        # the one command. A figure never fails it, a part that cannot run
+        # does.
+        if: steps.smoke.outputs.result == 'passed'
+        run: |
+          py="$(command -v python3 || command -v python)"
+          mkdir -p "$RUNNER_TEMP/kit"
+          "$py" -c 'import pathlib, shutil, sys; [shutil.unpack_archive(str(p), sys.argv[2]) for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.endswith((".zip", ".tar.gz"))]' \
+            "$RUNNER_TEMP/dev-build" "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP"/kit/sorite-native-*
+          run=("$py" measure/kit.py measure --yes --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.target }}.json")
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1280x800x24" "${run[@]}"); fi
+          status=0; "${run[@]}" || status=$?
+          "$py" measure/kit.py review "$RUNNER_TEMP/kit-${{ matrix.target }}.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.smoke.outputs.result == 'passed' }}
+        with:
+          name: measurements-${{ matrix.target }}
+          path: ${{ runner.temp }}/kit-${{ matrix.target }}.json
+          if-no-files-found: ignore
       - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
         # Moved here from the Preview host jobs for manual runs with dev
         # builds (see that step). Same binaries, built for this target. A

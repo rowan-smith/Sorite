@@ -59,9 +59,14 @@ Run `sorite-native` (or `sorite-native.exe`) with a folder or file. Set
 process that shows web content, so the workbench never loads a browser
 engine itself.
 
-To measure it: `python3 tools/native-frontend/kit.py run --native PATH --out result.json`
-from a checkout of the same commit (see the native benchmarks page of the
-documentation). BUILD-INFO.json says which commit this is.
+To measure this machine: `python3 measure/kit.py measure` in this folder
+(Python 3.10 or later, nothing else to install; `py measure\\kit.py measure`
+on Windows). It opens and closes windows for several minutes, shows
+everything it would save, asks, and saves one file here. It opens none of
+your files and sends nothing. On macOS, clear the quarantine flag of the
+programs in `measure/` too. The native benchmarks page of the
+documentation says how to send the file. BUILD-INFO.json says which commit
+this is.
 
 Check the archive first with its `.sha256` file: `sha256sum -c` (Linux),
 `shasum -a 256 -c` (macOS) or `Get-FileHash` (Windows). A matching checksum
@@ -118,6 +123,8 @@ def linked(target: str, manifest: Path, package: str) -> set:
 def notices(target: str, preview_host: bool) -> str:
     """Every third-party crate the binaries link on `target`, with its
     licence. Fails if a crate has no licence or one outside the policy."""
+    # The kit's two programs link crates of the workbench only; the
+    # package named here covers them (checked in tools/ci/test_kit.py).
     found = linked(target, ROOT / "Cargo.toml", PACKAGE)
     what = "The native workbench links"
     if preview_host:
@@ -137,15 +144,38 @@ def notices(target: str, preview_host: bool) -> str:
     return "\n".join(lines) + "\n" + devarchive.bundled_data_notices()
 
 
+def add_kit(root: Path, perf: str, fake_lsp: str, windows: bool) -> list[str]:
+    """The measurement kit (P4H-003): the script, the driver whose made-up
+    project it uses, and the two programs. The programs' line tables are
+    left out where they are inside the file (Linux): they are four fifths
+    of it, and a figure does not need them."""
+    folder = root / "measure"
+    folder.mkdir()
+    shutil.copy2(ROOT / "tools/native-frontend/kit.py", folder / "kit.py")
+    shutil.copy2(ROOT / "apps/desktop-web/scripts/workloads.py", folder / "workloads.py")
+    names = []
+    for name, path in (("sorite-perf", perf), ("ide-fake-lsp", fake_lsp)):
+        target = folder / (name + (".exe" if windows else ""))
+        shutil.copy2(path, target)
+        if platform.system() == "Linux":
+            subprocess.run(["strip", "--strip-debug", str(target)], check=True)
+        names.append(target.name)
+    return names
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", required=True)
     ap.add_argument("--target", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--preview-host", help="the release sorite-preview-host for the same target")
+    ap.add_argument("--perf", help="the release sorite-perf for the same target; with --fake-lsp, adds the measurement kit")
+    ap.add_argument("--fake-lsp", help="the release ide-fake-lsp for the same target")
     ap.add_argument("--smoke", choices=["passed", "failed", "not-run"], default="not-run")
     ap.add_argument("--smoke-note", default="")
     a = ap.parse_args()
+    if bool(a.perf) != bool(a.fake_lsp):
+        ap.error("the measurement kit needs both --perf and --fake-lsp")
 
     sha = os.environ.get("GITHUB_SHA") or run("git", "rev-parse", "HEAD")
     run_url = None
@@ -171,6 +201,7 @@ def main() -> int:
         "rustc": run("rustc", "--version"),
         "renderer": "automatic: glow (OpenGL) on Linux, wgpu (Direct3D 12 or Metal) on Windows and macOS, with fallback",
         "preview_host": "included (separate process, ADR 0084)" if a.preview_host else "not included",
+        "measurement_kit": "included (measure/kit.py)" if a.perf else "not included",
         "signed": False,
         "executable": "sorite-native.exe" if "windows" in a.target else "sorite-native",
         "smoke_test": {"result": a.smoke, "note": a.smoke_note},
@@ -193,6 +224,8 @@ def main() -> int:
         executables = [exe]
         if a.preview_host:
             executables.append(host)
+        if a.perf:
+            executables += add_kit(root, a.perf, a.fake_lsp, "windows" in a.target)
         archive = devarchive.write_archive(root, out, "windows" in a.target, executables)
         devarchive.write_checksum(archive)
     print(archive)

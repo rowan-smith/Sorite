@@ -9,7 +9,15 @@ file with the machine's conditions. Advisory; nothing here is a CI gate.
         [--workloads open50,split,...] [--runs 3] [--machine physical] --out result.json
 
     python3 tools/native-frontend/kit.py check result.json
+    python3 tools/native-frontend/kit.py measure [--machine physical]
+    python3 tools/native-frontend/kit.py review BUNDLE...
     python3 tools/native-frontend/kit.py selftest
+
+`measure` (P4H-003) is the one command for a person's own machine. A
+development archive carries this file and its helpers in `measure/`, so a
+checkout is not needed: `python3 measure/kit.py measure`. It measures,
+shows everything the result holds, asks, and saves one JSON file. It sends
+nothing. `review` checks such a file and prints its medians.
 
 What runs, and its boundary (figures with different boundaries are never
 compared with each other):
@@ -25,6 +33,8 @@ compared with each other):
               Windows, macOS and Wayland (or with --portable) the native
               app runs each workload itself and reports its own timing,
               with memory from psutil when installed
+  core        sorite-perf, without a window: edits, parsing, and a made-up
+              project of 5,000 files (indexing, symbols, references)
   external    xready and xlatency from outside the process: spawn to a
               stable editor picture, key press to changed pixels (X11 only;
               build them with `cargo build --release` in
@@ -37,27 +47,36 @@ written as {"unavailable": reason}, never left out. `check` rejects a file
 with a missing condition, and `run` checks what it wrote.
 """
 import argparse
+import getpass
 import hashlib
 import json
 import os
 import platform
+import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "apps/desktop-web/scripts"
+HERE = Path(__file__).resolve().parent
+# In a development archive this file lies in `measure/`, next to its
+# helpers, and BUILD-INFO.json one folder up says which commit it is.
+ARCHIVE = HERE.parent if (HERE.parent / "BUILD-INFO.json").is_file() else None
+ROOT = ARCHIVE or HERE.parents[1]
+SCRIPTS = HERE if ARCHIVE else ROOT / "apps/desktop-web/scripts"
+EXE = ".exe" if platform.system() == "Windows" else ""
 
-FORMAT = 2
+# Format 3 (P4H-003) added `arch` and `power`.
+FORMAT = 3
 # Metrics that time something: each says whether the clock was inside the
 # app ("internal") or outside the process ("external"), never compared
 # with each other (PV-7, owner decision 2026-12-16). Format 2 added it.
-TIMED = {"startup", "typing", "workload", "xready", "xlatency", "external"}
+TIMED = {"startup", "typing", "workload", "xready", "xlatency", "external", "core"}
 CONDITIONS = [
-    "os", "os_version", "cpu", "logical_cpus", "memory_gib", "machine",
+    "os", "os_version", "arch", "cpu", "logical_cpus", "memory_gib", "machine", "power",
     "display_resolution", "display_scale", "refresh_rate_hz", "display_server",
     "gpu", "gpu_driver", "renderer", "commit", "binaries",
 ]
@@ -176,17 +195,77 @@ def mac_display() -> dict:
     }
 
 
+def virtual_here() -> tuple[bool | None, str]:
+    """Whether this is a virtual machine, and who says so."""
+    system = platform.system()
+    if system == "Linux":
+        virt = sh("systemd-detect-virt") or ""
+        # It exits with an error on a physical machine, having printed "none".
+        if not virt and shutil.which("systemd-detect-virt"):
+            return False, "systemd-detect-virt"
+        return (virt != "none", virt) if virt else (None, "")
+    if system == "Darwin":
+        present = sh("sysctl", "-n", "kern.hv_vmm_present")
+        return (present == "1", "kern.hv_vmm_present") if present in ("0", "1") else (None, "")
+    if system == "Windows":
+        model = sh("powershell", "-NoProfile", "-Command",
+                   "(Get-CimInstance Win32_ComputerSystem).Model", timeout=60) or ""
+        if re.search(r"virtual|vmware|kvm|hvm|qemu", model, re.I):
+            return True, "Win32_ComputerSystem"
+    return None, ""
+
+
 def machine_kind(given: str | None) -> dict:
-    if given:
-        return {"value": given, "source": "stated by the person running the kit"}
+    """What the figures may be compared with. A virtual machine that says
+    so is never recorded as physical, whatever the person stated."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return {"value": "ci-runner"}
-    virt = sh("systemd-detect-virt") if platform.system() == "Linux" else None
-    if virt and virt != "none":
-        return {"value": "virtual", "detail": virt}
-    if virt == "none":
-        return {"value": "physical", "source": "systemd-detect-virt"}
+    virtual, source = virtual_here()
+    if virtual:
+        return {"value": "virtual", "source": source}
+    if given:
+        return {"value": given, "source": "stated by the person running the kit"}
+    if virtual is False:
+        return {"value": "physical", "source": source}
     return {"unavailable": "cannot tell physical from virtual here; pass --machine"}
+
+
+def power() -> str | None:
+    """"mains" or "battery": a laptop on its battery is another machine."""
+    system = platform.system()
+    if system == "Linux":
+        supplies = Path("/sys/class/power_supply")
+        kinds = {}
+        for d in supplies.glob("*") if supplies.is_dir() else []:
+            try:
+                kinds[d.name] = ((d / "type").read_text().strip(), d)
+            except OSError:
+                pass
+        mains = [d for kind, d in kinds.values() if kind in ("Mains", "USB")]
+        if any((d / "online").is_file() and (d / "online").read_text().strip() == "1" for d in mains):
+            return "mains"
+        return "battery" if any(kind == "Battery" for kind, _ in kinds.values()) else None
+    if system == "Darwin":
+        text = sh("pmset", "-g", "batt") or ""
+        return "mains" if "AC Power" in text else ("battery" if "Battery Power" in text else None)
+    if system == "Windows":
+        # 2 is "on mains"; a desktop has no battery to ask.
+        status = sh("powershell", "-NoProfile", "-Command",
+                    "$b = Get-CimInstance Win32_Battery; if ($b) { @($b)[0].BatteryStatus } else { 'none' }", timeout=60)
+        if status == "none":
+            return "mains"
+        return None if not status else ("battery" if status == "1" else "mains")
+    return None
+
+
+def built_from() -> str | None:
+    """The commit measured: the archive's own statement, else the checkout's."""
+    if ARCHIVE:
+        try:
+            return json.loads((ARCHIVE / "BUILD-INFO.json").read_text(encoding="utf-8")).get("commit")
+        except (OSError, json.JSONDecodeError):
+            return None
+    return os.environ.get("GITHUB_SHA") or sh("git", "-C", str(ROOT), "rev-parse", "HEAD")
 
 
 def memory_gib() -> float | None:
@@ -228,12 +307,14 @@ def conditions(apps: dict, machine: str | None, renderers: dict) -> dict:
     c = {
         "os": {"value": system},
         "os_version": {"value": platform.platform()},
+        "arch": have(platform.machine(), "no architecture"),
         "cpu": have(cpu_name(), "no CPU name"),
         "logical_cpus": have(os.cpu_count(), "unknown"),
         "memory_gib": have(memory_gib(), "no total memory"),
         "machine": machine_kind(machine),
+        "power": have(power(), "the system names no power supply"),
         "renderer": have(renderers, "no app reported its renderer"),
-        "commit": have(os.environ.get("GITHUB_SHA") or sh("git", "-C", str(ROOT), "rev-parse", "HEAD"), "not a git checkout"),
+        "commit": have(built_from(), "neither BUILD-INFO.json nor a git checkout"),
         "binaries": {"value": {name: {"path": path, "sha256": digest(path)} for name, path in apps.items()}},
     }
     c.update(display)
@@ -347,7 +428,8 @@ def self_reported(kind: str, binary: str, tmp: Path, runs: int) -> list[dict]:
                 rows.append(r)
     argv, env = app_argv(kind, binary, cfg(), "--perf-idle-memory", "12", str(small))
     for r in json_lines(argv, env, timeout=120):
-        r.update({"app": kind, "run": 0, "boundary": "process tree (/proc)" if platform.system() == "Linux" else "none"})
+        r.update({"app": kind, "run": 0,
+                  "boundary": "process tree (/proc)" if platform.system() == "Linux" else "the app's own process"})
         rows.append(r)
     return rows
 
@@ -501,7 +583,7 @@ def portable_workloads(apps: dict, names: list[str], runs: int, tmp: Path,
                 env["PATH"] = f"{server.parent}{os.pathsep}{env.get('PATH', '')}"
             proc = subprocess.Popen([binary, "--perf-workload", name, str(folder)], stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, text=True, env=env)
-            report, peak = None, None
+            report, peak, own = None, None, []
             missing = {"unavailable": "the app reported no progress marks to sample at"}
             deadline = time.time() + 400
             assert proc.stdout
@@ -516,6 +598,8 @@ def portable_workloads(apps: dict, names: list[str], runs: int, tmp: Path,
                 except json.JSONDecodeError:
                     continue
                 if "progress" in msg:
+                    if isinstance(msg.get("own"), dict):
+                        own.append({"at": msg["progress"], "ms": msg.get("ms"), **msg["own"]})
                     m = tree_memory(proc.pid)
                     if "value" not in m:
                         missing = m
@@ -533,7 +617,7 @@ def portable_workloads(apps: dict, names: list[str], runs: int, tmp: Path,
             r.pop("marks", None)
             r.update({"app": "native", "run": run, "timing": "internal",
                       "boundary": "steps inside the app (--perf-workload); no external driver on this platform",
-                      "memory_peak": peak or missing})
+                      "memory_peak": peak or missing, "own": own})
             rows.append(r)
             print(json.dumps({k: r.get(k) for k in ("app", "name", "run", "ok")}), flush=True)
     return rows
@@ -593,6 +677,265 @@ def external(apps: dict, tools: str | None, tmp: Path) -> list[dict]:
     return rows
 
 
+# ---- one command, one file to share (P4H-003) ----------------------------------
+
+# What a person's machine runs: the same window workloads on every system,
+# timed inside the app, so that machines can be compared.
+MEASURED = ["open50", "scroll", "split", "tree", "everywhere", "cycles", "idle", "terminal", "language"]
+MAX_BUNDLE = 8 * 1024 * 1024
+# An absolute path: a Unix one at the start of a word, a drive or a share.
+ABSOLUTE = re.compile(r"""(?:(?<=^)|(?<=[\s"'(=:]))(?:/(?=[^/\s])[^\s"'),;]*|~/[^\s"'),;]*)|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+""")
+# Numbers of processes say nothing about speed.
+DROPPED = {"pid", "path"}
+
+
+def names_of_person() -> list[str]:
+    """The names a result must not carry: the account's and the machine's."""
+    out = [platform.node(), platform.node().split(".")[0], Path.home().name]
+    try:
+        out.append(getpass.getuser())
+    except (OSError, KeyError, ImportError):
+        pass
+    return sorted({n for n in out if len(n) >= 3}, key=len, reverse=True)
+
+
+def shareable(value, names: list[str]):
+    """`value` without absolute paths, process numbers or the person's and
+    the machine's names. A path becomes its hash, so that two mentions of
+    one file can still be recognised as such."""
+    if isinstance(value, dict):
+        return {k: shareable(v, names) for k, v in value.items() if k not in DROPPED}
+    if isinstance(value, list):
+        return [shareable(v, names) for v in value]
+    if isinstance(value, str):
+        value = ABSOLUTE.sub(lambda m: "path-" + hashlib.sha256(m.group(0).encode()).hexdigest()[:12], value)
+        for name in names:
+            value = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", "{name}", value)
+    return value
+
+
+def absolute_paths(value, where: str = "") -> list[str]:
+    """Where `value` still names an absolute path."""
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in absolute_paths(v, f"{where}.{k}")]
+    if isinstance(value, list):
+        return [p for i, v in enumerate(value) for p in absolute_paths(v, f"{where}[{i}]")]
+    return [where.lstrip(".")] if isinstance(value, str) and ABSOLUTE.search(value) else []
+
+
+def core(perf: str, tmp: Path, runs: int) -> list[dict]:
+    """The core without a window. The project of 5,000 files is made here;
+    nothing in it is run and nothing outside it is read."""
+    project = tmp / "wl" / "tree"
+    if not project.is_dir():
+        project.parent.mkdir(exist_ok=True)
+        driver().make_folder(tmp / "wl" / "ws")
+    rows = []
+    for part, args in [("editing", ["--iterations", "20"]),
+                       ("project", ["--operations", str(project), "--name", "unit_4999"])]:
+        for run in range(runs if part == "project" else 1):
+            row = {"metric": "core", "name": part, "run": run, "timing": "internal", "boundary": "the core, no window"}
+            try:
+                out = subprocess.run([perf, "--json", *args], capture_output=True, text=True, encoding="utf-8",
+                                     errors="replace", timeout=900)
+                report = json.loads(out.stdout)
+                row.update({"ok": True, "results": report["results"], "memory": report["memory"]})
+            except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError) as err:
+                row.update({"ok": False, "error": f"{type(err).__name__}: {err}"[:300]})
+            rows.append(row)
+    return rows
+
+
+def machine_class(doc: dict) -> str:
+    """The class figures are kept by: only one class is compared with itself."""
+    def value(key: str) -> str:
+        return str(doc["conditions"].get(key, {}).get("value", "unknown"))
+    system = {"Darwin": "macos"}.get(value("os"), value("os").lower())
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(value("arch").lower(), value("arch").lower())
+    return f"{system}-{arch}-{value('machine')}"
+
+
+def median(values: list) -> float | None:
+    numbers = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return statistics.median(numbers) if numbers else None
+
+
+def figures(doc: dict) -> dict[str, tuple[float, str, int]]:
+    """The figures a person reads, by name: median of the runs, unit, runs."""
+    found: dict[str, tuple[list, str]] = {}
+
+    def add(name: str, value, unit: str) -> None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            found.setdefault(name, ([], unit))[0].append(value)
+
+    for r in doc["results"]:
+        if r.get("app", "native") != "native":
+            continue
+        kind = r.get("metric")
+        if kind == "startup":
+            add("start until usable", r.get("usable_ms"), "ms")
+        elif kind == "typing":
+            for part in ("ui_pass", "frame_cpu"):
+                add(f"typing, {part} p95", (r.get(part) or {}).get("p95_ms"), "ms")
+        elif kind == "idle_memory":
+            own = r.get("own") or {}
+            for measure in ("pss_kib", "phys_footprint_kib", "private_commit_kib"):
+                value = r.get(measure) or own.get(measure)
+                add(f"idle memory, {measure.removesuffix('_kib')}", value and value / 1024, "MiB")
+        elif kind == "workload" and r.get("ok"):
+            for step, v in (r.get("steps") or {}).items():
+                if isinstance(v, dict) and step != "idle_window":  # a wait, not a result
+                    add(f"{r.get('name')}, {step}", v.get("median_ms"), "ms")
+                    add(f"{r.get('name')}, {step} p95", v.get("p95_ms"), "ms")
+            marks = r.get("own") or []
+            if r.get("name") == "tree":  # draws one frame after another
+                for part in ("median_ms", "p95_ms", "max_ms"):
+                    add(f"tree, between two frames {part.removesuffix('_ms')}",
+                        (r.get("frame_interval") or {}).get(part), "ms")
+            for mark in (marks[0], marks[-1]) if len(marks) >= 2 else ():
+                # Platforms give one of these; the first is the most useful.
+                for measure in ("pss_kib", "phys_footprint_kib", "private_commit_kib"):
+                    if measure in mark:
+                        add(f"{r.get('name')}, memory at {mark['at']}, {measure.removesuffix('_kib')}",
+                            mark[measure] / 1024, "MiB")
+                        break
+            if r.get("name") == "idle" and len(marks) >= 2:
+                first, last = marks[0], marks[-1]
+                if "cpu_ms" in first and "cpu_ms" in last and last["ms"] > first["ms"]:
+                    add("idle, processor use", 100 * (last["cpu_ms"] - first["cpu_ms"]) / (last["ms"] - first["ms"]), "%")
+        elif kind == "core" and r.get("ok"):
+            for v in r["results"]:
+                add(f"core {str(v.get('name')).strip()}", v.get("median_ms"), "ms")
+                add(f"core {str(v.get('name')).strip()}, files", v.get("files_per_s"), "per s")
+    return {name: (median(values), unit, len(values)) for name, (values, unit) in found.items()}
+
+
+def contents(doc: dict) -> list[str]:
+    """Everything the file holds, for the person to read before it is saved."""
+    lines = ["This is all the file will hold:", "", "About the machine"]
+    for key in CONDITIONS:
+        entry = doc["conditions"][key]
+        if key == "binaries":
+            text = ", ".join(f"{name} (SHA-256 {b['sha256'][:12]}…)" for name, b in entry["value"].items())
+        else:
+            text = str(entry["value"]) if "value" in entry else f"not known: {entry['unavailable']}"
+        lines.append(f"  {key}: {text}")
+    lines += ["", "Figures (median of the runs; the file has each run)"]
+    lines += [f"  {name}: {value:.4g} {unit} ({n})" for name, (value, unit, n) in figures(doc).items()]
+    failed = [f"  {r.get('metric')} {r.get('name', '')}: {r.get('error') or r.get('skipped') or r.get('unavailable')}"
+              for r in doc["results"] if r.get("error") or r.get("skipped") or r.get("unavailable")]
+    if failed:
+        lines += ["", "Not measured, or failed"] + failed
+    lines += ["", "No file of yours was opened. The file has no source text, no folder names, and neither",
+              "your name nor the machine's. It is saved on this machine and sent nowhere."]
+    return lines
+
+
+def beside(name: str) -> str | None:
+    """A program the archive brings, or a release build of the checkout."""
+    places = [ARCHIVE, HERE] if ARCHIVE else [ROOT / "target/release"]
+    for place in places:
+        if place and (place / f"{name}{EXE}").is_file():
+            return str(place / f"{name}{EXE}")
+    return None
+
+
+def measure(a) -> int:
+    native = a.native or beside("sorite-native" if ARCHIVE else "sorite")
+    perf = a.perf or beside("sorite-perf")
+    fake = a.fake_lsp or beside("ide-fake-lsp")
+    if not native or not Path(native).is_file():
+        print("no Sorite found beside this kit; name it with --native")
+        return 2
+    kind = a.machine
+    if not kind and sys.stdin.isatty() and "unavailable" in machine_kind(None):
+        answer = input("Is this a physical machine (p) or a virtual one (v)? ").strip().lower()
+        kind = {"p": "physical", "v": "virtual"}.get(answer[:1])
+    print(f"Measuring {Path(native).name}. Windows open and close by themselves for several minutes;\n"
+          "please leave the machine alone until the summary appears.", flush=True)
+    apps = {"native": native}
+    tmp = Path(tempfile.mkdtemp(prefix="sorite-kit-"))
+    began = time.time()
+    try:
+        print("1 of 3: starting, typing, memory", flush=True)
+        results = self_reported("native", native, tmp, a.runs)
+        print("2 of 3: working in a made-up project", flush=True)
+        results += portable_workloads(apps, a.workloads.split(","), a.runs, tmp, fake)
+        print("3 of 3: the core without a window", flush=True)
+        results += core(perf, tmp, a.runs) if perf else [{"metric": "core", "skipped": "sorite-perf is not here"}]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    renderers = {r["app"]: r["renderer"] for r in results if r.get("metric") == "startup" and r.get("renderer")}
+    doc = {
+        "format": FORMAT,
+        "tool": "tools/native-frontend/kit.py measure",
+        "advisory": "measurements are advisory and never a CI gate",
+        "seconds": round(time.time() - began),
+        "conditions": conditions(apps, kind, renderers),
+        "results": results,
+    }
+    doc = shareable(doc, names_of_person())
+    print("\n" + "\n".join(contents(doc)) + "\n")
+    found = problems(doc) + unshareable(doc)
+    if found:
+        print("\n".join(found) + "\nNothing was saved.")
+        return 2
+    commit = str(doc["conditions"]["commit"].get("value", "unknown"))[:9]
+    out = Path(a.out or f"sorite-measurements-{machine_class(doc)}-{commit}.json")
+    if out.exists():
+        print(f"{out} is already there; name another file with --out. Nothing was saved.")
+        return 2
+    if not a.yes:
+        if not sys.stdin.isatty():
+            print("Nothing was saved: nobody to ask here (--yes saves without asking).")
+            return 3
+        if input(f"Save this as {out}? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing was saved.")
+            return 3
+    out.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    print(f"Saved {out}.")
+    # A figure is never a failure; a part that could not run is.
+    return 1 if any(r.get("ok") is False or r.get("metric") == "error" for r in results) else 0
+
+
+def unshareable(doc) -> list[str]:
+    return [f"{where}: an absolute path" for where in absolute_paths(doc)]
+
+
+def review(files: list[str]) -> int:
+    """What the reviewer of a sent-in file runs: is it whole, is it free of
+    paths, which class is it, and what does it say. The file is data from
+    someone else: read with a bound, never run."""
+    status = 0
+    for name in files:
+        try:
+            path = Path(name)
+            if path.stat().st_size > MAX_BUNDLE:
+                raise ValueError(f"larger than {MAX_BUNDLE >> 20} MiB")
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            found = problems(doc)
+            if not found:
+                found = unshareable(doc)
+                rows, group = figures(doc), machine_class(doc)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
+            found = [f"unreadable: {type(err).__name__}: {err}"]
+        if found:
+            print("\n".join(f"{name}: {p}" for p in found[:20]) + f"\n{name}: REJECTED")
+            status = 2
+            continue
+        value = lambda key: printable(doc["conditions"][key].get("value", "not known"))  # noqa: E731
+        print(f"## {printable(group)}\n\n{value('cpu')}, {value('memory_gib')} GiB, {value('gpu')}, "
+              f"{value('display_resolution')} at {value('refresh_rate_hz')} Hz, {value('os_version')}, "
+              f"power {value('power')}, commit {value('commit')}\n\n| Figure | Median | Runs |\n|---|---|---|")
+        print("\n".join(f"| {printable(n)} | {v:.4g} {u} | {c} |" for n, (v, u, c) in rows.items()) + "\n")
+    return status
+
+
+def printable(value) -> str:
+    """Text from a sent-in file, safe in a terminal and in a table."""
+    return re.sub(r"[^\x20-\x7e]", "?", str(value))[:120].replace("|", "/")
+
+
 def run(a) -> int:
     apps = {"native": a.native}
     if a.web:
@@ -648,6 +991,13 @@ def selftest() -> int:
     assert problems(timed) == [], problems(timed)
     timed["results"].append({"metric": "workload", "skipped": "no driver"})
     assert problems(timed) == [], problems(timed)
+    sent = {"a": "failed in /home/someone/x.rs: denied", "b": ["C:\\Users\\someone\\y", "\\\\server\\share"],
+            "pid": 12, "gpu": "GeForce GTX/PCIe/SSE2", "c": "someone's someonesmachine", "d": "in ~/z"}
+    clean = shareable(sent, ["someone"])
+    assert absolute_paths(sent) and not absolute_paths(clean), clean
+    text = json.dumps(clean)
+    assert "home" not in text and "Users" not in text and "server" not in text and "pid" not in clean, clean
+    assert clean["gpu"] == sent["gpu"] and clean["c"] == "{name}'s someonesmachine", clean
     print("kit selftest: ok")
     return 0
 
@@ -667,12 +1017,27 @@ def main() -> int:
     r.add_argument("--portable", action="store_true",
                    help="run the workloads the way the kit does off X11 (the app's own timing), even on X11")
     r.add_argument("--out", required=True)
+    m = sub.add_parser("measure", help="measure this machine and save one file to share")
+    m.add_argument("--native", help="the application, if it is not beside the kit")
+    m.add_argument("--perf", help="sorite-perf, if it is not beside the kit")
+    m.add_argument("--fake-lsp", help="ide-fake-lsp, if it is not beside the kit")
+    m.add_argument("--workloads", default=",".join(MEASURED))
+    m.add_argument("--runs", type=int, default=3)
+    m.add_argument("--machine", choices=["physical", "virtual"])
+    m.add_argument("--yes", action="store_true", help="save without asking (automation)")
+    m.add_argument("--out")
+    v = sub.add_parser("review", help="check files that were sent in and print their medians")
+    v.add_argument("files", nargs="+")
     c = sub.add_parser("check")
     c.add_argument("file")
     sub.add_parser("selftest")
     a = ap.parse_args()
     if a.cmd == "check":
         return check(a.file)
+    if a.cmd == "measure":
+        return measure(a)
+    if a.cmd == "review":
+        return review(a.files)
     if a.cmd == "selftest":
         return selftest()
     a.only = set(a.only.split(","))

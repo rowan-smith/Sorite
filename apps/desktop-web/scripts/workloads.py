@@ -44,7 +44,8 @@ ALL = ["open50", "open100", "tabs", "tabsrandom", "cycles", "workspace", "scroll
 # and one caret, and no view lifecycle to check).
 WEB_ONLY = {"split", "multiselect", "lifecycle", "ipc", "idle"}
 TRUSTED = {"terminal", "language"}
-TICK = os.sysconf("SC_CLK_TCK")
+# Windows has no sysconf; the kit imports this file there for its folder.
+TICK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 
 
 # ---- the folder --------------------------------------------------------------

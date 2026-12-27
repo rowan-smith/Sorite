@@ -6,6 +6,51 @@ title: Native-platform benchmarks
 
 The Phase 2.5 measurements ([feasibility evidence](../roadmap/phase-2-5-feasibility.md)) all come from one Linux VM with software rendering (llvmpipe). WebView2 on Windows, WKWebView on macOS and WebKitGTK on a real GPU may behave very differently. The sections below the measurement kit explain how to measure the WebView workbench so that the results can be compared with the VM. **No native numbers exist yet.** Record what you measure, including failures, and never fill a table with estimates.
 
+## Measure your own machine {#own-machine}
+
+A [development build](#development-builds-of-the-native-app) of the native app brings the kit with it. You need Python 3.10 or later and nothing else, not even the source code.
+
+1. Unpack the archive into a new folder and open a terminal in it. On macOS, clear the quarantine flag first: `xattr -dr com.apple.quarantine .`
+2. Plug a laptop in, close other programs, and run:
+
+   ```sh
+   python3 measure/kit.py measure      # Windows: py measure\kit.py measure
+   ```
+
+3. Windows open and close by themselves for two to five minutes. Leave the machine alone until the summary appears.
+4. The summary is **everything** the file will hold. Answer `y` to save it, anything else to save nothing.
+
+It works in a made-up project in a temporary folder and opens none of your files. The result holds the machine's description and the figures. It has no source text, and no folder, account or machine names: a path that turns up in an error message is replaced by its hash. The kit sends nothing.
+
+| Part | What it says |
+|---|---|
+| Start, typing, idle memory | How long until Sorite can be used, the work for each key, memory of one small file |
+| Nine workloads in a window | Opening 50 files, scrolling, two panes, a tree and Search Everywhere over 5,000 files, 30 times opening and closing a large file, ten seconds of nothing, a flood of terminal output, and a language server's answers. Each with memory before and after, and the tree with the time between two frames |
+| The core without a window | Editing and parsing at several sizes, and for the 5,000 files: indexing, a changed file, symbols and references |
+
+The language server is Sorite's own stand-in, so that part is Sorite's share of the time, not that of a real server. The times come from inside Sorite. The time from the key to the light on the screen is not among them ([Limits](#kit-limits)).
+
+### Send a result {#send-a-result}
+
+You choose whether to share the file. Read it first: it is plain text. To send it, open an issue in the repository titled "Measurements" and attach it. Everyone who can see the issue can read the file. Say in a sentence what else was running and anything odd you saw.
+
+### Review a result {#review-a-result}
+
+The file comes from someone else, so it is read and never run.
+
+1. `python3 tools/native-frontend/kit.py review FILE`. It refuses a file that is larger than 8 MiB, lacks a condition, or still names a path. Otherwise it prints the machine's class and the medians.
+2. Check that the commit is one of ours and that the SHA-256 of the app is that of `sorite-native` in that commit's archive. If not, it was another program: say so and stop.
+3. Look at the power supply and the renderer. A laptop on its battery, or a software renderer on a machine with a graphics card, is worth a second run before anything is concluded.
+4. Keep the file as `docs/docs/roadmap/data/hardware/<class>-<commit>.json` and add a row to [Results by class of machine](../performance.md#hardware).
+
+Figures are only compared within a class, such as `windows-x64-physical`. A result of a virtual machine or a CI runner is kept as such and never stands for a physical one. The kit itself records a virtual machine as virtual, whatever `--machine` says.
+
+### Limits {#kit-limits}
+
+- From the key to the screen is measured outside Sorite on X11 only (`xlatency`, below), and needs the repository.
+- The time between two frames is Sorite's own. Whether each reached the screen in step with its refresh is not known.
+- Memory is what the system reports for Sorite's own process: the proportional share on Linux, the physical footprint on macOS, the private commit on Windows. These are different things, so they are not compared across systems.
+
 ## Native application and the measurement kit
 
 The native application (`sorite`, [ADR 0044](../adr/0044-native-workbench-and-editor.md)) is measured with one command, the kit. It runs the same workloads on the native app and, when given, the WebView app, and writes one result file with the machine's conditions.
@@ -32,8 +77,10 @@ Figures with different boundaries are never compared with each other. Each row i
 | Part | Boundary | Platforms |
 |---|---|---|
 | Start-up, typing (`--perf-startup`, `--perf-typing 200` on 100 KB) | Inside the app: process start to first frame presented; UI pass and frame CPU per keystroke | All |
-| Idle memory and its scopes (`--perf-idle-memory 12`) | Process tree, from `/proc` | Linux |
+| Idle memory (`--perf-idle-memory 12`) | Process tree with its scopes, from `/proc`, on Linux; Sorite's own process on Windows and macOS | All |
 | Workload matrix (`apps/desktop-web/scripts/workloads.py`) | Steps inside the app; memory and CPU of the process tree | Linux, X11 |
+| The same workloads run by the app (`--portable`, and `measure`) | Steps inside the app; its own memory and processor time at each mark | All |
+| `sorite-perf` (`measure`) | The core without a window | All |
 | `xready`, `xlatency` | Outside the process: spawn to a stable editor picture; key handed to the X server to changed pixels | X11 only |
 
 The native app runs every workload of the WebView matrix it has (`open50`, `typing`, `files`, `terminal`, `ai`, `language`), plus `split`, `multiselect` (10 carets), `idle` (a 10 s window after 5 s of settling), and two native-only workloads added for the unified UI (UI-001): `panels` (show eight tool windows in turn, ten rounds: step `show_view`) and `search` (a workspace text search to its last result: step `search`). `conversations` (AW-013, native only) opens and scrolls conversations of 300 and 10,000 messages, opens 18 more, and types while messages are being saved; it needs Sorite AI on. The WebView app has no equivalent of the last two, so its figures are recorded as missing. Workloads only the WebView app has (`lifecycle`, `ipc`) are skipped for the native app.
@@ -58,11 +105,11 @@ The document figure counts text only; the core's other per-document state (synta
 
 ### Conditions
 
-Every result file has `os`, `os_version`, `cpu`, `logical_cpus`, `memory_gib`, `machine` (physical, virtual or CI runner, as stated by the person running it), `renderer`, `commit`, `binaries` (path and SHA-256), `display_server`, `display_resolution`, `display_scale`, `refresh_rate_hz`, `gpu` and `gpu_driver`. A condition the kit cannot read is written as `{"unavailable": reason}`, never left out. On Linux it reads `xrandr`, `xrdb` and `glxinfo` (package `mesa-utils`); on Windows, WMI; on macOS, `system_profiler`.
+Every result file (format 3) has `os`, `os_version`, `arch`, `power` (mains or battery), `cpu`, `logical_cpus`, `memory_gib`, `machine` (physical, virtual or CI runner, as stated by the person running it), `renderer`, `commit`, `binaries` (SHA-256; `run` also writes the path), `display_server`, `display_resolution`, `display_scale`, `refresh_rate_hz`, `gpu` and `gpu_driver`. A condition the kit cannot read is written as `{"unavailable": reason}`, never left out. On Linux it reads `xrandr`, `xrdb` and `glxinfo` (package `mesa-utils`); on Windows, WMI; on macOS, `system_profiler`.
 
 ### Development builds of the native app
 
-CI builds unsigned, unpublished archives of the native app beside the WebView ones (job **Native dev build**), for Linux x64, Windows x64 and macOS arm64 and x64. Each holds the binary, `README`, `LICENSE`, `THIRD_PARTY_NOTICES` and `BUILD-INFO.json`, made by `tools/native-frontend/package_dev_build.py`. Use them with the kit's `--native` and record `BUILD-INFO.json`.
+CI builds unsigned, unpublished archives of the native app beside the WebView ones (job **Native dev build**), for Linux x64, Windows x64 and macOS arm64 and x64. Each holds the binary, `README`, `LICENSE`, `THIRD_PARTY_NOTICES` and `BUILD-INFO.json`, made by `tools/native-frontend/package_dev_build.py`. The folder `measure/` in it is [the kit](#own-machine) with `sorite-perf` and `ide-fake-lsp`, about 20 MB of the archive. After packing, CI unpacks each archive and runs `measure` from it.
 
 ## What to measure
 

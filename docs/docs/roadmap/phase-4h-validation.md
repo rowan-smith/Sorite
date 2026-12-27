@@ -233,3 +233,55 @@ The new job is started by hand on the commit of this package. Its result is writ
 - The schedule starts only from the default branch, so weekly runs begin after a merge to `main`. Two reports in a row by schedule are open until then.
 - Textures of icon packs belong to the window and are not in the figures of the pack.
 - The check of open files, threads and programs reads `/proc`, so it runs on Linux only.
+
+## P4H-003: measuring a physical machine {#p4h-003}
+
+2026-12-27. The physical runs belong to FINAL-000 since [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md). This package makes the kit ready and tries it on virtual machines. **No figure here comes from a physical machine.**
+
+- **One command in the development archive**: `python3 measure/kit.py measure`. No source code, compiler or package to install. It takes 73 seconds for one round on the VM, and two minutes for two.
+- **One file to share**, shown in full before it is saved.
+- **[A way to send and to review it](../development/native-benchmarks.md#send-a-result)**, and [a table by class of machine](../performance.md#hardware).
+
+### What was wrong with the kit {#p4h-003-found}
+
+Its window workloads and its idle memory had never run on Windows or macOS: CI ran only start-up and typing there.
+
+- On **Windows** the workloads could not start. The file that makes the project asked for a value only Unix has, as soon as it was read.
+- On **Windows and macOS** the idle memory run printed nothing. Sorite read the process table of Linux only. It now reports its own process through the reader that the Resources window uses there, and every mark of a workload carries memory and processor time. Nobody needs `psutil` any more.
+- A person could state `physical` on a virtual machine. The kit now asks the system first.
+
+Changed: `tools/native-frontend/{kit,package_dev_build}.py`, `apps/desktop-web/scripts/workloads.py`, `crates/ide-core/src/metrics.rs` (`own_usage`), `apps/desktop/src/{app,perf_workloads}.rs`, `tools/perf/src/{main,corpus}.rs`, `.github/workflows/ci.yml`, `tools/ci/test_kit.py`, the pages [native benchmarks](../development/native-benchmarks.md) and [performance](../performance.md).
+
+### Decisions {#p4h-003-decisions}
+
+- **The archive grows by about 20 MB**, for the core's measuring program. Without it, indexing and symbols could not be measured on a machine without the source.
+- **The same way to measure on every system.** On Linux an outside driver would be more exact, but then its figures could not be set beside those of Windows.
+- **The kit's programs are built on their own.** In one build, Cargo would give their optional parts to the Sorite in the archive as well.
+- **A name or path is replaced, not only looked for.** A file that still names a path is not saved, and the reviewer's check refuses it again.
+
+### Requirement to evidence {#p4h-003-trace}
+
+| Requirement | Evidence |
+|---|---|
+| One command from an archive, with the machine's conditions | Run here from an unpacked archive; in CI from each finished archive ([below](#p4h-003-ci)) |
+| Start-up, memory, processor use, input, frames, indexing, semantic answers, reclamation | [What it measures](../development/native-benchmarks.md#own-machine); the time from key to screen stays X11 only |
+| Sends nothing; no source text; paths hashed; contents listed before saving | `test_kit.py`: `test_paths_and_names_are_not_saved`, `test_the_person_reads_every_condition_before_saving`, `test_nothing_is_saved_without_a_yes` |
+| Input from others is bounded | `test_a_file_that_is_not_whole_or_not_clean_is_refused`, `test_text_of_a_sent_file_cannot_steer_the_terminal` |
+| Results by class, virtual never as physical | `test_a_virtual_machine_is_never_recorded_as_physical`; tried here: `--machine physical` was recorded as virtual |
+| Own memory on every system | `this_process_reads_itself_on_every_platform`, run by CI on the three systems |
+| Licences of what is added | `test_the_kits_programs_link_nothing_the_workbench_does_not` |
+
+### Seen on the way {#p4h-003-seen}
+
+Sorite uses 1.5 % of one processor over ten idle seconds with a file open, and draws seven frames in that time. In a project of 5,000 files that was opened a few seconds ago it used 0.47 s of processor time within three idle seconds, after a second of rest. Both go to P4H-009.
+
+The persistent CLI was not used for this package: its question was what happens on other systems, which the CLI cannot see from here.
+
+### CI {#p4h-003-ci}
+
+The archives are built and measured in a run by hand on the commit of this package. Its result is written here when it is there.
+
+### Not verified {#p4h-003-limits}
+
+- Every physical machine: FINAL-000.
+- Conditions that need a real screen, such as the refresh rate and the scale on Windows and macOS.

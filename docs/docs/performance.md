@@ -33,6 +33,19 @@ Development VM with 4 cores and no graphics card, release build of `d2f7ee80`. E
 
 Advisory: no figure fails a build. [Where the memory comes from](./roadmap/phase-4h-validation.md#p4h-001-memory).
 
+## Results by class of machine {#hardware}
+
+**No result comes from a physical machine yet.** Everything else on this page is from one virtual machine without a graphics card. A result is only compared within its class, and one class never stands for another.
+
+| Class | Machines | Status |
+|---|---|---|
+| `windows-x64-physical` | none | Outstanding, the kit is ready |
+| `macos-arm64-physical` | none | Outstanding, the kit is ready |
+| `macos-x64-physical` | none | Outstanding, the kit is ready |
+| `linux-x64-physical` | none | Outstanding, the kit is ready |
+
+[Measure your own machine](./development/native-benchmarks.md#own-machine) with one command. The physical runs belong to the final qualification ([ADR 0098](./adr/0098-verification-policy-and-frontend-roles.md)); a result that comes earlier is welcome and is kept.
+
 ## Environment
 
 | | |

@@ -5027,6 +5027,15 @@ impl SoriteApp {
                         tree.total_pss_kib()
                             .map_or_else(|| "null".into(), |v| v.to_string())
                     );
+                } else if let Some(own) = ide_core::metrics::own_usage() {
+                    // No process table to walk (Windows, macOS): this
+                    // process alone, which starts no other for one file.
+                    println!(
+                        "{{\"metric\":\"idle_memory\",\"renderer\":{:?},\"after_s\":{seconds},\"frames\":{},\"processes\":1,\"own\":{}}}",
+                        self.perf.renderer,
+                        self.perf.frames,
+                        own.measures_json()
+                    );
                 }
                 self.perf.reported = true;
                 self.allow_close = true;
