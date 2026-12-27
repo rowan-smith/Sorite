@@ -15,10 +15,12 @@ use std::time::{Duration, Instant};
 
 use ide_contracts::runtime::CancelToken;
 use ide_contracts::services::{
-    CallProgram, CallSecrets, ExecEnd, ExecOutput, ExecRequest, LineSink, MAX_EXEC_OUTPUT,
+    CallProgram, CallSecrets, ExecBody, ExecEnd, ExecOutput, ExecRequest, LineSink, MAX_EXEC_INPUT,
+    MAX_EXEC_OUTPUT,
 };
 use ide_contracts::{
-    ContractError, LineLevel, ProgramCall, ServiceClass, ServiceConnectionId, ServiceKindDescriptor,
+    ContractError, LineLevel, ProgramCall, ServiceClass, ServiceConnectionId,
+    ServiceKindDescriptor, ServiceProgram,
 };
 use ide_process::{
     ErrorMode, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, SpawnError, Supervisor,
@@ -157,12 +159,15 @@ impl Tool {
     }
 }
 
+/// When a program was looked for, and what came of it.
+type Looked = (u64, Result<Arc<Tool>, String>);
+
 /// The programs of the kinds that have one, looked up again when the
 /// installed tools change.
 #[derive(Default)]
 pub(super) struct Tools {
-    /// Which discovery each was found in.
-    found: BTreeMap<String, (u64, Result<Arc<Tool>, String>)>,
+    /// Which discovery each was found in, by the kind and the tool.
+    found: BTreeMap<(String, String), Looked>,
     /// Made when the first program that takes one is found.
     settings: BTreeMap<String, Arc<SettingsFolder>>,
     #[cfg(any(test, feature = "testing"))]
@@ -197,19 +202,65 @@ impl Tools {
         }
     }
 
-    pub fn get(&self, kind: &str) -> Result<Arc<Tool>, String> {
+    /// Every program of a kind, as it was found.
+    pub fn get(&self, kind: &str, declared: Option<&ServiceProgram>) -> Toolset {
+        let Some(declared) = declared else {
+            return Toolset {
+                main: Err("it has no program".into()),
+                others: BTreeMap::new(),
+            };
+        };
+        Toolset {
+            main: self.one(kind, &declared.tool),
+            others: declared
+                .tools
+                .iter()
+                .map(|t| (t.tool.clone(), self.one(kind, &t.tool)))
+                .collect(),
+        }
+    }
+
+    fn one(&self, kind: &str, tool: &str) -> Result<Arc<Tool>, String> {
         #[cfg(any(test, feature = "testing"))]
-        if let Some(program) = self.for_test.get(kind) {
+        if let Some(program) = self
+            .for_test
+            .get(&format!("{kind} {tool}"))
+            .or_else(|| self.for_test.get(kind))
+        {
             return Ok(Arc::new(Tool {
                 program: program.clone(),
                 env: Vec::new(),
                 settings: self.settings.get(kind).cloned(),
             }));
         }
-        self.found.get(kind).map_or_else(
-            || Err("its program has not been looked for yet".into()),
-            |(_, tool)| tool.clone(),
-        )
+        self.found
+            .get(&(kind.to_owned(), tool.to_owned()))
+            .map_or_else(
+                || Err("its program has not been looked for yet".into()),
+                |(_, tool)| tool.clone(),
+            )
+    }
+}
+
+/// The programs of one kind.
+#[derive(Debug, Clone)]
+pub(super) struct Toolset {
+    pub main: Result<Arc<Tool>, String>,
+    /// By the name of the tool.
+    pub others: BTreeMap<String, Result<Arc<Tool>, String>>,
+}
+
+impl Toolset {
+    /// The program that carries out `command`.
+    fn of(&self, declared: &ServiceProgram, command: &str) -> Result<Arc<Tool>, String> {
+        match declared.command(command).and_then(|c| c.tool.as_ref()) {
+            None => self.main.clone(),
+            Some(tool) => self
+                .others
+                .get(tool)
+                .cloned()
+                .unwrap_or_else(|| Err(format!("{tool} has not been looked for yet"))),
+        }
     }
 }
 
@@ -217,7 +268,7 @@ impl Tools {
 pub(super) struct Broker {
     pub supervisor: Supervisor,
     pub kind: Arc<ServiceKindDescriptor>,
-    pub tool: Result<Arc<Tool>, String>,
+    pub tools: Toolset,
     pub connection: ServiceConnectionId,
     pub endpoint: Arc<str>,
     /// What the call was allowed for.
@@ -234,22 +285,26 @@ pub(super) struct Broker {
 pub(super) struct Line {
     pub tool: Arc<Tool>,
     pub args: Vec<String>,
+    /// What Sorite sets to say where it goes.
+    pub env: Vec<(String, String)>,
 }
 
 /// `call` as it would be run, after every check that needs no process.
 pub(super) fn line(
     kind: &ServiceKindDescriptor,
-    tool: &Result<Arc<Tool>, String>,
+    tools: &Toolset,
     endpoint: &str,
     call: &ProgramCall,
     classes: &[ServiceClass],
 ) -> Result<Line, ContractError> {
     let declared = kind.program.as_ref().ok_or(ContractError::Unsupported)?;
     // What is not allowed is said before what is not installed.
+    let tool = tools.of(declared, &call.command);
     let settings = tool.as_ref().ok().and_then(|t| t.settings.as_ref());
     let settings = settings.map(|s| s.0.path().to_string_lossy());
     let args = declared.arguments(endpoint, settings.as_deref(), call, classes);
-    let tool = match (tool, &args) {
+    let env = declared.variables(&call.command, endpoint, settings.as_deref());
+    let tool = match (&tool, &args) {
         (Err(reason), Ok(_) | Err(ContractError::Unavailable { .. })) => {
             return Err(ContractError::Unavailable {
                 reason: reason.clone(),
@@ -259,7 +314,11 @@ pub(super) fn line(
         (Ok(tool), _) => Arc::clone(tool),
     };
     let args = args?;
-    Ok(Line { tool, args })
+    Ok(Line {
+        tool,
+        args,
+        env: env?,
+    })
 }
 
 pub(super) fn owner(
@@ -292,23 +351,31 @@ impl Broker {
     }
 
     fn run(&self, request: ExecRequest) -> Result<ExecEnd, ContractError> {
-        let Line { tool, args } = line(
+        let Line { tool, args, env } = line(
             &self.kind,
-            &self.tool,
+            &self.tools,
             &self.endpoint,
             &request.call,
             &self.classes,
         )?;
-        let input = match &request.input {
-            None => None,
-            Some(field) => {
-                Some(
-                    self.secrets
-                        .get(field)
-                        .ok_or_else(|| ContractError::Unavailable {
-                            reason: "a secret it needs has no value".into(),
-                        })?,
-                )
+        let input = match (&request.input, request.body) {
+            (None, None) => None,
+            (None, Some(body)) if body.bytes().len() <= MAX_EXEC_INPUT => Some(body),
+            (None, Some(_)) => return Err(ContractError::limit("the input of a program")),
+            (Some(_), Some(_)) => {
+                return Err(ContractError::invalid(
+                    "input",
+                    "a secret or a text, not both",
+                ));
+            }
+            (Some(field), None) => {
+                let secret = self
+                    .secrets
+                    .get(field)
+                    .ok_or_else(|| ContractError::Unavailable {
+                        reason: "a secret it needs has no value".into(),
+                    })?;
+                Some(ExecBody::new(secret.into_bytes()))
             }
         };
         let folder = tool.folder();
@@ -321,6 +388,7 @@ impl Broker {
         spec.env = tool
             .env
             .iter()
+            .chain(&env)
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
             .collect();
         if input.is_some() {
@@ -370,7 +438,7 @@ impl Broker {
             // call past its cancellation.
             let _ = std::thread::Builder::new()
                 .name("services-input".into())
-                .spawn(move || pipe.write_all(value.as_bytes()));
+                .spawn(move || pipe.write_all(value.bytes()));
         }
         let (done, ended) = std::sync::mpsc::channel::<()>();
         if let Some((sink, outputs)) = outputs {
@@ -451,7 +519,12 @@ impl Ide {
                     .values()
                     .any(|c| c.kind == **id)
             })
-            .filter_map(|(id, k)| Some((id.clone(), k.descriptor.program.as_ref()?.tool.clone())))
+            .filter_map(|(id, k)| Some((id, k.descriptor.program.as_ref()?)))
+            .flat_map(|(id, p)| {
+                std::iter::once(&p.tool)
+                    .chain(p.tools.iter().map(|t| &t.tool))
+                    .map(|tool| (id.clone(), tool.clone()))
+            })
             .collect();
         if wanted.is_empty() {
             return;
@@ -463,16 +536,17 @@ impl Ide {
                 .kinds
                 .get(&kind)
                 .and_then(|k| k.descriptor.program.as_ref())
-                .is_some_and(|p| !p.settings_args.is_empty());
+                .is_some_and(ServiceProgram::takes_settings);
             let settings = takes_settings
                 .then(|| self.service_connections.tools.settings_of(&kind))
                 .flatten();
             let tools = &self.service_connections.tools;
-            if tools.found.get(&kind).is_some_and(|(at, _)| *at == now) {
+            let key = (kind, tool);
+            if tools.found.get(&key).is_some_and(|(at, _)| *at == now) {
                 continue;
             }
             let found =
-                self.resolve_tool_outside_folders(&tool, "a service")
+                self.resolve_tool_outside_folders(&key.1, "a service")
                     .map(|(chosen, env)| {
                         Arc::new(Tool {
                             program: chosen.executable,
@@ -481,12 +555,12 @@ impl Ide {
                         })
                     });
             if let Err(why) = &found {
-                log::info!("no program for the service {kind}: {why}");
+                log::info!("no program for the service {}: {why}", key.0);
             }
             self.service_connections
                 .tools
                 .found
-                .insert(kind, (now, found));
+                .insert(key, (now, found));
         }
     }
 

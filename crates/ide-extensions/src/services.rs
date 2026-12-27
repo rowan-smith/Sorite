@@ -5,8 +5,9 @@
 //! neither runs nor reaches anything.
 
 use ide_contracts::{
-    QualifiedId, ServiceAction, ServiceConnectionKind, ServiceFacet, ServiceKindDescriptor,
-    ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunType, ServiceStream,
+    QualifiedId, ServiceAction, ServiceConnectionKind, ServiceFacet, ServiceFileKind,
+    ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunType,
+    ServiceStream,
 };
 use serde::Deserialize;
 
@@ -49,6 +50,9 @@ pub struct ServiceContribution {
     /// What a run configuration can start in it.
     #[serde(default)]
     pub run_types: Vec<ServiceRunType>,
+    /// Files of the workspace that describe its resources.
+    #[serde(default)]
+    pub files: Vec<ServiceFileKind>,
 }
 
 impl ServiceContribution {
@@ -69,6 +73,7 @@ impl ServiceContribution {
             access_note: self.access_note.clone(),
             program: self.program.clone(),
             run_types: self.run_types.clone(),
+            files: self.files.clone(),
         })
     }
 }

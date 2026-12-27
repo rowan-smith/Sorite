@@ -3,12 +3,13 @@
 //! environment:
 //!
 //! - `<command>.out`, `<command>.err` and `<command>.code`: the answer to
-//!   `version`, `context`, `container`, `image`, `volume` or `network`.
+//!   `version`, `info`, `context`, `container`, `image`, `volume` or
+//!   `network`.
 //! - `<command>.late`: while it exists, the answer that was read is held
 //!   back, and `<command>.read` says that it was.
 //! - `container-<word>.out` and so on: the same for `container start`,
-//!   `container inspect` and the others, and for `volume inspect`, but not
-//!   for `ls`.
+//!   `container inspect` and the others, and for `volume inspect` and
+//!   `image inspect`, but not for `ls`.
 //!   Without files they say nothing and end well.
 //! - `container-<word>.then`: becomes `container.out`, as if the engine had
 //!   done it.
@@ -21,17 +22,23 @@
 //!   events until there is a file `logs.end`.
 //! - `events.out`: what `events` says. It goes on with what is added to
 //!   the file, until there is a file `events.end`.
+//! - It is Docker Compose too: `compose-config.out`, `compose-up.out` and
+//!   so on, `compose-try-up.out` with `--dry-run` and
+//!   `compose-profiles.out` for `config --profiles`. `compose-up.in` is
+//!   what it was given to read, and `calls` holds `set NAME=value` for the
+//!   variables that direct it.
 //! - `wait`: while it exists, no answer is given.
 //! - `calls`: every argument list it was started with is added here, one
 //!   argument on each line and an empty line after each list. The
 //!   environment follows as `env NAME`.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 8] = [
     "version",
+    "info",
     "context",
     "container",
     "image",
@@ -91,6 +98,24 @@ fn exec(folder: &Path, args: &[String]) -> i32 {
     0
 }
 
+const COMPOSE: [&str; 7] = ["config", "up", "down", "start", "stop", "restart", "logs"];
+
+/// The name of what Compose was asked for, if this is Compose now.
+fn compose(args: &[String]) -> Option<String> {
+    let has = |a: &str| args.iter().any(|x| x == a);
+    if !has("--progress=json") && !has("--ansi=never") {
+        return None;
+    }
+    let word = args.iter().find(|a| COMPOSE.contains(&a.as_str()))?;
+    Some(if has("--profiles") {
+        "compose-profiles".into()
+    } else if has("--dry-run") {
+        format!("compose-try-{word}")
+    } else {
+        format!("compose-{word}")
+    })
+}
+
 fn main() {
     let folder = std::env::current_exe()
         .ok()
@@ -98,8 +123,13 @@ fn main() {
         .unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut said: String = args.iter().map(|a| format!("{a}\n")).collect();
-    for (name, _) in std::env::vars_os() {
-        said += &format!("env {}\n", name.to_string_lossy());
+    let compose = compose(&args);
+    for (name, value) in std::env::vars_os() {
+        let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
+        said += &format!("env {name}\n");
+        if compose.is_some() && (name.starts_with("DOCKER_") || name.starts_with("COMPOSE_")) {
+            said += &format!("set {name}={value}\n");
+        }
     }
     let calls = std::fs::OpenOptions::new()
         .create(true)
@@ -114,7 +144,19 @@ fn main() {
     let at = args.iter().position(|a| COMMANDS.contains(&a.as_str()));
     let command = at.map_or("none", |i| args[i].as_str());
     let word = at.and_then(|i| args.get(i + 1)).map_or("", String::as_str);
+    if let Some(name) = &compose
+        && args.iter().any(|a| a == "--file=-")
+    {
+        let mut given = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut given);
+        let _ = std::fs::write(folder.join(format!("{name}.in")), given);
+    }
     match (command, word) {
+        _ if compose.as_deref() == Some("compose-logs") => {
+            follow(&folder, "compose-logs");
+            std::process::exit(0);
+        }
+        _ if compose.is_some() => {}
         ("events", _) => {
             follow(&folder, "events");
             std::process::exit(1);
@@ -126,7 +168,9 @@ fn main() {
         ("container", "exec") => std::process::exit(exec(&folder, &args)),
         _ => {}
     }
-    let command = &if matches!(command, "container" | "volume") && word != "ls" {
+    let command = &if let Some(name) = compose {
+        name
+    } else if matches!(command, "container" | "volume" | "image") && word != "ls" {
         format!("{command}-{word}")
     } else {
         command.to_owned()

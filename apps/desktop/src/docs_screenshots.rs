@@ -3903,6 +3903,116 @@ fn bundled_service(theme: &str) {
     containers(&mut h, theme);
 }
 
+/// A project that a file of the workspace describes: what the file says,
+/// what starting it would do, how the file is read, and scaling. Needs an
+/// engine and the images of `tools/docs/services-demo.sh`.
+fn compose_project(theme: &str) {
+    use ide_core::contracts::ServiceClass;
+    use ide_core::services::ConnectionState;
+    use ide_workbench::model::services::{Pick, SERVICES_VIEW};
+    let ws = example(theme, "rust")
+        .file(
+            "compose.yaml",
+            "name: bookshop\n\
+             services:\n\
+             \x20 web:\n\
+             \x20   image: shop-web:1.4\n\
+             \x20   command: [\"/app\"]\n\
+             \x20   depends_on: [api]\n\
+             \x20 api:\n\
+             \x20   image: shop-api:1.4\n\
+             \x20   command: [\"/app\"]\n\
+             \x20   environment:\n\
+             \x20     LOG_LEVEL: ${LOG_LEVEL:-info}\n\
+             \x20   volumes: [\"./prices:/prices:ro\", \"orders:/orders\"]\n\
+             volumes:\n\
+             \x20 orders:\n",
+        )
+        .file("prices/today.txt", "9.99\n");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("compose.yaml"));
+    let kind = h.state().ide.service_kinds()[0].descriptor.id.clone();
+    h.state_mut().shell.change_layout(|l| l.panel_height = 520);
+    h.state_mut().show_view(SERVICES_VIEW);
+    settle(&mut h);
+    h.get_by_label("Add Service…").click();
+    settle(&mut h);
+    h.get_by_label("Save").click();
+    wait_until(&mut h, "the question", |app| {
+        app.services.connections.ticked.is_some()
+    });
+    settle(&mut h);
+    h.get_by_label("Allow").click();
+    wait_until(&mut h, "the engine", |app| {
+        matches!(
+            app.ide.service_connections()[0].state,
+            ConnectionState::Connected(_)
+        ) && !app.ide.service_files(kind.as_str()).is_empty()
+    });
+    let id = h.state().ide.service_connections()[0].id;
+    for class in ServiceClass::ALL {
+        h.state_mut().ide.service_allow_for_test(id, class);
+    }
+    let row = |app: &SoriteApp, label: &str| {
+        let rows = app.services.view.built();
+        rows.iter().position(|r| r.label == label)
+    };
+    let choose = |h: &mut Harness<'static, SoriteApp>, label: &str, open: bool| {
+        wait_until(h, label, |app| row(app, label).is_some());
+        let at = row(h.state(), label).unwrap();
+        let view = &mut h.state_mut().services.view;
+        let key = view.built()[at].key.clone();
+        view.pick(at, Pick::Only);
+        if open {
+            view.toggle(&key);
+        }
+        wait_until(h, "its detail", |app| app.ide.service_counts().running == 0);
+        settle(h);
+    };
+    let question = |h: &mut Harness<'static, SoriteApp>, action: &str| {
+        let app = h.state_mut();
+        app.services.view.act(&mut app.ide, action);
+        assert_eq!(app.services.view.message, None);
+        wait_until(h, action, |app| app.ide.service_confirmation().is_some());
+        settle(h);
+        h.state().ide.service_confirmation().unwrap().id
+    };
+    let done = |h: &mut Harness<'static, SoriteApp>| {
+        wait_until(h, "it to end", |app| {
+            let all = app.ide.service_operations(id);
+            all.last().is_some_and(|o| !o.state.is_live()) && app.ide.service_counts().running == 0
+        });
+        settle(h);
+    };
+    choose(&mut h, "Compose projects", true);
+    choose(&mut h, "bookshop", true);
+    shoot(&mut h, "guides/services/compose", theme);
+
+    h.get_by_label("File Settings…").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/services/compose-settings", theme);
+    h.state_mut().services.view.form = None;
+    settle(&mut h);
+
+    let asked = question(&mut h, "compose-up");
+    shoot(&mut h, "guides/services/compose-plan", theme);
+    h.state_mut().ide.service_confirm(asked).unwrap();
+    done(&mut h);
+    choose(&mut h, "api", false);
+    let app = h.state_mut();
+    app.services.view.act(&mut app.ide, "compose-scale");
+    settle(&mut h);
+    shoot(&mut h, "guides/services/compose-scale", theme);
+    h.state_mut().services.view.form = None;
+    settle(&mut h);
+
+    choose(&mut h, "bookshop", false);
+    let asked = question(&mut h, "compose-down");
+    shoot(&mut h, "guides/services/compose-down", theme);
+    h.state_mut().ide.service_confirm(asked).unwrap();
+    done(&mut h);
+}
+
 /// What can be done with a container, on the connection of
 /// [`bundled_service`].
 fn containers(h: &mut Harness<'static, SoriteApp>, theme: &str) {
@@ -4711,6 +4821,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("architecture/services/services", services, BOTH),
     ("architecture/services/suggested", service_connections, BOTH),
     ("guides/services/add", bundled_service, BOTH),
+    ("guides/services/compose", compose_project, BOTH),
     (
         "architecture/services/terminal-question",
         service_runs,

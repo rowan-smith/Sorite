@@ -42,7 +42,12 @@ resource_kinds = [
   { id = "engine", title = "Engine", icon = "gear" },
   { id = "projects", title = "Compose projects", icon = "folder" },
   { id = "project", title = "Compose project", icon = "list" },
+  { id = "project-file", title = "Compose project", icon = "list" },
+  { id = "project-new", title = "Compose project", icon = "list" },
+  { id = "project-unread", title = "Compose file", icon = "file" },
   { id = "compose-service", title = "Compose service", icon = "folder" },
+  { id = "service-file", title = "Compose service", icon = "folder" },
+  { id = "service-new", title = "Compose service", icon = "folder" },
   { id = "containers", title = "Containers", icon = "folder" },
   { id = "container", title = "Container", icon = "terminal" },
   { id = "container-paused", title = "Container", icon = "terminal" },
@@ -60,7 +65,7 @@ resource_kinds = [
 id = "start"
 title = "Start"
 icon = "play"
-kinds = ["container-stopped"]
+kinds = ["container-stopped", "project", "project-file", "compose-service", "service-file"]
 classes = ["operate"]
 may_need = ["execute"]
 placement = ["toolbar", "context_menu", "inline"]
@@ -79,7 +84,7 @@ max_nodes = 50
 id = "stop"
 title = "Stop"
 icon = "stop"
-kinds = ["container", "container-paused"]
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
 classes = ["operate"]
 placement = ["toolbar", "context_menu", "inline"]
 max_nodes = 50
@@ -87,7 +92,7 @@ max_nodes = 50
 [[contributes.services.actions]]
 id = "restart"
 title = "Restart"
-kinds = ["container"]
+kinds = ["container", "project", "project-file", "compose-service", "service-file"]
 classes = ["operate"]
 may_need = ["execute"]
 placement = ["context_menu"]
@@ -139,10 +144,67 @@ placement = ["context_menu"]
 confirm = "Its programs end at once. The container, and what was written inside it, are deleted. Volumes and the image stay."
 max_nodes = 50
 
+# A Compose project, or a service of one. `project` and `compose-service`
+# have containers and no file here, `-file` have both, and `-new` have only
+# a file so far. What starts something shows its plan first.
+[[contributes.services.actions]]
+id = "compose-up"
+title = "Start as Described…"
+icon = "play"
+kinds = ["project-file", "project-new", "service-file", "service-new"]
+classes = ["operate", "execute"]
+may_need = ["destroy"]
+placement = ["toolbar", "context_menu", "inline"]
+confirm = "Compose brings it to what its file says. Programs of its images then run on the engine."
+
+[[contributes.services.actions]]
+id = "compose-rebuild"
+title = "Build Again and Start…"
+kinds = ["project-file", "project-new", "service-file", "service-new"]
+classes = ["operate", "execute"]
+may_need = ["destroy"]
+placement = ["context_menu"]
+confirm = "Its images are built again, which runs what their Dockerfiles say, and it is started with them."
+
+[[contributes.services.actions]]
+id = "compose-scale"
+title = "Scale…"
+kinds = ["service-file", "service-new"]
+classes = ["operate", "execute"]
+may_need = ["destroy"]
+placement = ["context_menu"]
+confirm = "Containers are added or removed until there are as many."
+fields = [
+  { id = "count", title = "Containers", kind = "number", required = true, hint = "For example 3" },
+]
+
+[[contributes.services.actions]]
+id = "compose-down"
+title = "Take Down…"
+icon = "close"
+kinds = ["project", "project-file"]
+classes = ["operate"]
+may_need = ["destroy"]
+placement = ["context_menu"]
+confirm = "Its containers and networks are deleted, with what was written inside the containers. Volumes and images stay."
+
 [[contributes.services.streams]]
 id = "logs"
 title = "Logs"
-kinds = ["container", "container-paused", "container-stopped"]
+kinds = ["container", "container-paused", "container-stopped", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.files]]
+id = "compose"
+title = "Compose file"
+names = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]
+with = ["compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"]
+with_field = "files"
+fields = [
+  { id = "files", title = "Other files", kind = "files", hint = "One on each line, each changes those before it. Empty for the usual override file" },
+  { id = "env", title = "Files with variables", kind = "files", hint = "One on each line. Empty for .env" },
+  { id = "profiles", title = "Profiles", kind = "text", hint = "With a comma between them" },
+  { id = "name", title = "Project name", kind = "text", hint = "Empty for the one Compose chooses" },
+]
 
 [[contributes.services.facets]]
 id = "state"
@@ -191,6 +253,13 @@ refuse_env = ["DOCKER_*", "BUILDX_*", "BUILDKIT_*", "COMPOSE_*", "HTTP_PROXY", "
 [[contributes.services.program.commands]]
 id = "version"
 words = ["version"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+# Which engine it is.
+[[contributes.services.program.commands]]
+id = "info"
+words = ["info"]
 classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 
@@ -267,6 +336,12 @@ classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 
 [[contributes.services.program.commands]]
+id = "image"
+words = ["image", "inspect"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
+
+[[contributes.services.program.commands]]
 id = "volumes"
 words = ["volume", "ls"]
 classes = ["inspect"]
@@ -298,3 +373,89 @@ words = ["--context", "default", "context", "inspect"]
 classes = ["inspect"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify"]
 local = true
+
+# Compose is run by itself and not as a plugin of `docker`. Only these
+# variables say where it goes and what it may fetch. A project's own `.env`
+# is named when the file is resolved and never read again: Compose would
+# take settings of its own from it too.
+[[contributes.services.program.tools]]
+tool = "docker-compose"
+env = { DOCKER_HOST = "{endpoint}", DOCKER_CONFIG = "{settings}", COMPOSE_DISABLE_ENV_FILE = "true", COMPOSE_EXPERIMENTAL_GIT_REMOTE = "false", COMPOSE_EXPERIMENTAL_OCI_REMOTE = "false", COMPOSE_MENU = "false" }
+
+[[contributes.services.program.commands]]
+id = "compose-config"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["config"]
+classes = ["inspect"]
+refuse = ["--output", "-o", "--lock-image-digests", "--resolve-image-digests"]
+
+# What a change would do. Nothing is done, built or fetched.
+[[contributes.services.program.commands]]
+id = "compose-try-up"
+tool = "docker-compose"
+words = ["--dry-run", "--progress=json"]
+then = ["up", "--detach", "--no-build", "--pull=never", "--no-deps", "--remove-orphans=false"]
+classes = ["inspect"]
+refuse = ["--dry-run", "--build", "--pull", "--remove-orphans"]
+
+[[contributes.services.program.commands]]
+id = "compose-try-down"
+tool = "docker-compose"
+words = ["--dry-run", "--progress=json"]
+then = ["down", "--remove-orphans=false"]
+classes = ["inspect"]
+refuse = ["--dry-run", "--volumes", "-v", "--rmi", "--remove-orphans"]
+
+# This one cannot replace a container, whatever changed since.
+[[contributes.services.program.commands]]
+id = "compose-up"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["up", "--detach", "--no-recreate", "--remove-orphans=false"]
+classes = ["operate", "execute"]
+refuse = ["--no-recreate", "--force-recreate", "--renew-anon-volumes", "-V", "--remove-orphans"]
+
+[[contributes.services.program.commands]]
+id = "compose-replace"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["up", "--detach", "--remove-orphans=false"]
+classes = ["operate", "execute", "destroy"]
+refuse = ["--renew-anon-volumes", "-V", "--remove-orphans"]
+
+[[contributes.services.program.commands]]
+id = "compose-down"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["down", "--remove-orphans=false"]
+classes = ["operate", "destroy"]
+refuse = ["--volumes", "-v", "--rmi", "--remove-orphans"]
+
+[[contributes.services.program.commands]]
+id = "compose-start"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["start"]
+classes = ["operate"]
+
+[[contributes.services.program.commands]]
+id = "compose-stop"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["stop"]
+classes = ["operate"]
+
+[[contributes.services.program.commands]]
+id = "compose-restart"
+tool = "docker-compose"
+words = ["--progress=json"]
+then = ["restart"]
+classes = ["operate"]
+
+[[contributes.services.program.commands]]
+id = "compose-logs"
+tool = "docker-compose"
+words = ["--ansi=never"]
+then = ["logs", "--follow", "--timestamps", "--no-color"]
+classes = ["inspect"]

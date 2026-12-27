@@ -1035,7 +1035,10 @@ impl Ide {
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
             hosting: hosting::HostingState::new(),
-            service_connections: services::ServicesState::load(paths.service_connections()),
+            service_connections: services::ServicesState::load(
+                paths.service_connections(),
+                paths.service_files(),
+            ),
             analysis: analysis::AnalysisState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),

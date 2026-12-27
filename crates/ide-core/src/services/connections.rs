@@ -55,6 +55,10 @@ pub struct Access {
     /// say, and then it may only be read.
     #[serde(default)]
     pub endpoint: Option<String>,
+    /// Which service answered first after it was allowed, when the service
+    /// says such a thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     pub classes: BTreeSet<ServiceClass>,
 }
 
@@ -332,8 +336,9 @@ impl Connection {
 }
 
 impl ServicesState {
-    pub(crate) fn load(path: PathBuf) -> Self {
+    pub(crate) fn load(path: PathBuf, files: PathBuf) -> Self {
         let mut state = Self::default();
+        state.files = super::files::Files::new(files);
         state.store = Store::new(path);
         if let Some(stored) = state.store.changed() {
             for s in stored {
@@ -398,6 +403,8 @@ impl ServicesState {
             }
             let Some(c) = self.connections.get_mut(&id) else {
                 self.connections.insert(id, Connection::of(s));
+                // The first of its kind: nobody looked for its files yet.
+                self.files.look_again();
                 Self::changed(cx, id, Vec::new());
                 continue;
             };
@@ -448,6 +455,7 @@ impl ServicesState {
             self.asking = None;
         }
         if self.connections.remove(&id).is_some() {
+            self.files.look_again();
             Self::changed(cx, id, Vec::new());
             cx.mark(Invalidation::Presentation);
         }
@@ -542,6 +550,49 @@ impl ServicesState {
             id,
             format!("It leads to {now} now. You allowed {before}."),
         );
+    }
+
+    /// Another service has taken the place of the one the person allowed.
+    pub(super) fn exchanged(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
+        let at = self
+            .connections
+            .get(&id)
+            .map(|c| c.allowed_place().to_owned())
+            .unwrap_or_default();
+        self.withdraw(
+            cx,
+            id,
+            format!("Another service answers at {at} now than the one you allowed."),
+        );
+    }
+
+    /// Whether the service that answered is the one the person allowed.
+    /// The first that answers after they did is remembered.
+    pub(super) fn recognised(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ServiceConnectionId,
+        identity: Option<String>,
+    ) -> bool {
+        let Some(access) = self
+            .connections
+            .get_mut(&id)
+            .and_then(|c| c.access.as_mut())
+        else {
+            return true;
+        };
+        match (&access.identity, identity) {
+            (Some(known), now) if now.as_ref() != Some(known) => {
+                self.exchanged(cx, id);
+                false
+            }
+            (None, Some(now)) => {
+                access.identity = Some(now);
+                self.keep_or_say(id);
+                true
+            }
+            _ => true,
+        }
     }
 
     fn ask(&mut self, cx: &mut Cx<'_>, id: ServiceConnectionId) {
@@ -655,6 +706,12 @@ impl ServicesState {
         let access = Access {
             install: self.install_of(&c.kind),
             target: request.target,
+            // Allowing more for the same service keeps which it is.
+            identity: c
+                .access
+                .as_ref()
+                .filter(|a| a.endpoint == request.endpoint)
+                .and_then(|a| a.identity.clone()),
             endpoint: request.endpoint,
             // Anything else needs reading too.
             classes: classes
@@ -1177,6 +1234,7 @@ impl Ide {
                     install,
                     target,
                     endpoint,
+                    identity: None,
                     classes: BTreeSet::from([ServiceClass::Inspect]),
                 })
                 .classes

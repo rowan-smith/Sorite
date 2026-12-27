@@ -325,6 +325,10 @@ impl Made {
         for some in ids.lines().collect::<Vec<_>>().chunks(200) {
             docker(&[&["container", "rm", "--force"], some].concat());
         }
+        let networks = docker(&["network", "ls", "-q", "--filter", &label]);
+        for network in networks.lines() {
+            docker(&["network", "rm", network]);
+        }
         let volumes = docker(&["volume", "ls", "-q", "--filter", &label]);
         for volume in volumes.lines() {
             docker(&["volume", "rm", volume]);
@@ -1120,4 +1124,400 @@ fn a_planted_secret_stays_in_the_details() {
         .output()
         .unwrap();
     assert!(kept.stdout.is_empty());
+}
+
+/// Ask for an action and return what the person reads before agreeing.
+fn asked(
+    ide: &mut Ide,
+    c: ServiceConnectionId,
+    action: &str,
+    node: &NodeId,
+    input: &[(&str, &str)],
+) -> ide_core::services::ServiceConfirmation {
+    let since = Instant::now();
+    let input = input
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    ide.service_invoke_with(c, action, std::slice::from_ref(node), &input)
+        .unwrap();
+    wait(ide, "the question", |ide| {
+        assert!(
+            !ide.service_operations(c)
+                .iter()
+                .any(|o| matches!(&o.state, OperationState::Failed(_))),
+            "{:?}",
+            ide.service_operations(c)
+        );
+        ide.service_confirmation().is_some()
+    });
+    let q = ide.service_confirmation().cloned().unwrap();
+    println!(
+        "{action}: asked after {:?}: {:?} {:?} {:#?}",
+        since.elapsed(),
+        q.classes,
+        q.elevated,
+        q.changes
+    );
+    q
+}
+
+/// Agree, and return how it ended once the tree was read again.
+fn agreed(ide: &mut Ide, question: u64) -> OperationState {
+    let since = Instant::now();
+    let op = ide.service_confirm(question).unwrap();
+    wait(ide, "the end", |ide| {
+        let o = ide.service_operation(op).unwrap();
+        !o.state.is_live() && o.reconciled
+    });
+    let end = ide.service_operation(op).unwrap().state;
+    println!("{end:?} after {:?}", since.elapsed());
+    end
+}
+
+/// DS-011: two services described by a file start in order, say when they
+/// are ready, are followed, changed, scaled and stopped, and leave no
+/// container and no network. Each step is checked from outside.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_compose_project_does_what_its_plan_said_and_leaves_nothing() {
+    let Some(_engine) = engine() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("compose");
+    let image = made.shell_image(&base);
+    let project = made.0.clone();
+    let label = format!("labels: {{ sorite.test: {project} }}");
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let file = |word: &str| {
+        let text = format!(
+            r#"services:
+  web:
+    image: {image}
+    command: ["/bin/sh", "-c", "echo {word} $$SECRET_WORD; while :; do sleep 1; done"]
+    environment: [SECRET_WORD]
+    {label}
+    stop_grace_period: 1s
+    depends_on:
+      db: {{ condition: service_healthy }}
+  db:
+    image: {image}
+    command: ["/bin/sh", "-c", "sleep 1; : > /ready; while :; do sleep 1; done"]
+    {label}
+    stop_grace_period: 1s
+    volumes: ["data:/data"]
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "[ -e /ready ]"]
+      interval: 1s
+  tool:
+    image: {image}
+    profiles: [extra]
+volumes:
+  data: {{ {label} }}
+networks:
+  default: {{ {label} }}
+"#
+        );
+        std::fs::write(root.join("compose.yaml"), text).unwrap();
+    };
+    file("one");
+    // It names the project, and holds a trap: with this setting Compose
+    // deletes every container of the project that is not in the file.
+    std::fs::write(
+        root.join(".env"),
+        format!("COMPOSE_PROJECT_NAME={project}\nCOMPOSE_REMOVE_ORPHANS=true\nSECRET_WORD=plum\n"),
+    )
+    .unwrap();
+    let orphan = made.runs(
+        &image,
+        "orphan",
+        &[
+            "--label",
+            &format!("com.docker.compose.project={project}"),
+            "--label",
+            "com.docker.compose.service=old",
+            "--label",
+            "com.docker.compose.oneoff=False",
+        ],
+        "sleep 600",
+    );
+    let mut ide = session(&base);
+    let c = open(&mut ide, &orphan);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let node = NodeId::parse(&format!("p:{project}")).unwrap();
+    let of = |ide: &mut Ide| rows(ide, c, node.as_str(), "");
+    wait(&mut ide, "its services", |ide| {
+        rows(ide, c, "projects", &project);
+        let group = NodeId::parse("projects").unwrap();
+        let kind = ide.service_children(c, Some(&group)).and_then(|l| {
+            let n = l.nodes.iter().find(|n| n.id == node)?;
+            Some(n.kind.clone())
+        });
+        // The container that is there counts before the file is found.
+        kind.as_deref() == Some("project-file")
+            && of(ide) == ["db Not started", "old Running", "web Not started"]
+    });
+
+    let q = asked(&mut ide, c, "compose-up", &node, &[]);
+    let changes = q.changes.join("\n");
+    for told in [
+        format!("Container {project}-db-1: created and started"),
+        format!("Container {project}-web-1: created and started"),
+        format!("Network {project}_default: created"),
+        format!("Volume {project}_data: created"),
+    ] {
+        assert!(changes.contains(&told), "{told}: {changes}");
+    }
+    assert!(!format!("{q:?}").contains("plum"));
+    assert!(!q.classes.contains(&ServiceClass::Destroy));
+    // Nothing of it exists before the person agrees.
+    let filter = format!("label=com.docker.compose.project={project}");
+    let there = |what: &str| {
+        docker(&[what, "ls", "-q", "--filter", &filter])
+            .lines()
+            .count()
+    };
+    assert_eq!(
+        (there("container"), there("network"), there("volume")),
+        (1, 0, 0)
+    );
+    let end = agreed(&mut ide, q.id);
+    assert_eq!(end, OperationState::Completed("2 containers run".into()));
+    wait(&mut ide, "it to be ready", |ide| {
+        of(ide) == ["db Running", "old Running", "web Running"]
+    });
+    assert_eq!(
+        (there("container"), there("network")),
+        (3, 1),
+        "the orphan stays"
+    );
+    let health = format!("{project}-db-1");
+    assert_eq!(
+        docker(&["inspect", &health, "--format", "{{.State.Health.Status}}"]),
+        "healthy"
+    );
+
+    let s = ide.service_open_stream(c, &node, "logs").unwrap();
+    ide.service_streams_shown(&[s].into());
+    let channel = ide.service_stream(s).unwrap().channel.clone();
+    wait(&mut ide, "its logs", |ide| {
+        ide.service_streams_shown(&[s].into());
+        kept(ide, &channel).contains(&"web-1 | one plum".to_owned())
+    });
+
+    // As described already: nothing to do.
+    let q = asked(&mut ide, c, "compose-up", &node, &[]);
+    assert!(
+        q.changes.iter().all(|l| l.ends_with("stays as it is")),
+        "{:?}",
+        q.changes
+    );
+    // The file changes while the person reads.
+    file("two");
+    let end = agreed(&mut ide, q.id);
+    assert!(matches!(end, OperationState::Failed(_)), "{end:?}");
+    let web = format!("{project}-web-1");
+    let started = |name: &str| docker(&["inspect", name, "--format", "{{.Id}}"]);
+    let (web_before, db_before) = (started(&web), started(&health));
+    let end = {
+        // The refusal above stays in the list.
+        ide.service_invoke(c, "compose-up", std::slice::from_ref(&node))
+            .unwrap();
+        wait(&mut ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let q = ide.service_confirmation().cloned().unwrap();
+        assert!(q.classes.contains(&ServiceClass::Destroy), "{q:?}");
+        let replaced = format!("Container {web}: replaced");
+        assert!(q.changes.iter().any(|l| l.starts_with(&replaced)), "{q:?}");
+        agreed(&mut ide, q.id)
+    };
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+    assert_ne!(started(&web), web_before);
+    assert_eq!(started(&health), db_before, "what did not change stays");
+
+    // Two of one service.
+    let service = NodeId::parse(&format!("s:{}:{project}web", project.len())).unwrap();
+    let input = [("count".to_owned(), "2".to_owned())].into();
+    ide.service_invoke_with(c, "compose-scale", std::slice::from_ref(&service), &input)
+        .unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let q = ide.service_confirmation().cloned().unwrap();
+    println!("{:#?}", q.changes);
+    agreed(&mut ide, q.id);
+    assert_eq!(there("container"), 4);
+
+    // One service stops, the others go on; then all, and again.
+    let end = act(&mut ide, c, "stop", &service);
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+    wait(&mut ide, "it to stop", |ide| {
+        of(ide) == ["db Running", "old Running", "web Stopped"]
+    });
+    let end = act(&mut ide, c, "start", &service);
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+    wait(&mut ide, "it to run", |ide| {
+        of(ide) == ["db Running", "old Running", "web Running"]
+    });
+
+    ide.service_invoke(c, "compose-down", std::slice::from_ref(&node))
+        .unwrap();
+    wait(&mut ide, "the question", |ide| {
+        ide.service_confirmation().is_some()
+    });
+    let q = ide.service_confirmation().cloned().unwrap();
+    println!("{:#?}", q.changes);
+    assert_eq!(q.classes, [ServiceClass::Operate, ServiceClass::Destroy]);
+    let network = format!("Network {project}_default: removed");
+    assert!(q.changes.contains(&network), "{q:?}");
+    assert_eq!(q.changes.len(), 4, "the volume and the other one stay");
+    assert_eq!(there("container"), 4, "not before it is agreed to");
+    let end = agreed(&mut ide, q.id);
+    assert_eq!(
+        end,
+        OperationState::Completed(
+            "Taken down. 1 container that Compose does not know stays".into()
+        )
+    );
+    assert_eq!(
+        (there("container"), there("network"), there("volume")),
+        (1, 0, 1)
+    );
+    wait(&mut ide, "it to be gone", |ide| {
+        of(ide) == ["db Not started", "old Running", "web Not started"]
+    });
+}
+
+/// Whether anybody knocked at this door since it was opened.
+fn knocked(door: &std::net::TcpListener) -> bool {
+    door.set_nonblocking(true).unwrap();
+    door.accept().is_ok()
+}
+
+/// DS-011: until the person agrees, nothing is run, built or fetched for a
+/// file that asks for all of it, and what is unusual is said.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_plan_runs_builds_and_fetches_nothing() {
+    let Some(_engine) = engine() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("plan");
+    let image = made.shell_image(&base);
+    let project = made.0.clone();
+    let label = format!("labels: {{ sorite.test: {project} }}");
+    let root = base.join("shop");
+    std::fs::create_dir(&root).unwrap();
+    let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = registry.local_addr().unwrap();
+    let ran = base.join("provider-ran");
+    let program = root.join("provider");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", ran.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(
+        root.join("Dockerfile"),
+        format!("FROM {image}\nCOPY word /word\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("word"), "built\n").unwrap();
+    std::fs::write(root.join(".env"), "PLUM=from-the-environment\n").unwrap();
+    let write = |services: &str| {
+        let text = format!(
+            "name: {project}\nservices:\n{services}\nnetworks:\n  default: {{ {label} }}\nsecrets:\n  plum: {{ environment: PLUM }}\n"
+        );
+        std::fs::write(root.join("compose.yaml"), text).unwrap();
+    };
+    write(&format!(
+        "  far:\n    image: {place}/nothing:1\n    {label}"
+    ));
+
+    let running = made.runs(&image, "other", &[], "sleep 600");
+    let mut ide = session(&base);
+    let c = open(&mut ide, &running);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let node = NodeId::parse(&format!("p:{project}")).unwrap();
+    wait(&mut ide, "the project", |ide| {
+        rows(ide, c, "projects", &project) == [format!("{project} Not started")]
+    });
+    let q = asked(&mut ide, c, "compose-up", &node, &[]);
+    assert_eq!(
+        q.changes,
+        [
+            format!("Image {place}/nothing:1: downloaded"),
+            "Service far: created and started".to_owned()
+        ]
+    );
+    ide.service_decline();
+    assert!(
+        !knocked(&registry),
+        "a registry was asked before it was agreed to"
+    );
+
+    // A program of this computer that Compose would start even to say what
+    // it would do.
+    write(&format!(
+        "  tool:\n    provider: {{ type: {} }}\n  web:\n    image: {image}\n    {label}",
+        program.display()
+    ));
+    ide.service_invoke(c, "compose-up", std::slice::from_ref(&node))
+        .unwrap();
+    wait(&mut ide, "the refusal", |ide| {
+        let all = ide.service_operations(c);
+        all.iter()
+            .any(|o| matches!(&o.state, OperationState::Failed(w) if w.contains("`provider`")))
+    });
+    assert!(!ran.exists(), "a program of the file ran");
+
+    // Built here, with a folder of this computer and a secret from `.env`.
+    write(&format!(
+        "  web:\n    build: .\n    image: {project}:built\n    {label}\n    network_mode: none\n    secrets: [plum]\n    volumes: [\"./word:/mine\"]\n    command: [\"/bin/sh\", \"-c\", \"read a < /word; read b < /run/secrets/plum || :; echo $$a $$b; sleep 600\"]"
+    ));
+    let question = |ide: &mut Ide| {
+        ide.service_invoke(c, "compose-up", std::slice::from_ref(&node))
+            .unwrap();
+        wait(ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        let q = ide.service_confirmation().cloned().unwrap();
+        println!("{:?} {:#?}", q.elevated, q.changes);
+        q
+    };
+    let q = question(&mut ide);
+    assert!(q.changes[0].contains(&format!("built from {}", root.display())));
+    let told = q.elevated.clone().unwrap();
+    assert!(
+        told.contains(&format!("can change {}/word", root.display())),
+        "{told}"
+    );
+    assert!(!format!("{q:?}").contains("from-the-environment"));
+    let built = format!("reference={project}:built");
+    let images = || docker(&["image", "ls", "-q", "--filter", &built]);
+    assert_eq!(images(), "", "nothing is built before it is agreed to");
+    let end = agreed(&mut ide, q.id);
+    assert_eq!(end, OperationState::Completed("1 container runs".into()));
+    let web = format!("{project}-web-1");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while docker(&["logs", &web]) != "built from-the-environment" {
+        assert!(Instant::now() < deadline, "{}", docker(&["logs", &web]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Nothing of it was written down.
+    let found = Command::new("grep")
+        .args(["-rl", "from-the-environment"])
+        .arg(base.join("config"))
+        .output()
+        .unwrap();
+    assert!(found.stdout.is_empty(), "{found:?}");
 }

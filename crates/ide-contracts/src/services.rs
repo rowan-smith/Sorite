@@ -8,7 +8,8 @@
 //! stay correct, and it starts no programs itself: it asks
 //! for a declared one through [`CallProgram`].
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -36,6 +37,106 @@ pub struct ConnectionContext {
     pub secrets: CallSecrets,
     /// Runs the declared program, for this call only. Since 1.3.
     pub program: CallProgram,
+    /// The files of the workspace the kind declares, in folders that may
+    /// run programs now. Since 1.5.
+    pub files: ServiceFiles,
+    /// What the person filled in for the action, checked against its
+    /// fields. Since 1.5.
+    pub input: Arc<BTreeMap<String, String>>,
+    /// The plan the person agreed to ([`ActionNeeds::plan`]). An action
+    /// that says one carries out exactly this, or nothing
+    /// (`ContractError::Stale`). Since 1.5.
+    pub agreed: Option<Arc<str>>,
+}
+
+/// A file of the workspace, by name. Since 1.5.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceFile {
+    /// Stays the same while the file is where it is.
+    pub id: String,
+    /// The [`crate::ServiceFileKind`].
+    pub kind: String,
+    /// Where it is, for people: inside its workspace folder.
+    pub label: String,
+}
+
+/// Where a file is and what is read with it. Every path was checked: it is
+/// inside the trusted folder, links followed. Since 1.5.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenedFile {
+    pub path: PathBuf,
+    /// The files read with it, in order.
+    pub with: Vec<PathBuf>,
+    /// What the person chose for it, but for fields of kind `files`.
+    pub settings: BTreeMap<String, String>,
+    /// The other fields of kind `files` the person filled in.
+    pub files: BTreeMap<String, Vec<PathBuf>>,
+}
+
+type Opener = dyn Fn(&str) -> Result<OpenedFile, ContractError> + Send + Sync;
+
+#[derive(Default)]
+struct FilesState {
+    list: Arc<[ServiceFile]>,
+    open: Option<Arc<Opener>>,
+    used: BTreeSet<String>,
+}
+
+/// The files of the workspace a call may use. The host notes which it did,
+/// and cancels the call when one of their folders may no longer run
+/// programs. Since 1.5.
+#[derive(Clone, Default)]
+pub struct ServiceFiles(Arc<Mutex<FilesState>>);
+
+impl ServiceFiles {
+    pub fn new(
+        list: Arc<[ServiceFile]>,
+        open: impl Fn(&str) -> Result<OpenedFile, ContractError> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(Mutex::new(FilesState {
+            list,
+            open: Some(Arc::new(open)),
+            used: BTreeSet::new(),
+        })))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FilesState> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn list(&self) -> Arc<[ServiceFile]> {
+        Arc::clone(&self.lock().list)
+    }
+
+    /// Use a file. Fails when it, or one read with it, is gone or leads
+    /// out of its folder.
+    pub fn open(&self, id: &str) -> Result<OpenedFile, ContractError> {
+        let open = {
+            let mut state = self.lock();
+            if !state.list.iter().any(|f| f.id == id) {
+                return Err(ContractError::Stale);
+            }
+            state.used.insert(id.to_owned());
+            state.open.as_ref().map(Arc::clone)
+        };
+        open.ok_or(ContractError::Cancelled)?(id)
+    }
+
+    /// For the host: whether the call used this one.
+    pub fn used(&self, id: &str) -> bool {
+        self.lock().used.contains(id)
+    }
+
+    /// The host calls this when the call has ended.
+    pub fn end(&self) {
+        self.lock().open = None;
+    }
+}
+
+impl std::fmt::Debug for ServiceFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ServiceFiles")
+    }
 }
 
 /// Most of a program's output one call keeps. With more, the call fails:
@@ -51,6 +152,30 @@ pub enum ExecOutput {
     Lines(LineSink),
 }
 
+/// Most a provider writes to the input of a program.
+pub const MAX_EXEC_INPUT: usize = MAX_EXEC_OUTPUT;
+
+/// Text for the input of a program. It may hold secrets, so it is never
+/// printed. Since 1.5.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ExecBody(Arc<[u8]>);
+
+impl ExecBody {
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
+        Self(bytes.into())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ExecBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ExecBody({} bytes)", self.0.len())
+    }
+}
+
 /// Run a declared command for this call.
 #[derive(Debug, Clone)]
 pub struct ExecRequest {
@@ -58,6 +183,9 @@ pub struct ExecRequest {
     /// A secret field of the connection whose value the program reads from
     /// its input. The provider never sees it in an argument.
     pub input: Option<String>,
+    /// What the program reads from its input instead, at most
+    /// [`MAX_EXEC_INPUT`]. Since 1.5.
+    pub body: Option<ExecBody>,
     pub output: ExecOutput,
 }
 
@@ -66,6 +194,7 @@ impl ExecRequest {
         Self {
             call,
             input: None,
+            body: None,
             output: ExecOutput::Collect,
         }
     }
@@ -176,6 +305,19 @@ pub trait ServiceProvider: Send + Sync {
         _connection: &ConnectionContext,
     ) -> Result<String, ContractError> {
         Err(ContractError::Unsupported)
+    }
+
+    /// Which service answers there: a text that is another one when another
+    /// service has taken its place at the same address. It is no proof, for
+    /// the service itself says it. The host remembers it with the
+    /// permission and asks the person again when it changes. `None`: the
+    /// service has no such thing. Since 1.5.
+    fn identity(
+        &self,
+        _cx: &CallContext,
+        _connection: &ConnectionContext,
+    ) -> Result<Option<String>, ContractError> {
+        Ok(None)
     }
 
     /// What `action` on these resources really does. Asked before it is

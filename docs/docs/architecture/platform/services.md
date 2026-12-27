@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.4
+## Contract `sorite.services.resources` 1.5
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -72,6 +72,7 @@ pub struct ResourceNode {
     pub status: Option<Status>,
     pub cells: Vec<Cell>,              // at most 8
     pub has_children: bool,            // children are fetched lazily
+    pub file: Option<String>,          // 1.5: the workspace file that describes it
 }
 
 /// A semantic tone, never a colour: themes colour it.
@@ -104,6 +105,8 @@ pub trait ServiceProvider: Send + Sync {
     // 1.2, optional: without `endpoint` a connection can only be read
     fn endpoint(&self, cx: &CallContext, c: &ConnectionContext) -> Result<String, ContractError>;
     fn needs(&self, cx: &CallContext, c: &ConnectionContext, action: &str, nodes: &[NodeId]) -> Result<ActionNeeds, ContractError>;
+    // 1.5, optional: which service answers at the address
+    fn identity(&self, cx: &CallContext, c: &ConnectionContext) -> Result<Option<String>, ContractError>;
     // 1.3, optional: for a kind that declares terminals or run types
     fn terminal(&self, cx: &CallContext, c: &ConnectionContext, action: &str, node: &NodeId) -> Result<TerminalPlan, ContractError>;
     fn plan_run(&self, cx: &CallContext, c: &ConnectionContext, r: &RunRequest) -> Result<RunPlan, ContractError>;
@@ -183,6 +186,28 @@ flowchart LR
 
 The same interface can be served by another extension runtime later (ADR 0069).
 
+### Other programs, options and input {#tools}
+
+Since 1.5, for services whose tools are more than one program:
+
+- **Tools.** A declaration may name other programs with the variables that tell them where to go (`tools`). They are found by the same rules, get only those variables besides the clean environment, and count towards the same limits.
+- **Options.** `ProgramCall::options` go between a command's fixed words (`words` and `then`), for programs that take options before the command. The same options are refused there.
+- **`ExecBody`** is input that may hold secrets, up to 8 MiB. It has no printed form.
+
+### Files that describe resources {#files}
+
+A service may declare names of files (`files`). The core looks for them in open folders that may run programs, three folders deep, and hands a provider at most 32 of them as opaque ids. Nothing is read before a call opens one (`ConnectionContext::files`).
+
+- **The person's choices** for a file, such as further files, are fields the service declares. They are kept in `service-files.toml` in the configuration folder, never in the workspace. Paths have to stay inside the folder.
+- **A call that opened a file ends with the folder's permission.** An operation is then uncertain, like any other that was interrupted.
+- **What a file says is data.** Its text never reaches the core.
+
+### What the person agrees to {#plan}
+
+`needs` may answer with `changes`, a list of what the action would do, and `plan`, a short text only the provider understands. The core shows the list, keeps the plan, and asks the provider again just before the action starts. **If any part of the answer is different, nothing is done.** The provider gets the agreed plan (`ConnectionContext::agreed`) and compares it once more with what it is about to carry out.
+
+An action may ask for `fields` first. What was filled in is part of the question, and changes it.
+
 ### Terminals {#terminals}
 
 ![A terminal inside a worker of the test service. Its tab says "mailer · Build farm".](/img/docs/architecture/services/terminal-dark.png)
@@ -248,7 +273,7 @@ The provider declares each operation's possible effects; the host derives the cl
 ### Endpoint integrity
 
 - Before any privileged operation, the host resolves the **effective endpoint** (the context's endpoint, host and TLS material) and compares it with the endpoint recorded in the grant; a difference, for example a Docker context edited outside Sorite, withdraws the grant and asks again.
-- Every command names the endpoint explicitly, and Docker's gets an empty configuration folder (`--config`), because with the person's own even `docker info` starts the plugins in it. The child environment drops `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and similar variables, so neither the IDE's environment nor CLI configuration can redirect an authorised call. The CLI itself, and its Compose and Buildx plugins, are resolved by the toolchain service and never from a workspace.
+- Every command names the endpoint explicitly, and Docker's gets an empty configuration folder (`--config`), because with the person's own even `docker info` starts the plugins in it. The child environment drops `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and similar variables, so neither the IDE's environment nor CLI configuration can redirect an authorised call. The CLI itself, and Compose, are resolved by the toolchain service and never from a workspace.
 - A destructive confirmation records the exact resource ids, the operation and the endpoint; just before execution the host checks they are unchanged and asks again if not.
 
 ### Cancellation, rollback and outcomes
@@ -357,6 +382,7 @@ A permission belongs to one installation of the extension, one connection, one e
 ![A connection that Sorite stopped using. It says that it leads to another address now, and which address was allowed.](/img/docs/architecture/services/moved-dark.png)
 
 - **The endpoint is compared** when the connection is made, before each operation, and again on the worker just before the provider acts. A provider that cannot say where a connection leads gets Look at most. Text with control or direction-changing characters, and text over 1,024 bytes, is refused rather than cut.
+- **The service is compared too** (since 1.5). A provider that can tell which service answers says so with `identity`. It is recorded with the permission. Another answer withdraws the permission, as another address does. It is read when the connection is made and before each operation, never for a mere list.
 - **A question names what it is about.** Just before a confirmed action runs, the core reads the resources again. If a kind or name, the endpoint, or what the provider says the action needs is different, nothing is done.
 - **`needs`** is asked for actions that declare `may_need`. An answer beyond the declaration is refused. An elevated answer is always confirmed, with the provider's reason.
 - **Ending a permission** refuses new calls at once. In the same turn it cancels calls, watches, logs, measurements and operations, and drops everything read. An operation that already reached the service may still finish there; its record says so.
@@ -436,7 +462,7 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Terminal | action | Execute | `docker container exec --interactive --tty <id> <shell>` in a provider terminal (DS-005) |
 | Create or run with elevated options | action | Execute, elevated | Flags derived from the request (privileged, mounts, devices, host network) |
 | Statistics | metrics | Inspect | `docker container stats --format json` (only while shown) |
-| Compose | project and service kinds | as above | `docker compose --project-name <p> --file <f>… config --format json`, `ps`, `up --detach`, `stop`, `restart`, `build`, `logs --follow` |
+| Compose (built) | project and service kinds | as above | Docker Compose as a program of its own, not as a plugin: `config --format json` resolves the files once; that text goes to `up --dry-run` for the plan and to `up` through its input. `stop`, `start`, `restart`, `down` and `logs` get a project made of the containers that are there |
 | Build, pull, tag, push | image actions | Execute (build), Operate with network consent (pull, push) | `docker buildx build --progress rawjson …` or `docker build`, `docker image pull`, `tag`, `push` |
 
 Docker Engine 29 accepts API 1.44 and newer by default (Docker, 2025-11-11), so DS-007 supports the Docker CLI and engine from version 25 (API 1.44) and reports anything older as unsupported rather than guessing. The two rows marked as built and a detail made from the same lists exist; the rest of the table is DS-009 onward. The provider is `ide-svc-docker` (`extensions/services/docker`), composed in `ide-services`, so that the core names no product.

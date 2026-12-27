@@ -744,10 +744,10 @@ fn service_form(ui: &mut egui::Ui, s: &mut ServiceRun, from: &service_runs::Serv
         let mut value = s.settings.get(&field.id).cloned().unwrap_or_default();
         let hint = field.hint.as_deref().unwrap_or_default();
         match field.kind {
-            RunFieldKind::Text | RunFieldKind::Path => {
+            RunFieldKind::Text | RunFieldKind::Path | RunFieldKind::Number => {
                 hinted(ui, &field.title, &mut value, hint);
             }
-            RunFieldKind::Lines => lines(ui, &field.title, &mut value, hint),
+            RunFieldKind::Lines | RunFieldKind::Files => lines(ui, &field.title, &mut value, hint),
             RunFieldKind::Choice => {
                 let mut choices = vec![(String::new(), format!("Not set ({hint})"))];
                 if hint.is_empty() {

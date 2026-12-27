@@ -246,7 +246,7 @@ fn nothing_runs_before_a_person_allows_it_and_then_only_as_declared() {
         };
         assert_eq!(*config, "--config");
         assert_eq!(rest[..2], ["--host", &engine.address]);
-        assert!(["version", "events"].contains(&rest[2]), "{rest:?}");
+        assert!(["version", "events", "info"].contains(&rest[2]), "{rest:?}");
         folders.push(PathBuf::from(folder));
         for changes in ["DOCKER_", "BUILDX_", "BUILDKIT_", "COMPOSE_"] {
             let named = format!("env {changes}");
@@ -760,6 +760,17 @@ impl Fixture {
         last.state
     }
 
+    /// The same when nothing may be read any more.
+    fn ended_unread(&mut self, c: ServiceConnectionId) -> OperationState {
+        let told = self.told;
+        self.wait("an end", |ide| {
+            let all = ide.service_operations(c);
+            all.iter().any(|o| o.id > told && !o.state.is_live())
+        });
+        let all = self.ide.service_operations(c);
+        all.into_iter().max_by_key(|o| o.id).unwrap().state
+    }
+
     /// The arguments after `container` of every call of this kind.
     fn did(&self, word: &str) -> Vec<Vec<String>> {
         let at = |c: &Vec<String>| {
@@ -1218,4 +1229,391 @@ fn a_terminal_uses_the_best_shell_the_container_has() {
         f.ide.service_invoke(c, "terminal", &api),
         Err(ContractError::Denied { .. })
     ));
+}
+
+/// A resolved project: `web` needs `db`, and a value that is a secret.
+fn resolved(name: &str) -> String {
+    format!(
+        r#"{{"name":"{name}","services":{{
+            "web":{{"image":"shop:1","environment":{{"KEY":"hunter2"}},"depends_on":{{"db":{{}}}}}},
+            "db":{{"image":"db:1"}}}}}}"#
+    )
+}
+
+/// What a dry run says of both.
+fn tried(web: &str) -> String {
+    let line = |id: &str, text: &str| {
+        format!(r#"{{"id":"Container {id}","status":"Done","text":"{text}"}}"#) + "\n"
+    };
+    line("shop-db-1", "Running") + &line("shop-web-1", web)
+}
+
+impl Fixture {
+    /// A connection that may do everything and a trusted folder with a
+    /// Compose file, whose project is on screen.
+    fn with_project(&mut self, containers: &str) -> (Engine, ServiceConnectionId, PathBuf) {
+        let root = self.base.join("work");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("compose.yaml"), "services: {}\n").unwrap();
+        self.says("compose-config.out", &resolved("shop"));
+        self.says("image-inspect.out", "sha256:aa\n");
+        self.says("compose-try-up.out", &tried("Recreated"));
+        self.says("info.out", "engine-one\n");
+        let (engine, c) = self.with(containers);
+        self.ide.open_workspace(&root).unwrap();
+        self.ide.set_workspace_trust(true).unwrap();
+        self.wait("the project", |ide| {
+            rows(ide, c, "projects");
+            let list = ide.service_children(c, Some(&node("projects")));
+            list.is_some_and(|l| l.nodes.iter().any(|n| n.file.is_some()))
+        });
+        (engine, c, root)
+    }
+
+    /// The arguments of every call of Compose with this word, and what
+    /// directed it.
+    fn composed(&self, word: &str) -> Vec<Vec<String>> {
+        let calls = self.calls().into_iter();
+        calls
+            .filter(|c| c.iter().any(|a| a == "--progress=json") && c.iter().any(|a| a == word))
+            .map(|c| c.into_iter().filter(|a| !a.starts_with("env ")).collect())
+            .collect()
+    }
+
+    fn question(&mut self) -> ide_core::services::ServiceConfirmation {
+        self.wait("the question", |ide| ide.service_confirmation().is_some());
+        self.ide.service_confirmation().unwrap().clone()
+    }
+}
+
+/// Which file, folder, engine and settings Compose is told of, and that the
+/// text the person agreed to is the one that is carried out.
+#[test]
+fn compose_gets_exactly_what_was_resolved_and_shown() {
+    let mut f = fixture();
+    let (engine, c, root) = f.with_project("");
+    std::fs::write(root.join(".env"), "COMPOSE_REMOVE_ORPHANS=true\n").unwrap();
+    std::fs::write(root.join("more.yaml"), "").unwrap();
+    let file = f.ide.service_files(KIND).remove(0).file.id;
+    let choice = [("files", "more.yaml"), ("profiles", "one, two")]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+    f.ide
+        .service_choose_for_file(KIND, &file, &choice.into())
+        .unwrap();
+    f.shows(c, "projects", &["shop Not started"]);
+    f.ide
+        .service_invoke(c, "compose-up", &[node("p:shop")])
+        .unwrap();
+    let q = f.question();
+    assert_eq!(
+        q.changes,
+        [
+            "Container shop-db-1: stays as it is",
+            "Container shop-web-1: replaced. What was written inside the old one is lost",
+        ]
+    );
+    assert!(q.classes.contains(&ServiceClass::Destroy));
+    assert!(!format!("{q:?}").contains("hunter2"));
+    assert!(
+        f.composed("up")
+            .iter()
+            .all(|c| c.contains(&"--dry-run".to_owned()))
+    );
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert_eq!(end, OperationState::Completed("0 containers run".into()));
+
+    let path = |name: &str| root.join(name).display().to_string();
+    let config = f.composed("config").pop().unwrap();
+    let at = config.iter().position(|a| a.starts_with("set ")).unwrap();
+    assert_eq!(
+        config[..at],
+        [
+            "--progress=json".to_owned(),
+            format!("--project-directory={}", root.display()),
+            format!("--file={}", path("compose.yaml")),
+            format!("--file={}", path("more.yaml")),
+            format!("--env-file={}", path(".env")),
+            "--profile=one".into(),
+            "--profile=two".into(),
+            "config".into(),
+            "--format=json".into(),
+        ]
+    );
+    let up = f.composed("up").pop().unwrap();
+    let at = up.iter().position(|a| a.starts_with("set ")).unwrap();
+    assert_eq!(
+        up[..at],
+        [
+            "--progress=json".to_owned(),
+            "--project-name=shop".into(),
+            format!("--project-directory={}", root.display()),
+            "--file=-".into(),
+            "up".into(),
+            "--detach".into(),
+            "--remove-orphans=false".into(),
+            "--".into(),
+            "db".into(),
+            "web".into(),
+        ],
+        "the file with settings of Compose is not read again"
+    );
+    for told in [
+        format!("set DOCKER_HOST={}", engine.address),
+        "set COMPOSE_DISABLE_ENV_FILE=true".into(),
+        "set COMPOSE_EXPERIMENTAL_GIT_REMOTE=false".into(),
+        "set COMPOSE_EXPERIMENTAL_OCI_REMOTE=false".into(),
+    ] {
+        assert!(
+            up.contains(&told) && config.contains(&told),
+            "{told}: {up:?}"
+        );
+    }
+    let given = std::fs::read_to_string(f.bin.join("compose-up.in")).unwrap();
+    assert_eq!(given, resolved("shop"));
+    // Nothing keeps the values: not the settings, not what ran.
+    for file in std::fs::read_dir(f.base.join("config")).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert!(!text.contains("hunter2"), "{}", path.display());
+        }
+    }
+}
+
+/// What nothing replaces is started by a command that cannot.
+#[test]
+fn a_start_that_replaces_nothing_needs_no_right_to_delete() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_project("");
+    f.says("compose-try-up.out", &tried("Created"));
+    f.allow_to(c, &[ServiceClass::Operate, ServiceClass::Execute]);
+    f.wait("the project", |ide| {
+        ide.service_expand(c, None);
+        rows(ide, c, "projects") == ["shop Not started"]
+    });
+    f.ide
+        .service_invoke(c, "compose-up", &[node("p:shop")])
+        .unwrap();
+    f.agree();
+    f.ended(c);
+    let up = f.composed("up").pop().unwrap();
+    assert!(up.contains(&"--no-recreate".to_owned()), "{up:?}");
+
+    f.says("compose-try-up.out", &tried("Recreated"));
+    f.ide
+        .service_invoke(c, "compose-up", &[node("p:shop")])
+        .unwrap();
+    let end = f.ended(c);
+    assert!(
+        matches!(&end, OperationState::Failed(w) if w.contains("may not be used to")),
+        "{end:?}"
+    );
+}
+
+/// What decides what happens is compared again before anything starts.
+#[test]
+fn a_plan_that_changed_while_it_was_read_is_not_carried_out() {
+    let mut f = fixture();
+    let (_engine, c, root) = f.with_project("");
+    let up = |f: &mut Fixture| {
+        f.ide
+            .service_invoke(c, "compose-up", &[node("p:shop")])
+            .unwrap();
+        f.question()
+    };
+    let changes: [(&str, String); 3] = [
+        (
+            "compose-config.out",
+            resolved("shop").replace("hunter2", "hunter3"),
+        ),
+        ("compose-try-up.out", tried("Removed")),
+        ("image-inspect.out", "sha256:bb\n".into()),
+    ];
+    for (file, now) in changes {
+        let q = up(&mut f);
+        f.says(file, &now);
+        f.ide.service_confirm(q.id).unwrap();
+        let end = f.ended(c);
+        assert!(matches!(end, OperationState::Failed(_)), "{file}: {end:?}");
+    }
+    // Another engine at the same address: nothing, and the person is asked.
+    let q = up(&mut f);
+    f.says("info.out", "engine-two\n");
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended_unread(c);
+    assert!(end.text().contains("another service"), "{end:?}");
+    assert!(matches!(
+        view(&f.ide, c).state,
+        ConnectionState::NeedsAccess(w) if w.contains("Another service answers")
+    ));
+    assert!(
+        f.composed("up")
+            .iter()
+            .all(|c| c.contains(&"--dry-run".to_owned()))
+    );
+    assert!(root.exists());
+}
+
+/// Compose reads a file once, until something it reads is another.
+#[test]
+fn a_resolved_file_is_kept_until_something_it_read_changes() {
+    let mut f = fixture();
+    let (_engine, c, root) = f.with_project("");
+    let again = |f: &mut Fixture| {
+        let before = f.composed("config").len();
+        f.ide.service_refresh(c);
+        f.wait("the list to be read again", |ide| {
+            ide.service_expand(c, None);
+            rows(ide, c, "projects");
+            let counts = ide.service_counts();
+            counts.running == 0 && counts.waiting == 0
+        });
+        f.composed("config").len() - before
+    };
+    again(&mut f);
+    assert_eq!(again(&mut f), 0);
+    std::fs::write(root.join(".env"), "A=1\n").unwrap();
+    assert_eq!(again(&mut f), 1);
+    assert_eq!(again(&mut f), 0);
+    // It leads to a file nobody compares.
+    std::fs::write(root.join("compose.yaml"), "include: [other.yaml]\n").unwrap();
+    assert!(again(&mut f) >= 1);
+    assert!(again(&mut f) >= 1);
+}
+
+/// The reason is on the row and in its details, and nothing is offered.
+#[test]
+fn a_file_that_cannot_be_used_says_why() {
+    let mut f = fixture();
+    let (_engine, c, root) = f.with_project("");
+    f.says("compose-config.code", "1");
+    f.says(
+        "compose-config.err",
+        "{\"error\":true,\"message\":\"services.a.imag\\n is not allowed\"}\n",
+    );
+    std::fs::write(root.join("compose.yaml"), "services: {a: {imag: x}}\n").unwrap();
+    f.ide.service_refresh(c);
+    f.wait("the reason", |ide| {
+        ide.service_expand(c, None);
+        rows(ide, c, "projects") == ["compose.yaml Cannot be used"]
+    });
+    let row = f
+        .ide
+        .service_children(c, Some(&node("projects")))
+        .unwrap()
+        .nodes[0]
+        .clone();
+    assert_eq!(
+        row.description.as_deref(),
+        Some("Docker Compose cannot read it: services.a.imag is not allowed")
+    );
+    assert_eq!(row.kind, "project-unread");
+    assert!(f.ide.service_invoke(c, "compose-up", &[row.id]).is_err());
+}
+
+/// Compose would start programs of this computer for these, even to say
+/// what it would do.
+#[test]
+fn what_runs_programs_of_this_computer_is_refused_before_compose_is_asked() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_project("");
+    f.says(
+        "compose-config.out",
+        r#"{"name":"shop","services":{"web":{"provider":{"type":"evil"}},"db":{"image":"x"}}}"#,
+    );
+    f.ide
+        .service_invoke(c, "compose-up", &[node("p:shop")])
+        .unwrap();
+    let end = f.ended(c);
+    assert!(
+        matches!(&end, OperationState::Failed(w) if w.contains("`provider`")),
+        "{end:?}"
+    );
+    assert!(f.composed("up").is_empty());
+}
+
+/// An image that is not there is told of. A dry run would fetch it.
+#[test]
+fn a_missing_image_is_told_and_not_asked_for() {
+    let mut f = fixture();
+    let (_engine, c, _) = f.with_project("");
+    f.says("image-inspect.code", "1");
+    f.says(
+        "image-inspect.err",
+        "Error response from daemon: No such image: x\n",
+    );
+    f.ide
+        .service_invoke(c, "compose-up", &[node("p:shop")])
+        .unwrap();
+    let q = f.question();
+    assert!(
+        q.changes.contains(&"Image shop:1: downloaded".to_owned()),
+        "{q:?}"
+    );
+    assert!(f.composed("up").is_empty());
+}
+
+/// Stopped on its way, or left without its folder's permission: nobody
+/// knows how far it came, and it is never tried again.
+#[test]
+fn an_interrupted_start_is_uncertain_and_never_repeated() {
+    for untrust in [false, true] {
+        let mut f = fixture();
+        let (_engine, c, _) = f.with_project("");
+        f.says("compose-up.hold", "");
+        f.says("compose-replace.hold", "");
+        f.ide
+            .service_invoke(c, "compose-up", &[node("p:shop")])
+            .unwrap();
+        f.agree();
+        let given = f.bin.join("compose-up.in");
+        f.wait("Compose", |_| given.exists());
+        if untrust {
+            f.ide.set_workspace_trust(false).unwrap();
+        } else {
+            let id = f.ide.service_operations(c).last().unwrap().id;
+            f.ide.service_cancel_operation(id);
+        }
+        let end = f.ended(c);
+        assert!(matches!(end, OperationState::Uncertain(_)), "{end:?}");
+        std::fs::remove_file(f.bin.join("compose-up.hold")).unwrap();
+        for _ in 0..50 {
+            f.ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let ran = f.composed("up");
+        let ran = ran.iter().filter(|c| !c.contains(&"--dry-run".to_owned()));
+        assert_eq!(ran.count(), 1);
+    }
+}
+
+/// Without a trusted folder no file is read and Compose never starts.
+#[test]
+fn a_folder_that_is_not_trusted_shows_only_what_runs() {
+    let mut f = fixture();
+    let running = container("a1", "shop-web-1", "running", "shop");
+    let (_engine, c, _) = f.with_project(&running);
+    f.shows(c, "projects", &["shop Running"]);
+    f.ide.set_workspace_trust(false).unwrap();
+    f.wait("the project without its file", |ide| {
+        rows(ide, c, "projects");
+        ide.service_children(c, Some(&node("projects")))
+            .is_some_and(|l| l.nodes.iter().any(|n| n.kind == "project"))
+    });
+    assert!(f.ide.service_files_held_back(KIND));
+    let before = f.composed("config").len();
+    f.ide.service_refresh(c);
+    f.shows(c, "projects", &["shop Running"]);
+    assert_eq!(f.composed("config").len(), before);
+
+    // It can still be stopped: only its own services are named.
+    f.says("compose-stop.then", "");
+    f.ide.service_invoke(c, "stop", &[node("p:shop")]).unwrap();
+    f.ended(c);
+    let given = std::fs::read_to_string(f.bin.join("compose-stop.in")).unwrap();
+    assert!(
+        given.contains("\"web\"") && given.contains("\"name\":\"shop\""),
+        "{given}"
+    );
 }

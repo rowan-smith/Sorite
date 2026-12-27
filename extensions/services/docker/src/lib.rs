@@ -5,10 +5,12 @@
 //! list whose pages are being read.
 
 mod actions;
+mod compose;
 mod events;
 mod inspect;
 mod logs;
 mod place;
+mod reach;
 mod tree;
 mod version;
 
@@ -39,6 +41,7 @@ pub const TOOLCHAIN_PROBES: &str = include_str!("toolchain.toml");
 pub struct Docker {
     home: Option<PathBuf>,
     reading: Arc<Reading>,
+    known: Arc<compose::Known>,
 }
 
 impl Default for Docker {
@@ -53,6 +56,7 @@ impl Docker {
         Self {
             home,
             reading: Arc::default(),
+            known: Arc::default(),
         }
     }
 
@@ -108,6 +112,7 @@ impl Docker {
             }),
             cells: vec![Cell::Badge(server.version)],
             has_children: false,
+            file: None,
         })
     }
 }
@@ -131,6 +136,27 @@ impl ServiceProvider for Docker {
         self.address(to)?.locate(self.home.as_deref())
     }
 
+    /// Every engine makes itself an id when it first starts. One that took
+    /// its place at the same address has another.
+    fn identity(
+        &self,
+        _: &CallContext,
+        to: &ConnectionContext,
+    ) -> Result<Option<String>, ContractError> {
+        let end = to.program.run(ExecRequest::new(ProgramCall::new(
+            "info",
+            ["--format={{.ID}}"],
+        )))?;
+        if end.code != Some(0) {
+            return Err(inspect::said(
+                "Docker could not say which engine it is",
+                &end.errors,
+            ));
+        }
+        let id = String::from_utf8_lossy(&end.output).trim().to_owned();
+        Ok((!id.is_empty()).then_some(id))
+    }
+
     fn test_connection(
         &self,
         _: &CallContext,
@@ -150,7 +176,7 @@ impl ServiceProvider for Docker {
     ) -> Result<ChildrenPage, ContractError> {
         if let Some(parent) = &request.parent {
             return match Target::of(parent) {
-                Some(target) => tree::children(to, target, request, &self.reading),
+                Some(target) => tree::children(to, target, request, &self.reading, &self.known),
                 None => Ok(ChildrenPage::default()),
             };
         }
@@ -173,7 +199,7 @@ impl ServiceProvider for Docker {
             .iter()
             .filter_map(|id| Some((id, Target::of(id)?)))
             .collect();
-        let mut found = tree::nodes(to, &targets)?;
+        let mut found = tree::nodes(to, &targets, &self.known)?;
         if targets.iter().any(|(_, t)| *t == Target::Engine) {
             found.push(Self::engine(to)?);
         }
@@ -196,11 +222,37 @@ impl ServiceProvider for Docker {
                 truncated: false,
             });
         }
+        if let Target::Unread(file) = target {
+            let all = self.known.described(to)?;
+            let d = all.iter().find(|d| d.file.id == file).ok_or_else(gone)?;
+            return Ok(Detail {
+                title: d.file.label.clone(),
+                sections: vec![DetailSection::Text {
+                    title: "Why it cannot be used".into(),
+                    text: d.project.as_ref().err().ok_or_else(gone)?.clone(),
+                }],
+                truncated: false,
+            });
+        }
         if target != Target::Engine {
-            let (title, section) = tree::detail(to, target)?.ok_or_else(gone)?;
+            let mut sections = Vec::new();
+            let mut title = String::new();
+            if let Some((project, service)) = actions::compose_target(node) {
+                service.unwrap_or(project).clone_into(&mut title);
+                sections = compose::detail(to, &self.known, project, service)?;
+            }
+            match tree::detail(to, target)? {
+                Some((name, section)) => {
+                    title = name;
+                    sections.insert(0, section);
+                }
+                // Only described by a file so far.
+                None if sections.is_empty() => return Err(gone()),
+                None => {}
+            }
             return Ok(Detail {
                 title,
-                sections: vec![section],
+                sections,
                 truncated: false,
             });
         }
@@ -255,6 +307,12 @@ impl ServiceProvider for Docker {
         action: &str,
         nodes: &[NodeId],
     ) -> Result<ActionNeeds, ContractError> {
+        if let [node] = nodes
+            && let Some((project, service)) = actions::compose_target(node)
+            && let Some(needs) = compose::needs(to, &self.known, action, project, service)?
+        {
+            return Ok(needs);
+        }
         actions::needs(to, action, nodes)
     }
 
@@ -266,6 +324,12 @@ impl ServiceProvider for Docker {
         nodes: &[NodeId],
         progress: &OperationSink,
     ) -> Result<OperationEnd, ContractError> {
+        if let [node] = nodes
+            && let Some(about) = actions::compose_target(node)
+            && let Some(end) = compose::invoke(cx, to, &self.known, action, about, progress)?
+        {
+            return Ok(end);
+        }
         actions::invoke(cx, to, action, nodes, progress)
     }
 
@@ -289,6 +353,12 @@ impl ServiceProvider for Docker {
     ) -> Result<(), ContractError> {
         match Target::of(node) {
             Some(Target::Container(id)) if stream == "logs" => logs::follow(to, id, lines),
+            Some(Target::Project(project)) if stream == "logs" => {
+                logs::follow_project(to, project, None, lines)
+            }
+            Some(Target::Service(project, service)) if stream == "logs" => {
+                logs::follow_project(to, project, Some(service), lines)
+            }
             _ => Err(ContractError::Unsupported),
         }
     }

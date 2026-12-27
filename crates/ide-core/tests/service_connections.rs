@@ -142,6 +142,13 @@ impl Fixture {
         });
     }
 
+    fn quiet_but_watched(&mut self) {
+        wait(&mut self.ide, "every call to end", |ide| {
+            let n = ide.service_counts();
+            (n.running, n.waiting) == (0, 0)
+        });
+    }
+
     fn file(&self) -> String {
         std::fs::read_to_string(self.base.join("config/service-connections.toml")).unwrap()
     }
@@ -219,7 +226,7 @@ fn no_action_runs_without_every_class_it_needs() {
                 }
                 *f.control.needs.lock().unwrap() = ActionNeeds {
                     classes: extra.into_iter().collect(),
-                    elevated: None,
+                    ..ActionNeeds::default()
                 };
                 match f.ide.service_invoke(c, &action.id, &[id("workers/0")]) {
                     Err(ContractError::Denied { .. }) => {}
@@ -267,6 +274,7 @@ fn an_action_that_does_more_than_usual_is_asked_about_with_what_it_does() {
     *f.control.needs.lock().unwrap() = ActionNeeds {
         classes: vec![ServiceClass::Execute],
         elevated: Some("It can change\nfiles of this computer".into()),
+        ..ActionNeeds::default()
     };
     clean(&mut f);
     wait(&mut f.ide, "the question", |ide| {
@@ -866,4 +874,251 @@ fn a_workspace_can_only_suggest() {
         view(&f.ide, c).state,
         ConnectionState::NeedsAccess(_)
     ));
+}
+
+fn ended(ide: &mut Ide, op: u64) -> OperationState {
+    wait(ide, "the end", |ide| {
+        !ide.service_operation(op).unwrap().state.is_live()
+    });
+    ide.service_operation(op).unwrap().state
+}
+
+#[test]
+fn another_service_at_the_same_address_is_asked_about_again() {
+    let mut f = fixture();
+    *f.control.identity.lock().unwrap() = Some("farm-one".into());
+    let c = f.allowed(&ServiceClass::ALL);
+    assert!(f.file().contains("farm-one"), "{}", f.file());
+
+    // Allowing more for the same one does not ask which it is anew.
+    allow(&mut f.ide, c, &ServiceClass::ALL);
+    read(&mut f.ide, c);
+
+    // Another one took its place between looking and acting.
+    let Ok(Invoked::Confirm(q)) = f.ide.service_invoke(c, "remove", &[id("workers/0")]) else {
+        panic!("not asked");
+    };
+    *f.control.identity.lock().unwrap() = Some("farm-two".into());
+    let op = f.ide.service_confirm(q.id).unwrap();
+    let state = ended(&mut f.ide, op);
+    assert!(
+        state.text().contains("another service answers"),
+        "{state:?}"
+    );
+    let exchanged = format!("Another service answers at {HERE} now than the one you allowed.");
+    assert_eq!(
+        view(&f.ide, c).state,
+        ConnectionState::NeedsAccess(exchanged.clone())
+    );
+    assert!(f.control.invocations.lock().unwrap().is_empty());
+    let request = ask(&mut f.ide, c);
+    assert_eq!(request.withdrawn.as_deref(), Some(exchanged.as_str()));
+    f.ide
+        .service_allow(request.id, &BTreeSet::from(ServiceClass::ALL))
+        .unwrap();
+    read(&mut f.ide, c);
+
+    // While it was not in use, and one that does not say which it is.
+    f.ide.service_disconnect(c);
+    *f.control.identity.lock().unwrap() = None;
+    f.ide.service_connect(c);
+    wait(&mut f.ide, "the permission to end", |ide| {
+        matches!(view(ide, c).state, ConnectionState::NeedsAccess(_))
+    });
+    assert!(f.ide.service_children(c, None).is_none());
+}
+
+#[test]
+fn what_is_done_is_the_plan_the_person_agreed_to() {
+    let mut f = fixture();
+    let c = f.allowed(&ServiceClass::ALL);
+    let plan = |f: &Fixture, plan: &str| {
+        *f.control.needs.lock().unwrap() = ActionNeeds {
+            classes: vec![ServiceClass::Destroy],
+            elevated: None,
+            changes: vec!["Worker mailer: replaced".into(), "a\u{202e}b\n".into()],
+            plan: Some(plan.into()),
+        };
+    };
+    let question = |f: &mut Fixture| {
+        assert_eq!(
+            f.ide.service_invoke(c, "clean", &[id("workers/0")]),
+            Ok(Invoked::Preparing)
+        );
+        wait(&mut f.ide, "the question", |ide| {
+            ide.service_confirmation().is_some()
+        });
+        f.ide.service_confirmation().cloned().unwrap()
+    };
+    plan(&f, "one");
+    let q = question(&mut f);
+    assert_eq!(q.changes, ["Worker mailer: replaced", "ab"]);
+    // The same lines, and still another plan.
+    plan(&f, "two");
+    let op = f.ide.service_confirm(q.id).unwrap();
+    assert!(matches!(ended(&mut f.ide, op), OperationState::Failed(_)));
+    assert!(f.control.invocations.lock().unwrap().is_empty());
+
+    let q = question(&mut f);
+    let op = f.ide.service_confirm(q.id).unwrap();
+    assert!(matches!(
+        ended(&mut f.ide, op),
+        OperationState::Completed(_)
+    ));
+    assert_eq!(
+        *f.control.inputs.lock().unwrap(),
+        [(BTreeMap::new(), Some("two".to_owned()))]
+    );
+
+    // A plan too long to compare is none.
+    for bad in [String::new(), "x".repeat(500)] {
+        plan(&f, &bad);
+        let before = f.ide.service_operations(c).len();
+        f.ide
+            .service_invoke(c, "clean", &[id("workers/0")])
+            .unwrap();
+        wait(&mut f.ide, "the refusal", |ide| {
+            ide.service_operations(c).len() > before
+        });
+        assert!(f.ide.service_confirmation().is_none());
+    }
+    assert_eq!(f.control.invocations.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_action_gets_what_was_filled_in_and_only_that() {
+    let mut f = fixture();
+    let c = f.allowed(&[ServiceClass::Operate]);
+    let node = [id("workers/0")];
+    for wrong in [
+        BTreeMap::new(),
+        BTreeMap::from([("count".to_owned(), "many".to_owned())]),
+        BTreeMap::from([
+            ("count".to_owned(), "2".to_owned()),
+            ("other".to_owned(), "x".to_owned()),
+        ]),
+    ] {
+        assert!(
+            f.ide
+                .service_invoke_with(c, "scale", &node, &wrong)
+                .is_err(),
+            "{wrong:?}"
+        );
+    }
+    assert!(f.control.inputs.lock().unwrap().is_empty());
+    let input = BTreeMap::from([("count".to_owned(), "3".to_owned())]);
+    let Ok(Invoked::Started(op)) = f.ide.service_invoke_with(c, "scale", &node, &input) else {
+        panic!("not started");
+    };
+    ended(&mut f.ide, op);
+    assert_eq!(*f.control.inputs.lock().unwrap(), [(input, None)]);
+}
+
+/// The files of a service that is added while the window is open already
+/// are found too.
+#[test]
+fn a_service_added_later_finds_its_files() {
+    let mut f = fixture();
+    let root = f.base.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("farm.plan"), "").unwrap();
+    f.ide.open_workspace(&root).unwrap();
+    f.ide.set_workspace_trust(true).unwrap();
+    f.ide.services_shown(true);
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(f.ide.service_files(KIND).is_empty(), "nothing uses it yet");
+    let c = f.allowed(&[ServiceClass::Inspect]);
+    wait(&mut f.ide, "the file", |ide| {
+        !ide.service_files(KIND).is_empty()
+    });
+    f.ide.remove_service_connection(c);
+    wait(&mut f.ide, "it to go", |ide| {
+        ide.service_files(KIND).is_empty()
+    });
+}
+
+/// Files of the workspace: found in folders that may run programs, given
+/// to the provider with what the person chose, and gone with the
+/// permission.
+#[test]
+fn files_of_the_workspace_come_and_go_with_its_permission() {
+    let mut f = fixture();
+    let root = f.base.join("app");
+    std::fs::create_dir_all(root.join("deploy")).unwrap();
+    for name in ["farm.plan", "farm.local.plan", "deploy/more.plan"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let c = f.allowed(&ServiceClass::ALL);
+    f.ide.open_workspace(&root).unwrap();
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(f.ide.service_files(KIND).is_empty(), "it is not trusted");
+    assert!(f.ide.service_files_held_back(KIND));
+
+    f.ide.set_workspace_trust(true).unwrap();
+    assert!(!f.ide.service_files_held_back(KIND));
+    wait(&mut f.ide, "the file", |ide| {
+        !ide.service_files(KIND).is_empty()
+    });
+    let found = f.ide.service_files(KIND).remove(0);
+    assert_eq!(found.file.label, "farm.plan");
+    assert_eq!(found.kind.id, "farm");
+
+    let opened = |f: &mut Fixture, node: &str| {
+        f.control.opened.lock().unwrap().clear();
+        f.control.open_files.store(true, Ordering::SeqCst);
+        f.ide.service_open_detail(c, &id(node));
+        let control = Arc::clone(&f.control);
+        wait(&mut f.ide, "the file to be used", |_| {
+            !control.opened.lock().unwrap().is_empty()
+        });
+        f.control.open_files.store(false, Ordering::SeqCst);
+        f.control.opened.lock().unwrap().remove(0)
+    };
+    let (_, usual) = opened(&mut f, "workers/1");
+    assert_eq!(usual.unwrap().with, [root.join("farm.local.plan")]);
+
+    // What the person chose is theirs, and never in the workspace.
+    let choice = BTreeMap::from([
+        ("more".to_owned(), "deploy/more.plan\n".to_owned()),
+        ("season".to_owned(), "spring".to_owned()),
+    ]);
+    f.ide
+        .service_choose_for_file(KIND, &found.file.id, &choice)
+        .unwrap();
+    let (_, chosen) = opened(&mut f, "workers/3");
+    let chosen = chosen.unwrap();
+    assert_eq!(chosen.with, [root.join("deploy/more.plan")]);
+    assert_eq!(chosen.settings["season"], "spring");
+    let kept = std::fs::read_to_string(f.base.join("config/service-files.toml")).unwrap();
+    assert!(kept.contains("spring"), "{kept}");
+    assert!(!root.join(".sorite").exists());
+    assert!(
+        f.ide
+            .service_choose_for_file(
+                KIND,
+                &found.file.id,
+                &BTreeMap::from([("more".to_owned(), "../../x".to_owned())]),
+            )
+            .is_err()
+    );
+
+    // A call that uses it ends with the permission.
+    f.control.open_files.store(true, Ordering::SeqCst);
+    f.control.hold();
+    f.ide.service_open_detail(c, &id("workers/2"));
+    let control = Arc::clone(&f.control);
+    wait(&mut f.ide, "the file to be used", |_| {
+        !control.opened.lock().unwrap().is_empty()
+    });
+    f.ide.set_workspace_trust(false).unwrap();
+    assert!(f.ide.service_files(KIND).is_empty(), "at once");
+    // Nobody lets it go: the cancellation ends it.
+    f.quiet_but_watched();
+    f.control.release();
 }

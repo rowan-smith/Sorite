@@ -213,7 +213,11 @@ impl ServicesState {
                     a.title
                 )),
                 Some(a) if service.resources.len() > a.max_nodes as usize => {
-                    out.push(format!("{} takes at most {} at once", a.title, a.max_nodes));
+                    out.push(format!(
+                        "{} takes at most {} at once",
+                        super::named(a),
+                        a.max_nodes
+                    ));
                 }
                 Some(_) => {}
             }
@@ -274,7 +278,7 @@ impl ServicesState {
         .ok_or("it names nothing to do")?;
         c.may(&classes).map_err(|e| service_line(&e.to_string()))?;
         if service.run.is_some() {
-            self.tools.get(&c.kind)?;
+            self.tools.get(&c.kind, meant.kind.program.as_ref()).main?;
         }
         Ok((meant, classes))
     }
@@ -319,7 +323,7 @@ impl ServicesState {
                     let classes: Vec<_> = classes.iter().flat_map(|c| c.iter().copied()).collect();
                     let line = exec::line(
                         kind,
-                        &self.tools.get(&c.kind),
+                        &self.tools.get(&c.kind, kind.program.as_ref()),
                         c.allowed_place(),
                         &plan.call,
                         &classes,
@@ -894,7 +898,7 @@ impl Ide {
         let kind = state.descriptor(&c.kind).ok_or("it is gone")?;
         let line = exec::line(
             kind,
-            &state.tools.get(&c.kind),
+            &state.tools.get(&c.kind, kind.program.as_ref()),
             c.allowed_place(),
             &plan.call,
             &r.classes,
@@ -1080,7 +1084,11 @@ impl Ide {
         let (meant, _) = state.run_allowed(service, &config.env)?;
         if let Some(action) = service.action.as_ref().and_then(|a| meant.kind.action(a)) {
             return Ok(ServicePreview::Line {
-                program: format!("{} in {}", action.title, state.connections[&meant.id].name),
+                program: format!(
+                    "{} in {}",
+                    super::named(action),
+                    state.connections[&meant.id].name
+                ),
                 args: service.resources.clone(),
                 agree: None,
             });
@@ -1091,7 +1099,8 @@ impl Ide {
                 Ok(ServicePreview::Line {
                     program: state
                         .tools
-                        .get(&service.service)?
+                        .get(&service.service, meant.kind.program.as_ref())
+                        .main?
                         .program
                         .display()
                         .to_string(),

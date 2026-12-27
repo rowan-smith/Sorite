@@ -82,6 +82,7 @@ Label "replicas: 2"
 Label "queues:"
 Label "  - queue-1"
 Splitter "Resize panel"
+Status "Files for Example farm in the open folders are not read: a folder there may not run programs."
 TreeItem "Build farm, Connected, Example farm 4.2"
 TreeItem "Workers, 4"
 TreeItem "mailer, Running, queue-1, 7 jobs"
@@ -111,6 +112,6 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 620 416 616 24 #ffffffff
 676 448 556 332 #eef1f5ff
 684 448 tab 24 #dce7faff
-308 500 372 24 #dce7faff
+308 532 372 24 #dce7faff
 300 44 944 316 #f8f9fbff
 308 52 792 40 #dfdad0ff

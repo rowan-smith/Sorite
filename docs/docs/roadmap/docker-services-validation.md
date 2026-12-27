@@ -803,3 +803,93 @@ Extended run [52012725041](https://github.com/rowan-smith/Sorite/actions/runs/52
 9. Credentials of registries and build secrets stay out of logs, of what a model sees, and of stored records.
 
 Verification against a real engine on Linux goes on. Docker Desktop and real engines on Windows and macOS stay outstanding. Remote Docker and Docker for agents keep their gates (DS-019, AG-016).
+
+## DS-011: Compose projects and services {#ds-011}
+
+Done on 2026-12-27 on Linux with Docker Engine 29.9.3 and Docker Compose 5.7.1. What people see is in the [Docker guide](../guides/docker.md#work-with-a-compose-project).
+
+![The question before a Compose project is started, with the list of what it would create.](/img/docs/guides/services/compose-plan-light.png)
+
+### What changed {#ds-011-changes}
+
+| Where | What |
+|---|---|
+| `crates/ide-contracts` | Services contract 1.5: other programs, options, secret input, files of the workspace, fields of an action, the list of changes, the agreed plan, and which service answers. Everything is optional for a provider |
+| `crates/ide-core/src/services` | `files.rs` finds declared files, keeps the person's choices and ends calls with the folder's permission. `connections.rs` compares the service. `mod.rs` binds the plan |
+| `extensions/services/docker` | `compose.rs` (resolving, plans, carrying out), `reach.rs` (what a service can do outside itself), projects and services in the tree, joined logs |
+| Window | The list of changes in the question, a form for fields, **File Settings…** and **Open File** |
+
+No new dependency was downloaded: `sha2` was used elsewhere in the workspace. No unsafe code.
+
+### Decisions {#ds-011-decisions}
+
+- **Compose runs as a program of its own.** As a plugin it would be started by `docker`, which looks through plugin folders first.
+- **A project is resolved once for each question.** What the person sees comes from that text, and exactly that text is carried out. Reading the files again would allow another result.
+- **The plan is Compose's own** (`--dry-run`). Images that have to be built or fetched are taken out before it, because a dry run asks registries. `provider` and `models` are refused before it, because it would run programs.
+- **`.env` is given while the file is resolved and not when the project runs.** Tried with real Compose: `COMPOSE_REMOVE_ORPHANS=true` in a project's `.env` made `up` delete a container nobody had mentioned. The agreed list would not have named it.
+- **An unknown setting of a service is mentioned**, rather than taken for harmless. The list of known ones is written out.
+- **Stopping and taking down need no file.** They are about the containers that are there, so they work when the file is gone or not trusted.
+- **Which engine answers** is the id it keeps with its data. Alternatives were looked at: the start time changes with each restart, the name can be the same on two engines, and the process behind a socket cannot be seen without more rights.
+
+### The owner's conditions {#ds-011-owner}
+
+| Condition ([list](#ds-010-owner)) | How |
+|---|---|
+| 1. Shared contracts and limits | The new programs count towards the limits of all services. The core and the window name no product |
+| 2. Approval bound to engine, project, resources and plan | The question holds the address, the engine's id, the resources and a hash over the resolved project, the images' ids, the containers it would touch and what each service can reach. Each is compared again: `a_plan_that_changed_while_it_was_read_is_not_carried_out`, and in the core `what_is_done_is_the_plan_the_person_agreed_to` |
+| 3. An exchanged engine | `identity`; `another_service_at_the_same_address_is_asked_about_again`. The id was read from the real engine; two real engines were not exchanged |
+| 4. Unknown drivers, runtimes, settings | Mentioned in the question, or refused when nothing can be found out about them |
+| 5. Overrides, variables, profiles, effective plan | Compose resolves them before the question |
+| 6. Building and starting run code | Both need **Run code** and always ask |
+| 7. Destroying and wider rights | Replacing a container needs **Remove**; a question names each |
+| 8. Never repeated | `an_interrupted_start_is_uncertain_and_never_repeated`, also when the folder loses its permission |
+| 9. Credentials and secrets | The resolved text is never kept, shown or logged; details hide values. Sign-ins to registries are not used at all until DS-012 |
+
+### Requirements {#ds-011-requirements}
+
+| Requirement | State | Evidence |
+|---|---|---|
+| Files found by a bounded name check; resolved by Compose | Done | `files_of_the_workspace_come_and_go_with_its_permission`, `a_resolved_file_is_kept_until_something_it_read_changes` |
+| Profiles, variables and other files chosen and stored privately | Done | the same, and `a_file_that_describes_a_resource_opens_and_has_settings` (window) |
+| Up, stop, restart, rebuild, scale; actions on one container; joined logs | Done | `compose_gets_exactly_what_was_resolved_and_shown`; with the engine `a_compose_project_does_what_its_plan_said_and_leaves_nothing` |
+| Containers matched by labels | Done | the tree tests of DS-008 and those above |
+| Two services start, report that they are ready, stream logs and leave nothing (P4-038) | Done | `a_compose_project_does_what_its_plan_said_and_leaves_nothing` waits for a health check, reads both logs, scales, stops, and finds no container or network of it afterwards |
+| Needs a trusted folder and the right permission | Done | `a_folder_that_is_not_trusted_shows_only_what_runs`, `a_start_that_replaces_nothing_needs_no_right_to_delete` |
+| Working out a plan has no effect | Done | with the engine `a_plan_runs_builds_and_fetches_nothing`: a registry on this computer was never asked, no image was built |
+
+### Measurements {#ds-011-measurements}
+
+One run each on the Linux VM (4 cores), debug build, a project of two services whose images are there. The second waits until the first is healthy, which takes a second by itself.
+
+| What | Time |
+|---|---|
+| Resolving the file and working out the plan, until the question | 0.20 s |
+| Start both, until the containers were read again | 2.0 s |
+| Scale one service from 1 to 2 | 1.5 s |
+| Bring back a stopped container by the plan | 0.42 s |
+| Stop two that ignore the request and are given 1 second | 1.3 s |
+| Start them again | 0.48 s |
+| Take down three containers and a network | 2.6 s |
+
+### Found on the way {#ds-011-found}
+
+- **A service added while the window was open found none of its files.** The screenshots showed it: the project never appeared. Sorite looked only when the window opened. It now looks when a service is added; `a_service_added_later_finds_its_files` failed before the fix.
+- **A network stayed behind after Take Down.** Compose forgets a network that no service of the given project uses. The project made from the containers now names it. Only the real engine showed this.
+- **Compose changes containers of another folder with the same project name.** The question says so when it happens.
+
+### Used with Sorite itself {#ds-011-dogfooding}
+
+Session 31 of the [persistent CLI](./phase-4-validation.md#persistent-cli), by the development agent, on the change with the first defect above fixed: 6 calls, none refused, 116 s waiting, of which 115 s while rust-analyzer loaded. The question was whether every reason to look for files again now leads to a search. The references of `look_again` (0.5 s) named four places: a kind becoming available or not, the window opening, and a service added or removed. Those of `files_changed` (0.5 s) named the five places that read again what lists show. No further gap was found. A text search would have given the same places here. No saving of time or tokens is claimed.
+
+### Limits {#ds-011-limits}
+
+- **Not tried:** Docker Desktop, any engine on macOS or Windows, and other versions of Compose than the one named above, except where CI says so.
+- **`docker info` starts the plugins installed for all users**, to ask for their names. There is no option against it. Plugins of the person's own folder are not started, because the settings folder is Sorite's.
+- **A copied data folder has the same engine id.** Two engines on copies cannot be told apart by it.
+- **An image from a private registry** has to be there already (DS-012).
+- **Variables of the environment Sorite was started in do not count.** A missing one is mentioned.
+- When two files in the open folders give the same project name, only the one found first has it.
+
+### CI {#ds-011-ci}
+
+Pending: the push and an extended run with the real engine.

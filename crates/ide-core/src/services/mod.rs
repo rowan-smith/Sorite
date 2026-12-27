@@ -21,6 +21,7 @@
 
 mod connections;
 mod exec;
+mod files;
 pub(crate) use exec::Tool;
 mod runs;
 mod streams;
@@ -36,13 +37,14 @@ use std::time::{Duration, Instant};
 
 use ide_contracts::services::{
     CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, OperationProgress,
-    OperationSink, ServiceProvider,
+    OperationSink, ServiceFiles, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Caller, CancelToken, ChildrenRequest, ContractError, Deadline,
-    Detail, DetailSection, MAX_CHANGED_NODES, MAX_SERVICE_PAGE, NodeId, OperationEnd, ProgramCall,
-    ResourceNode, RunPlan, RunRequest, ServiceAction, ServiceClass, ServiceConnectionId,
-    ServiceFilter, ServiceKindDescriptor, bound_nodes, service_line,
+    Detail, DetailSection, MAX_CHANGED_NODES, MAX_PLAN, MAX_SERVICE_PAGE, NodeId, OperationEnd,
+    ProgramCall, ResourceNode, RunPlan, RunRequest, ServiceAction, ServiceClass,
+    ServiceConnectionId, ServiceFilter, ServiceKindDescriptor, bound_nodes, check_fields,
+    service_line,
 };
 
 use crate::Ide;
@@ -52,6 +54,7 @@ pub use connections::{
     Access, AccessAsk, AccessRequest, ConnectionDraft, MAX_SUGGESTIONS, REMOTE_REFUSED,
     RETRY_FIRST, RETRY_MOST, SUGGESTIONS_FILE, ServiceSuggestion,
 };
+pub use files::{MAX_SERVICE_FILES, ServiceFileView};
 pub(crate) use runs::ServicePreview;
 pub use runs::{MAX_SERVICE_RUNS, ServiceRunState, ServiceRunView};
 pub use streams::{
@@ -260,6 +263,8 @@ pub struct ServiceConfirmation {
     pub endpoint: Option<String>,
     /// Names, with ids where they differ.
     pub targets: Vec<String>,
+    /// What it would change, as the provider found out.
+    pub changes: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -273,6 +278,17 @@ struct PendingConfirmation {
     prepares: bool,
     /// It opens a terminal.
     terminal: bool,
+    /// What the person filled in.
+    input: Arc<BTreeMap<String, String>>,
+    /// The provider's plan. Another one just before the start stops it.
+    plan: Option<Arc<str>>,
+    /// Which service the person allowed.
+    identity: Option<String>,
+}
+
+/// An action's name without the dots that say a question follows.
+pub(super) fn named(action: &ServiceAction) -> &str {
+    action.title.trim_end_matches('…')
 }
 
 /// What asking for an action led to.
@@ -506,8 +522,11 @@ struct Read {
     truncated: bool,
 }
 
+/// What answered, and which service that is.
+type Answered = (ConnectionInfo, Option<String>);
+
 enum Reply {
-    Connect(Result<ConnectionInfo, ContractError>),
+    Connect(Result<Answered, ContractError>),
     Test(Result<ConnectionInfo, ContractError>),
     Endpoint(u64, Result<Option<String>, ContractError>),
     Needs(Box<PendingConfirmation>, Result<ActionNeeds, ContractError>),
@@ -532,7 +551,15 @@ enum Reply {
 /// what the person allowed.
 struct Carried {
     reply: Reply,
-    moved: Option<String>,
+    moved: Option<Moved>,
+}
+
+/// The connection is not what the person allowed any more.
+enum Moved {
+    /// It leads here now.
+    To(String),
+    /// Another service answers at the same place.
+    Exchanged,
 }
 
 type Followed = Result<(), ContractError>;
@@ -542,7 +569,7 @@ struct Answer {
     connection: ServiceConnectionId,
     epoch: u64,
     reply: Reply,
-    moved: Option<String>,
+    moved: Option<Moved>,
 }
 
 struct Running {
@@ -556,6 +583,7 @@ struct Running {
     deadline: Option<Instant>,
     /// What to say was given up.
     what: Option<Reply>,
+    files: ServiceFiles,
 }
 
 /// The Services subsystem.
@@ -593,6 +621,7 @@ pub(crate) struct ServicesState {
     /// Terminals the owner of the session opens next.
     opening: Vec<Opening>,
     runs: runs::Runs,
+    files: files::Files,
 }
 
 /// A terminal somebody agreed to, ready to open.
@@ -637,6 +666,7 @@ impl Default for ServicesState {
             slots: Arc::default(),
             opening: Vec::new(),
             runs: runs::Runs::default(),
+            files: files::Files::default(),
         }
     }
 }
@@ -666,13 +696,40 @@ fn still_there(
     provider: &dyn ServiceProvider,
     cx: &CallContext,
     to: &ConnectionContext,
-) -> Result<Option<String>, ContractError> {
+) -> Result<Option<Moved>, ContractError> {
     let now = connections::clean_endpoint(provider.endpoint(cx, to))?;
     if now.as_deref().unwrap_or_default() == &*to.endpoint {
         Ok(None)
     } else {
-        Ok(Some(now.unwrap_or_else(|| "an unknown place".into())))
+        Ok(Some(Moved::To(
+            now.unwrap_or_else(|| "an unknown place".into()),
+        )))
     }
+}
+
+/// Which service answers, cleaned.
+fn identity(
+    provider: &dyn ServiceProvider,
+    cx: &CallContext,
+    to: &ConnectionContext,
+) -> Result<Option<String>, ContractError> {
+    let said = provider.identity(cx, to)?;
+    Ok(said.map(|s| service_line(&s)).filter(|s| !s.is_empty()))
+}
+
+/// [`still_there`], and the service that answers is the one the person
+/// allowed, as far as it says which it is.
+fn still_the_same(
+    provider: &dyn ServiceProvider,
+    cx: &CallContext,
+    to: &ConnectionContext,
+    known: Option<&str>,
+) -> Result<Option<Moved>, ContractError> {
+    if let Some(moved) = still_there(provider, cx, to)? {
+        return Ok(Some(moved));
+    }
+    let Some(known) = known else { return Ok(None) };
+    Ok((identity(provider, cx, to)?.as_deref() != Some(known)).then_some(Moved::Exchanged))
 }
 
 /// Look once more, just before an operation: it leads to the same place,
@@ -683,8 +740,8 @@ fn checked_again(
     cx: &CallContext,
     to: &ConnectionContext,
     plan: &PendingConfirmation,
-) -> Result<Option<String>, ContractError> {
-    if let Some(now) = still_there(provider, cx, to)? {
+) -> Result<Option<Moved>, ContractError> {
+    if let Some(now) = still_the_same(provider, cx, to, plan.identity.as_deref())? {
         return Ok(Some(now));
     }
     let ids: Vec<NodeId> = plan.nodes.iter().map(|(id, ..)| id.clone()).collect();
@@ -703,6 +760,7 @@ fn checked_again(
         let needs = provider.needs(cx, to, &plan.view.action, &ids)?;
         if needs.classes.iter().any(|c| !plan.view.classes.contains(c))
             || needs.elevated.as_deref().map(service_line) != plan.view.elevated
+            || needs.plan.as_deref() != plan.plan.as_deref()
         {
             return Err(ContractError::Stale);
         }
@@ -720,14 +778,14 @@ fn carry_out(
     cx: &CallContext,
     to: &ConnectionContext,
     call: Call,
+    known: Option<&str>,
 ) -> Carried {
     let check = match &call {
-        Call::Connect
-        | Call::Test
-        | Call::Needs { .. }
-        | Call::PlanRun { .. }
-        | Call::Look { .. }
-        | Call::CleanUp { .. } => still_there(provider, cx, to),
+        // Which service it is, is compared with the answer.
+        Call::Connect | Call::Test | Call::Look { .. } => still_there(provider, cx, to),
+        Call::Needs { .. } | Call::PlanRun { .. } | Call::CleanUp { .. } => {
+            still_the_same(provider, cx, to, known)
+        }
         Call::Invoke { plan, .. } => checked_again(provider, kind, cx, to, plan),
         _ => Ok(None),
     };
@@ -740,7 +798,12 @@ fn carry_out(
             reply: with_error(
                 given_up(&call),
                 ContractError::Denied {
-                    reason: "it leads somewhere else than you allowed".into(),
+                    reason: match now {
+                        Moved::To(_) => "it leads somewhere else than you allowed".into(),
+                        Moved::Exchanged => {
+                            "another service answers there than the one you allowed".into()
+                        }
+                    },
                     needs: None,
                 },
             ),
@@ -762,7 +825,11 @@ fn answer(
     call: Call,
 ) -> Reply {
     match call {
-        Call::Connect => Reply::Connect(provider.test_connection(cx, to)),
+        Call::Connect => Reply::Connect(
+            provider
+                .test_connection(cx, to)
+                .and_then(|info| Ok((info, identity(provider, cx, to)?))),
+        ),
         Call::Test => Reply::Test(provider.test_connection(cx, to)),
         Call::Endpoint { ask } => {
             Reply::Endpoint(ask, connections::clean_endpoint(provider.endpoint(cx, to)))
@@ -770,7 +837,18 @@ fn answer(
         Call::Needs { plan } => {
             let ids: Vec<NodeId> = plan.nodes.iter().map(|(id, ..)| id.clone()).collect();
             let result = provider.needs(cx, to, &plan.view.action, &ids);
-            Reply::Needs(plan, result)
+            Reply::Needs(
+                plan,
+                result.and_then(|mut needs| {
+                    needs.bound();
+                    match &needs.plan {
+                        Some(p) if p.is_empty() || p.len() > MAX_PLAN => {
+                            Err(ContractError::limit("the plan of an action"))
+                        }
+                        _ => Ok(needs),
+                    }
+                }),
+            )
         }
         Call::Children {
             parent,
@@ -891,6 +969,7 @@ struct Reach<'a> {
     tools: &'a exec::Tools,
     supervisor: &'a ide_process::Supervisor,
     slots: &'a Arc<exec::Slots>,
+    files: &'a files::Files,
 }
 
 impl Reach<'_> {
@@ -923,7 +1002,7 @@ impl Reach<'_> {
             (Some(classes), Some(kind)) => exec::Broker {
                 supervisor: self.supervisor.clone(),
                 kind: Arc::clone(&kind.descriptor),
-                tool: self.tools.get(&c.kind),
+                tools: self.tools.get(&c.kind, kind.descriptor.program.as_ref()),
                 connection: id,
                 endpoint: Arc::clone(&endpoint),
                 classes: classes.to_vec(),
@@ -936,7 +1015,15 @@ impl Reach<'_> {
             .into_program(),
             _ => CallProgram::default(),
         };
+        let files = self
+            .kinds
+            .get(&c.kind)
+            .map(|k| self.files.of(&k.descriptor))
+            .unwrap_or_default();
         ConnectionContext {
+            files,
+            input: Arc::default(),
+            agreed: None,
             connection: id,
             connection_kind: c.connection_kind.clone(),
             settings: Arc::clone(&c.settings),
@@ -1074,12 +1161,13 @@ impl ServicesState {
             cancel.clone(),
             deadline.map_or(Deadline::NONE, Deadline::at),
         );
-        let to = Reach {
+        let mut to = Reach {
             secrets: &self.secrets,
             kinds: &self.kinds,
             tools: &self.tools,
             supervisor: &self.supervisor,
             slots: &self.slots,
+            files: &self.files,
         }
         .context(
             p.connection,
@@ -1095,6 +1183,12 @@ impl ServicesState {
             &cancel,
             deadline,
         );
+        if let Call::Needs { plan } | Call::Invoke { plan, .. } = &p.call {
+            to.input = Arc::clone(&plan.input);
+            to.agreed = plan.plan.clone();
+        }
+        let known = connection.access.as_ref().and_then(|a| a.identity.clone());
+        let files = to.files.clone();
         if let Some(op) = operation
             && let Some(op) = connection.operations.iter_mut().find(|o| o.view.id == op)
         {
@@ -1109,7 +1203,7 @@ impl ServicesState {
         let call = p.call;
         let job = Box::new(move || {
             let done = catch_unwind(AssertUnwindSafe(|| {
-                carry_out(&*provider, &kind, &context, &to, call)
+                carry_out(&*provider, &kind, &context, &to, call, known.as_deref())
             }))
             .unwrap_or_else(|_| Carried {
                 reply: with_error(on_panic, stopped()),
@@ -1117,6 +1211,7 @@ impl ServicesState {
             });
             to.secrets.end();
             to.program.end();
+            to.files.end();
             let _ = answers.send(Answer {
                 ticket,
                 connection: id,
@@ -1136,6 +1231,7 @@ impl ServicesState {
                 outlives,
                 deadline,
                 what: Some(what),
+                files,
             },
         );
         if let Err(err) = self.workers.run(job) {
@@ -1253,6 +1349,7 @@ impl ServicesState {
             tools: &self.tools,
             supervisor: &self.supervisor,
             slots: &self.slots,
+            files: &self.files,
         }
         .context(
             id,
@@ -1308,6 +1405,7 @@ impl ServicesState {
                     .unwrap_or_else(|_| Err(stopped()));
                 to.secrets.end();
                 to.program.end();
+                to.files.end();
                 let _ = answers.send(Answer {
                     ticket,
                     connection: id,
@@ -1401,7 +1499,13 @@ impl ServicesState {
                 );
                 Self::changed(cx, id, Vec::new());
             }
-            Reply::Connect(Ok(info)) => {
+            Reply::Connect(Ok((info, identity))) => {
+                if !self.recognised(cx, id, identity) {
+                    return;
+                }
+                let Some(c) = self.connections.get_mut(&id) else {
+                    return;
+                };
                 c.tries = 0;
                 c.state = ConnectionState::Connected(service_line(&info.summary));
                 let kind = c.kind.clone();
@@ -1977,8 +2081,8 @@ impl ServicesState {
         if unique.is_empty() || unique.len() > action.max_nodes as usize {
             return Err(ContractError::Limit {
                 what: match action.max_nodes {
-                    1 => format!("{} is for one at a time", action.title),
-                    n => format!("{} takes 1 to {n} at once", action.title),
+                    1 => format!("{} is for one at a time", named(action)),
+                    n => format!("{} takes 1 to {n} at once", named(action)),
                 },
             });
         }
@@ -2012,7 +2116,8 @@ impl ServicesState {
                 connection_name: c.name.clone(),
                 service: kind.title.clone(),
                 action: action.id.clone(),
-                title: action.title.clone(),
+                // The dots say that a question follows: this is it.
+                title: named(action).to_owned(),
                 text: action.confirm.clone(),
                 classes: action.classes.clone(),
                 elevated: None,
@@ -2027,12 +2132,16 @@ impl ServicesState {
                         }
                     })
                     .collect(),
+                changes: Vec::new(),
             },
             epoch: c.epoch,
             nodes: known,
             asks: action.needs_confirmation(),
             prepares: !action.may_need.is_empty(),
             terminal: action.terminal,
+            input: Arc::default(),
+            plan: None,
+            identity: c.access.as_ref().and_then(|a| a.identity.clone()),
         })
     }
 
@@ -2042,10 +2151,24 @@ impl ServicesState {
         id: ServiceConnectionId,
         action: &str,
         nodes: &[NodeId],
+        input: &BTreeMap<String, String>,
     ) -> Result<Invoked, ContractError> {
         // Another window may have taken the permission back.
         self.follow_file(cx);
-        let plan = self.check(id, action, nodes)?;
+        let mut plan = self.check(id, action, nodes)?;
+        let declared = self
+            .connections
+            .get(&id)
+            .and_then(|c| self.descriptor(&c.kind))
+            .and_then(|k| k.action(action))
+            .ok_or(ContractError::Unsupported)?;
+        if let Some(problem) = check_fields(&declared.title, &declared.fields, input)
+            .into_iter()
+            .next()
+        {
+            return Err(ContractError::Unavailable { reason: problem });
+        }
+        plan.input = Arc::new(input.clone());
         if plan.prepares {
             self.call(
                 cx,
@@ -2116,6 +2239,9 @@ impl ServicesState {
                 }
             }
             now.view.elevated = needs.elevated.as_deref().map(service_line);
+            now.view.changes = needs.changes;
+            now.plan = needs.plan.map(Into::into);
+            now.input = Arc::clone(&plan.input);
             now.asks |= now.view.elevated.is_some()
                 || now.view.classes.iter().any(|c| c.always_confirmed());
             Ok(now)
@@ -2170,6 +2296,7 @@ impl ServicesState {
                 .all(|c| asked.view.classes.contains(c))
             || now.view.text != asked.view.text
             || now.view.endpoint != asked.view.endpoint
+            || now.identity != asked.identity
         {
             return Err(ContractError::Stale);
         }
@@ -2290,7 +2417,7 @@ impl ServicesState {
             let kind = self.descriptor(&c.kind).ok_or(ContractError::Unsupported)?;
             let line = exec::line(
                 kind,
-                &self.tools.get(&c.kind),
+                &self.tools.get(&c.kind, kind.program.as_ref()),
                 c.allowed_place(),
                 &call,
                 &[ServiceClass::Execute],
@@ -2427,6 +2554,14 @@ fn masked(detail: &Detail, revealed: &BTreeSet<(usize, usize)>) -> Detail {
 }
 
 impl Subsystem for ServicesState {
+    fn permission_changed(&mut self, cx: &mut Cx<'_>) {
+        self.files_follow_permission(cx);
+    }
+
+    fn roots_changed(&mut self, cx: &mut Cx<'_>) {
+        self.files_follow_permission(cx);
+    }
+
     fn poll(&mut self, cx: &mut Cx<'_>) {
         while let Ok(answer) = self.answers.1.try_recv() {
             if let Reply::FollowEnded(..) = &answer.reply {
@@ -2452,7 +2587,10 @@ impl Subsystem for ServicesState {
                 answer.reply,
             );
             if let Some(now) = answer.moved.filter(|_| current) {
-                self.moved(cx, answer.connection, &now);
+                match now {
+                    Moved::To(now) => self.moved(cx, answer.connection, &now),
+                    Moved::Exchanged => self.exchanged(cx, answer.connection),
+                }
             }
         }
         // Reads past their deadline are given up now, whether or not the
@@ -2737,6 +2875,7 @@ impl Ide {
                 );
                 ServicesState::changed(cx, id, Vec::new());
             }
+            state.files.look_again();
             if state.shown {
                 state.connect_shown(cx);
             }
@@ -2749,6 +2888,7 @@ impl Ide {
     pub(crate) fn services_tick(&mut self) {
         self.services_follow_tools();
         self.services_follow_session();
+        self.services_files_tick();
         self.services_stream_output();
         self.services_end_unallowed();
         self.services_open_terminals();
@@ -2832,6 +2972,9 @@ impl Ide {
         }
         self.with_services(|state, cx| {
             state.shown = shown;
+            if shown {
+                state.files.look_again();
+            }
             if !shown {
                 state.stop_all_measuring(cx);
                 state.view_streams(cx, &BTreeSet::new());
@@ -2925,7 +3068,18 @@ impl Ide {
         action: &str,
         nodes: &[NodeId],
     ) -> Result<Invoked, ContractError> {
-        self.with_services(|state, cx| state.invoke(cx, id, action, nodes))
+        self.service_invoke_with(id, action, nodes, &BTreeMap::new())
+    }
+
+    /// [`Self::service_invoke`] with what the person filled in.
+    pub fn service_invoke_with(
+        &mut self,
+        id: ServiceConnectionId,
+        action: &str,
+        nodes: &[NodeId],
+        input: &BTreeMap<String, String>,
+    ) -> Result<Invoked, ContractError> {
+        self.with_services(|state, cx| state.invoke(cx, id, action, nodes, input))
     }
 
     /// The question waiting for the person.

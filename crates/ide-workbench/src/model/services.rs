@@ -15,11 +15,12 @@ use ide_core::contracts::{
 };
 pub use ide_core::services::SERVICES_VIEW;
 use ide_core::services::{
-    ConnectionState, ConnectionView, Invoked, OperationState, ServiceConfirmation, StreamState,
-    StreamView,
+    ConnectionState, ConnectionView, Invoked, OperationState, ServiceConfirmation, ServiceFileView,
+    StreamState, StreamView,
 };
 
 use super::declarative::cell_text;
+use super::service_fields::{FieldsForm, Purpose};
 
 /// A row's identity: a connection, or a resource of one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -68,6 +69,8 @@ pub struct Row {
     pub icon: Option<String>,
     /// Its declared kind; `None` unless it is a resource.
     pub resource_kind: Option<String>,
+    /// The workspace file it is described by.
+    pub file: Option<String>,
     pub label: String,
     pub description: String,
     pub status: Option<(String, Tone)>,
@@ -144,6 +147,8 @@ pub struct ServicesView {
     fresh: bool,
     /// What the last refused request said.
     pub message: Option<String>,
+    /// What the person fills in now.
+    pub form: Option<FieldsForm>,
 }
 
 fn tone_of(state: &ConnectionState) -> (String, Tone) {
@@ -310,6 +315,7 @@ impl ServicesView {
                 expanded: Some(open),
                 icon: c.kind.icon.clone(),
                 resource_kind: None,
+                file: None,
                 label: c.name.clone(),
                 description,
                 status: Some(tone_of(&c.state)),
@@ -438,6 +444,7 @@ impl ServicesView {
             expanded: n.has_children.then_some(open),
             icon: c.kind.resource_kind(&n.kind).and_then(|k| k.icon.clone()),
             resource_kind: Some(n.kind.clone()),
+            file: n.file.clone(),
             label: n.label.clone(),
             description: n.description.clone().unwrap_or_default(),
             status: n.status.as_ref().map(|s| (s.label.clone(), s.tone)),
@@ -668,10 +675,75 @@ impl ServicesView {
         let Some((id, nodes)) = self.targets() else {
             return;
         };
+        self.message = None;
+        let wanted = ide
+            .service_connections()
+            .into_iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.kind.action(action).cloned())
+            .filter(|a| !a.fields.is_empty());
+        if let Some(a) = wanted {
+            let names: Vec<String> = self
+                .rows
+                .iter()
+                .filter(|r| r.selectable() && self.selected.contains(&r.key))
+                .map(|r| r.label.clone())
+                .collect();
+            self.form = Some(FieldsForm {
+                purpose: Purpose::Action {
+                    connection: id,
+                    action: a.id,
+                    nodes,
+                },
+                button: a.title.trim_end_matches('…').to_owned(),
+                title: a.title.trim_end_matches('…').to_owned(),
+                about: names.join(", "),
+                fields: a.fields,
+                values: BTreeMap::new(),
+                error: None,
+            });
+            return;
+        }
         self.message = match ide.service_invoke(id, action, &nodes) {
             Ok(Invoked::Confirm(_) | Invoked::Started(_) | Invoked::Preparing) => None,
             Err(err) => Some(refusal(&err)),
         };
+    }
+
+    /// The workspace file that describes the one chosen resource, and its
+    /// service.
+    pub fn file(&self, ide: &Ide) -> Option<(String, ServiceFileView)> {
+        let key = self.detail_of()?;
+        let id = self.rows.iter().find(|r| &r.key == key)?.file.as_ref()?;
+        let c = ide
+            .service_connections()
+            .into_iter()
+            .find(|c| c.id == key.connection)?;
+        let service = c.kind.id.as_str().to_owned();
+        let file = ide
+            .service_files(&service)
+            .into_iter()
+            .find(|f| &f.file.id == id)?;
+        Some((service, file))
+    }
+
+    /// Why files that describe resources are not read, for the services
+    /// that have such files.
+    pub fn files_note(ide: &Ide) -> Option<String> {
+        let mut held: Vec<String> = ide
+            .service_connections()
+            .iter()
+            .filter(|c| ide.service_files_held_back(c.kind.id.as_str()))
+            .map(|c| c.kind.title.clone())
+            .collect();
+        held.dedup();
+        (!held.is_empty()).then(|| {
+            format!(
+                "Files for {} in the open folders are not read: a folder there may not run \
+                 programs.",
+                held.join(", ")
+            )
+        })
     }
 
     /// Answer the question.
@@ -717,7 +789,7 @@ impl ServicesView {
     }
 }
 
-fn refusal(err: &ContractError) -> String {
+pub(super) fn refusal(err: &ContractError) -> String {
     match err {
         ContractError::Stale => "It changed or went away. Try again.".into(),
         ContractError::Denied { reason, .. } => reason.clone(),
@@ -734,6 +806,7 @@ fn note(parent: &RowKey, level: usize, kind: NoteKind, words: String) -> Row {
         expanded: None,
         icon: None,
         resource_kind: None,
+        file: None,
         label: words,
         description: String::new(),
         status: None,

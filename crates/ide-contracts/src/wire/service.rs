@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 4);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 5);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;
@@ -62,6 +62,18 @@ pub const ENDPOINT_PLACE: &str = "{endpoint}";
 pub const SETTINGS_PLACE: &str = "{settings}";
 /// Most nodes one action may take at once.
 pub const MAX_ACTION_NODES: u32 = 100;
+/// Programs a service uses besides its first.
+pub const MAX_SERVICE_TOOLS: usize = 4;
+/// Variables Sorite sets for one of them.
+pub const MAX_TOOL_VARIABLES: usize = 16;
+/// Fields a person fills in before an action.
+pub const MAX_ACTION_FIELDS: usize = 8;
+/// Lines about what an action would change; the rest is counted.
+pub const MAX_ACTION_CHANGES: usize = 32;
+/// Longest text that tells one plan from another; a longer one is refused.
+pub const MAX_PLAN: usize = 128;
+/// Names a kind of workspace file goes by.
+pub const MAX_FILE_NAMES: usize = 16;
 
 /// One typed cell of a row. Every string is plain text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,6 +179,11 @@ pub struct ResourceNode {
     /// It has resources under it, read when it is opened.
     #[serde(default)]
     pub has_children: bool,
+    /// The workspace file it is described by, as
+    /// [`crate::services::ServiceFiles`] names it: the person can open it
+    /// and choose what is read with it. Since 1.5.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// What a person narrows a tree to.
@@ -304,6 +321,9 @@ pub struct ServiceAction {
     /// declared commands, and the host runs it. Needs Execute. Since 1.3.
     #[serde(default)]
     pub terminal: bool,
+    /// What the person fills in first. Since 1.5.
+    #[serde(default)]
+    pub fields: Vec<ServiceRunField>,
 }
 
 fn one() -> u32 {
@@ -330,6 +350,49 @@ pub struct ActionNeeds {
     /// Why it can do more than usual (`It can change files of this
     /// computer`), shown before the person agrees.
     pub elevated: Option<String>,
+    /// What it would change, one line each, shown before the person
+    /// agrees. Since 1.5.
+    #[serde(default)]
+    pub changes: Vec<String>,
+    /// Another text whenever anything that decides what happens is another
+    /// one. The person agrees to this plan: with another one just before
+    /// the start, nothing is done. Since 1.5.
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+/// A file of the workspace that describes resources of the service
+/// (`[[contributes.services.files]]`). The host looks for the names in
+/// folders that may run programs, and only a provider reads what is in it.
+/// Since 1.5.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceFileKind {
+    pub id: String,
+    pub title: String,
+    /// Its names; the first that is in a folder counts.
+    pub names: Vec<String>,
+    /// Names of files beside it that are read with it, unless the person
+    /// chose others. The first that is there counts.
+    #[serde(default)]
+    pub with: Vec<String>,
+    /// The field, of kind `files`, whose choice replaces `with`.
+    #[serde(default)]
+    pub with_field: Option<String>,
+    /// What the person chooses for one file, kept in their own settings.
+    #[serde(default)]
+    pub fields: Vec<ServiceRunField>,
+}
+
+impl ServiceFileKind {
+    pub fn field(&self, id: &str) -> Option<&ServiceRunField> {
+        self.fields.iter().find(|f| f.id == id)
+    }
+
+    /// Everything wrong with what a person chose.
+    pub fn check(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
+        check_fields(&self.title, &self.fields, settings)
+    }
 }
 
 /// A way to reach a service of this kind.
@@ -521,6 +584,20 @@ pub struct ServiceProgram {
     #[serde(default)]
     pub refuse_env: Vec<String>,
     pub commands: Vec<ServiceCommand>,
+    /// Other programs some commands run instead. Since 1.5.
+    #[serde(default)]
+    pub tools: Vec<ServiceTool>,
+}
+
+/// Another program of a service. It is told where to go by variables only
+/// Sorite sets. Since 1.5.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceTool {
+    /// A tool the toolchain service knows.
+    pub tool: String,
+    /// One of them holds [`ENDPOINT_PLACE`]; [`SETTINGS_PLACE`] works too.
+    pub env: BTreeMap<String, String>,
 }
 
 /// One thing the program is run for.
@@ -543,6 +620,13 @@ pub struct ServiceCommand {
     /// settings name. Since 1.4.
     #[serde(default)]
     pub local: bool,
+    /// Runs this one of [`ServiceProgram::tools`]. Since 1.5.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// Words after the call's options and before its arguments. A command
+    /// that has some takes options. Since 1.5.
+    #[serde(default)]
+    pub then: Vec<String>,
 }
 
 /// A declared command with a provider's arguments.
@@ -550,6 +634,10 @@ pub struct ServiceCommand {
 pub struct ProgramCall {
     pub command: String,
     pub args: Vec<String>,
+    /// Between the command's words and its `then`; each begins with `-`.
+    /// Since 1.5.
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 impl ProgramCall {
@@ -560,11 +648,41 @@ impl ProgramCall {
         Self {
             command: command.into(),
             args: args.into_iter().map(Into::into).collect(),
+            options: Vec::new(),
         }
+    }
+
+    /// With options that come before the command's last words.
+    #[must_use]
+    pub fn with_options(mut self, options: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.options = options.into_iter().map(Into::into).collect();
+        self
+    }
+}
+
+/// Variables that decide which program runs or what it loads.
+const DECIDES_WHAT_RUNS: [&str; 6] = ["PATH", "HOME", "USERPROFILE", "LD_*", "DYLD_*", "PATHEXT"];
+
+/// Whether `rule`, which may end in `*`, is about the variable `name`.
+fn names(rule: &str, name: &str) -> bool {
+    match rule.strip_suffix('*') {
+        Some(start) => name
+            .get(..start.len())
+            .is_some_and(|n| n.eq_ignore_ascii_case(start)),
+        None => name.eq_ignore_ascii_case(rule),
     }
 }
 
 impl ServiceProgram {
+    /// Whether one of its programs is told a folder for settings.
+    pub fn takes_settings(&self) -> bool {
+        !self.settings_args.is_empty()
+            || self
+                .tools
+                .iter()
+                .any(|t| t.env.values().any(|v| v.contains(SETTINGS_PLACE)))
+    }
+
     pub fn command(&self, id: &str) -> Option<&ServiceCommand> {
         self.commands.iter().find(|c| c.id == id)
     }
@@ -601,7 +719,16 @@ impl ServiceProgram {
         if !command.local && endpoint.trim().is_empty() {
             return Err(denied("nobody allowed a place for it yet".into()));
         }
-        for arg in &call.args {
+        if let Some(option) = call.options.iter().find(|o| !o.starts_with('-')) {
+            return Err(ContractError::invalid(
+                "option",
+                format!("`{}` is none", one_word(option)),
+            ));
+        }
+        if !call.options.is_empty() && command.then.is_empty() {
+            return Err(ContractError::invalid("option", "this command takes none"));
+        }
+        for arg in call.options.iter().chain(&call.args) {
             if arg.contains('\0') {
                 return Err(ContractError::invalid("argument", "it holds a NUL"));
             }
@@ -616,7 +743,7 @@ impl ServiceProgram {
             }
         }
         let mut before = Vec::new();
-        if !command.local {
+        if !command.local && command.tool.is_none() {
             if !self.settings_args.is_empty() {
                 // Without the folder the person's settings would count.
                 let folder = settings.ok_or_else(|| ContractError::Unavailable {
@@ -637,6 +764,8 @@ impl ServiceProgram {
         let line: Vec<String> = before
             .into_iter()
             .chain(command.words.iter().cloned())
+            .chain(call.options.iter().cloned())
+            .chain(command.then.iter().cloned())
             .chain(call.args.iter().cloned())
             .collect();
         if line.len() > MAX_COMMAND_ARGS
@@ -647,18 +776,42 @@ impl ServiceProgram {
         Ok(line)
     }
 
+    /// The variables Sorite sets for a command, which say where it goes.
+    pub fn variables(
+        &self,
+        command: &str,
+        endpoint: &str,
+        settings: Option<&str>,
+    ) -> Result<Vec<(String, String)>, ContractError> {
+        let Some(tool) = self.command(command).and_then(|c| c.tool.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        let tool = self
+            .tools
+            .iter()
+            .find(|t| t.tool == *tool)
+            .ok_or(ContractError::Unsupported)?;
+        tool.env
+            .iter()
+            .map(|(name, value)| {
+                let mut value = value.replace(ENDPOINT_PLACE, endpoint);
+                if value.contains(SETTINGS_PLACE) {
+                    let folder = settings.ok_or_else(|| ContractError::Unavailable {
+                        reason: "the folder for its settings could not be made".into(),
+                    })?;
+                    value = value.replace(SETTINGS_PLACE, folder);
+                }
+                Ok((name.clone(), value))
+            })
+            .collect()
+    }
+
     /// Whether a person may set this variable for the program.
     pub fn takes_variable(&self, name: &str) -> bool {
-        const NEVER: [&str; 6] = ["PATH", "HOME", "USERPROFILE", "LD_*", "DYLD_*", "PATHEXT"];
-        !NEVER
+        !DECIDES_WHAT_RUNS
             .into_iter()
             .chain(self.refuse_env.iter().map(String::as_str))
-            .any(|rule| match rule.strip_suffix('*') {
-                Some(start) => name
-                    .get(..start.len())
-                    .is_some_and(|n| n.eq_ignore_ascii_case(start)),
-                None => name.eq_ignore_ascii_case(rule),
-            })
+            .any(|rule| names(rule, name))
     }
 
     fn problems(&self, out: &mut Vec<(String, String)>) {
@@ -705,6 +858,41 @@ impl ServiceProgram {
         if !words(&self.refuse_env) {
             say("refuse_env", wrong());
         }
+        if self.tools.len() > MAX_SERVICE_TOOLS {
+            say("tools", format!("at most {MAX_SERVICE_TOOLS}"));
+        }
+        let mut other = BTreeSet::from([&self.tool]);
+        for (i, t) in self.tools.iter().take(MAX_SERVICE_TOOLS).enumerate() {
+            if !valid_service_local_id(&t.tool) || !other.insert(&t.tool) {
+                say(
+                    &format!("tools.{i}.tool"),
+                    "the name of another tool the toolchain service knows, not a path".into(),
+                );
+            }
+            if !t.env.values().any(|v| v.contains(ENDPOINT_PLACE)) {
+                say(
+                    &format!("tools.{i}.env"),
+                    format!(
+                        "one of them holds `{ENDPOINT_PLACE}`, so that nothing else decides where it goes"
+                    ),
+                );
+            }
+            let sound = t.env.len() <= MAX_TOOL_VARIABLES
+                && t.env.iter().all(|(name, value)| {
+                    !name.is_empty()
+                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && !DECIDES_WHAT_RUNS.iter().any(|rule| names(rule, name))
+                        && one_line(value, MAX_SERVICE_TEXT)
+                });
+            if !sound {
+                say(
+                    &format!("tools.{i}.env"),
+                    format!(
+                        "at most {MAX_TOOL_VARIABLES} variables of one line, none of which decides what runs"
+                    ),
+                );
+            }
+        }
         if self.commands.is_empty() || self.commands.len() > MAX_KIND_ENTRIES {
             say("commands", format!("1 to {MAX_KIND_ENTRIES} commands"));
         }
@@ -721,6 +909,17 @@ impl ServiceProgram {
             }
             if !words(&c.refuse) {
                 say(&format!("commands.{i}.refuse"), wrong());
+            }
+            if !words(&c.then) {
+                say(&format!("commands.{i}.then"), wrong());
+            }
+            if let Some(tool) = &c.tool
+                && (c.local || !self.tools.iter().any(|t| t.tool == *tool))
+            {
+                say(
+                    &format!("commands.{i}.tool"),
+                    "one of the service's other tools, for a command that is not local".into(),
+                );
             }
             if c.local && c.classes != [ServiceClass::Inspect] {
                 say(
@@ -753,6 +952,11 @@ pub enum RunFieldKind {
     Flag,
     /// A file or folder inside the workspace folder, relative to it.
     Path,
+    /// A whole number, 0 to 10,000. Since 1.5.
+    Number,
+    /// Paths, one on each line, inside the folder and relative to it. The
+    /// host hands them on in full. Since 1.5.
+    Files,
 }
 
 /// One thing a person fills in for a run. Secrets have no field: they are
@@ -792,48 +996,66 @@ impl ServiceRunType {
 
     /// Everything wrong with what was filled in, for the person.
     pub fn check(&self, settings: &BTreeMap<String, String>) -> Vec<String> {
-        let mut out = Vec::new();
-        for (id, value) in settings {
-            let Some(field) = self.field(id) else {
-                out.push(format!("{} has no field `{}`", self.title, one_word(id)));
-                continue;
-            };
-            let title = &field.title;
-            if value.trim().is_empty() {
-                continue;
-            }
-            if value.len() > MAX_RUN_VALUE {
-                out.push(format!("{title} is longer than {MAX_RUN_VALUE} bytes"));
-                continue;
-            }
-            let lines = field.kind == RunFieldKind::Lines;
-            if value
-                .chars()
-                .any(|c| reorders(c) || (c.is_control() && !(lines && c == '\n')))
-            {
-                out.push(format!("{title} holds characters that cannot be shown"));
-                continue;
-            }
-            let wrong = match field.kind {
-                RunFieldKind::Text | RunFieldKind::Lines => None,
-                RunFieldKind::Choice => (!field.values.iter().any(|v| v.id == *value))
-                    .then_some("is not one of its choices"),
-                RunFieldKind::Flag => {
-                    (!matches!(value.as_str(), "true" | "false")).then_some("is true or false")
-                }
-                RunFieldKind::Path => {
-                    (!inside_folder(value)).then_some("is a path inside the folder, relative to it")
-                }
-            };
-            out.extend(wrong.map(|w| format!("{title} {w}")));
-        }
-        for field in self.fields.iter().filter(|f| f.required) {
-            if settings.get(&field.id).is_none_or(|v| v.trim().is_empty()) {
-                out.push(format!("{} is missing", field.title));
-            }
-        }
-        out
+        check_fields(&self.title, &self.fields, settings)
     }
+}
+
+/// Everything wrong with what somebody filled in: `whose` fields, as they
+/// are declared.
+pub fn check_fields(
+    whose: &str,
+    fields: &[ServiceRunField],
+    settings: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (id, value) in settings {
+        let Some(field) = fields.iter().find(|f| f.id == *id) else {
+            out.push(format!("{} has no field `{}`", whose, one_word(id)));
+            continue;
+        };
+        let title = &field.title;
+        if value.trim().is_empty() {
+            continue;
+        }
+        if value.len() > MAX_RUN_VALUE {
+            out.push(format!("{title} is longer than {MAX_RUN_VALUE} bytes"));
+            continue;
+        }
+        let lines = matches!(field.kind, RunFieldKind::Lines | RunFieldKind::Files);
+        if value
+            .chars()
+            .any(|c| reorders(c) || (c.is_control() && !(lines && c == '\n')))
+        {
+            out.push(format!("{title} holds characters that cannot be shown"));
+            continue;
+        }
+        let wrong = match field.kind {
+            RunFieldKind::Text | RunFieldKind::Lines => None,
+            RunFieldKind::Choice => (!field.values.iter().any(|v| v.id == *value))
+                .then_some("is not one of its choices"),
+            RunFieldKind::Flag => {
+                (!matches!(value.as_str(), "true" | "false")).then_some("is true or false")
+            }
+            RunFieldKind::Number => (value.trim().len() > 5
+                || value.trim().parse::<u32>().is_ok_and(|n| n > 10_000)
+                || !value.trim().bytes().all(|b| b.is_ascii_digit()))
+            .then_some("is a whole number up to 10,000"),
+            RunFieldKind::Files => (!value
+                .lines()
+                .all(|l| l.trim().is_empty() || inside_folder(l.trim())))
+            .then_some("are paths inside the folder, relative to it"),
+            RunFieldKind::Path => {
+                (!inside_folder(value)).then_some("is a path inside the folder, relative to it")
+            }
+        };
+        out.extend(wrong.map(|w| format!("{title} {w}")));
+    }
+    for field in fields.iter().filter(|f| f.required) {
+        if settings.get(&field.id).is_none_or(|v| v.trim().is_empty()) {
+            out.push(format!("{} is missing", field.title));
+        }
+    }
+    out
 }
 
 /// Relative, with no way out of its folder, on every system.
@@ -911,11 +1133,18 @@ pub struct ServiceKindDescriptor {
     /// Since 1.3.
     #[serde(default)]
     pub run_types: Vec<ServiceRunType>,
+    /// Files of the workspace that describe its resources. Since 1.5.
+    #[serde(default)]
+    pub files: Vec<ServiceFileKind>,
 }
 
 impl ServiceKindDescriptor {
     pub fn run_type(&self, id: &str) -> Option<&ServiceRunType> {
         self.run_types.iter().find(|r| r.id == id)
+    }
+
+    pub fn file_kind(&self, id: &str) -> Option<&ServiceFileKind> {
+        self.files.iter().find(|f| f.id == id)
     }
 
     pub fn connection_kind(&self, id: &str) -> Option<&ServiceConnectionKind> {
@@ -998,37 +1227,14 @@ impl ServiceKindDescriptor {
         }
         for (i, r) in self.run_types.iter().enumerate() {
             title(format!("run_types.{i}.title"), &r.title);
-            for (j, f) in r.fields.iter().enumerate() {
-                let at = format!("run_types.{i}.fields.{j}");
-                title(format!("{at}.title"), &f.title);
-                if let Some(hint) = &f.hint {
-                    title(format!("{at}.hint"), hint);
-                }
-                for (n, v) in f.values.iter().enumerate() {
-                    title(format!("{at}.values.{n}.title"), &v.title);
-                }
-            }
+            field_titles(&mut title, &format!("run_types.{i}"), &r.fields);
         }
-        fn ids<'a>(
-            out: &mut Vec<(String, String)>,
-            field: &str,
-            all: impl Iterator<Item = &'a str>,
-        ) {
-            let mut seen = BTreeSet::new();
-            for (i, id) in all.enumerate() {
-                if i == MAX_KIND_ENTRIES {
-                    out.push((field.into(), format!("at most {MAX_KIND_ENTRIES} entries")));
-                    return;
-                }
-                if !valid_service_local_id(id) {
-                    out.push((
-                        format!("{field}.{i}.id"),
-                        "ids use lowercase letters, digits, `-` and `_`, at most 64".into(),
-                    ));
-                } else if !seen.insert(id) {
-                    out.push((format!("{field}.{i}.id"), format!("`{id}` is used twice")));
-                }
-            }
+        for (i, a) in self.actions.iter().enumerate() {
+            field_titles(&mut title, &format!("actions.{i}"), &a.fields);
+        }
+        for (i, f) in self.files.iter().enumerate() {
+            title(format!("files.{i}.title"), &f.title);
+            field_titles(&mut title, &format!("files.{i}"), &f.fields);
         }
         ids(
             &mut out,
@@ -1093,28 +1299,7 @@ impl ServiceKindDescriptor {
         );
         for (i, r) in self.run_types.iter().take(MAX_KIND_ENTRIES).enumerate() {
             let at = format!("run_types.{i}");
-            if r.fields.len() > MAX_RUN_FIELDS {
-                out.push((format!("{at}.fields"), format!("at most {MAX_RUN_FIELDS}")));
-            }
-            ids(
-                &mut out,
-                &format!("{at}.fields"),
-                r.fields.iter().map(|f| f.id.as_str()),
-            );
-            for (j, f) in r.fields.iter().take(MAX_RUN_FIELDS).enumerate() {
-                if (f.kind == RunFieldKind::Choice) == f.values.is_empty() {
-                    out.push((
-                        format!("{at}.fields.{j}.values"),
-                        "a choice has values, other fields have none".into(),
-                    ));
-                }
-                ids(
-                    &mut out,
-                    &format!("{at}.fields.{j}.values"),
-                    f.values.iter().map(|v| v.id.as_str()),
-                );
-            }
-            // It runs a program somebody chose in a file.
+            field_problems(&mut out, &at, &r.fields, MAX_RUN_FIELDS);
             if !r.classes.contains(&ServiceClass::Execute)
                 || r.classes.len() > ServiceClass::ALL.len()
             {
@@ -1194,10 +1379,41 @@ impl ServiceKindDescriptor {
                     "a place is listed twice".into(),
                 ));
             }
+            field_problems(
+                &mut out,
+                &format!("actions.{i}"),
+                &a.fields,
+                MAX_ACTION_FIELDS,
+            );
             if a.max_nodes == 0 || a.max_nodes > MAX_ACTION_NODES {
                 out.push((
                     format!("actions.{i}.max_nodes"),
                     format!("1 to {MAX_ACTION_NODES}"),
+                ));
+            }
+        }
+        ids(&mut out, "files", self.files.iter().map(|f| f.id.as_str()));
+        for (i, f) in self.files.iter().take(MAX_KIND_ENTRIES).enumerate() {
+            let at = format!("files.{i}");
+            field_problems(&mut out, &at, &f.fields, MAX_ACTION_FIELDS);
+            for (list, names) in [("names", &f.names), ("with", &f.with)] {
+                let sound = names.len() <= MAX_FILE_NAMES
+                    && names.iter().all(|n| {
+                        one_line(n, 64) && !n.contains(['/', '\\', ':']) && *n != "." && *n != ".."
+                    });
+                if !sound || (list == "names" && names.is_empty()) {
+                    out.push((
+                        format!("{at}.{list}"),
+                        format!("1 to {MAX_FILE_NAMES} names of files, without a folder"),
+                    ));
+                }
+            }
+            if let Some(field) = &f.with_field
+                && f.field(field).is_none_or(|f| f.kind != RunFieldKind::Files)
+            {
+                out.push((
+                    format!("{at}.with_field"),
+                    "one of its fields, of kind `files`".into(),
                 ));
             }
         }
@@ -1223,6 +1439,64 @@ impl ServiceKindDescriptor {
                 .any(|f| f.id == *id && f.values.iter().any(|v| v.id == *value))
         });
         filter
+    }
+}
+
+/// Each id is sound and used once.
+fn ids<'a>(out: &mut Vec<(String, String)>, field: &str, all: impl Iterator<Item = &'a str>) {
+    let mut seen = BTreeSet::new();
+    for (i, id) in all.enumerate() {
+        if i == MAX_KIND_ENTRIES {
+            out.push((field.into(), format!("at most {MAX_KIND_ENTRIES} entries")));
+            return;
+        }
+        if !valid_service_local_id(id) {
+            out.push((
+                format!("{field}.{i}.id"),
+                "ids use lowercase letters, digits, `-` and `_`, at most 64".into(),
+            ));
+        } else if !seen.insert(id) {
+            out.push((format!("{field}.{i}.id"), format!("`{id}` is used twice")));
+        }
+    }
+}
+
+fn field_titles(title: &mut impl FnMut(String, &str), of: &str, fields: &[ServiceRunField]) {
+    for (j, f) in fields.iter().enumerate() {
+        let at = format!("{of}.fields.{j}");
+        title(format!("{at}.title"), &f.title);
+        if let Some(hint) = &f.hint {
+            title(format!("{at}.hint"), hint);
+        }
+        for (n, v) in f.values.iter().enumerate() {
+            title(format!("{at}.values.{n}.title"), &v.title);
+        }
+    }
+}
+
+fn field_problems(
+    out: &mut Vec<(String, String)>,
+    of: &str,
+    fields: &[ServiceRunField],
+    most: usize,
+) {
+    let at = format!("{of}.fields");
+    if fields.len() > most {
+        out.push((at.clone(), format!("at most {most}")));
+    }
+    ids(out, &at, fields.iter().map(|f| f.id.as_str()));
+    for (j, f) in fields.iter().take(most).enumerate() {
+        if (f.kind == RunFieldKind::Choice) == f.values.is_empty() {
+            out.push((
+                format!("{at}.{j}.values"),
+                "a choice has values, other fields have none".into(),
+            ));
+        }
+        ids(
+            out,
+            &format!("{at}.{j}.values"),
+            f.values.iter().map(|v| v.id.as_str()),
+        );
     }
 }
 
@@ -1345,8 +1619,27 @@ pub fn bound_nodes(nodes: &mut Vec<ResourceNode>, kind: &ServiceKindDescriptor) 
         for cell in &mut n.cells {
             clean_cell(cell, &mut cut);
         }
+        n.file = n
+            .file
+            .take()
+            .filter(|f| f.len() <= MAX_NODE_ID && !f.chars().any(char::is_control));
     }
     cut
+}
+
+impl ActionNeeds {
+    /// Bound and clean what a provider says. What does not fit is counted.
+    pub fn bound(&mut self) {
+        let mut cut = false;
+        let more = self.changes.len().saturating_sub(MAX_ACTION_CHANGES);
+        self.changes.truncate(MAX_ACTION_CHANGES);
+        for line in &mut self.changes {
+            *line = clean(line, MAX_SERVICE_TEXT, &mut cut);
+        }
+        if more > 0 {
+            self.changes.push(format!("And {more} more."));
+        }
+    }
 }
 
 impl ChildrenPage {

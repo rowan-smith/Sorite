@@ -8,11 +8,8 @@ use ide_contracts::{
     TerminalPlan,
 };
 
-use crate::inspect;
 use crate::tree::{Now, Target, now};
-
-/// Longest text about unusual rights: the host cuts at 256.
-const MAX_REASON: usize = 240;
+use crate::{compose, inspect, reach};
 
 /// An action of the manifest: its command, the options before the ids, and
 /// what is true of each container when it worked.
@@ -67,23 +64,66 @@ impl Action {
         })
     }
 
+    /// The same for a whole project, in the order its services need.
+    fn in_compose(&self) -> Option<&'static str> {
+        match self.command {
+            "start" => Some("compose-start"),
+            "stop" => Some("compose-stop"),
+            "restart" => Some("compose-restart"),
+            _ => None,
+        }
+    }
+
     fn starts(&self) -> bool {
         matches!(self.command, "start" | "restart")
     }
 }
 
-fn containers(nodes: &[NodeId]) -> Result<Vec<&str>, ContractError> {
-    let mut ids = nodes
-        .iter()
-        .map(|n| match Target::of(n) {
-            Some(Target::Container(id)) => Ok(id),
-            _ => Err(ContractError::Unsupported),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    // A container has a second row below its project.
-    ids.sort_unstable();
-    ids.dedup();
-    Ok(ids)
+/// What an action is about.
+struct Which<'a> {
+    ids: Vec<String>,
+    /// A Compose project and one of its services, whose containers these
+    /// are.
+    project: Option<(&'a str, Option<&'a str>)>,
+}
+
+impl<'a> Which<'a> {
+    fn of(to: &ConnectionContext, nodes: &'a [NodeId]) -> Result<Self, ContractError> {
+        if let [one] = nodes
+            && let Some(project) = compose_target(one)
+        {
+            return Ok(Self {
+                ids: compose::ids(to, project.0, project.1)?,
+                project: Some(project),
+            });
+        }
+        let mut ids = Vec::new();
+        for node in nodes {
+            match (Target::of(node), compose_target(node)) {
+                (Some(Target::Container(id)), _) => ids.push(id.to_owned()),
+                // Several at once: their containers, like any others.
+                (_, Some((project, service))) => ids.extend(compose::ids(to, project, service)?),
+                _ => return Err(ContractError::Unsupported),
+            }
+        }
+        // A container has a second row below its project.
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(Self { ids, project: None })
+    }
+
+    fn ids(&self) -> Vec<&str> {
+        self.ids.iter().map(String::as_str).collect()
+    }
+}
+
+/// A Compose project, or one of its services.
+pub fn compose_target(node: &NodeId) -> Option<(&str, Option<&str>)> {
+    match Target::of(node)? {
+        Target::Project(project) => Some((project, None)),
+        Target::Service(project, service) => Some((project, Some(service))),
+        _ => None,
+    }
 }
 
 /// Starting a container that reaches outside itself runs a program with
@@ -96,42 +136,25 @@ pub fn needs(
     if !Action::of(action).is_some_and(|a| a.starts()) {
         return Err(ContractError::Unsupported);
     }
-    let ids = containers(nodes)?;
+    let which = Which::of(to, nodes)?;
+    let ids = which.ids();
     let found = inspect::read(to, &ids)?;
     if found.len() != ids.len() {
         return Err(crate::gone());
     }
-    let mut able: Vec<(&str, String)> = found
+    let mut able: Vec<(String, String)> = found
         .iter()
-        .map(|c| (c.name(), c.reach().join(", ")))
+        .map(|c| (c.name().to_owned(), c.reach().join(", ")))
         .filter(|(_, reach)| !reach.is_empty())
         .collect();
     able.sort_unstable();
-    if able.is_empty() {
+    let Some(why) = reach::told(&able) else {
         return Ok(ActionNeeds::default());
-    }
-    let each: Vec<String> = able
-        .iter()
-        .map(|(name, reach)| format!("{name} {reach}"))
-        .collect();
-    let mut why = format!("{}.", each.join("; "));
-    if why.len() > MAX_REASON {
-        // Said in full in the details of each.
-        let some: Vec<&str> = able.iter().take(3).map(|(name, _)| *name).collect();
-        let more = able.len() - some.len();
-        let more = if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        };
-        why = format!(
-            "{}{more} can do more on this computer than other containers. The details of each say what.",
-            some.join(", ")
-        );
-    }
+    };
     Ok(ActionNeeds {
         classes: vec![ServiceClass::Execute],
         elevated: Some(why),
+        ..ActionNeeds::default()
     })
 }
 
@@ -143,16 +166,24 @@ pub fn invoke(
     progress: &OperationSink,
 ) -> Result<OperationEnd, ContractError> {
     let action = Action::of(action).ok_or(ContractError::Unsupported)?;
-    let ids = containers(nodes)?;
+    let which = Which::of(to, nodes)?;
+    let ids = which.ids();
     if cx.cancel().is_cancelled() {
         return Ok(OperationEnd::CancelledLocally);
     }
     progress.progress(None, "Waiting for the engine");
-    let args = action.options.iter().chain(&ids).copied();
-    let end = match to
-        .program
-        .run(ExecRequest::new(ProgramCall::new(action.command, args)))
-    {
+    let ran = match (which.project, action.in_compose()) {
+        (Some((project, service)), Some(command)) => {
+            compose::run_there(to, command, project, service)
+        }
+        (Some(_), None) => return Err(ContractError::Unsupported),
+        (None, _) => {
+            let args = action.options.iter().chain(&ids).copied();
+            to.program
+                .run(ExecRequest::new(ProgramCall::new(action.command, args)))
+        }
+    };
+    let end = match ran {
         Ok(end) => end,
         // The engine goes on with what it was asked, whoever still listens.
         Err(ContractError::Cancelled) => {

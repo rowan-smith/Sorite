@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ide_contracts::services::{
     CallProgram, CallSecrets, ChangeSink, ConnectionContext, ConnectionInfo, ExecEnd, ExecRequest,
-    LineSink, OperationSink, SampleSink, ServiceProvider,
+    LineSink, OpenedFile, OperationSink, SampleSink, ServiceFile, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, ActionPlacement, CallContext, Cell, ChildrenPage, ChildrenRequest,
@@ -18,14 +18,17 @@ use ide_contracts::{
     NodeId, OperationEnd, ProgramCall, QualifiedId, ResourceNode, RunFieldKind, RunPlan,
     RunRequest, Sample, ServiceAction, ServiceChange, ServiceClass, ServiceCommand,
     ServiceConnectionField, ServiceConnectionKind, ServiceFacet, ServiceFacetValue,
-    ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
-    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone,
+    ServiceFileKind, ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind,
+    ServiceRunField, ServiceRunType, ServiceStream, Status, TerminalPlan, Tone,
 };
 
 /// The kind the synthetic service is registered under.
 pub const KIND: &str = "sorite.example/farm";
 /// Items under the `jobs` group unless a test wants more.
 pub const JOBS: u64 = 60;
+
+/// What a person filled in, and the plan they agreed to.
+pub type Filled = (BTreeMap<String, String>, Option<String>);
 
 /// How the service behaves, changed by tests while it runs.
 #[derive(Debug, Default)]
@@ -36,6 +39,15 @@ pub struct Control {
     pub endpoint: Mutex<Option<String>>,
     /// It cannot say where it is.
     pub nowhere: AtomicBool,
+    /// Which service answers, when it says so.
+    pub identity: Mutex<Option<String>>,
+    /// The workspace file the first worker is described by.
+    pub file: Mutex<Option<String>>,
+    /// Use every workspace file while a detail is read, and what came of it.
+    pub open_files: AtomicBool,
+    pub opened: Mutex<Vec<(ServiceFile, Result<OpenedFile, ContractError>)>>,
+    /// What was filled in for each operation, and the plan it was given.
+    pub inputs: Mutex<Vec<Filled>>,
     /// What `clean` would really do.
     pub needs: Mutex<ActionNeeds>,
     /// The endpoint and the secret `token` each connection was made with.
@@ -234,6 +246,7 @@ impl Synthetic {
             status: None,
             cells: Vec::new(),
             has_children: false,
+            file: None,
         };
         if let Some((_, label, _)) = GROUPS.iter().find(|(g, ..)| *g == text) {
             return Some(ResourceNode {
@@ -282,6 +295,7 @@ impl Synthetic {
                     status("Running", Tone::Success)
                 },
                 cells: vec![Cell::Badge(format!("{} jobs", (n + 1) * 7))],
+                file: lock(&self.0.file).clone().filter(|_| n == 0),
                 ..plain("worker", NAMES[n as usize].into())
             },
             "stores" => ResourceNode {
@@ -316,6 +330,14 @@ impl ServiceProvider for Synthetic {
             .settings
             .get("address")
             .map_or_else(|| "the memory of Sorite".into(), Clone::clone))
+    }
+
+    fn identity(
+        &self,
+        _: &CallContext,
+        _: &ConnectionContext,
+    ) -> Result<Option<String>, ContractError> {
+        Ok(lock(&self.0.identity).clone())
     }
 
     fn needs(
@@ -420,6 +442,12 @@ impl ServiceProvider for Synthetic {
             let end = to.program.run(request);
             *lock(&self.0.exec_end) = Some(end);
         }
+        if self.0.open_files.load(Ordering::SeqCst) {
+            for file in to.files.list().iter() {
+                let opened = to.files.open(&file.id);
+                lock(&self.0.opened).push((file.clone(), opened));
+            }
+        }
         self.0.detail_calls.fetch_add(1, Ordering::SeqCst);
         let _counted = Counted::new(&self.0);
         self.0.wait(cx)?;
@@ -480,7 +508,7 @@ impl ServiceProvider for Synthetic {
     fn invoke(
         &self,
         cx: &CallContext,
-        _: &ConnectionContext,
+        to: &ConnectionContext,
         action: &str,
         nodes: &[NodeId],
         progress: &OperationSink,
@@ -488,6 +516,7 @@ impl ServiceProvider for Synthetic {
         let _counted = Counted::new(&self.0);
         let names: Vec<String> = nodes.iter().map(|n| n.as_str().to_owned()).collect();
         lock(&self.0.invocations).push((action.to_owned(), names.clone()));
+        lock(&self.0.inputs).push(((*to.input).clone(), to.agreed.as_deref().map(str::to_owned)));
         progress.progress(Some(0.5), "Half way");
         if self.0.wait(cx).is_err() {
             return Ok(OperationEnd::CancelRequested);
@@ -674,6 +703,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
         confirm: None,
         max_nodes,
         terminal: false,
+        fields: Vec::new(),
     };
     let field = |id: &str, title: &str, kind, required| ServiceConnectionField {
         id: id.into(),
@@ -697,6 +727,8 @@ pub fn descriptor() -> ServiceKindDescriptor {
         classes: vec![class],
         refuse: vec!["--at".into(), "-A".into()],
         local: false,
+        tool: None,
+        then: Vec::new(),
     };
     ServiceKindDescriptor {
         program: Some(ServiceProgram {
@@ -704,6 +736,7 @@ pub fn descriptor() -> ServiceKindDescriptor {
             endpoint_args: SCRIPT.map(str::to_owned).to_vec(),
             settings_args: Vec::new(),
             refuse_env: vec!["FARM_*".into()],
+            tools: Vec::new(),
             commands: vec![
                 command("look", ServiceClass::Inspect),
                 command("change", ServiceClass::Operate),
@@ -806,6 +839,15 @@ pub fn descriptor() -> ServiceKindDescriptor {
             },
             ServiceAction {
                 kinds: vec!["worker".into()],
+                placement: vec![ActionPlacement::ContextMenu],
+                fields: vec![ServiceRunField {
+                    required: true,
+                    ..run_field("count", "Workers", RunFieldKind::Number, "For example 3")
+                }],
+                ..action("scale", "Scale", "list", ServiceClass::Operate, 1)
+            },
+            ServiceAction {
+                kinds: vec!["worker".into()],
                 terminal: true,
                 ..action(
                     "terminal",
@@ -816,6 +858,22 @@ pub fn descriptor() -> ServiceKindDescriptor {
                 )
             },
         ],
+        files: vec![ServiceFileKind {
+            id: "farm".into(),
+            title: "Farm file".into(),
+            names: vec!["farm.plan".into(), "farm.txt".into()],
+            with: vec!["farm.local.plan".into()],
+            with_field: Some("more".into()),
+            fields: vec![
+                run_field(
+                    "more",
+                    "Other files",
+                    RunFieldKind::Files,
+                    "One on each line",
+                ),
+                run_field("season", "Season", RunFieldKind::Text, "For example spring"),
+            ],
+        }],
         facets: vec![ServiceFacet {
             id: "status".into(),
             title: "Status".into(),

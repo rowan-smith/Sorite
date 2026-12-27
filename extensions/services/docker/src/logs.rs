@@ -87,14 +87,17 @@ struct Gathered {
 struct Order {
     gathered: Mutex<Gathered>,
     changed: Condvar,
+    /// Each line begins with the name of its container.
+    named: bool,
     to: LineSink,
 }
 
 impl Order {
-    fn new(to: LineSink) -> Self {
+    fn new(to: LineSink, named: bool) -> Self {
         Self {
             gathered: Mutex::default(),
             changed: Condvar::new(),
+            named,
             to,
         }
     }
@@ -104,22 +107,29 @@ impl Order {
     }
 
     fn add(&self, level: LineLevel, line: &str) {
-        let (at, text) = parts(line.trim_end_matches(['\n', '\r']));
+        let line = line.trim_end_matches(['\n', '\r']);
+        // `web-1  | 2026-12-26T15:25:06.585044456Z the text`
+        let (name, rest) = if self.named {
+            line.split_once(" | ").unwrap_or(("", line))
+        } else {
+            ("", line)
+        };
+        let (at, text) = parts(rest);
+        let text = match name.trim_end() {
+            "" => text.to_owned(),
+            name => format!("{name} | {text}"),
+        };
         let mut gathered = self.lock();
         if at.is_none() && level == LineLevel::Error {
             if gathered.words.len() == MAX_WORDS {
                 gathered.words.remove(0);
             }
-            gathered.words.push(text.to_owned());
+            gathered.words.push(text);
             return;
         }
         // A line without a time belongs to the one before it.
         let at = at.or_else(|| gathered.lines.last().and_then(|l| l.at));
-        gathered.lines.push(StreamLine {
-            level,
-            at,
-            text: text.to_owned(),
-        });
+        gathered.lines.push(StreamLine { level, at, text });
         if gathered.lines.len() >= MAX_GATHERED {
             self.give(&mut gathered);
         } else if gathered.lines.len() == 1 {
@@ -165,9 +175,40 @@ impl Order {
     }
 }
 
-/// Follow until the container ends or nobody looks any more.
+/// Follow a container until it ends or nobody looks any more.
 pub fn follow(to: &ConnectionContext, id: &str, lines: &LineSink) -> Result<(), ContractError> {
-    let order = Arc::new(Order::new(lines.clone()));
+    let args = [
+        "--follow".to_owned(),
+        "--timestamps".to_owned(),
+        format!("--tail={MAX_STREAM_LINES}"),
+        id.to_owned(),
+    ];
+    let request = ExecRequest::new(ProgramCall::new("logs", args));
+    follow_with(to, request, false, lines)
+}
+
+/// Follow every container of a Compose project, or of one of its services.
+pub fn follow_project(
+    to: &ConnectionContext,
+    project: &str,
+    service: Option<&str>,
+    lines: &LineSink,
+) -> Result<(), ContractError> {
+    let (call, body) = crate::compose::logs(to, project, service, MAX_STREAM_LINES)?;
+    let request = ExecRequest {
+        body: Some(body),
+        ..ExecRequest::new(call)
+    };
+    follow_with(to, request, true, lines)
+}
+
+fn follow_with(
+    to: &ConnectionContext,
+    request: ExecRequest,
+    named: bool,
+    lines: &LineSink,
+) -> Result<(), ContractError> {
+    let order = Arc::new(Order::new(lines.clone(), named));
     // Each line is taken as soon as it is there. Both outputs of the
     // program do so, one at a time, so that each keeps its order.
     let from: Arc<OnceLock<LineSink>> = Arc::default();
@@ -187,17 +228,11 @@ pub fn follow(to: &ConnectionContext, id: &str, lines: &LineSink) -> Result<(), 
         )
     };
     let _ = from.set(sink.clone());
-    let args = [
-        "--follow".to_owned(),
-        "--timestamps".to_owned(),
-        format!("--tail={MAX_STREAM_LINES}"),
-        id.to_owned(),
-    ];
     let (end, words) = std::thread::scope(|threads| {
         threads.spawn(|| order.run());
         let end = to.program.run(ExecRequest {
             output: ExecOutput::Lines(sink),
-            ..ExecRequest::new(ProgramCall::new("logs", args))
+            ..request
         });
         (end, order.end())
     });
@@ -259,7 +294,7 @@ mod tests {
     #[test]
     fn lines_come_in_the_order_they_were_written_in() {
         let told = LineSink::new(Arc::new(|| {}), Box::new(|l| Some(l.to_owned())));
-        let order = Order::new(told.clone());
+        let order = Order::new(told.clone(), false);
         for (level, text) in [
             (LineLevel::Normal, "2026-12-26T15:25:06.1Z  one\r\n"),
             (LineLevel::Normal, "2026-12-26T15:25:06.3Z three\n"),
@@ -286,11 +321,28 @@ mod tests {
         assert!(lines.iter().all(|l| l.at.is_some()));
     }
 
+    #[test]
+    fn lines_of_several_containers_keep_their_names_and_come_in_order() {
+        let told = LineSink::new(Arc::new(|| {}), Box::new(|l| Some(l.to_owned())));
+        let order = Order::new(told.clone(), true);
+        for text in [
+            "web-1     | 2026-12-26T15:25:06.3Z a | b\n",
+            "longer-1  | 2026-12-26T15:25:06.1Z first\n",
+        ] {
+            order.add(LineLevel::Normal, text);
+        }
+        order.end();
+        order.run();
+        let lines = told.take().lines;
+        let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["longer-1 | first", "web-1 | a | b"]);
+    }
+
     /// A flood does not wait, and what comes alone does not wait long.
     #[test]
     fn many_lines_go_on_at_once_and_one_after_a_moment() {
         let told = LineSink::new(Arc::new(|| {}), Box::new(|l| Some(l.to_owned())));
-        let order = Order::new(told.clone());
+        let order = Order::new(told.clone(), false);
         for i in 0..MAX_GATHERED {
             order.add(LineLevel::Normal, &format!("2026-12-26T15:25:06Z {i}"));
         }

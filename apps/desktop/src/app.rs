@@ -5234,6 +5234,8 @@ mod history_context_ui;
 mod refactoring_ui;
 #[path = "service_connections_ui.rs"]
 mod service_connections_ui;
+#[path = "service_fields_ui.rs"]
+mod service_fields_ui;
 #[path = "service_streams_ui.rs"]
 mod service_streams_ui;
 #[path = "services_ui.rs"]

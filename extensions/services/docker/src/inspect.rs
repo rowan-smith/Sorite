@@ -22,9 +22,9 @@ pub struct Container {
     restart_count: u64,
     pub platform: String,
     #[serde(deserialize_with = "nothing")]
-    host_config: HostConfig,
+    pub host_config: HostConfig,
     #[serde(deserialize_with = "nothing")]
-    mounts: Vec<Mount>,
+    pub mounts: Vec<Mount>,
     #[serde(deserialize_with = "nothing")]
     config: Config,
     #[serde(deserialize_with = "nothing")]
@@ -63,31 +63,37 @@ struct Check {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
-struct HostConfig {
+pub struct HostConfig {
     #[serde(deserialize_with = "nothing")]
     restart_policy: RestartPolicy,
-    network_mode: String,
-    pid_mode: String,
-    ipc_mode: String,
+    pub network_mode: String,
+    pub pid_mode: String,
+    pub ipc_mode: String,
     #[serde(rename = "UTSMode")]
-    uts_mode: String,
-    userns_mode: String,
-    privileged: bool,
+    pub uts_mode: String,
+    pub userns_mode: String,
+    pub privileged: bool,
     #[serde(deserialize_with = "nothing")]
-    cap_add: Vec<String>,
+    pub cap_add: Vec<String>,
     #[serde(deserialize_with = "nothing")]
-    security_opt: Vec<String>,
+    pub security_opt: Vec<String>,
     /// `None` is the usual list, or none because it is privileged.
     masked_paths: Option<Vec<String>>,
     readonly_paths: Option<Vec<String>>,
     #[serde(deserialize_with = "nothing")]
-    devices: Vec<Device>,
+    pub devices: Vec<Device>,
     #[serde(deserialize_with = "nothing")]
     device_requests: Vec<serde::de::IgnoredAny>,
     #[serde(deserialize_with = "nothing")]
-    device_cgroup_rules: Vec<String>,
+    pub device_cgroup_rules: Vec<String>,
     memory: i64,
     nano_cpus: i64,
+    /// What starts the container. Another one than usual decides what it
+    /// is kept from.
+    pub runtime: String,
+    /// The same as `device_requests`, for one that is only planned.
+    #[serde(skip)]
+    pub wants_devices: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -99,31 +105,35 @@ struct RestartPolicy {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
-struct Device {
-    path_on_host: String,
+pub struct Device {
+    pub path_on_host: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
-struct Mount {
-    r#type: String,
-    name: String,
-    source: String,
-    destination: String,
+pub struct Mount {
+    pub r#type: String,
+    pub name: String,
+    pub source: String,
+    pub destination: String,
+    /// What keeps a volume.
+    pub driver: String,
     #[serde(rename = "RW")]
-    rw: bool,
+    pub rw: bool,
     /// The place a volume really is, when it was made to be another one.
     #[serde(skip)]
-    device: String,
+    pub device: String,
 }
 
 /// How a volume was made.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
-struct Volume {
-    name: String,
+pub struct Volume {
+    pub name: String,
+    pub driver: String,
+    /// They can hold a password, for a volume on another computer.
     #[serde(deserialize_with = "nothing")]
-    options: BTreeMap<String, String>,
+    pub options: BTreeMap<String, String>,
 }
 
 impl HostConfig {
@@ -145,7 +155,7 @@ fn other(mode: &str) -> Option<&str> {
 impl Volume {
     /// A volume can be a folder or a device of the computer under another
     /// name. One in memory is not.
-    fn device(self) -> Option<(String, String)> {
+    pub fn device(self) -> Option<(String, String)> {
         let kind = self.options.get("type").map_or("", String::as_str);
         let device = self.options.get("device").filter(|d| !d.is_empty())?;
         (kind != "tmpfs").then(|| (self.name, device.clone()))
@@ -281,16 +291,42 @@ fn follow_shares(
 
 /// Volumes asked about with one command.
 const MAX_VOLUMES: usize = 64;
-const VOLUME_FORMAT: &str = r#"{"name":{{json .Name}},"options":{{json .Options}}}"#;
+const VOLUME_FORMAT: &str =
+    r#"{"name":{{json .Name}},"driver":{{json .Driver}},"options":{{json .Options}}}"#;
 
 fn volumes(to: &ConnectionContext, names: &[String]) -> Result<Vec<Volume>, ContractError> {
+    described(to, names, false)
+}
+
+/// Those of these volumes that are there.
+pub fn volumes_there(
+    to: &ConnectionContext,
+    names: &[String],
+) -> Result<Vec<Volume>, ContractError> {
+    let mut out = Vec::new();
+    for some in names.chunks(MAX_VOLUMES) {
+        out.extend(described(to, some, true)?);
+    }
+    Ok(out)
+}
+
+fn described(
+    to: &ConnectionContext,
+    names: &[String],
+    some_missing: bool,
+) -> Result<Vec<Volume>, ContractError> {
     let args = ["--format", VOLUME_FORMAT, "--"]
         .into_iter()
         .chain(names.iter().map(String::as_str));
     let end = to
         .program
         .run(ExecRequest::new(ProgramCall::new("volume", args)))?;
-    if end.code != Some(0) {
+    let only_missing = || {
+        end.errors
+            .iter()
+            .all(|e| e.trim().is_empty() || e.to_lowercase().contains("no such volume"))
+    };
+    if end.code != Some(0) && !(some_missing && only_missing()) {
         return Err(said("Docker could not describe its volumes", &end.errors));
     }
     end.output
@@ -462,8 +498,28 @@ impl Container {
                 out.push(format!("can {verb} {places}"));
             }
         }
+        let kept = self.mounts.iter().filter(|m| m.device.is_empty());
+        for m in kept {
+            match m.r#type.as_str() {
+                "volume" if !matches!(m.driver.as_str(), "" | "local") => {
+                    out.push(format!(
+                        "uses the volume {} of the driver {}",
+                        m.name, m.driver
+                    ));
+                }
+                "bind" | "npipe" | "volume" | "tmpfs" | "image" => {}
+                other => out.push(format!("uses storage of the kind `{other}`")),
+            }
+        }
+        // Both start a container the usual way.
+        if !matches!(
+            c.runtime.as_str(),
+            "" | "runc" | "crun" | "io.containerd.runc.v2"
+        ) {
+            out.push(format!("is started by the runtime {}", c.runtime));
+        }
         let mut devices: Vec<&str> = c.devices.iter().map(|d| d.path_on_host.as_str()).collect();
-        if !c.device_requests.is_empty() {
+        if c.wants_devices || !c.device_requests.is_empty() {
             devices.push("a graphics card or another device");
         }
         devices.extend(c.device_cgroup_rules.iter().map(String::as_str));
@@ -725,8 +781,8 @@ mod tests {
     #[test]
     fn what_a_container_reaches_outside_itself_is_said() {
         let plain = container(
-            r#"{"HostConfig":{"NetworkMode":"bridge","CgroupnsMode":"host","CapAdd":null},
-                "Mounts":[{"Type":"volume","Name":"data","Source":"/var/x","RW":true}]}"#,
+            r#"{"HostConfig":{"NetworkMode":"bridge","CgroupnsMode":"host","CapAdd":null,"Runtime":"runc"},
+                "Mounts":[{"Type":"volume","Name":"data","Driver":"local","Source":"/var/x","RW":true}]}"#,
         );
         assert_eq!(plain.reach(), Vec::<String>::new());
         for (config, mounts, part) in [
@@ -745,6 +801,13 @@ mod tests {
             ),
             (r#"{"DeviceRequests":[{"Driver":"x"}]}"#, "[]", "graphics"),
             (r#"{"DeviceCgroupRules":["c 1:3 mr"]}"#, "[]", "c 1:3 mr"),
+            (r#"{"Runtime":"nvidia"}"#, "[]", "runtime nvidia"),
+            (
+                "{}",
+                r#"[{"Type":"volume","Name":"far","Driver":"sshfs"}]"#,
+                "volume far of the driver sshfs",
+            ),
+            ("{}", r#"[{"Type":"cluster"}]"#, "`cluster`"),
             (
                 "{}",
                 r#"[{"Type":"bind","Source":"/home/me","RW":true}]"#,

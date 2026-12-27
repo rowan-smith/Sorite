@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use ide_contracts::{
     ContractError, MAX_COMMAND_ARGS, MAX_COMMAND_BYTES, MAX_RUN_VALUE, ProgramCall, RunFieldKind,
     ServiceClass, ServiceCommand, ServiceFacetValue, ServiceProgram, ServiceRunField,
-    ServiceRunType,
+    ServiceRunType, ServiceTool, check_fields,
 };
 
 fn program() -> ServiceProgram {
@@ -14,6 +14,7 @@ fn program() -> ServiceProgram {
         tool: "farm".into(),
         endpoint_args: vec!["--at".into(), "{endpoint}".into()],
         settings_args: Vec::new(),
+        tools: Vec::new(),
         refuse_env: vec!["FARM_*".into(), "AT".into()],
         commands: vec![
             ServiceCommand {
@@ -22,6 +23,8 @@ fn program() -> ServiceProgram {
                 classes: vec![ServiceClass::Inspect],
                 refuse: vec!["--at".into(), "-A".into()],
                 local: false,
+                tool: None,
+                then: Vec::new(),
             },
             ServiceCommand {
                 id: "replace".into(),
@@ -29,6 +32,8 @@ fn program() -> ServiceProgram {
                 classes: vec![ServiceClass::Operate, ServiceClass::Destroy],
                 refuse: Vec::new(),
                 local: false,
+                tool: None,
+                then: Vec::new(),
             },
         ],
     }
@@ -212,4 +217,105 @@ fn fields_are_checked_by_what_they_hold() {
     }
     let long = "x".repeat(MAX_RUN_VALUE + 1);
     assert_eq!(check(&[("name", &long)]).len(), 1);
+}
+
+fn with_planner() -> ServiceProgram {
+    let mut p = program();
+    p.tools = vec![ServiceTool {
+        tool: "planner".into(),
+        env: BTreeMap::from([
+            ("FARM_AT".into(), "{endpoint}".into()),
+            ("FARM_CONFIG".into(), "{settings}".into()),
+            ("FARM_FETCH".into(), "false".into()),
+        ]),
+    }];
+    p.commands.push(ServiceCommand {
+        id: "plan".into(),
+        words: Vec::new(),
+        classes: vec![ServiceClass::Inspect],
+        refuse: vec!["--file".into(), "-f".into()],
+        local: false,
+        tool: Some("planner".into()),
+        then: vec!["plan".into(), "--no-clean".into()],
+    });
+    p
+}
+
+#[test]
+fn another_program_is_told_where_to_go_by_what_only_sorite_sets() {
+    let p = with_planner();
+    let call = ProgramCall::new("plan", ["web"]).with_options(["--name", "--colour=no"]);
+    assert_eq!(
+        p.arguments("here", None, &call, &[]).unwrap(),
+        ["--name", "--colour=no", "plan", "--no-clean", "web"],
+        "the place is not among its arguments"
+    );
+    assert_eq!(
+        p.variables("plan", "here", Some("/own")).unwrap(),
+        [
+            ("FARM_AT", "here"),
+            ("FARM_CONFIG", "/own"),
+            ("FARM_FETCH", "false")
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    );
+    assert!(p.takes_settings());
+    assert!(matches!(
+        p.variables("plan", "here", None),
+        Err(ContractError::Unavailable { .. })
+    ));
+    assert!(p.variables("list", "here", None).unwrap().is_empty());
+    // Nowhere is nowhere for it too.
+    assert!(p.arguments(" ", None, &call, &[]).is_err());
+}
+
+#[test]
+fn options_before_the_last_words_are_options_and_none_that_is_refused() {
+    let p = with_planner();
+    for wrong in ["remove", "--file=x", "-f", "-fx"] {
+        let call = ProgramCall::new("plan", ["web"]).with_options([wrong]);
+        assert!(p.arguments("here", None, &call, &[]).is_err(), "{wrong}");
+    }
+    // A command without such a place takes none.
+    let call = ProgramCall::new("list", ["x"]).with_options(["--all"]);
+    assert!(p.arguments("here", None, &call, &[]).is_err());
+}
+
+#[test]
+fn numbers_and_files_are_checked_as_they_are_filled_in() {
+    let field = |id: &str, kind| ServiceRunField {
+        id: id.into(),
+        title: id.into(),
+        kind,
+        values: Vec::new(),
+        required: false,
+        hint: None,
+    };
+    let fields = [
+        field("count", RunFieldKind::Number),
+        field("files", RunFieldKind::Files),
+    ];
+    let check = |id: &str, value: &str| {
+        check_fields("It", &fields, &BTreeMap::from([(id.into(), value.into())]))
+    };
+    for (id, value) in [
+        ("count", "0"),
+        ("count", "10000"),
+        ("count", " 7 "),
+        ("files", "a.yaml\n\nsub/b.yaml"),
+    ] {
+        assert!(check(id, value).is_empty(), "{value}");
+    }
+    for (id, value) in [
+        ("count", "10001"),
+        ("count", "-1"),
+        ("count", "+1"),
+        ("count", "3; rm"),
+        ("count", "000000001"),
+        ("files", "a.yaml\n../b.yaml"),
+        ("files", "/etc/passwd"),
+        ("files", "C:\\x"),
+    ] {
+        assert_eq!(check(id, value).len(), 1, "{value}");
+    }
 }

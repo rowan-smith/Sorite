@@ -12,6 +12,7 @@ use ide_workbench::model::components::{Action, ViewState};
 use ide_workbench::model::declarative::{TreeKey, cell_text};
 use ide_workbench::model::icons::{self as model_icons, Icon};
 use ide_workbench::model::service_connections::{ConnectionForm, suggestion_words};
+use ide_workbench::model::service_fields::FieldsForm;
 use ide_workbench::model::services::{
     self as model, MarkdownLine, NoteKind, Offer, Pick, Revealed, Row, RowKey, RowKind, RunStyle,
     SERVICES_VIEW, ServicesView,
@@ -55,12 +56,17 @@ enum Act {
     /// Fill in the form with a suggestion.
     Suggested(usize),
     About(ServiceConnectionId, About),
+    /// The file that describes the chosen resource.
+    OpenFile,
+    FileSettings,
 }
 
 /// Suggestions listed above the tree.
 const SUGGESTIONS: usize = 3;
 /// Operations listed under the tree.
 const OPERATIONS: usize = 3;
+/// Over the list of what an action would do.
+const CHANGES: &str = "What it would do";
 /// Rows of a table before it scrolls by itself.
 const TABLE_ROWS: usize = 10;
 /// Lines of a text before it scrolls by itself.
@@ -101,6 +107,7 @@ impl SoriteApp {
             self.ide.service_access_decline();
         }
         self.services.connections = Default::default();
+        self.services.view.form = None;
         self.services.revealed.keep(&mut self.ide, None);
     }
 
@@ -159,6 +166,7 @@ impl SoriteApp {
             self.services_act(ui.ctx(), act);
         }
         self.services_question(ui.ctx());
+        self.service_fields(ui.ctx());
         self.services_connection_dialogs(ui.ctx());
     }
 
@@ -271,6 +279,12 @@ impl SoriteApp {
         if let Some(why) = self.ide.service_connections_problem().map(str::to_owned) {
             said(ui, &why, c.error);
         }
+        if let Some(why) = self.ide.service_files_problem().map(str::to_owned) {
+            said(ui, &why, c.error);
+        }
+        if let Some(note) = ServicesView::files_note(&self.ide) {
+            said(ui, &note, c.muted);
+        }
         for (i, s) in self
             .ide
             .service_suggestions()
@@ -355,6 +369,16 @@ impl SoriteApp {
             model::DetailTab::Stream(_) => return self.services_stream(ui),
             model::DetailTab::Measurements => return self.services_measured(ui, key),
         }
+        if let Some((_, file)) = self.services.view.file(&self.ide) {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Open File").clicked() {
+                    acts.push(Act::OpenFile);
+                }
+                if !file.kind.fields.is_empty() && ui.button("File Settings…").clicked() {
+                    acts.push(Act::FileSettings);
+                }
+            });
+        }
         match self.ide.service_detail(key.connection, node) {
             None | Some(DetailView::Loading) => {
                 components::state(
@@ -407,6 +431,16 @@ impl SoriteApp {
             }
             Act::About(id, what) => self.services_about(id, what),
             Act::Cancel(id) => self.ide.service_cancel_operation(id),
+            Act::OpenFile => {
+                if let Some((_, file)) = view.file(&self.ide) {
+                    self.open_file(&file.path);
+                }
+            }
+            Act::FileSettings => {
+                view.form = view
+                    .file(&self.ide)
+                    .and_then(|(service, file)| FieldsForm::of_file(&service, &file));
+            }
         }
         ctx.request_repaint();
     }
@@ -440,6 +474,21 @@ impl SoriteApp {
                             labels.show(ui, target, c.text).on_hover_text(target);
                         }
                     });
+                if !q.changes.is_empty() {
+                    ui.add_space(t.spacing.s);
+                    labels
+                        .show(ui, CHANGES, c.strong)
+                        .widget_info(|| WidgetInfo::labeled(Role::Heading, true, CHANGES));
+                    egui::ScrollArea::vertical()
+                        .id_salt("services-question-changes")
+                        .max_height(t.sizes.list_max)
+                        .show(ui, |ui| {
+                            for change in &q.changes {
+                                // What is agreed to is never cut.
+                                ui.add(egui::Label::new(change).wrap());
+                            }
+                        });
+                }
                 ui.add_space(t.spacing.s);
                 for line in model::consequences(&q) {
                     ui.label(line);
@@ -658,6 +707,17 @@ fn menu(
             .on_disabled_hover_text(offer.refused.as_deref().unwrap_or_default());
         if button.clicked() {
             acts.push(Act::Run(offer.action.id.clone()));
+            ui.close();
+        }
+    }
+    if let Some((_, file)) = view.file(ide) {
+        any = true;
+        if ui.button("Open File").clicked() {
+            acts.push(Act::OpenFile);
+            ui.close();
+        }
+        if !file.kind.fields.is_empty() && ui.button("File Settings…").clicked() {
+            acts.push(Act::FileSettings);
             ui.close();
         }
     }

@@ -228,6 +228,11 @@ impl ConfigPaths {
         self.dir.join("service-connections.toml")
     }
 
+    /// What the person chose for files of services in workspaces (DS-011).
+    pub fn service_files(&self) -> PathBuf {
+        self.dir.join("service-files.toml")
+    }
+
     /// The credential profile id and the names of the secrets kept in the
     /// operating system's store (no values).
     pub fn credentials_index(&self) -> PathBuf {

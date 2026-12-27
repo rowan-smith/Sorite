@@ -505,6 +505,8 @@ impl Ide {
         }
         folders.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         wanted.extend(folders.into_iter().map(|(_, p, n)| (p, n)));
+        // Files that describe services, while those are shown (DS-011).
+        wanted.extend(self.services_watch_folders().into_iter().map(|d| (d, true)));
         // Agent files, while their page is open (bounded by the scan).
         wanted.extend(self.guidance_watch_folders().map(|d| (d.clone(), true)));
         wanted
@@ -675,6 +677,7 @@ impl Ide {
         self.architecture_paths_changed(&changed, rescan);
         self.guidance_paths_changed(&changed, rescan);
         self.suggestions_paths_changed(&changed, rescan);
+        self.services_paths_changed(&changed, rescan);
         self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
         self.search_paths_changed(&changed, &rechecked, rescan);

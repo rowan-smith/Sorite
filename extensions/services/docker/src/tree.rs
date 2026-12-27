@@ -5,7 +5,7 @@
 //! Compose projects are read from the labels Compose puts on its
 //! containers, as `docker compose ls` does, so its plugin is not needed.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,8 @@ use ide_contracts::{
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+
+use crate::compose::{Described, Known, Summary};
 
 /// The groups below a connection, in the order they are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,8 @@ pub enum Target<'a> {
     Project(&'a str),
     /// A project and one of its services.
     Service(&'a str, &'a str),
+    /// A Compose file nobody can read, by its id.
+    Unread(&'a str),
 }
 
 pub const ENGINE: &str = "engine";
@@ -95,6 +99,7 @@ const VOLUME: &str = "v:";
 const NETWORK: &str = "n:";
 const PROJECT: &str = "p:";
 const SERVICE: &str = "s:";
+const UNREAD: &str = "f:";
 
 impl<'a> Target<'a> {
     pub fn of(id: &'a NodeId) -> Option<Self> {
@@ -112,6 +117,7 @@ impl<'a> Target<'a> {
             VOLUME => Some(Self::Volume(rest)),
             NETWORK => is_id(rest).then_some(Self::Network(rest)),
             PROJECT => Some(Self::Project(rest)),
+            UNREAD => Some(Self::Unread(rest)),
             SERVICE => unpack(rest).map(|(project, service)| Self::Service(project, service)),
             _ => None,
         }
@@ -156,6 +162,7 @@ fn row(id: NodeId, kind: &str, label: String) -> ResourceNode {
         status: None,
         cells: Vec::new(),
         has_children: false,
+        file: None,
     }
 }
 
@@ -169,7 +176,9 @@ const CONTAINER_FORMAT: &str = concat!(
     r#""created":{{json .CreatedAt}},"networks":{{json .Networks}},"mounts":{{json .Mounts}},"#,
     r#""project":{{json (.Label "com.docker.compose.project")}},"#,
     r#""service":{{json (.Label "com.docker.compose.service")}},"#,
-    r#""files":{{json (.Label "com.docker.compose.project.config_files")}}}"#,
+    r#""files":{{json (.Label "com.docker.compose.project.config_files")}},"#,
+    r#""folder":{{json (.Label "com.docker.compose.project.working_dir")}},"#,
+    r#""needs":{{json (.Label "com.docker.compose.depends_on")}}}"#,
 );
 const IMAGE_FORMAT: &str = concat!(
     r#"{"id":{{json .ID}},"repository":{{json .Repository}},"tag":{{json .Tag}},"#,
@@ -184,19 +193,23 @@ const NETWORK_FORMAT: &str = concat!(
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-struct Container {
-    id: String,
+pub struct Container {
+    pub id: String,
     names: String,
     image: String,
-    state: String,
+    pub state: String,
     status: String,
     ports: String,
     created: String,
     networks: String,
     mounts: String,
     project: String,
-    service: String,
+    pub service: String,
     files: String,
+    /// The folder of the project it was started from.
+    pub folder: String,
+    /// The services its own one needs, as Compose writes them.
+    pub needs: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -345,7 +358,7 @@ impl Container {
 
     /// Its own name. A container that others link to has more, each with
     /// the other's name before it.
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         self.names
             .split(',')
             .find(|n| !n.contains('/'))
@@ -366,7 +379,7 @@ impl Container {
         }
     }
 
-    fn exit_code(&self) -> &str {
+    pub fn exit_code(&self) -> &str {
         self.status
             .strip_prefix("Exited (")
             .and_then(|s| s.split_once(')'))
@@ -547,30 +560,131 @@ fn counted<'a>(
     })
 }
 
-fn project_node(name: &str, all: &[Container]) -> Option<ResourceNode> {
-    counted(
-        &format!("{PROJECT}{name}"),
-        "project",
-        name,
-        all.iter().filter(|c| c.project == name),
-    )
-}
-
-fn service_node(project: &str, service: &str, all: &[Container]) -> Option<ResourceNode> {
-    counted(
-        &format!("{SERVICE}{}", pack(project, service)),
-        "compose-service",
-        service,
-        all.iter()
-            .filter(|c| c.project == project && c.service == service),
-    )
-}
-
 /// The containers of one project.
-fn members(to: &ConnectionContext, project: &str) -> Result<Vec<Container>, ContractError> {
+pub fn members(to: &ConnectionContext, project: &str) -> Result<Vec<Container>, ContractError> {
     let mut all = Container::list(to, &[format!("label={PROJECT_LABEL}={project}")])?;
     all.retain(|c| c.project == project);
     Ok(all)
+}
+
+/// The networks Compose made for a project: what its files call each, and
+/// its name.
+pub fn networks_of(
+    to: &ConnectionContext,
+    project: &str,
+) -> Result<Vec<(String, String)>, ContractError> {
+    #[derive(Deserialize)]
+    struct Made {
+        name: String,
+        key: String,
+    }
+    const FORMAT: &str =
+        r#"{"name":{{json .Name}},"key":{{json (.Label "com.docker.compose.network")}}}"#;
+    let filter = format!("label={PROJECT_LABEL}={project}");
+    let all: Vec<Made> = list(to, "networks", FORMAT, &[filter])?;
+    let mut all: Vec<_> = all
+        .into_iter()
+        .filter(|n| !n.key.is_empty())
+        .map(|n| (n.key, n.name))
+        .collect();
+    all.sort_unstable();
+    Ok(all)
+}
+
+/// Compose projects and services, from their containers and from the files
+/// of the workspace that describe them.
+struct Compose<'a> {
+    all: &'a [Container],
+    files: &'a [Described],
+}
+
+impl Compose<'_> {
+    fn file(&self, project: &str) -> Option<(&Described, &Summary)> {
+        self.files.iter().find_map(|d| {
+            let summary = d.project.as_ref().ok()?;
+            (summary.name == project).then_some((d, &**summary))
+        })
+    }
+
+    /// Its kind says what can be done with it: what is described by a file
+    /// can be started anew, what has containers can be stopped.
+    fn project(&self, name: &str) -> Option<ResourceNode> {
+        let id = format!("{PROJECT}{name}");
+        let of = self.all.iter().filter(|c| c.project == name);
+        let there = counted(&id, "project", name, of);
+        let Some((described, _)) = self.file(name) else {
+            return there;
+        };
+        let kind = if there.is_some() {
+            "project-file"
+        } else {
+            "project-new"
+        };
+        Some(ResourceNode {
+            kind: kind.into(),
+            description: Some(described.file.label.clone()),
+            file: Some(described.file.id.clone()),
+            has_children: true,
+            ..match there {
+                Some(node) => node,
+                None => not_started(&id, name)?,
+            }
+        })
+    }
+
+    fn service(&self, project: &str, name: &str) -> Option<ResourceNode> {
+        let id = format!("{SERVICE}{}", pack(project, name));
+        let of = |c: &&Container| c.project == project && c.service == name;
+        let there = counted(&id, "compose-service", name, self.all.iter().filter(of));
+        let Some(image) = self
+            .file(project)
+            .and_then(|(_, summary)| summary.services.get(name))
+        else {
+            return there;
+        };
+        let kind = if there.is_some() {
+            "service-file"
+        } else {
+            "service-new"
+        };
+        Some(ResourceNode {
+            kind: kind.into(),
+            description: some(image),
+            ..match there {
+                Some(node) => node,
+                None => not_started(&id, name)?,
+            }
+        })
+    }
+}
+
+/// Described by a file, and nothing of it is there.
+fn not_started(id: &str, label: &str) -> Option<ResourceNode> {
+    Some(ResourceNode {
+        status: Some(Status {
+            label: "Not started".into(),
+            tone: Tone::Neutral,
+        }),
+        ..row(NodeId::parse(id).ok()?, "project-new", label.to_owned())
+    })
+}
+
+/// A file that is no project, and why.
+fn unread(described: &Described) -> Option<ResourceNode> {
+    let why = described.project.as_ref().err()?;
+    Some(ResourceNode {
+        description: Some(why.clone()),
+        status: Some(Status {
+            label: "Cannot be used".into(),
+            tone: Tone::Error,
+        }),
+        file: Some(described.file.id.clone()),
+        ..row(
+            NodeId::parse(&format!("{UNREAD}{}", described.file.id)).ok()?,
+            "project-unread",
+            described.file.label.clone(),
+        )
+    })
 }
 
 /// The list whose pages are being read, so that each page does not list
@@ -715,6 +829,7 @@ pub fn children(
     parent: Target<'_>,
     request: &ChildrenRequest,
     reading: &Reading,
+    known: &Known,
 ) -> Result<ChildrenPage, ContractError> {
     let from = request.page.as_deref();
     let changes = reading.lists().changes;
@@ -722,7 +837,7 @@ pub fn children(
     let fresh = kept.is_none();
     let nodes = match kept {
         Some(nodes) => nodes,
-        None => Arc::new(sorted(below(to, parent, request)?)),
+        None => Arc::new(sorted(below(to, parent, request, known)?)),
     };
     let page = page(&nodes, from)?;
     if page.next.is_none() {
@@ -740,6 +855,7 @@ fn below(
     to: &ConnectionContext,
     parent: Target<'_>,
     request: &ChildrenRequest,
+    known: &Known,
 ) -> Result<Vec<ResourceNode>, ContractError> {
     let wanted = Wanted::new(&request.filter);
     let labels = &wanted.labels;
@@ -782,9 +898,32 @@ fn below(
                 })
                 .map(|c| c.project.as_str())
                 .collect();
+            let files = known.described(to)?;
+            let compose = Compose {
+                all: &all,
+                files: &files,
+            };
+            // A file has no state and no labels.
+            let by_text = wanted.state.is_none() && labels.is_empty();
+            for d in files.iter().filter(|_| by_text) {
+                if let Ok(p) = &d.project
+                    && (wanted.takes(&[&p.name, &d.file.label])
+                        || p.services.keys().any(|s| wanted.takes(&[s])))
+                {
+                    names.push(&p.name);
+                }
+            }
             names.sort_unstable();
             names.dedup();
-            projects(&names, &all)
+            let unread = files
+                .iter()
+                .filter(|d| by_text && wanted.takes(&[&d.file.label]))
+                .filter_map(unread);
+            names
+                .iter()
+                .filter_map(|n| compose.project(n))
+                .chain(unread)
+                .collect()
         }
         Target::Project(project) => {
             let all = members(to, project)?;
@@ -796,11 +935,29 @@ fn below(
                 })
                 .map(|c| c.service.as_str())
                 .collect();
+            let files = known.described(to)?;
+            let compose = Compose {
+                all: &all,
+                files: &files,
+            };
+            if wanted.state.is_none()
+                && labels.is_empty()
+                && let Some((_, described)) = compose.file(project)
+            {
+                let takes = |s: &str| wanted.takes(&[project, s]);
+                names.extend(
+                    described
+                        .services
+                        .keys()
+                        .map(String::as_str)
+                        .filter(|s| takes(s)),
+                );
+            }
             names.sort_unstable();
             names.dedup();
             names
                 .iter()
-                .filter_map(|s| service_node(project, s, &all))
+                .filter_map(|s| compose.service(project, s))
                 .collect()
         }
         Target::Service(project, service) => {
@@ -834,26 +991,12 @@ fn with_labels(
     Ok(Some(found.into_iter().map(|c| c.id).collect()))
 }
 
-/// The rows of these projects, each counted once over the whole list.
-fn projects(names: &[&str], all: &[Container]) -> Vec<ResourceNode> {
-    let mut of: BTreeMap<&str, Vec<&Container>> = BTreeMap::new();
-    for c in all {
-        of.entry(&c.project).or_default().push(c);
-    }
-    names
-        .iter()
-        .filter_map(|name| {
-            let members = of.get(name)?.iter().copied();
-            counted(&format!("{PROJECT}{name}"), "project", name, members)
-        })
-        .collect()
-}
-
 /// These resources as they are now, without those that are gone. Each list
 /// is read once, whatever the number of ids.
 pub fn nodes(
     to: &ConnectionContext,
     targets: &[(&NodeId, Target<'_>)],
+    known: &Known,
 ) -> Result<Vec<ResourceNode>, ContractError> {
     let mut found = Vec::new();
     let mut ids = Vec::new();
@@ -862,7 +1005,7 @@ pub fn nodes(
         match target {
             Target::Container(id) => ids.push(format!("id={id}")),
             Target::Group(group) => found.push(group.node()),
-            Target::Project(_) | Target::Service(..) => projects = true,
+            Target::Project(_) | Target::Service(..) | Target::Unread(_) => projects = true,
             Target::Image(..) => images = true,
             Target::Volume(_) => volumes = true,
             Target::Network(_) => networks = true,
@@ -878,10 +1021,16 @@ pub fn nodes(
     }
     if projects {
         let all = Container::list(to, &[format!("label={PROJECT_LABEL}")])?;
+        let files = known.described(to)?;
+        let compose = Compose {
+            all: &all,
+            files: &files,
+        };
         for (_, target) in targets {
             found.extend(match target {
-                Target::Project(name) => project_node(name, &all),
-                Target::Service(project, service) => service_node(project, service, &all),
+                Target::Project(name) => compose.project(name),
+                Target::Service(project, service) => compose.service(project, service),
+                Target::Unread(file) => files.iter().find(|d| d.file.id == *file).and_then(unread),
                 _ => None,
             });
         }
@@ -970,6 +1119,8 @@ pub fn detail(
         ))),
         // Described by the engine itself.
         Target::Engine | Target::Container(_) => gone,
+        // Its row says what is wrong with it.
+        Target::Unread(_) => gone,
     }
 }
 
@@ -1086,11 +1237,12 @@ mod tests {
         let c = container("running", "");
         assert_eq!(rows[0], c.node(CONTAINER).unwrap().id);
         assert_eq!(rows[1], c.node(MEMBER).unwrap().id);
-        assert_eq!(
-            rows[2],
-            project_node("shop", std::slice::from_ref(&c)).unwrap().id
-        );
-        assert_eq!(rows[3], service_node("shop", "web", &[c]).unwrap().id);
+        let compose = Compose {
+            all: std::slice::from_ref(&c),
+            files: &[],
+        };
+        assert_eq!(rows[2], compose.project("shop").unwrap().id);
+        assert_eq!(rows[3], compose.service("shop", "web").unwrap().id);
         assert_eq!(rows_of_container("ab12", "", "").len(), 1);
     }
 

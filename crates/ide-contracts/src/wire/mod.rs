@@ -62,16 +62,17 @@ pub use resource::{
 };
 pub use service::{
     ActionNeeds, ActionPlacement, Cell, ChildrenPage, ChildrenRequest, ConnectionFieldKind, Detail,
-    DetailField, DetailSection, ENDPOINT_PLACE, LineLevel, MAX_ACTION_NODES, MAX_CHANGED_NODES,
-    MAX_COMMAND_ARGS, MAX_COMMAND_BYTES, MAX_CONNECTION_FIELDS, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS,
-    MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT, MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID,
-    MAX_RUN_FIELDS, MAX_RUN_VALUE, MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE,
-    MAX_SERVICE_TEXT, MetricUnit, NodeId, OperationEnd, ProgramCall, ResourceNode, RunFieldKind,
-    RunPlan, RunRequest, SERVICES_CONTRACT, SERVICES_VERSION, SETTINGS_PLACE, Sample,
-    ServiceAction, ServiceChange, ServiceClass, ServiceCommand, ServiceConnectionField,
-    ServiceConnectionId, ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFilter,
-    ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
-    ServiceRunType, ServiceStream, Status, TerminalPlan, Tone, bound_nodes, invisible,
+    DetailField, DetailSection, ENDPOINT_PLACE, LineLevel, MAX_ACTION_CHANGES, MAX_ACTION_FIELDS,
+    MAX_ACTION_NODES, MAX_CHANGED_NODES, MAX_COMMAND_ARGS, MAX_COMMAND_BYTES,
+    MAX_CONNECTION_FIELDS, MAX_DETAIL_BYTES, MAX_DETAIL_ROWS, MAX_DETAIL_SECTIONS, MAX_FILTER_TEXT,
+    MAX_KIND_ENTRIES, MAX_METRICS, MAX_NODE_ID, MAX_PLAN, MAX_RUN_FIELDS, MAX_RUN_VALUE,
+    MAX_SERVICE_CELLS, MAX_SERVICE_CURSOR, MAX_SERVICE_PAGE, MAX_SERVICE_TEXT, MetricUnit, NodeId,
+    OperationEnd, ProgramCall, ResourceNode, RunFieldKind, RunPlan, RunRequest, SERVICES_CONTRACT,
+    SERVICES_VERSION, SETTINGS_PLACE, Sample, ServiceAction, ServiceChange, ServiceClass,
+    ServiceCommand, ServiceConnectionField, ServiceConnectionId, ServiceConnectionKind,
+    ServiceFacet, ServiceFacetValue, ServiceFileKind, ServiceFilter, ServiceKindDescriptor,
+    ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField, ServiceRunType,
+    ServiceStream, ServiceTool, Status, TerminalPlan, Tone, bound_nodes, check_fields, invisible,
     reorders_text, service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

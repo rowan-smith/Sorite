@@ -243,6 +243,120 @@ fn state_of(app: &SoriteApp) -> ide_core::services::ConnectionState {
     app.ide.service_connections()[0].state.clone()
 }
 
+/// What an action needs is filled in first; the numbers go to the service
+/// with it.
+#[test]
+fn an_action_with_fields_asks_for_them_first() {
+    use egui::accesskit::Role;
+    let ws = Workspace::new().file("a.txt", "a\n");
+    let mut h = ws.open();
+    let (control, id) = connect(&mut h);
+    h.state_mut()
+        .ide
+        .service_allow_for_test(id, ServiceClass::Operate);
+    open_workers(&mut h);
+    let at = row(&h, "mailer").center();
+    click(&mut h, at, egui::PointerButton::Secondary);
+    h.get_by_label("Scale").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(
+        h.get_by_role_and_label(Role::TextInput, "Workers")
+            .is_focused()
+    );
+    let go = |h: &mut Harness<'static, SoriteApp>| {
+        h.get_by_role_and_label(Role::Button, "Scale").click();
+        frames(h, 4);
+    };
+    go(&mut h);
+    assert!(h.query_by_label("Workers is needed.").is_some());
+    enter(&mut h, Role::TextInput, "Workers", "many");
+    go(&mut h);
+    assert!(
+        h.state()
+            .services
+            .view
+            .form
+            .as_ref()
+            .unwrap()
+            .error
+            .is_some()
+    );
+    assert!(control.inputs.lock().unwrap().is_empty());
+    let form = h.state_mut().services.view.form.as_mut().unwrap();
+    form.values.insert("count".into(), " 3 ".into());
+    go(&mut h);
+    assert!(h.state().services.view.form.is_none());
+    wait_until(&mut h, "it to be done", |_| {
+        !control.inputs.lock().unwrap().is_empty()
+    });
+    assert_eq!(control.inputs.lock().unwrap()[0].0["count"], "3");
+}
+
+/// A resource that a file of the folder describes: the file opens, and how
+/// it is read is chosen here. Without the permission to run programs the
+/// window says why there is none.
+#[test]
+fn a_file_that_describes_a_resource_opens_and_has_settings() {
+    use egui::accesskit::Role;
+    let ws = Workspace::new().file("farm.plan", "plan\n");
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(false).unwrap();
+    let (control, _) = connect(&mut h);
+    open_workers(&mut h);
+    assert!(
+        h.query_by_label_contains("Files for Example farm in the open folders are not read")
+            .is_some()
+    );
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let kind = ide_core::services::synthetic::KIND;
+    wait_until(&mut h, "the file", |app| {
+        !app.ide.service_files(kind).is_empty()
+    });
+    let file = h.state().ide.service_files(kind)[0].file.id.clone();
+    *control.file.lock().unwrap() = Some(file);
+    control.set_stopped("workers/0", true);
+    wait_until(&mut h, "its resource", |app| {
+        let rows = app.services.view.built();
+        rows.iter().any(|r| r.label == "mailer" && r.file.is_some())
+    });
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("are not read").is_none());
+    let at = row(&h, "mailer").center();
+    click(&mut h, at, egui::PointerButton::Primary);
+    h.get_by_label("File Settings…").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    enter(&mut h, Role::TextInput, "Other files", "../x.plan");
+    h.get_by_label("Save").click();
+    frames(&mut h, 3);
+    assert!(
+        h.state()
+            .services
+            .view
+            .form
+            .as_ref()
+            .unwrap()
+            .error
+            .is_some(),
+        "only files of the folder"
+    );
+    let form = h.state_mut().services.view.form.as_mut().unwrap();
+    form.values.clear();
+    form.values.insert("season".into(), "spring".into());
+    h.get_by_label("Save").click();
+    frames(&mut h, 3);
+    assert!(h.state().services.view.form.is_none());
+    assert_eq!(
+        h.state().ide.service_files(kind)[0].settings["season"],
+        "spring"
+    );
+    h.get_by_label("Open File").click();
+    wait_until(&mut h, "the file to open", |app| {
+        app.ide.documents().any(|d| d.path.ends_with("farm.plan"))
+    });
+}
+
 /// Add a service, look at where it leads, allow looking, then test,
 /// disconnect, change and remove it: all with the window's own controls.
 #[test]

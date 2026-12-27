@@ -4,9 +4,9 @@ title: Docker
 
 # Docker
 
-Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs and open a terminal in them. Images, volumes and networks can only be looked at so far.
+Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs, open a terminal in them, and start a Compose project from its file. Images, volumes and networks can only be looked at so far.
 
-You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own.
+You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own. For Compose projects it needs Docker Compose too, which comes with Docker Desktop and with the package `docker-compose-plugin`.
 
 ## Add an engine
 
@@ -37,7 +37,7 @@ Open a group to read it. Select a row to see its details beside the tree.
 
 | Group | What it shows |
 |---|---|
-| **Compose projects** | Each project with how many of its containers run, then its services, then their containers. A project without a container is not listed |
+| **Compose projects** | Each project with how many of its containers run, then its services, then their containers. A project that only has a file in the open folder shows as **Not started** |
 | **Containers** | All of them, also those that have ended, with their state, image and ports. A failed health check shows as **Unhealthy**, and an end with an error in red |
 | **Images** | One row for each name, with its size. **not used** marks those no container uses |
 | **Volumes** and **Networks** | Their name and driver |
@@ -103,10 +103,78 @@ Choose **Open Terminal** and agree. Sorite uses the first of `bash`, `sh` and `a
 
 The terminal ends when you close it, when the container stops, or when you take the permission back.
 
+## Work with a Compose project
+
+Open a folder with a `compose.yaml` (or `docker-compose.yml`) and allow the folder to run programs. The project then appears under **Compose projects**, whether it runs or not. Sorite looks for these files in the folder and three levels below it.
+
+![The project bookshop, not started. Its details name the file, its two services with their images and what each needs, and say that api can read a folder of the computer.](/img/docs/guides/services/compose-dark.png)
+
+Docker Compose itself reads the file, so everything it understands works: variables, profiles, `include`, `extends`. Sorite shows what came out.
+
+| Action | What it does |
+|---|---|
+| **Start as Described…** | Creates, starts or replaces containers until everything is as the file says |
+| **Build Again and Start…** | The same, with the images built again first |
+| **Scale…** | Runs as many containers of one service as you type |
+| **Start**, **Stop**, **Restart** | For the containers that are there, in Compose's order. No file is needed |
+| **Take Down…** | Deletes the containers and networks of the project. Volumes and images stay |
+
+All of them work on a whole project. All but **Take Down…** also work on one of its services.
+
+### Look at the plan first
+
+Before anything starts, Sorite lets Compose work out what it would do and shows you the list.
+
+![The question before bookshop is started. It would create two containers, a network and a volume. It says that api can read the folder prices of the computer. Cancel has the focus.](/img/docs/guides/services/compose-plan-dark.png)
+
+- **You agree to exactly this.** If the file, a variable, an image or a container changes before you answer, nothing is done and you are asked to look again.
+- **A container that would be replaced is named.** What was written inside it is lost, so this needs the permission **Remove**.
+- **What a service can reach on your computer is said**: folders, devices, Docker's socket, unusual rights. A setting Sorite does not know is mentioned too.
+- **Building an image and starting a project run code**, so both need the permission **Run code**.
+- **An image you do not have** shows as **downloaded**. Working out the plan downloads, builds and runs nothing.
+
+![The question before bookshop is taken down. Two containers and a network would be removed. Volumes and images stay.](/img/docs/guides/services/compose-down-dark.png)
+
+If you stop it on its way, or the engine stops answering, Sorite says that the outcome is unknown and reads the state again. It never tries again by itself.
+
+### Choose files and profiles
+
+Select the project and choose **File Settings…**.
+
+![The settings of a Compose file: other files, files with variables, profiles and the project name.](/img/docs/guides/services/compose-settings-dark.png)
+
+| Setting | When it is empty |
+|---|---|
+| **Other files** | `compose.override.yaml` counts when it is there |
+| **Files with variables** | `.env` counts when it is there |
+| **Profiles** | Services with a profile are left out |
+| **Project name** | Compose chooses it, from the file or the folder |
+
+The files have to be inside the open folder. Your choice is kept in your own settings, never in the project.
+
+### Scale a service
+
+![Scale for the service api, with a field for the number of containers.](/img/docs/guides/services/compose-scale-dark.png)
+
+Type how many containers there should be. The plan follows, as with every start.
+
+### Follow all logs together
+
+The **Logs** tab of a project or a service shows the lines of all its containers. Each line begins with the name of its container.
+
+### What is different from the command line
+
+- **Variables come from files only.** Variables of the terminal Sorite was started in do not count. When one is missing, the plan says so.
+- **Settings of Compose in `.env` count only while the file is read.** One that deletes containers the file does not mention, for example, has no effect.
+- **Containers the file does not mention stay** when you start the project. **Take Down…** lists every container it removes.
+- **Files from the network are not included** (`include` with a Git or registry address).
+- **A service with `provider` or `models` is not started**: Compose would run another program on your computer for it.
+- **Private registries.** Sorite does not use your sign-in yet, so an image from one has to be there already.
+
 ## What Sorite does with your Docker settings
 
 - **Nothing in `~/.docker` changes what Sorite reaches or runs.** Every command gets an empty settings folder and the address you allowed. Plugins, proxies, credential helpers and the current context of your own settings do not count, nor do `DOCKER_HOST` and similar variables. The one exception is a context you name: Sorite reads its address there.
-- **You are asked again** when the connection leads to another address, for example because a context was changed or a link points elsewhere.
+- **You are asked again** when the connection leads to another address, for example because a context was changed or a link points elsewhere, and when a different engine answers at the same address.
 - **A socket has to be yours or the system's.** One that belongs to another user, or lies in a folder where everybody can replace it, is refused.
 - **Only this computer.** Addresses over the network (`tcp://`, `ssh://`) are refused for now.
 - **AI cannot use it.** No tool or context gives an AI access to a service.
@@ -126,6 +194,7 @@ Docker's socket gives the rights of an administrator: whoever can use it can rea
 | The engine or the program is too old | Update to Docker 25 or later |
 | What answers there is not a Docker engine | Podman and other engines are not supported |
 | It leads over the network | Use an engine on this computer |
+| Files are not read | The folder may not run programs. Click **Restricted** in the status bar to allow it |
 
 ## Turn it off
 
@@ -135,8 +204,9 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 
 - The code is part of Sorite until extensions can bring their own. That is a way to deliver it, not a sandbox.
 - Contexts are read from `~/.docker`. A `DOCKER_CONFIG` that points elsewhere is not followed.
-- If a different engine is started at the same address, Sorite does not notice.
+- An engine is recognised by the id it keeps with its data. A copy of that data has the same id.
+- Asking an engine for its id starts the plugins that are installed for all users, for their names. Plugins in your own folder are not started.
 - On Windows Sorite does not check who owns a named pipe.
 - Lines of a container's two outputs are put in order by their times. When one of them arrives much later, it stays where it arrived.
 - After you close a terminal, a program you started in it can go on inside the container. That is how `docker exec` works; stop the container to be sure.
-- Tried with Docker Engine 29.9.3 on Linux. Docker Desktop, macOS and Windows engines have not been tried.
+- Tried with Docker Engine 29.9.3 and Docker Compose 5.7.1 on Linux. Docker Desktop, macOS and Windows engines have not been tried.
