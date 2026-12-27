@@ -23,7 +23,6 @@ use crate::compose;
 use crate::hash::{Hash, hex};
 use crate::images;
 use crate::inspect::{self, Container, Mount};
-use crate::reach;
 use crate::registry;
 use crate::tree::{self, Target};
 use crate::work::completed;
@@ -409,12 +408,9 @@ pub fn plan(to: &ConnectionContext, request: &RunRequest) -> Result<RunPlan, Con
     for part in &terms {
         hash.add(part.as_bytes());
     }
-    let able: Vec<_> = (!able.is_empty())
-        .then(|| ("It".to_owned(), able))
-        .into_iter()
-        .collect();
+    let more = (!able.is_empty()).then(|| format!("It {able}."));
     Ok(RunPlan {
-        elevated: Some(words(what, reach::told(&able))),
+        elevated: Some(words(what, more)),
         terms: Some(hex(&hash.end())),
         changes: lines,
         begins,
@@ -497,4 +493,29 @@ pub fn clean_up(
             wrong.join(" ")
         )),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The paths decide how long the question gets, and they are longest on
+    /// macOS and Windows. It never leaves out that there is more.
+    #[test]
+    fn a_question_that_gets_too_long_says_that_there_is_more() {
+        let what = || "This runs a container of shop:1 on the engine".to_owned();
+        let more = |path: &str| Some(format!("It can change {path}."));
+        assert_eq!(words(what(), None), what());
+        assert_eq!(
+            words(what(), more("/home/ana/shop")),
+            format!("{}. It can change /home/ana/shop.", what())
+        );
+        assert_eq!(
+            words(what(), more(&"/private/var/folders".repeat(12))),
+            format!(
+                "{}. It can do more on this computer than others, as said above",
+                what()
+            )
+        );
+    }
 }

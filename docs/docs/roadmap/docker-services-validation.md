@@ -1326,15 +1326,17 @@ Looking for the same elsewhere found an older defect: **a person's own template 
 
 No machine was given to these, so they are **not verified**: Rust on macOS, the preview host on macOS and the three builds for Apple. On `00f993b7` the push run failed only by the sign-in and the licence check, and its extended run was stopped in favour of this one. The licence check was red by [the notice](#ds-013-ci), which the owner has accepted for a while since.
 
+**The extended run on `0e96e189`** ([52139823682](https://github.com/rowan-smith/sorite/actions/runs/52139823682)): Rust passed on Linux and **on Windows**, and all real toolchains with the real engine. Rust on macOS had a machine this time and failed in one test, the container's run again: temporary folders have even longer names there, and the question then took a third wording, "The details of each say what", which is meant for Compose with several services. The question about one container now has two forms only, in full or "as said above", and `a_question_that_gets_too_long_says_that_there_is_more` checks both on every system. The licence check failed by the notice, which was accepted afterwards. The WebView candidate and the preview host on macOS had no machine: **not verified**.
+
 ### Owner decision {#ds-016-owner}
 
 **Accepted under conditions on 2026-12-27.** Before DS-017 and DS-018:
 
 | Condition | State |
 |---|---|
-| A passing extended run of the Rust tests on Windows | Waiting for run [52139823682](https://github.com/rowan-smith/sorite/actions/runs/52139823682) on `0e96e189` |
+| A passing extended run of the Rust tests on Windows | **Met**: run [52139823682](https://github.com/rowan-smith/sorite/actions/runs/52139823682) on `0e96e189`, 384 suites, none failed |
 | The path separators in diagnostics and the run of a container, looked into | Done: a small defect of the product and a wrong assumption of a test ([CI](#ds-016-ci)) |
-| The registry sign-in with the real engine, resolved | Corrected in the product; the same run has to show it with the real engine |
+| The registry sign-in with the real engine, resolved | **Met**: corrected in the product, and every real engine test passed in the same run |
 | Regression tests kept, no assertion weakened and no time limit raised to pass | Held. The test of the container's run now looks for the full text where it always is, and still for a question that says there is more |
 
 The open findings go on in these packages:
