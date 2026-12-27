@@ -464,6 +464,9 @@ pub struct IdeOptions {
     /// servers. Code from here runs inside the server, so a folder inside
     /// an open workspace is never used.
     pub server_extensions: Vec<PathBuf>,
+    /// What an application read ahead for this session; `None`: the
+    /// session reads it.
+    pub prepared: Option<crate::prepare::Prepared>,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -501,6 +504,7 @@ impl IdeOptions {
             credentials: credentials::CredentialChoice::System,
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
+            prepared: None,
         }
     }
 }
@@ -913,8 +917,12 @@ impl Ide {
         }
         // No folder is open yet: grants for "no workspace" until one is.
         let mut extensions = ExtensionRegistry::with_identity(installs, grants, "");
-        for manifest in bundled_extensions() {
-            extensions.add(ExtensionSource::Bundled, manifest, &disabled);
+        let checked = options.prepared.map_or_else(
+            crate::prepare::check_all,
+            crate::prepare::Prepared::manifests,
+        );
+        for (manifest, checked) in bundled_extensions().zip(checked) {
+            extensions.add_checked(ExtensionSource::Bundled, manifest, checked, &disabled);
         }
         for manifest in &options.extra_extensions {
             extensions.add(ExtensionSource::Bundled, manifest, &disabled);

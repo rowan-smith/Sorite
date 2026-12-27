@@ -179,3 +179,7 @@ Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf
 
 - Ten idle seconds with one file open cost 1.5 % of a processor and seven frames (workload `idle`, software rendering).
 - With 5,000 files opened a few seconds ago, three idle seconds cost 0.47 s of processor time, after a second under 20 ms (`sorite-perf --corpus`, step `idle`). Find out what starts so late.
+
+## From P4H-004 (2026-12-27)
+
+- Measure when the recommendations of extensions are ready after a start and after a folder opens, with and without stored project facts, apart from the first picture and the first key (amendment of 2026-12-23, owner).

@@ -85,6 +85,9 @@ def make_folder(root: Path) -> None:
     (root / "main.rs").write_text("fn main() {\n    greet();\n}\n\nfn greet() {\n    println!(\"hi\");\n}\n")
     (root / "lang.rs").write_text("fn main() {\n    // ERROR here\n}\n")
     make_files(root / "files")
+    if os.name == "nt":
+        # `cmd` cannot count: the `terminal` workload prints this instead.
+        (root / "numbers.txt").write_text("".join(f"{i}\n" for i in range(1, 200001)))
     # Next to it, so that it is in no other workload: a tree at scale.
     for i in range(5000):
         d = root.parent / "tree" / f"part{i // 100:02}"

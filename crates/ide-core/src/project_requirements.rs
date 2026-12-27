@@ -18,7 +18,7 @@
 //! run programs, cached until the host or a watched file changes, and
 //! replaces or confirms the static choice.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -132,6 +132,28 @@ impl Default for RequirementState {
             supervisor: ide_process::Supervisor::new(),
         }
     }
+}
+
+/// The folders of a project's members, where its `packages` name one below
+/// `boundary`: a folder, or a file in it.
+fn member_folders(root: &Path, boundary: &Path, packages: &[String]) -> Vec<PathBuf> {
+    let mut members: Vec<PathBuf> = Vec::new();
+    for package in packages {
+        let at = root.join(package);
+        let folder = match at.is_file() {
+            true => at.parent().map(Path::to_path_buf),
+            false => at.is_dir().then_some(at),
+        };
+        // `..` resolved in the text: `/ws/../other` is not below `/ws`.
+        if let Some(folder) = folder.map(|f| ide_toolchains::discover::normalize(&f))
+            && folder.starts_with(boundary)
+            && folder != root
+            && !members.contains(&folder)
+        {
+            members.push(folder);
+        }
+    }
+    members
 }
 
 impl Ide {
@@ -422,28 +444,20 @@ impl Ide {
                         own.cloned().collect::<Vec<_>>(),
                     )
                 });
-                // The folders of its members, where they name one.
-                let mut members: Vec<PathBuf> = Vec::new();
-                for package in p.targets.iter().filter_map(|t| t.package.as_deref()) {
-                    let at = p.root.join(package);
-                    let folder = match at.is_file() {
-                        true => at.parent().map(Path::to_path_buf),
-                        false => at.is_dir().then_some(at),
-                    };
-                    if let Some(folder) = folder
-                        && folder.starts_with(&boundary)
-                        && folder != p.root
-                        && !members.contains(&folder)
-                    {
-                        members.push(folder);
-                    }
-                }
+                // What its targets call their packages, each once: the
+                // worker looks which of them are folders.
+                let mut seen = HashSet::new();
+                let packages: Vec<String> = (p.targets.iter())
+                    .filter_map(|t| t.package.as_deref())
+                    .filter(|package| seen.insert(*package))
+                    .map(str::to_owned)
+                    .collect();
                 Some((
                     p.id.clone(),
                     p.root.clone(),
                     boundary,
                     ecosystems,
-                    members,
+                    packages,
                     tasks,
                 ))
             })
@@ -469,7 +483,8 @@ impl Ide {
             .spawn(move || {
                 let read = jobs
                     .into_iter()
-                    .map(|(id, root, boundary, ecosystems, members, tasks)| {
+                    .map(|(id, root, boundary, ecosystems, packages, tasks)| {
+                        let members = member_folders(&root, &boundary, &packages);
                         let e: Vec<&str> = ecosystems.iter().map(String::as_str).collect();
                         let tasks = tasks.map(|(provider, projects, project, tasks)| {
                             ProjectTasks::read(
@@ -946,4 +961,33 @@ fn resolve_project(
     }
     deciding.extend(others);
     deciding
+}
+
+#[cfg(test)]
+mod tests {
+    use super::member_folders;
+
+    #[test]
+    fn member_folders_are_the_named_folders_below_the_boundary_once_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("work/project");
+        std::fs::create_dir_all(root.join("web/src")).unwrap();
+        std::fs::create_dir_all(dir.path().join("outside")).unwrap();
+        std::fs::write(root.join("web/web.csproj"), "").unwrap();
+        let packages = [
+            ".",
+            "web",
+            "web/web.csproj",
+            "not a folder",
+            "../../outside",
+        ]
+        .map(str::to_owned);
+        assert_eq!(member_folders(&root, &root, &packages), [root.join("web")]);
+        // Below a wider boundary, a member beside the project counts.
+        let beside = ["../../outside".to_owned()];
+        assert_eq!(
+            member_folders(&root, dir.path(), &beside),
+            [dir.path().join("outside")]
+        );
+    }
 }

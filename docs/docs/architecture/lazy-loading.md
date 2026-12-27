@@ -6,6 +6,12 @@ title: Lazy loading and resources
 
 Nothing heavy starts until a user action needs it, and nothing stays alive longer than a documented policy allows.
 
+## At the start {#start}
+
+A start without a folder opens no store, starts no program and has four kinds of threads, all asleep: reading and saving files, listing folders, highlighting, and the structure of data files. A test counts this (`idle_start.rs`).
+
+Two things are read while the window opens, because the first picture needs both: the fonts of the machine, and the descriptions of the bundled extensions. Each is read once for the process ([measurements](../roadmap/phase-4h-validation.md#p4h-004-start)).
+
 ## Language services
 
 ```mermaid

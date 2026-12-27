@@ -245,6 +245,9 @@ struct Pending {
     /// The ready epoch of the server when a refactoring plan was asked
     /// for ([`crate::semantic_readiness`]); `None` when not checked.
     readiness: Option<u64>,
+    /// The ready epoch when it was asked, whatever it was asked for;
+    /// `None` while the server was loading.
+    asked: Option<u64>,
 }
 
 /// Where the completion list was asked for, to keep using it while the
@@ -919,6 +922,7 @@ impl Ide {
             .services
             .request(&key, &uri, &request, tag)
             .map_err(|err| err.to_string())?;
+        let asked = self.ready_epoch(&key);
         let ticket = RequestTicket {
             id: tag,
             epoch: self.permission_epoch,
@@ -935,6 +939,7 @@ impl Ide {
                 key,
                 purpose,
                 readiness,
+                asked,
             },
         );
         Ok(())
@@ -4167,13 +4172,17 @@ impl Ide {
                     SemanticOp::Subtypes => ("No subtypes found", "subtypes"),
                     _ => ("No references found", "references"),
                 };
-                if self.fanout_primary(tag, items.clone()) {
+                let loading = self.loading_note(&pending.key, pending.asked);
+                if self.fanout_primary(tag, items.clone(), loading.clone()) {
                     // Merged with the answers of dependent projects; one
                     // implementation still navigates once all have come.
                     return;
                 }
                 match (op, items.len()) {
-                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(none.into()))),
+                    (_, 0) => events.push(IdeEvent::Notice(Notice::Info(match loading {
+                        Some(why) => format!("{none}. {why}"),
+                        None => none.into(),
+                    }))),
                     (
                         SemanticOp::Definition
                         | SemanticOp::Implementation
@@ -4198,6 +4207,7 @@ impl Ide {
                             title,
                             items,
                             context,
+                            partial: loading.into_iter().collect(),
                             // References name their query, so the
                             // cross-language group finds its list (P4-015).
                             query: if op == SemanticOp::References { tag } else { 0 },

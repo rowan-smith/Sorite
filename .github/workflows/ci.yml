@@ -2333,28 +2333,6 @@ jobs:
           path: ${{ runner.temp }}/dev-build/*
           retention-days: 14
           if-no-files-found: error
-      - name: Measurement kit, run from the finished archive (P4H-003; a dry run, not hardware)
-        # What a person does with the archive: unpack it anywhere and run
-        # the one command. A figure never fails it, a part that cannot run
-        # does.
-        if: steps.smoke.outputs.result == 'passed'
-        run: |
-          py="$(command -v python3 || command -v python)"
-          mkdir -p "$RUNNER_TEMP/kit"
-          "$py" -c 'import pathlib, shutil, sys; [shutil.unpack_archive(str(p), sys.argv[2]) for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.endswith((".zip", ".tar.gz"))]' \
-            "$RUNNER_TEMP/dev-build" "$RUNNER_TEMP/kit"
-          cd "$RUNNER_TEMP"/kit/sorite-native-*
-          run=("$py" measure/kit.py measure --yes --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.target }}.json")
-          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1280x800x24" "${run[@]}"); fi
-          status=0; "${run[@]}" || status=$?
-          "$py" measure/kit.py review "$RUNNER_TEMP/kit-${{ matrix.target }}.json" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.smoke.outputs.result == 'passed' }}
-        with:
-          name: measurements-${{ matrix.target }}
-          path: ${{ runner.temp }}/kit-${{ matrix.target }}.json
-          if-no-files-found: ignore
       - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
         # Moved here from the Preview host jobs for manual runs with dev
         # builds (see that step). Same binaries, built for this target. A
@@ -2380,6 +2358,55 @@ jobs:
       - name: A failed smoke test fails the job (the archive is still uploaded)
         if: steps.smoke.outputs.result == 'failed'
         run: exit 1
+
+  measurement-kit:
+    # What a person does with the archive (P4H-003): unpack it anywhere and
+    # run the one command. A dry run, not hardware. In a job of its own, so
+    # that it neither waits for nor eats into the time of the build. A
+    # figure never fails it, a part that cannot run does.
+    name: Measurement kit (${{ matrix.target }})
+    needs: native-dev-builds
+    if: ${{ !cancelled() && needs.native-dev-builds.result != 'skipped' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sorite-native-experimental-${{ matrix.target }}
+          path: ${{ runner.temp }}/dev-build
+      - name: Runtime libraries for a headless launch
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri libwebkit2gtk-4.1-dev
+      - name: Measure and review
+        run: |
+          py="$(command -v python3 || command -v python)"
+          mkdir -p "$RUNNER_TEMP/kit"
+          "$py" -c 'import pathlib, shutil, sys; [shutil.unpack_archive(str(p), sys.argv[2]) for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.endswith((".zip", ".tar.gz"))]' \
+            "$RUNNER_TEMP/dev-build" "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP"/kit/sorite-native-*
+          run=("$py" measure/kit.py measure --yes --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.target }}.json")
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1280x800x24" "${run[@]}"); fi
+          status=0; "${run[@]}" || status=$?
+          "$py" measure/kit.py review "$RUNNER_TEMP/kit-${{ matrix.target }}.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: measurements-${{ matrix.target }}
+          path: ${{ runner.temp }}/kit-${{ matrix.target }}.json
+          if-no-files-found: ignore
 
   result:
     name: CI result

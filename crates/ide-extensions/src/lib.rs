@@ -58,15 +58,16 @@ pub use install::{
 };
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
-    AppearanceBundleContribution, COMMAND_ICONS, CapabilityContribution, ColorThemeContribution,
-    ColorThemeKind, CommandAction, CommandContext, CommandContribution, Contributes,
-    DecorationContribution, DecorationStyle, Dependency, EDITOR_SIZES, EXTENSION_API_VERSION,
-    EditorFont, HOST_LIMITS, Host, INTERFACE_SIZES, IconPackContribution, InterfaceFont,
-    LINE_HEIGHTS, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
-    MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
-    Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
-    SettingContribution, SettingGroup, SettingLiteral, SettingScope, SettingValue,
-    ThemeContribution, ThemeKind, TypographyContribution, VisibleWhen, check, is_font_family,
+    AppearanceBundleContribution, COMMAND_ICONS, CapabilityContribution, Checked,
+    ColorThemeContribution, ColorThemeKind, CommandAction, CommandContext, CommandContribution,
+    Contributes, DecorationContribution, DecorationStyle, Dependency, EDITOR_SIZES,
+    EXTENSION_API_VERSION, EditorFont, HOST_LIMITS, Host, INTERFACE_SIZES, IconPackContribution,
+    InterfaceFont, LINE_HEIGHTS, LanguageContribution, Limits, MANIFEST_FORMAT,
+    MAX_COMMAND_CATEGORY, MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES,
+    MIN_MANIFEST_FORMAT, Manifest, ManifestError, MenuLocation, PermissionRequest, Problem,
+    ProviderRefs, RunsOn, SettingContribution, SettingGroup, SettingLiteral, SettingScope,
+    SettingValue, ThemeContribution, ThemeKind, TypographyContribution, VisibleWhen, check,
+    is_font_family,
 };
 pub use permissions::Permission;
 pub use query::ExtensionQuery;
@@ -393,6 +394,23 @@ impl ExtensionRegistry {
         manifest_text: &str,
         disabled: &BTreeSet<String>,
     ) -> &ExtensionRecord {
+        self.add_checked(
+            source,
+            manifest_text,
+            manifest::check(manifest_text),
+            disabled,
+        )
+    }
+
+    /// As [`add`](Self::add), with what [`check`] said about this
+    /// very text: the caller may have checked it earlier, on another thread.
+    pub fn add_checked(
+        &mut self,
+        source: ExtensionSource,
+        manifest_text: &str,
+        checked: manifest::Checked,
+        disabled: &BTreeSet<String>,
+    ) -> &ExtensionRecord {
         let fallback_id = match &source {
             ExtensionSource::User(path) => path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -400,7 +418,7 @@ impl ExtensionRegistry {
             ),
             ExtensionSource::Bundled => "bundled".into(),
         };
-        let (manifest, problems) = manifest::check(manifest_text);
+        let (manifest, problems) = checked;
         let notes: Vec<String> = problems
             .iter()
             .filter(|p| p.warning)

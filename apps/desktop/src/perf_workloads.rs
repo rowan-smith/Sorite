@@ -724,16 +724,24 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(mark("end"));
         }
         "terminal" => {
+            // What is typed is on the screen too, so it never spells the
+            // word waited for. Windows has `cmd`, which knows neither `seq`
+            // nor these quotes; `numbers.txt` is made with the folder.
+            let (ready, flood) = if cfg!(windows) {
+                ("echo rea^dy\r", "type numbers.txt & echo flo^od-42\r")
+            } else {
+                ("echo rea''dy\r", "seq 1 200000; echo flood-$((40+2))\r")
+            };
             ops.push_back(op(Action::NewTerminal, Until::Drawn, None));
             ops.push_back(op(
-                Action::TerminalWrite("echo rea''dy\r"),
+                Action::TerminalWrite(ready),
                 Until::TerminalShows("ready"),
                 None,
             ));
             ops.push_back(mark("start"));
             ops.push_back(op(Action::Frames(true), Until::Drawn, None));
             ops.push_back(op(
-                Action::TerminalWrite("seq 1 200000; echo flood-$((40+2))\r"),
+                Action::TerminalWrite(flood),
                 Until::TerminalShows("flood-42"),
                 Some("flood"),
             ));

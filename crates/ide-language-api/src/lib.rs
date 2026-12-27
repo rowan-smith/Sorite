@@ -43,7 +43,8 @@ pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKi
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
 pub use provider::LanguageVersion;
 pub use server::{
-    DocumentContexts, SaveCheck, ServerConfig, ServerExtension, ServerReadiness, ServerStartup,
+    DocumentContexts, ProjectOf, SaveCheck, ServerConfig, ServerExtension, ServerReadiness,
+    ServerStartup,
 };
 
 /// The contract types a provider implementation uses, in one import.

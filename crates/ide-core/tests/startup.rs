@@ -23,6 +23,32 @@ fn a_new_settings_folder_is_used_as_it_is() {
     assert!(!fresh.join("migrated-from.toml").exists());
 }
 
+/// What the application reads ahead (P4H-004) is what the session would
+/// have read itself.
+#[test]
+fn a_session_prepared_ahead_is_the_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = |name: &str, prepared| {
+        let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join(name)));
+        options.prepared = prepared;
+        Ide::new(options)
+    };
+    let (own, ahead) = (
+        session("own", None),
+        session("ahead", ide_core::prepare::Prepared::start()),
+    );
+    let (own, ahead) = (own.extensions().records(), ahead.extensions().records());
+    assert!(!own.is_empty());
+    assert_eq!(own.len(), ahead.len());
+    for (own, ahead) in own.iter().zip(ahead) {
+        let same = own.manifest == ahead.manifest
+            && own.state == ahead.state
+            && own.notes == ahead.notes
+            && own.lifecycle == ahead.lifecycle;
+        assert!(same, "{}", own.id);
+    }
+}
+
 #[test]
 fn build_identity_is_fixed_and_honest() {
     let info = startup::build_info();

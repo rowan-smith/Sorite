@@ -226,7 +226,7 @@ No view changed. Switching tool windows and searching were there. The tree, Sear
 
 ### CI {#p4h-002-ci}
 
-The new job is started by hand on the commit of this package. Its result is written here when it is there.
+Run 52164768168 on `b380d9a0`, started by hand: passed in 84 minutes. Ten rounds against the milestone on one Linux runner. None of 385 figures was clearly worse. Two were judged against a target: start until usable 116 ms (300, met), and the most memory of Sorite's own process with a file open, 161 MiB (150, **over**), which goes to P4H-006.
 
 ### Not verified {#p4h-002-limits}
 
@@ -279,9 +279,122 @@ The persistent CLI was not used for this package: its question was what happens 
 
 ### CI {#p4h-003-ci}
 
-The archives are built and measured in a run by hand on the commit of this package. Its result is written here when it is there.
+Run 52168270940 on `ab8ca648`, started by hand:
+
+| Archive | Result |
+|---|---|
+| Linux x64 | Built; the kit ran from it and its file passed the review |
+| Windows x64 | Built; every step up to the terminal ran. The terminal step then never ended: it typed commands of a Unix shell into `cmd`. Found here, corrected in P4H-004 |
+| macOS (Apple Silicon) | GitHub gave it no machine: not verified |
+| macOS (Intel) | In progress when this was written |
+
+The kit took the last five minutes of the hour the Windows build has. It is now a job of its own, after the build.
 
 ### Not verified {#p4h-003-limits}
 
 - Every physical machine: FINAL-000.
 - Conditions that need a real screen, such as the refresh rate and the scale on Windows and macOS.
+
+## P4H-004: start and readiness {#p4h-004}
+
+2026-12-27, on the VM of [P4H-001](#p4h-001-conditions).
+
+- **Sorite is usable 14 ms sooner**: 124 to 110 ms warm, 216 to 197 ms after the system forgot every file. Each of 8 pairs agrees, and 40 further warm pairs.
+- **A gap in the check before a rename is closed.** In a second C++ project of a running clangd, a rename could reach one of 46 files.
+- **Lists of references say when they may lack some**, because the server is still loading.
+- **An idle start opens no store and starts no program.** A test holds this.
+
+### Where a warm start goes {#p4h-004-start}
+
+| Part of 118 ms | Time | Whose |
+|---|---|---|
+| Until the window and its graphics context exist | 45 ms | the system and its driver |
+| Reading the fonts of the machine, for the editor and again for its labels | 16 ms | Sorite, **now once, beside the window** |
+| The session | 11 ms | Sorite; a third of it checked the bundled extensions, reading each text twice. **Now once, beside the window** |
+| First toolbar, labels and painting | 46 ms | mostly the software renderer of a VM |
+
+| Until usable, 15 pairs each | Median |
+|---|---|
+| Before | 123.2 ms |
+| Each read once, one after the other | 114.9 ms |
+| Session beside the window | 114.8 ms |
+| Fonts beside the window | 113.4 ms |
+| Both beside the window (kept) | 108.9 ms |
+
+The two threads cost 0.4 MiB. A first measurement said 6 MiB: that was the program file itself, which the system counts differently after it was just written. Memory is therefore compared by the pages of the heap, or with both files written alike.
+
+Opening a session and a folder in the core alone: 6.1 to 5.4 ms.
+
+### Until a server's answers are complete {#p4h-004-ready}
+
+One project of 300 small files for each language, first time, with the server's own signal. `sorite-perf --corpus DIR --trust --open FILE` prints it.
+
+| Server | Folder opened until it runs | File opened until complete | The server's share |
+|---|---|---|---|
+| rust-analyzer | 72 ms | 2.6 s | over 99 % |
+| clangd 22 | 70 ms | 7.9 s | over 99 % |
+| typescript-language-server | 137 ms | 0.7 s | over 99 % |
+| Pyright | 200 ms | 0.5 s | over 99 % |
+
+All four in one folder: rust-analyzer 3.1 s and clangd 9.2 s after opening the folder. The servers share the processors; Sorite adds nothing. A folder with six languages lists its files and finds its projects in 10 ms, as one with Rust alone does, and holds 60 instead of 38 MiB.
+
+### A second project in a running server {#p4h-004-second}
+
+Asked directly, both servers answered a rename in the second project from one file. What matters is whether they say that they are loading before they answer.
+
+| Server | Says it before the wrong answer |
+|---|---|
+| typescript-language-server | Always, also with 3,000 files. The check that exists catches it. |
+| clangd, small database | Yes |
+| clangd, 20,000 entries | **No**: it answers from 70 ms, and says so at 195 ms |
+| clangd, 80,000 entries | **No**: from 280 ms, and says so at 850 ms |
+
+A provider can now name the project of a file (contract 3.49). For clangd that is the nearest compile database. The first file of a further one makes the server count as loading until an index run that began or grew afterwards has ended. No time is waited and nothing is guessed from silence.
+
+### Also corrected {#p4h-004-also}
+
+- **Work on the interface thread.** For each build target, Sorite looked on the interface thread whether its package is a folder: two looks for each of 42 targets here. Each package is now looked at once, on a worker.
+- **A member outside the folder.** `../../other` counted as below the opened folder, because only the text was compared. Sorite could read requirement files there.
+- **`field-offset` 0.3.6** was withdrawn for a memory error on the day of this package. The two WebView programs use 0.3.8.
+- **Windows, test of a bypassed containment** (run 52168270940): the program was stopped, but what it had started lived on, because the test gave it no job to end. `ide-process` does. The test now does too.
+- **Linux, test of the page after a start** (run 52168254987): the test used a port again that could still answer for a moment, because a program that starts holds a copy of every open connection until it runs. 150 runs here did not fail. This cause is the likely one, not a shown one. The test now waits until the port is silent.
+
+### Decisions {#p4h-004-decisions}
+
+- **Nothing was put off.** Every part that is read is needed for the first picture; it is only read once, and while the window opens.
+- **An unverified server stays silent in lists.** The status bar already says that Sorite cannot tell. A note in every list would be read as an error.
+- **Servers that a manifest declares stay refused** for project-wide changes: nothing says when they are ready.
+
+### Requirement to evidence {#p4h-004-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Breakdown, cold and warm | [Above](#p4h-004-start); larger workloads by the weekly comparison of P4H-002 |
+| Nothing starts before it is needed | `idle_start.rs`: `a_start_without_a_folder_opens_no_store_and_starts_no_program`; `lazy_start.rs` |
+| Fixes with before and after | Tables above |
+| The same session as before | `startup.rs`: `a_session_prepared_ahead_is_the_same_session` |
+| Readiness for each language, the server's share apart | [Above](#p4h-004-ready) |
+| A second database and a second tsconfig | `refactoring_real.rs`: `clangd_second_database_first_rename_is_complete_or_refused` (without the change: "a partial plan: 1 files", in one of three runs), `typescript_second_project_first_rename_is_complete_or_refused`; `semantic_readiness.rs`: `a_further_project_opened_in_a_ready_server_is_awaited`; two unit tests of the tracker |
+| References are marked while a server loads | `semantic_readiness.rs`: `a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends` |
+
+### Unified interface {#p4h-004-ui}
+
+No view was added. The note of an incomplete list uses the line under a list of references that was there for projects that did not answer.
+
+### Sorite through its own CLI {#p4h-004-cli}
+
+Session 37 on this repository, seven calls. The question: what is said while rust-analyzer loads?
+
+- *References* while it was loading: "No references found (incomplete: rust-analyzer is still loading …)". Agents had this note before; a person's list has it since this package.
+- *Open for analysis* with `wait` came back after 45 s with "still loading", while the checks of this package used every processor. Asked again later, the three places that use the new function came in 0.8 s, all correct.
+- The symbol index answered in 0.2 to 0.4 s and said itself that it was still being built.
+
+### Not done, and where it goes {#p4h-004-limits}
+
+- **Two large databases opened within a second of each other**: the index run of the first can be taken for that of the second. A database that a configuration of the *user* names is not seen: a rename is then refused although clangd is ready.
+- **A database written anew while clangd runs** is loaded without a sign that Sorite waits for.
+- **Opening a preview** (0.3 s here, up to 1.5 s on CI): not touched. It goes to P4H-008, which measures that host.
+- **When recommendations are ready**: goes to P4H-009, with the other work in the background.
+- **C# and Java**: their servers are not on this VM; no figure for them.
+- Switching the folder takes 12 to 14 ms, of which the core has under 1 ms. The rest draws a window with new content, on a software renderer.
+- The WebView build was not measured: it is frozen ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).

@@ -479,7 +479,7 @@ fn project_folder(id: &str) -> String {
 }
 
 impl SoriteApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, mut args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
         let mut installed_fonts = style::InstalledFonts::default();
         match crate::symbol_font() {
@@ -507,6 +507,7 @@ impl SoriteApp {
         startup.begin(ide_core::startup::StartupStage::Session, None);
         let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
+        options.prepared = args.prepared.take();
         // Extensions shipped with the application (ADR 0108 stage 2).
         if let Some(folder) = std::env::current_exe()
             .ok()

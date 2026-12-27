@@ -33,6 +33,8 @@ Development VM with 4 cores and no graphics card, release build of `d2f7ee80`. E
 
 Advisory: no figure fails a build. [Where the memory comes from](./roadmap/phase-4h-validation.md#p4h-001-memory).
 
+Start and readiness after P4H-004, same machine: usable after 110 ms (before: 124), and 197 ms after the system forgot every file (before: 216). [Where the time goes, and how long each language server needs until its answers are complete](./roadmap/phase-4h-validation.md#p4h-004).
+
 ## Results by class of machine {#hardware}
 
 **No result comes from a physical machine yet.** Everything else on this page is from one virtual machine without a graphics card. A result is only compared within its class, and one class never stands for another.

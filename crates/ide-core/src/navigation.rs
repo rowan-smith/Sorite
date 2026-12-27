@@ -374,12 +374,18 @@ impl Ide {
 
     /// The answer of the document's own server for a fan-out query:
     /// merged instead of replacing the list. `false` when no fan-out is
-    /// collecting for `tag`.
-    pub(super) fn fanout_primary(&mut self, tag: u64, items: Vec<LocationItem>) -> bool {
+    /// collecting for `tag`. `loading` says why its answer may lack some.
+    pub(super) fn fanout_primary(
+        &mut self,
+        tag: u64,
+        items: Vec<LocationItem>,
+        loading: Option<String>,
+    ) -> bool {
         let Some(fanout) = self.semantic.fanout.as_mut().filter(|f| f.primary == tag) else {
             return false;
         };
         fanout.primary_done = true;
+        fanout.partial.extend(loading);
         merge(fanout, items);
         self.publish_fanout();
         true
@@ -429,7 +435,8 @@ impl Ide {
                 let (items, _) = self.location_items(locations.clone());
                 let fanout = self.semantic.fanout.as_mut().expect("checked");
                 merge(fanout, items);
-                None
+                // One started for this query often answers while it loads.
+                self.loading_note(&key, self.ready_epoch(&key))
             }
             Ok(_) => Some("unexpected answer".to_owned()),
             Err(message) if message == "cancelled" => None,

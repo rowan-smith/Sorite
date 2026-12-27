@@ -501,7 +501,7 @@ impl Shared {
             style,
             colors,
             atlas: Atlas::new(),
-            fonts: FontContext::new(),
+            fonts: crate::fonts::context(),
             lcx: LayoutContext::new(),
             cache: HashMap::new(),
             frame: 0,

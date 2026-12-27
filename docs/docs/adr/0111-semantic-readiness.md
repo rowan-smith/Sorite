@@ -34,7 +34,7 @@ Probes of the real servers on the development VM showed what each says while loa
 - The checkpoint case is refused while rust-analyzer indexes, and the first rename proposed covers every use (real test `rust_analyzer_rename_while_indexing_is_refused_never_partial`).
 - Navigation results (references, hierarchies) are not gated or labelled yet; they are not plans. Broader readiness work (labels on navigation, startup optimisation) stays in P4H-004.
 - clangd, typescript-language-server and Pyright are not ready until their first load has ended. Without a compile database (clangd) or a tsconfig project (TypeScript) there is no load, so project-wide refactoring stays refused: those servers see only open files there.
-- A second compile database or tsconfig project opened later in the same server starts its own load; between opening its first file and the server reporting that load, the server still counts as ready. Carried to P4H-004 with a test plan.
+- A second compile database or tsconfig project opened later in the same server starts its own load; between opening its first file and the server reporting that load, the server still counted as ready. Since P4H-004 a provider can name the project of a file (`ProjectOf`, contract 3.49), and the first file of a further project makes the server count as loading until it has reported that load. clangd needs it; typescript-language-server always reports the load before it answers ([measurements](../roadmap/phase-4h-validation.md#p4h-004-second)).
 - Pyright's signal is a log line: a Pyright release that rewords it leaves Python refactoring refused (safe), not wrong.
 - Manifest-declared servers lose rename until manifests can declare readiness.
 

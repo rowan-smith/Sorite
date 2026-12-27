@@ -23,7 +23,6 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 ## Order
 
-- 004: Startup, time to usable editor and semantic readiness (`004-startup-readiness.md`; depends: P4H-001)
 - 005: Binary transport for large documents (`005-binary-ipc-large-documents.md`; depends: P4H-001)
 - 006: Memory allocator evaluation (`006-allocator-evaluation.md`; depends: P4H-001)
 - 007: Adaptive editor view lifecycle (`007-adaptive-editor-view-lifecycle.md`; depends: P4H-001)

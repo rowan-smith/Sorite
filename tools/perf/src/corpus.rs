@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
-use ide_core::languages::lsp::ServiceState;
+use ide_core::languages::lsp::{Readiness, ServiceState};
 use ide_core::metrics::{own_usage, sample_tree};
 use ide_core::search::{SearchLimits, SearchQuery, SearchState};
 use ide_core::symbols::SYNTAX_SOURCE;
@@ -139,6 +139,17 @@ fn semantic_state(ide: &Ide, doc: DocumentId) -> String {
         SemanticStatus::LargeDocument { .. } => "large document".into(),
         SemanticStatus::Service { state, .. } => format!("{state:?}"),
     }
+}
+
+/// Whether the server of `doc` has been started.
+fn has_process(ide: &Ide, doc: DocumentId) -> bool {
+    matches!(
+        ide.language_status(doc).semantic,
+        SemanticStatus::Service {
+            state: ServiceState::Starting | ServiceState::Running,
+            ..
+        }
+    )
 }
 
 fn running(ide: &Ide, doc: DocumentId) -> bool {
@@ -297,16 +308,44 @@ pub fn run(plan: &Plan, config: &Path) -> Result<Outcome, String> {
         let mut any_running = false;
         for (rel, doc) in &docs {
             let started = Instant::now();
+            // When its process was there: what comes before is Sorite's
+            // (discovery, trust, attaching), what follows is the server's.
+            let mut process = None;
             let _ = wait(&mut ide, plan.semantic_limit, |ide| {
+                if process.is_none() && has_process(ide, *doc) {
+                    process = Some(started.elapsed());
+                }
                 running(ide, *doc) || hopeless(ide, *doc)
             });
             if running(&ide, *doc) {
                 any_running = true;
+                let run = started.elapsed();
                 results.push(step(
                     "language service running",
-                    started.elapsed(),
+                    run,
                     json!({"file": rel, "since_open_ms": ms(session_start.elapsed())}),
                 ));
+                let ready = wait(&mut ide, plan.semantic_limit, |ide| {
+                    ide.document_readiness(*doc)
+                        .is_some_and(|r| !matches!(r.state, Readiness::Loading(_)))
+                });
+                let state = ide.document_readiness(*doc).map(|r| r.state);
+                match (ready, state) {
+                    (Some(_), Some(Readiness::Ready)) => results.push(step(
+                        "semantic readiness (the server's own signal)",
+                        started.elapsed(),
+                        json!({
+                            "file": rel,
+                            "until_process_ms": process.map(ms),
+                            "until_running_ms": ms(run),
+                            "server_ms": process.map(|p| ms(started.elapsed().saturating_sub(p))),
+                        }),
+                    )),
+                    (_, state) => notes.push(format!(
+                        "{}: the server did not say it was ready ({state:?})",
+                        rel.display()
+                    )),
+                }
             } else {
                 notes.push(format!(
                     "{}: language service not running ({})",

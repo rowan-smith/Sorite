@@ -1243,9 +1243,12 @@ fn depth(value: &toml::Value) -> usize {
     }
 }
 
+/// A manifest, unless it is refused, and everything found in it.
+pub type Checked = (Option<Manifest>, Vec<Problem>);
+
 /// Parse and validate, returning every problem found. The manifest is
 /// returned when there are no errors (warnings allowed).
-pub fn check(source: &str) -> (Option<Manifest>, Vec<Problem>) {
+pub fn check(source: &str) -> Checked {
     let mut problems = Problems::default();
     if source.len() > MAX_MANIFEST_BYTES {
         problems.error("", ManifestError::TooLarge);
@@ -1257,7 +1260,7 @@ pub fn check(source: &str) -> (Option<Manifest>, Vec<Problem>) {
         warning: false,
         span: err.span(),
     };
-    match toml::from_str::<toml::Value>(source) {
+    let value = match toml::from_str::<toml::Value>(source) {
         Err(err) => return (None, vec![syntax(err)]),
         Ok(value) if depth(&value) > MAX_NESTING => {
             problems.error("", ManifestError::TooDeep);
@@ -1275,11 +1278,17 @@ pub fn check(source: &str) -> (Option<Manifest>, Vec<Problem>) {
                 );
                 return (None, problems.0);
             }
+            value
         }
-    }
-    let raw: RawManifest = match toml::from_str(source) {
+    };
+    // From the value just read: the text is read a second time only to say
+    // where a mistake is, which a value does not know.
+    let raw = match value.try_into::<RawManifest>() {
         Ok(raw) => raw,
-        Err(err) => return (None, vec![syntax(err)]),
+        Err(_) => match toml::from_str(source) {
+            Ok(raw) => raw,
+            Err(err) => return (None, vec![syntax(err)]),
+        },
     };
     let manifest = raw.upgrade(&mut problems);
     match manifest {

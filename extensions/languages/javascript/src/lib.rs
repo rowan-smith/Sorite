@@ -65,6 +65,7 @@ pub fn typescript_language_server() -> ServerConfig {
     .ready_when(ide_language_api::ServerReadiness::Progress {
         titles: vec!["Initializing JS/TS language features".into()],
         first: true,
+        project: None,
     })
 }
 

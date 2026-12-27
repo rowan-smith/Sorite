@@ -409,9 +409,13 @@ mod tests {
     #[test]
     fn a_child_resumed_before_its_resume_is_stopped_as_a_possible_bypass() {
         let watch = witness();
+        let job = kill_on_close_job();
+        let mut started = 0;
         let mut c = cmd("ping -n 10 127.0.0.1 >NUL");
         let err = spawn_suspended(&mut c, CREATE_NO_WINDOW, &mut |child| {
+            started = child.id() as usize;
             assign(&watch, child)?;
+            assign(&job, child)?;
             // Someone else resumes it first (suspend count 1 -> 0).
             resume_only_thread(child.id())
         })
@@ -421,7 +425,12 @@ mod tests {
                 .contains("containment may have been bypassed"),
             "{err}"
         );
-        assert!(emptied(&watch), "the resumed child was killed");
+        let left = watch.query_process_id_list().unwrap();
+        assert!(!left.contains(&started), "the resumed child was killed");
+        // It ran for a moment and may have started `ping`, which ends with
+        // the job the caller gives up, as `ide-process` does.
+        drop(job);
+        assert!(emptied(&watch), "what it started went with its job");
     }
 
     #[test]

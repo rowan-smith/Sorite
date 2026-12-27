@@ -205,6 +205,7 @@ fn a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends()
     let progress = ServerReadiness::Progress {
         titles: vec!["Loading workspace".into()],
         first: true,
+        project: None,
     };
     let mut f = fixture(&["--semantic", "--loading", "progress"], progress);
     let main = open(&mut f, "src/main.rs");
@@ -215,12 +216,63 @@ fn a_server_that_reports_loading_as_progress_is_not_ready_before_its_load_ends()
         |ide, _| matches!(readiness(ide, main), Some(Readiness::Loading(w)) if w.contains("Loading workspace")),
     );
     assert!(rename(&mut f, main).unwrap_err()[0].contains("Loading workspace"));
+    // Find References answers from what is loaded, and the list says so.
+    let notes = |f: &mut Fixture| {
+        caret_after(&mut f.ide, main, "    help");
+        f.ide.close_locations();
+        f.ide.find_references(main).unwrap();
+        poll_until(&mut f.ide, "the references", |ide, _| {
+            ide.locations().is_some_and(|l| l.searching == 0)
+        });
+        f.ide.locations().unwrap().partial.clone()
+    };
+    let while_loading = notes(&mut f);
+    assert!(
+        matches!(&while_loading[..], [n] if n.starts_with("Some may be missing") && n.contains("Loading workspace")),
+        "{while_loading:?}"
+    );
     mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(notes(&mut f), Vec::<String>::new());
     assert_eq!(rename(&mut f, main), Ok(2));
     // Loading again (the project changed): refused again. (The marker goes
     // in the other file: lib.rs still says FINISH_LOADING.)
     mark(&mut f, main, "START_LOADING", false);
     assert!(rename(&mut f, main).is_err());
+}
+
+/// clangd's case (contract 3.49): a further project is loaded when its
+/// first file opens, and until the server says so it answers from what it
+/// has. Nothing is planned in between.
+#[test]
+fn a_further_project_opened_in_a_ready_server_is_awaited() {
+    let progress = ServerReadiness::Progress {
+        titles: vec!["Loading workspace".into()],
+        first: true,
+        project: Some(ide_languages::lsp::ProjectOf(|file| {
+            file.ancestors()
+                .map(|folder| folder.join("project.txt"))
+                .find(|path| path.is_file())
+        })),
+    };
+    let mut f = fixture(&["--semantic", "--loading", "progress"], progress);
+    fs::create_dir_all(f.root.join("two")).unwrap();
+    fs::write(f.root.join("two/project.txt"), "").unwrap();
+    fs::write(f.root.join("two/main.rs"), "fn other() {}\n").unwrap();
+    let main = open(&mut f, "src/main.rs");
+    let lib = open(&mut f, "src/lib.rs");
+    mark(&mut f, lib, "FINISH_LOADING", true);
+    assert_eq!(rename(&mut f, main), Ok(2));
+    // The pretend server says nothing yet, as clangd with a large database.
+    let two = open(&mut f, "two/main.rs");
+    assert!(
+        matches!(readiness(&f.ide, two), Some(Readiness::Loading(w)) if w.contains("project.txt"))
+    );
+    assert!(rename(&mut f, main).unwrap_err()[0].contains("Cannot rename yet"));
+    // Then it reports the load, and ends it.
+    mark(&mut f, two, "START_LOADING", false);
+    assert!(rename(&mut f, main).is_err());
+    mark(&mut f, main, "FINISH_LOADING", true);
+    assert!(readiness(&f.ide, two).unwrap().is_ready());
 }
 
 /// Pyright's case (contract 3.30): no structured signal, only a log line

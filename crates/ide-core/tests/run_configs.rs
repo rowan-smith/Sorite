@@ -996,12 +996,22 @@ fn a_terminal_cannot_be_ready_by_output_sorite_does_not_read() {
 fn a_page_opens_once_the_program_listens_and_only_while_it_runs() {
     let f = fixture(None);
     let mut ide = trusted(&f);
-    // A port nothing listens on yet.
+    // Nothing listens at `port`. A program that another test starts holds a
+    // copy of this test's listener until it runs, so a port can answer for
+    // a moment after its listener was dropped here.
+    let quiet = |port: u16| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(Instant::now() < deadline, "{port} still answers");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
+    quiet(port);
     let page = format!("http://127.0.0.1:{port}/shop");
     let mut config = fake("site", &["script", "sleep:60000"]);
     config.browser = Some(page.clone());
@@ -1032,6 +1042,7 @@ fn a_page_opens_once_the_program_listens_and_only_while_it_runs() {
 
     // Stopped before anything listened: no page, whatever listens later.
     drop(listener);
+    quiet(port);
     let session = ide.start_run_configuration("site", RunMode::Run).unwrap();
     wait_until(&mut ide, "the program", |ide| {
         states(ide, &session) == [ComponentState::Ready]

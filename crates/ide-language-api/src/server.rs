@@ -80,6 +80,20 @@ pub struct SaveCheck {
     pub progress: String,
 }
 
+/// The project a server loads for a file, by the path of what defines it
+/// (clangd: the nearest compile database). `None` when nothing does. Runs
+/// when a file opens, so it only looks at a few files; it starts nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectOf(pub fn(&std::path::Path) -> Option<PathBuf>);
+
+impl PartialEq for ProjectOf {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for ProjectOf {}
+
 /// How a server says that its project is loaded and indexed, so that its
 /// answers are complete (contract 3.29). A process that answers requests is
 /// not a server whose index is complete: rust-analyzer answers a rename
@@ -110,8 +124,16 @@ pub enum ServerReadiness {
     /// Busy while a work-done progress (`$/progress`) whose title starts
     /// with one of `titles` is running. With `first`, also busy until one
     /// such progress has ended (a server that always reports loading its
-    /// project, which a request could otherwise overtake).
-    Progress { titles: Vec<String>, first: bool },
+    /// project, which a request could otherwise overtake). `project` names
+    /// the project a file belongs to, for a server that loads a further
+    /// project only when its first file opens and can answer before it
+    /// says so: busy from that opening until a progress that began, or
+    /// took on more work, after it has ended (contract 3.49).
+    Progress {
+        titles: Vec<String>,
+        first: bool,
+        project: Option<ProjectOf>,
+    },
     /// Busy until a notification `method` whose string at `pointer`
     /// matches one of `patterns` (`*` stands for any text), for a server
     /// that only says so in a message: Pyright logs "Found N source files"

@@ -114,6 +114,35 @@ impl Ide {
         }
     }
 
+    /// The ready epoch of the server at `key` now, if it is ready.
+    pub(crate) fn ready_epoch(&self, key: &ServiceKey) -> Option<u64> {
+        self.services
+            .semantic_readiness(key)
+            .filter(|r| r.state.is_ready())
+            .map(|r| r.epoch)
+    }
+
+    /// Why a list of places may lack some: the server at `key` was loading
+    /// its project when it was asked (`asked` is its [`ready_epoch`] then)
+    /// or when it answered. `None` for a server that says nothing about
+    /// loading: the status bar says so once, not every list.
+    ///
+    /// [`ready_epoch`]: Self::ready_epoch
+    pub(crate) fn loading_note(&self, key: &ServiceKey, asked: Option<u64>) -> Option<String> {
+        let server = &key.server_id;
+        let now = self.services.semantic_readiness(key)?;
+        match now.state {
+            Readiness::Unverified(_) => None,
+            Readiness::Ready if asked == Some(now.epoch) => None,
+            Readiness::Ready => Some(format!(
+                "{server} was still loading the project when it was asked: ask again for the complete list"
+            )),
+            Readiness::Loading(doing) => Some(format!(
+                "Some may be missing: {doing}. Ask again when it has finished"
+            )),
+        }
+    }
+
     /// The check a request for `op` with `purpose` needs: the epoch to
     /// compare when its answer arrives, or why it is refused now.
     pub(crate) fn plan_readiness(

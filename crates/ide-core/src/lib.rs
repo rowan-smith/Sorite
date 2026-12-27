@@ -67,6 +67,7 @@ pub mod metrics;
 pub mod notifications;
 pub mod output;
 pub mod pool;
+pub mod prepare;
 pub mod presentation;
 pub mod problem_format;
 pub mod problem_report;

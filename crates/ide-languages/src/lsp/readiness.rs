@@ -1,4 +1,4 @@
-//! Semantic readiness of a language server (contracts 3.29, 3.30), as distinct
+//! Semantic readiness of a language server (contracts 3.29, 3.30, 3.49), as distinct
 //! from its process readiness ([`super::ServiceState::Running`]).
 //!
 //! A server that answers requests has not necessarily loaded and indexed
@@ -12,7 +12,8 @@
 //! Nothing here waits or times out: the state follows the server's own
 //! signals, and a server that gives none stays [`Readiness::Unverified`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use ide_language_api::ServerReadiness;
 use serde_json::Value;
@@ -20,6 +21,10 @@ use serde_json::Value;
 /// Work-done progress tokens tracked at most per connection; more are
 /// ignored (a server announcing thousands is misbehaving).
 const MAX_TOKENS: usize = 64;
+
+/// Projects remembered at most per connection; further ones are not
+/// waited for, as if the server named none.
+const MAX_PROJECTS: usize = 256;
 
 /// What the server's signals say now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +68,14 @@ pub(crate) struct Tracker {
     active: HashMap<String, String>,
     /// The last thing the server said it was doing.
     doing: Option<String>,
+    /// Projects of files opened on this connection
+    /// ([`ide_language_api::ProjectOf`]).
+    projects: HashSet<PathBuf>,
+    /// Those whose loading the server has not reported to its end, with
+    /// whether a load was reported since the file opened.
+    awaited: Vec<(PathBuf, bool)>,
+    /// The most work the running progress named ("3/47" names 47).
+    total: u64,
     epoch: u64,
 }
 
@@ -75,6 +88,9 @@ impl Tracker {
             signalled: false,
             active: HashMap::new(),
             doing: None,
+            projects: HashSet::new(),
+            awaited: Vec::new(),
+            total: 0,
             epoch: 0,
         }
     }
@@ -120,6 +136,11 @@ impl Tracker {
                     Readiness::Loading(format!(
                         "{server} has not yet reported that it loaded the project"
                     ))
+                } else if let Some((project, _)) = self.awaited.first() {
+                    Readiness::Loading(format!(
+                        "{server} has not yet reported that it loaded {}",
+                        project.display()
+                    ))
                 } else {
                     Readiness::Ready
                 }
@@ -142,6 +163,33 @@ impl Tracker {
     /// The process is initialised (and loaded, where the server says so).
     pub(crate) fn running(&mut self) -> bool {
         self.update(|t| t.running = true)
+    }
+
+    /// `file` was opened on the server. The first file of a further project
+    /// makes the server load it, which it says only a moment later.
+    /// Returns whether the state changed.
+    pub(crate) fn opened(&mut self, file: &Path) -> bool {
+        let ServerReadiness::Progress {
+            project: Some(project_of),
+            ..
+        } = &self.declared
+        else {
+            return false;
+        };
+        let Some(project) = (project_of.0)(file) else {
+            return false;
+        };
+        if self.projects.len() >= MAX_PROJECTS || !self.projects.insert(project.clone()) {
+            return false;
+        }
+        self.update(|t| t.awaited.push((project, false)))
+    }
+
+    /// The server began a load, or took more work into the running one.
+    fn load_reported(&mut self) {
+        for (_, reported) in &mut self.awaited {
+            *reported = true;
+        }
     }
 
     /// The announcement to add to the client's `experimental`
@@ -208,11 +256,25 @@ impl Tracker {
                         let title: String = title.chars().take(120).collect();
                         Some(self.update(|t| {
                             t.active.insert(token, title);
+                            t.total = work_total(value).unwrap_or(0);
+                            t.load_reported();
                         }))
+                    }
+                    "report" if self.active.contains_key(&token) => {
+                        // A project found while another one loads joins the
+                        // running progress.
+                        if let Some(total) = work_total(value).filter(|n| *n > self.total) {
+                            self.total = total;
+                            self.load_reported();
+                        }
+                        Some(false)
                     }
                     "end" if self.active.contains_key(&token) => Some(self.update(|t| {
                         t.active.remove(&token);
                         t.signalled = true;
+                        if t.active.is_empty() {
+                            t.awaited.retain(|(_, reported)| !reported);
+                        }
                     })),
                     _ => Some(false),
                 }
@@ -220,6 +282,14 @@ impl Tracker {
             _ => None,
         }
     }
+}
+
+/// The amount of work a progress message names: 47 in "3/47".
+fn work_total(value: &Value) -> Option<u64> {
+    let message = value.get("message")?.as_str()?;
+    let (_, total) = message.split_once('/')?;
+    let digits = total.trim().split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
 }
 
 /// Whether `text` matches `pattern`, where `*` stands for any text.
@@ -299,6 +369,7 @@ mod tests {
         let declared = ServerReadiness::Progress {
             titles: vec!["Loading workspace".into()],
             first: true,
+            project: None,
         };
         let mut t = Tracker::new(&declared, "csharp-ls");
         t.running();
@@ -330,6 +401,7 @@ mod tests {
         let declared = ServerReadiness::Progress {
             titles: vec!["indexing".into()],
             first: false,
+            project: None,
         };
         let mut t = Tracker::new(&declared, "clangd");
         t.running();
@@ -393,5 +465,74 @@ mod tests {
         assert!(glob("exact", "exact"));
         assert!(!glob("exact", "exactly"));
         assert!(glob("a*", "a"));
+    }
+
+    /// What defines the project of a file in these tests: its folder.
+    fn folder(file: &Path) -> Option<PathBuf> {
+        file.parent()
+            .filter(|p| !p.ends_with("loose"))
+            .map(Path::to_path_buf)
+    }
+
+    fn clangd() -> Tracker {
+        let mut t = Tracker::new(
+            &ServerReadiness::Progress {
+                titles: vec!["indexing".into()],
+                first: true,
+                project: Some(ide_language_api::ProjectOf(folder)),
+            },
+            "clangd",
+        );
+        t.running();
+        t
+    }
+
+    fn signal(t: &mut Tracker, value: Value) {
+        t.notification("$/progress", &json!({ "token": "index", "value": value }));
+    }
+
+    #[test]
+    fn a_further_project_is_awaited_until_a_load_after_its_first_file_ends() {
+        let mut t = clangd();
+        t.opened(Path::new("/w/one/a.cpp"));
+        signal(&mut t, json!({ "kind": "begin", "title": "indexing" }));
+        signal(&mut t, json!({ "kind": "end" }));
+        let one = t.readiness();
+        assert!(one.state.is_ready());
+        // Another file of it, and a file of no project, change nothing.
+        assert!(!t.opened(Path::new("/w/one/b.cpp")));
+        assert!(!t.opened(Path::new("/w/loose/c.cpp")));
+        assert_eq!(t.readiness(), one);
+        // The first file of another project: not ready before the server
+        // said anything, and answers asked for earlier no longer count.
+        assert!(t.opened(Path::new("/w/two/a.cpp")));
+        let Readiness::Loading(why) = t.readiness().state else {
+            panic!("loading")
+        };
+        assert!(why.contains("two"), "{why}");
+        signal(&mut t, json!({ "kind": "begin", "title": "indexing" }));
+        assert!(!t.readiness().state.is_ready());
+        signal(&mut t, json!({ "kind": "end" }));
+        assert!(t.readiness().state.is_ready());
+        assert!(t.readiness().epoch > one.epoch);
+    }
+
+    #[test]
+    fn a_load_that_was_running_already_covers_a_further_project_only_when_it_grew() {
+        for grew in [false, true] {
+            let mut t = clangd();
+            t.opened(Path::new("/w/one/a.cpp"));
+            signal(&mut t, json!({ "kind": "begin", "title": "indexing" }));
+            signal(&mut t, json!({ "kind": "report", "message": "0/47" }));
+            t.opened(Path::new("/w/two/a.cpp"));
+            let more = if grew { "3/93" } else { "3/47" };
+            signal(&mut t, json!({ "kind": "report", "message": more }));
+            signal(&mut t, json!({ "kind": "end" }));
+            assert_eq!(t.readiness().state.is_ready(), grew, "{grew}");
+            // Its own load follows.
+            signal(&mut t, json!({ "kind": "begin", "title": "indexing" }));
+            signal(&mut t, json!({ "kind": "end" }));
+            assert!(t.readiness().state.is_ready());
+        }
     }
 }

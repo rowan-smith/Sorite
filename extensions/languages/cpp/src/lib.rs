@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
+mod database;
 mod debug;
 mod dependencies;
 mod inspections;
@@ -61,10 +62,13 @@ pub fn clangd() -> ServerConfig {
     // compile database only when a file opens, and begins that progress
     // only then, so it is not ready until one run has ended: a cached
     // index still reports a short run, and without a compile database
-    // there is no project index and no run (P4-034 checkpoint).
+    // there is no project index and no run (P4-034 checkpoint). A further
+    // database is read when its first file opens, and with 20,000 entries
+    // clangd answered for 0.2 s before it began that run (P4H-004).
     .ready_when(ide_language_api::ServerReadiness::Progress {
         titles: vec!["indexing".into()],
         first: true,
+        project: Some(ide_language_api::ProjectOf(database::of)),
     })
 }
 

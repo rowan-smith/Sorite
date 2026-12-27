@@ -43,6 +43,8 @@ pub struct Args {
     /// Folder (or file) to open on startup.
     pub path: Option<PathBuf>,
     pub profile: Option<String>,
+    /// Read ahead of the window for the first session.
+    pub prepared: Option<ide_core::prepare::Prepared>,
     /// Print startup timing as JSON after the first frame and exit.
     pub perf_startup: bool,
     /// `--splash` / `--no-splash`: wins over `startup.splash` (038).
@@ -422,6 +424,12 @@ fn main() -> std::process::ExitCode {
         args.caret.unwrap_or_default()
     );
     log::info!("{}", args.renderer_note);
+    // The window takes longer to open than either of these to finish.
+    args.prepared = ide_core::prepare::Prepared::start();
+    let fonts = std::thread::Builder::new().name("sorite-fonts".into());
+    if let Err(err) = fonts.spawn(ide_editor_view::fonts::prepare) {
+        log::warn!("fonts are read by the first view: {err}");
+    }
     // The app is created once, by whichever renderer starts.
     let args = std::rc::Rc::new(std::cell::RefCell::new(Some(args)));
     let created = std::rc::Rc::new(std::cell::Cell::new(false));

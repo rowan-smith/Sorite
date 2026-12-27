@@ -29,7 +29,8 @@ pub use lsp_types;
 
 /// How to launch a language server; defined in `ide-language-api`.
 pub use ide_language_api::{
-    DocumentContexts, SaveCheck, ServerConfig, ServerExtension, ServerReadiness, ServerStartup,
+    DocumentContexts, ProjectOf, SaveCheck, ServerConfig, ServerExtension, ServerReadiness,
+    ServerStartup,
 };
 pub use readiness::{Readiness, SemanticReadiness};
 pub use save_check::CheckState;

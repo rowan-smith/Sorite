@@ -49,6 +49,7 @@ pub fn csharp_ls() -> ServerConfig {
             // empty workspace before it begins (contract 3.29).
             titles: vec!["Loading workspace folder".into()],
             first: true,
+            project: None,
         })
 }
 

@@ -874,6 +874,41 @@ fn typescript_first_rename_after_opening_is_complete() {
     first_rename_is_complete(&mut ide, core, "helper", "assist", USERS);
 }
 
+/// Two projects under one server: the second is loaded only when its first
+/// file opens, long after the server said that it was ready.
+#[test]
+#[ignore = "requires typescript-language-server and SORITE_TS5"]
+fn typescript_second_project_first_rename_is_complete_or_refused() {
+    let f = Fixture::new();
+    let ts5 = PathBuf::from(std::env::var("SORITE_TS5").expect("SORITE_TS5"));
+    f.write(
+        "package.json",
+        "{\"name\":\"shop\",\"version\":\"1.0.0\",\"private\":true}\n",
+    );
+    for project in ["one", "two"] {
+        f.write(
+            &format!("{project}/tsconfig.json"),
+            "{\"compilerOptions\":{\"strict\":true,\"module\":\"esnext\",\"target\":\"es2022\",\"moduleResolution\":\"bundler\"},\"include\":[\"src\"]}\n",
+        );
+        f.write(
+            &format!("{project}/src/core.ts"),
+            "export function helper(x: number): number {\n    return x;\n}\n",
+        );
+        for i in 0..USERS {
+            f.write(
+                &format!("{project}/src/m{i}.ts"),
+                &format!("import {{ helper }} from \"./core\";\nexport const use{i} = (): number => helper({i});\n"),
+            );
+        }
+    }
+    install_typescript(&f.root, &ts5);
+    let mut ide = f.ide();
+    let one = open(&mut ide, &f.root.join("one/src/core.ts"));
+    first_rename_is_complete(&mut ide, one, "helper", "assist", USERS);
+    let two = open(&mut ide, &f.root.join("two/src/core.ts"));
+    first_rename_is_complete(&mut ide, two, "helper", "assist", USERS);
+}
+
 #[test]
 #[ignore = "requires typescript-language-server and SORITE_TS5"]
 fn typescript_without_a_project_is_refused() {
@@ -882,6 +917,62 @@ fn typescript_without_a_project_is_refused() {
     let mut ide = f.ide();
     let core = open(&mut ide, &f.root.join("src/core.ts"));
     stays_refused(&mut ide, core, "helper");
+}
+
+/// Two programs with a compile database each: clangd reads and indexes the
+/// second when its first file opens, long after it said it was ready.
+#[test]
+#[ignore = "requires clangd on PATH"]
+fn clangd_second_database_first_rename_is_complete_or_refused() {
+    let f = Fixture::new();
+    f.write(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\n",
+    );
+    for program in ["one", "two"] {
+        let root = f.root.join(program);
+        let mut commands = Vec::new();
+        // Entries of files that are gone: reading the second database then
+        // takes clangd long enough to answer before it reports its run.
+        let gone = if program == "two" { 80_000 } else { 0 };
+        for i in 0..gone {
+            let rel = format!("gone/g{i}.cpp");
+            commands.push(serde_json::json!({
+                "directory": root.display().to_string(),
+                "file": root.join(&rel).display().to_string(),
+                "arguments": ["clang++", "-c", rel],
+            }));
+        }
+        let mut add = |rel: String, text: String| {
+            f.write(&format!("{program}/{rel}"), &text);
+            commands.push(serde_json::json!({
+                "directory": root.display().to_string(),
+                "file": root.join(&rel).display().to_string(),
+                "arguments": ["clang++", "-c", rel],
+            }));
+        };
+        add(
+            "core.cpp".into(),
+            format!("int help_{program}(int x) {{ return x; }}\n"),
+        );
+        for i in 0..CPP_USERS {
+            add(
+                format!("m{i}.cpp"),
+                format!(
+                    "int help_{program}(int x);\nint use_{program}{i}() {{ return help_{program}({i}); }}\n"
+                ),
+            );
+        }
+        f.write(
+            &format!("{program}/compile_commands.json"),
+            &serde_json::to_string(&commands).unwrap(),
+        );
+    }
+    let mut ide = f.ide();
+    let one = open(&mut ide, &f.root.join("one/core.cpp"));
+    first_rename_is_complete(&mut ide, one, "help_one", "assist_one", CPP_USERS);
+    let two = open(&mut ide, &f.root.join("two/core.cpp"));
+    first_rename_is_complete(&mut ide, two, "help_two", "assist_two", CPP_USERS);
 }
 
 fn clangd_fixture(f: &Fixture, database: bool) {

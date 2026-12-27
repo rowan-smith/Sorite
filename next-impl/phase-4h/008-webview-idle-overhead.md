@@ -77,3 +77,7 @@ idle_cpu.py and its diagnostic switches; renderer policy (renderer.rs); vendored
 - Append a section for P4H-008 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(008): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** Core efficiency experiments (001–008): review of evidence, adopted and rejected changes, and regression results before the wider-system packages. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## From P4H-004 (2026-12-27)
+
+- Opening a Markdown preview starts an isolated host each time: 0.3 s on the VM, 1.1 to 1.5 s on CI for Windows and macOS (ADR 0084). Find out what of it can be made faster in the host and its engine. **No preview process is kept warm** (owner, ADR 0044 rule 5).

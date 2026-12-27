@@ -837,6 +837,13 @@ impl LanguageServiceManager {
         // this one; waiting for it would keep the old diagnostics.
         document.pulling = None;
         document.pull_again = false;
+        // The first file of a further project (contract 3.49).
+        if super::uri_to_path(uri).is_some_and(|path| service.readiness.opened(&path)) {
+            self.outbox.push(ManagerEvent::Readiness {
+                key: key.clone(),
+                readiness: service.readiness.readiness(),
+            });
+        }
         service.ask_context(uri.as_str());
         service.pull(uri.as_str());
         self.dispatch_queued();

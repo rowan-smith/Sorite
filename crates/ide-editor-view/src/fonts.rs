@@ -1,10 +1,28 @@
 //! The font families installed on this machine.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use parley::FontContext;
 use parley::fontique::{FontInfo, SourceKind};
 use swash::FontRef;
+
+/// The machine's font list, read once: asking the system takes several
+/// milliseconds, and an editor and the labels around it use the same fonts.
+static INSTALLED: OnceLock<FontContext> = OnceLock::new();
+
+/// Read the installed fonts now, for the first editor view. The application
+/// calls this on a thread while its window opens; a view that is there
+/// first waits for it or reads them itself.
+pub fn prepare() {
+    INSTALLED.get_or_init(FontContext::new);
+}
+
+/// A context of its own over the installed fonts: what one view looks up or
+/// adds, no other sees.
+pub(crate) fn context() -> FontContext {
+    INSTALLED.get_or_init(FontContext::new).clone()
+}
 
 /// The regular face of an installed family.
 #[derive(Clone)]
