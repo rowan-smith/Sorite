@@ -330,6 +330,8 @@ pub(super) struct Broker {
     pub slots: Arc<Slots>,
     /// The secret of each place the person is signed in to.
     pub sign_ins: CallSecrets,
+    /// The credential store was read when the call began.
+    pub secrets_ready: bool,
     /// The workspace folders: no program of theirs is found by a command
     /// that uses the person's own settings.
     pub folders: Vec<PathBuf>,
@@ -477,7 +479,12 @@ impl Broker {
                     .get(place)
                     .ok_or_else(|| ContractError::Unavailable {
                         reason: format!(
-                            "the credential store has nothing for {}",
+                            "the credential store {} {}",
+                            if self.secrets_ready {
+                                "has nothing for"
+                            } else {
+                                "is still being opened; try again. It is needed for"
+                            },
                             ide_contracts::service_line(place)
                         ),
                     })?,

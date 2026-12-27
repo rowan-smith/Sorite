@@ -86,7 +86,11 @@ impl Problems {
             if let Some(rest) = rest
                 && !rest.split('/').any(|part| part == "..")
             {
-                return Some(here.join(rest));
+                // One name after the other: `/` is not how every system
+                // writes a path.
+                let mut path = here.clone();
+                path.extend(rest.split('/').filter(|part| !part.is_empty()));
+                return Some(path);
             }
         }
         let path = PathBuf::from(printed);
@@ -227,14 +231,16 @@ mod tests {
     /// The program saw its folder under another name.
     #[test]
     fn a_path_of_the_programs_own_folder_is_found_here() {
-        let folders = [("/work".to_owned(), PathBuf::from("/home/me/app"))];
+        let app = PathBuf::from("/home/me/app");
+        let folders = [("/work".to_owned(), app.clone())];
         let read = |line| read(ProblemFormat::Colons, &folders, line);
         for (line, path) in [
-            ("/work/src/a.c:1: error: x", "/home/me/app/src/a.c"),
-            ("src/a.c:1: error: x", "src/a.c"),
-            ("/working/a.c:1: error: x", "/working/a.c"),
+            ("/work/src/a.c:1: error: x", app.join("src").join("a.c")),
+            ("src/a.c:1: error: x", "src/a.c".into()),
+            ("/working/a.c:1: error: x", "/working/a.c".into()),
         ] {
-            assert_eq!(read(line), [format!("{path}|1|None|Error|None|x")]);
+            let want = format!("{}|1|None|Error|None|x", path.display());
+            assert_eq!(read(line), [want]);
         }
         // Never a file outside the folder, nor one that only has the name.
         for line in [

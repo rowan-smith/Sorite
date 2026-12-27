@@ -70,18 +70,17 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(CredentialChoice::Store(Arc::new(MemoryStore::default())))
+}
+
+fn fixture_with(credentials: CredentialChoice) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let bin = base.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let program = bin.join(format!("docker{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(fake_docker(), &program).unwrap();
-    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
-    options.credentials = CredentialChoice::Store(Arc::new(MemoryStore::default()));
-    let mut ide = Ide::new(options);
-    ide.register_service_provider(KIND, Arc::new(Docker::for_home(Some(base.clone()))));
-    ide.service_program_for_test(KIND, program);
-    ide.services_shown(true);
+    let ide = session(&base, program, credentials);
     let f = Fixture {
         _dir: dir,
         base,
@@ -91,6 +90,16 @@ fn fixture() -> Fixture {
     };
     f.says("version.out", VERSION);
     f
+}
+
+fn session(base: &Path, program: PathBuf, credentials: CredentialChoice) -> Ide {
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.credentials = credentials;
+    let mut ide = Ide::new(options);
+    ide.register_service_provider(KIND, Arc::new(Docker::for_home(Some(base.to_path_buf()))));
+    ide.service_program_for_test(KIND, program);
+    ide.services_shown(true);
+    ide
 }
 
 fn view(ide: &Ide, c: ServiceConnectionId) -> ConnectionView {
@@ -1777,6 +1786,62 @@ impl Fixture {
 
 const ID: &str = "sha256:aaaaaaaaaaaaaaaaaaaa";
 
+/// Opening the credential store can take long (it may ask the person).
+/// Who signs in meanwhile is signed in; what was saved earlier is waited
+/// for, and the answer says so instead of "nothing is saved".
+#[test]
+fn a_sign_in_counts_before_the_credential_store_is_open() {
+    let store = Arc::new(MemoryStore::default());
+    let gate = Arc::new(std::sync::Mutex::new(()));
+    let slow = || {
+        let (store, gate) = (Arc::clone(&store), Arc::clone(&gate));
+        CredentialChoice::Opener(Arc::new(move || {
+            drop(gate.lock().unwrap_or_else(|p| p.into_inner()));
+            Ok(Arc::clone(&store) as Arc<dyn ide_core::credentials::SecretStore>)
+        }))
+    };
+    let closed = gate.lock().unwrap();
+    let mut f = fixture_with(slow());
+    let (_engine, c, image) = f.with_images();
+    f.says("image-push.out", "1: digest: sha256:bb size: 5\n");
+    let q = f.invoke(c, "image-push", &image, &[]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+    assert_eq!(f.ran("login").len(), 1);
+    drop(closed);
+    f.wait("saved", |ide| {
+        ide.credential_status().loaded && ide.credential_status().saving == 0
+    });
+
+    // The next start, with the store closed again.
+    let closed = gate.lock().unwrap();
+    f.ide.shutdown();
+    let program = f
+        .bin
+        .join(format!("docker{}", std::env::consts::EXE_SUFFIX));
+    f.ide = session(&f.base, program, slow());
+    f.told = 0;
+    f.connected(c);
+    f.ide.service_expand(c, None);
+    f.wait("the images", |ide| {
+        rows(ide, c, "images");
+        ide.service_children(c, Some(&node("images")))
+            .is_some_and(|l| !l.nodes.is_empty())
+    });
+    let q = f.invoke(c, "image-push", &image, &[]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = format!("{:?}", f.ended(c));
+    assert!(end.contains("is still being opened; try again"), "{end}");
+    assert_eq!(f.ran("login").len(), 1, "nothing was tried");
+    drop(closed);
+    f.wait("opened", |ide| ide.credential_status().loaded);
+    let q = f.invoke(c, "image-push", &image, &[]);
+    f.ide.service_confirm(q.id).unwrap();
+    let end = f.ended(c);
+    assert!(matches!(end, OperationState::Completed(_)), "{end:?}");
+}
+
 /// The password is only ever in the input of `login`, whose folder goes
 /// with the call; the person reads where it goes and as whom.
 #[test]
@@ -2584,10 +2649,15 @@ fn a_run_of_a_container_is_what_its_configuration_says() {
             "--privileged; echo 'a b'",
         ]
     );
-    let terms = it.agree.unwrap().words;
+    // Always in full in what it does. The question says it too, or, when
+    // the paths are too long for one sentence, that there is more to read.
+    let does = it.does.join("\n");
     for more in ["answers other computers at 0.0.0.0, 53", "can change "] {
-        assert!(terms.contains(more), "{terms}");
+        assert!(does.contains(more), "{does}");
     }
+    let terms = it.agree.unwrap().words;
+    let told = terms.contains("can change ") || terms.ends_with("as said above");
+    assert!(told, "{terms}");
     assert!(!format!("{:?}{:?}", it.args, it.does).contains("plum"));
 }
 

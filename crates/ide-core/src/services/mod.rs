@@ -1028,6 +1028,8 @@ fn answer(
 /// What a connection is reached with.
 struct Reach<'a> {
     secrets: &'a Option<connections::SecretLookup>,
+    /// The credential store was read.
+    secrets_ready: bool,
     kinds: &'a BTreeMap<String, Kind>,
     tools: &'a exec::Tools,
     supervisor: &'a ide_process::Supervisor,
@@ -1090,6 +1092,7 @@ impl Reach<'_> {
                 purpose,
                 slots: Arc::clone(self.slots),
                 sign_ins,
+                secrets_ready: self.secrets_ready,
                 folders: self.folders.clone(),
                 signed_in: Mutex::default(),
                 call_folders: self.tools.call_folders(),
@@ -1246,6 +1249,7 @@ impl ServicesState {
         );
         let mut to = Reach {
             secrets: &self.secrets,
+            secrets_ready: self.secrets_ready,
             kinds: &self.kinds,
             tools: &self.tools,
             supervisor: &self.supervisor,
@@ -1433,6 +1437,7 @@ impl ServicesState {
     ) -> ConnectionContext {
         Reach {
             secrets: &self.secrets,
+            secrets_ready: self.secrets_ready,
             kinds: &self.kinds,
             tools: &self.tools,
             supervisor: &self.supervisor,

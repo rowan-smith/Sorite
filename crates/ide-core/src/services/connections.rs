@@ -1272,11 +1272,16 @@ impl Ide {
                 .any(|c| !c.secrets.is_empty() || !c.sign_ins.is_empty())
         {
             self.credentials.ensure_started();
+            // What the person typed just now is used at once, also while
+            // the store with the saved ones is still being opened.
+            if self.service_connections.secrets.is_none() {
+                let values = self.credentials.shared_services();
+                self.service_connections.secrets =
+                    Some(Arc::new(move |account| values.get(account)));
+            }
             let ready = self.credentials.status().loaded;
             if ready && !self.service_connections.secrets_ready {
-                let values = self.credentials.shared_services();
                 self.with_services(|state, cx| {
-                    state.secrets = Some(Arc::new(move |account| values.get(account)));
                     state.secrets_ready = true;
                     state.connect_shown(cx);
                 });
