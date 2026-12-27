@@ -776,6 +776,8 @@ Extended run [51990998517](https://github.com/rowan-smith/Sorite/actions/runs/51
 
 Extended run [52004847510](https://github.com/rowan-smith/Sorite/actions/runs/52004847510) on `8166e2ba`, with both fixes: everything passed on Linux and Windows. All Docker tests against the real engine passed, the idle test side by side with the others, and so did both browser tests on Linux. All experimental builds, native and WebView, were made on the three systems. On macOS one test outside Docker failed ([the list](phase-4-validation.md#p4-040-ci)); JavaScript and C++ tools, the native workflows and the preview host were cancelled (**not verified** by this run).
 
+Extended run [52012725041](https://github.com/rowan-smith/Sorite/actions/runs/52012725041) on `d5859340`: Rust passed on Linux, Windows and macOS (4,121 tests there), and so did the JavaScript and C++ tools and the native workflows on macOS. Rust and the C++ tools on macOS needed a second attempt, because the first got no machine. The macOS preview host got none in either attempt (**not verified** by this run).
+
 ### Open findings {#ds-010-open}
 
 - **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried. This needs a machine with them.
