@@ -1219,21 +1219,30 @@ fn compiler_message(value: &Value) -> Option<ParsedItem> {
     }))
 }
 
-/// The files of a package that Cargo did not have to build again.
-fn reused(value: &Value) -> Option<ParsedItem> {
+/// The files of a unit that Cargo built.
+fn made(value: &Value) -> Option<ParsedItem> {
     if value.get("reason")?.as_str() != Some("compiler-artifact")
-        || value.get("fresh")?.as_bool() != Some(true)
+        || value.get("fresh")?.as_bool() != Some(false)
     {
         return None;
     }
     let files = value.get("filenames")?.as_array()?;
-    Some(ParsedItem::Reused(
+    Some(ParsedItem::Made(
         files
             .iter()
             .filter_map(Value::as_str)
             .map(PathBuf::from)
             .collect(),
     ))
+}
+
+/// What a build script wrote; Cargo does not say whether it ran just now.
+fn written(value: &Value) -> Option<ParsedItem> {
+    if value.get("reason")?.as_str() != Some("build-script-executed") {
+        return None;
+    }
+    let folder = PathBuf::from(value.get("out_dir")?.as_str()?);
+    Some(ParsedItem::Done(vec![folder]))
 }
 
 fn artifact(value: &Value) -> Option<ParsedItem> {
@@ -1281,7 +1290,8 @@ impl OutputParser for CargoParser {
         if stream == OutputStream::Stdout && line.starts_with("{\"reason\":") {
             match serde_json::from_str::<Value>(line) {
                 Ok(value) => {
-                    out.extend(reused(&value));
+                    out.extend(made(&value));
+                    out.extend(written(&value));
                     let item = match value.get("reason").and_then(Value::as_str) {
                         Some("compiler-message") => compiler_message(&value),
                         Some("compiler-artifact") => match &mut self.binaries {
@@ -1973,10 +1983,13 @@ log = { version = "0.4", optional = true }
             (0, "linking with `cc` failed")
         );
         assert!(
-            matches!(&items[2], ParsedItem::Artifact(a) if a.executable == Path::new("/w/target/debug/demo") && !a.test)
+            matches!(&items[3], ParsedItem::Artifact(a) if a.executable == Path::new("/w/target/debug/demo") && !a.test)
         );
-        assert!(matches!(&items[3], ParsedItem::Malformed(_)));
-        let tests: Vec<_> = items[4..]
+        assert!(
+            matches!(&items[2], ParsedItem::Made(files) if files.iter().any(|f| f.ends_with("demo")))
+        );
+        assert!(matches!(&items[4], ParsedItem::Malformed(_)));
+        let tests: Vec<_> = items[5..]
             .iter()
             .map(|i| match i {
                 ParsedItem::Test(t) => (
@@ -2006,6 +2019,26 @@ log = { version = "0.4", optional = true }
                 ),
             ]
         );
+    }
+
+    /// What an earlier build made is not named as made, and Cargo names a
+    /// script's folder whether or not it ran.
+    #[test]
+    fn only_what_this_build_made_is_named_as_made() {
+        let library = |fresh: bool| {
+            let line = serde_json::json!({
+                "reason": "compiler-artifact", "target": {"name": "a", "kind": ["lib"]},
+                "filenames": ["/w/liba.rlib"], "executable": null, "fresh": fresh,
+            });
+            made(&line)
+        };
+        let files = vec![PathBuf::from("/w/liba.rlib")];
+        assert_eq!(library(false), Some(ParsedItem::Made(files)));
+        assert_eq!(library(true), None);
+        let script = serde_json::json!({"reason": "build-script-executed", "out_dir": "/w/out"});
+        assert_eq!(made(&script), None);
+        let folder = vec![PathBuf::from("/w/out")];
+        assert_eq!(written(&script), Some(ParsedItem::Done(folder)));
     }
 
     #[test]

@@ -31,34 +31,7 @@ pub(crate) fn add(
     sources: &mut Sources,
     definition: &mut BuildDefinition,
 ) -> Result<usize, ProviderError> {
-    let mut folders = BTreeSet::new();
-    for (file, base, table) in &config.files {
-        for (name, source) in table
-            .get("source")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flatten()
-        {
-            if source.get("local-registry").is_some() {
-                return Err(refuse(format!(
-                    "{} takes packages from a local registry (`{name}`), which Sorite cannot compare",
-                    file.display()
-                )));
-            }
-            match source.get("directory") {
-                None => {}
-                Some(toml::Value::String(path)) => {
-                    folders.insert(plain(&base.join(path)));
-                }
-                Some(_) => {
-                    return Err(refuse(format!(
-                        "the source `{name}` of {} is not understood",
-                        file.display()
-                    )));
-                }
-            }
-        }
-    }
+    let folders = folders(config)?;
     if folders.is_empty() {
         return Ok(0);
     }
@@ -119,6 +92,39 @@ pub(crate) fn add(
         }
     }
     Ok(count)
+}
+
+/// The folders packages are taken from.
+pub(crate) fn folders(config: &Config) -> Result<BTreeSet<PathBuf>, ProviderError> {
+    let mut folders = BTreeSet::new();
+    for (file, base, table) in &config.files {
+        for (name, source) in table
+            .get("source")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            if source.get("local-registry").is_some() {
+                return Err(refuse(format!(
+                    "{} takes packages from a local registry (`{name}`), which Sorite cannot compare",
+                    file.display()
+                )));
+            }
+            match source.get("directory") {
+                None => {}
+                Some(toml::Value::String(path)) => {
+                    folders.insert(plain(&base.join(path)));
+                }
+                Some(_) => {
+                    return Err(refuse(format!(
+                        "the source `{name}` of {} is not understood",
+                        file.display()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(folders)
 }
 
 /// Names and versions of the lock file's packages from elsewhere.

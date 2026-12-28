@@ -1542,6 +1542,9 @@ impl AgentSession {
             Some(next) => {
                 self.state = next;
                 self.generation += 1;
+                if self.state.is_closed() {
+                    self.builds.close();
+                }
                 true
             }
             None => false,

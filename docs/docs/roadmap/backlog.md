@@ -301,6 +301,11 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 - **Outcome:** decompiling a small assembly with `ilspycmd` finishes within the artifact tool limit (`TOOL_TIME`, 30 s in `crates/ide-core/src/artifacts.rs`) on a loaded machine, or the limit is changed with measured evidence and owner agreement; the test `dotnet_real::ilspycmd_decompiles_an_inspected_assembly` is never relaxed to pass.
 - **Why:** extended run 49744105375 (native branch, job ".NET SDK 11.0 (opt-in tests)") failed it with "took too long": the decompile ran past 30 s while the other eight tests in the binary were building with MSBuild on the same runner. In passing runs the same test finishes 13 to 21 s after the binary starts (49689703705, 49696490218, 49700886506), so the margin under CPU contention is small. Next steps: time `ilspycmd` cold and warm on the runner and locally, and decide between a longer limit for decompilers (as compilers already have 60 s) or measuring the limit from the process start rather than the job start. Owner: Phase 3 queue; destination P4H-014 (reliability) if not resolved in Phase 3.
 
+### P2-10 Rust tasks use the newest installed toolchain, not rustup's default
+
+- **Outcome:** without a toolchain file or a choice in Sorite, a Rust project's tasks use the toolchain rustup would use, or Sorite says why it takes another.
+- **Why:** found on 2026-12-28 with AG-020. With 1.101 installed beside a default of 1.97, Sorite's tasks ran 1.101 while `cargo` in a terminal and rust-analyzer's checks ran 1.97, because real installations are preferred to launchers and the newest one wins (`crates/ide-toolchains/src/requirements.rs`). Results can differ between the two.
+
 ### P3-3 Natural-language code search with embeddings (assessed, not planned)
 
 - **Outcome:** a decision, with measurements, on whether to search code by meaning in plain words ("where do we retry failed uploads?") through vector embeddings, and how it would respect AI privacy and resource limits.

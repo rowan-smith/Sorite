@@ -19,13 +19,14 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+use ide_languages::provider::BuildResults;
 use ide_languages::provider::{
     BuildArtifact, BuildBlocked, BuildDefinition, BuildVariables, CancelToken, DebugConfig,
     DebugRequest, LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem,
-    Preparation, ProjectDescriptor, ProviderId, ProviderRole, RawOutput, TaskAction,
+    Preparation, ProjectDescriptor, ProviderError, ProviderId, ProviderRole, RawOutput, TaskAction,
     TaskDescriptor, TaskOptions, TaskPlan, TaskSeverity, TestOutcome, TestResult, ToolchainRequest,
     ToolchainStatus,
 };
@@ -33,7 +34,7 @@ use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, 
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
 use crate::build_fingerprint::{Compared, Fingerprint};
-use crate::build_outputs::{AgentOutput, Readable, Reuse};
+use crate::build_outputs::{AgentOutput, Done, Finished, Folders, ProjectFiles, Reuse};
 use crate::build_records::{BuildRecord, Ended, Looking, ProgramCheck};
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 pub use crate::shared_ids::RunId;
@@ -230,8 +231,10 @@ struct RunInner {
     launch: Option<Arc<LaunchRecord>>,
     /// How an agent's run compared with what the person approved.
     agent: Option<AgentStart>,
-    /// Files its build tool took from an earlier build.
-    reused: Vec<PathBuf>,
+    /// Files its build tool said it made.
+    made: Vec<PathBuf>,
+    /// The same and more, as they were when it said that they were done.
+    done: Done,
     /// Applied proposals that were on disk when it started, and still when
     /// it ended.
     in_place: Vec<u64>,
@@ -878,7 +881,8 @@ impl Ide {
                 cwd: None,
                 launch: None,
                 agent: None,
-                reused: Vec::new(),
+                made: Vec::new(),
+                done: Done::default(),
                 in_place: Vec::new(),
                 terminal: None,
                 started: None,
@@ -1509,7 +1513,9 @@ impl Ide {
                 return Err("the agent's build left no program; build it again".into());
             }
             // Not in the folder the build tool takes its results from.
-            let usual = program.parent().filter(|p| p.is_dir());
+            let usual = program.parent().filter(|p| {
+                crate::workspace::canonicalize(p).is_ok_and(|p| p.is_dir() && p.starts_with(&owner))
+            });
             options.cwd = options.cwd.or(usual.map(Path::to_path_buf)).or(root);
             built
         } else {
@@ -2234,7 +2240,8 @@ pub(crate) enum AgentKind {
     /// Build this program, in a folder of the agent run's own.
     Build {
         program: PathBuf,
-        output: Arc<AgentOutput>,
+        /// Gone once the session is: a finished run is kept longer.
+        output: Weak<AgentOutput>,
     },
     Tests,
 }
@@ -2262,6 +2269,10 @@ pub(crate) struct AgentPlan {
     pub(crate) builds: bool,
     /// Variables the command itself sets.
     own: BTreeSet<String>,
+    /// What a build leaves in its folder.
+    results: Option<Arc<dyn BuildResults>>,
+    /// Folders of the project that the person's builds fill.
+    passed_over: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2270,7 +2281,6 @@ pub(crate) struct Made {
     pub(crate) kind: String,
     pub(crate) program: PathBuf,
     pub(crate) output: PathBuf,
-    sources: &'static [&'static str],
 }
 
 impl AgentPlan {
@@ -2288,16 +2298,18 @@ impl AgentPlan {
             made: form.made.clone(),
             builds: form.builds,
             own: form.own.clone(),
+            results: form.results.clone(),
+            passed_over: form.passed_over.clone(),
         })
     }
 
-    /// What code that runs in the build can read of the project.
-    fn readable(&self) -> Readable {
-        let runs_code = !self.definition.code.is_empty();
+    /// The project and its packages elsewhere: what is built, and what code
+    /// that runs in the build can read.
+    fn folders(&self) -> Folders {
         let own = std::iter::once(&self.cwd).chain(&self.definition.folders);
-        Readable {
-            folders: own.filter(|_| runs_code).cloned().collect(),
-            sources: self.made.as_ref().map_or(&[], |m| m.sources),
+        Folders {
+            compared: own.cloned().collect(),
+            passed_over: self.passed_over.clone(),
         }
     }
 
@@ -2407,6 +2419,8 @@ struct AgentParts {
     made: Option<Made>,
     builds: bool,
     own: BTreeSet<String>,
+    results: Option<Arc<dyn BuildResults>>,
+    passed_over: BTreeSet<PathBuf>,
 }
 
 /// The value of `name` in what a task gets, for a provider to follow. The
@@ -2479,6 +2493,9 @@ fn prepare(
             let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 match (asked.agent, asked.tests) {
                     (Some(AgentKind::Build { program, output }), _) => {
+                        let output = output.upgrade().ok_or_else(|| {
+                            ProviderError::Invalid("the agent session is over".into())
+                        })?;
                         let build =
                             provider.agent_build(&project, program, output.path(), &variables)?;
                         agent = Some(AgentParts {
@@ -2488,10 +2505,11 @@ fn prepare(
                                 kind: build.kind,
                                 program: build.program,
                                 output: build.output,
-                                sources: build.sources,
                             }),
                             builds: true,
                             own: own(&build.plan),
+                            results: Some(build.results),
+                            passed_over: build.passed_over,
                         });
                         Ok(build.plan)
                     }
@@ -2502,6 +2520,8 @@ fn prepare(
                             made: None,
                             builds: tests.builds,
                             own: own(&tests.plan),
+                            results: None,
+                            passed_over: BTreeSet::new(),
                         });
                         Ok(tests.plan)
                     }
@@ -2716,6 +2736,7 @@ fn record_programs(
     started: std::time::SystemTime,
     ended_well: bool,
     definition: Option<&BuildDefinition>,
+    files: Option<ProjectFiles>,
 ) {
     let Some(project) = run.config.project.as_deref() else {
         return;
@@ -2731,12 +2752,17 @@ fn record_programs(
     }
     let plan = start.as_ref().map(|s| s.plan.clone());
     let doubt = start.and_then(|s| {
-        if s.changed.is_empty() {
+        let moved = if s.changed.is_empty() {
+            &s.raced
+        } else {
+            &s.changed
+        };
+        if moved.is_empty() {
             return s.doubt;
         }
         Some(format!(
             "what decides what the build runs changed while it ran ({})",
-            s.changed.join(", ")
+            moved.join(", ")
         ))
     });
     let ended = Ended {
@@ -2747,6 +2773,7 @@ fn record_programs(
         plan,
         applied: &in_place,
         doubt,
+        files: files.map(Arc::new),
         unsaved: &run.unsaved,
         definition: definition
             .into_iter()
@@ -2958,12 +2985,19 @@ fn launch(
         None => None,
     };
     // The build tool takes what lies in its output folder for its own work.
-    let output = run.agent.as_ref().and_then(|form| match &form.kind {
-        AgentKind::Build { output, .. } => Some(output),
-        AgentKind::Tests => None,
+    let output = match run.agent.as_ref().map(|form| &form.kind) {
+        Some(AgentKind::Build { output, .. }) => match output.upgrade() {
+            Some(output) => Some(output),
+            None => return finish(run, RunState::Cancelled),
+        },
+        _ => None,
+    };
+    let compared = output.as_ref().zip(plan.as_ref()).and_then(|(o, p)| {
+        let results = p.results.clone()?;
+        Some((Arc::clone(o), p.folders(), results))
     });
-    if let (Some(output), Some(plan)) = (output, &plan) {
-        match output.begin(&plan.readable()) {
+    if let Some((output, folders, results)) = &compared {
+        match output.begin(folders, results.as_ref()) {
             Ok(reuse) => {
                 if let Some(start) = &mut lock(&run.inner).agent {
                     start.reuse = Some(reuse);
@@ -3089,9 +3123,17 @@ fn launch(
         }
     }
     drop(done_tx);
+    let mut too_large = false;
+    let look_every = Duration::from_secs(if output.is_some() { 2 } else { 3600 });
     let report = loop {
-        if let Some(report) = watcher.wait_timeout(Duration::from_secs(3600)) {
+        if let Some(report) = watcher.wait_timeout(look_every) {
             break report;
+        }
+        if !too_large && output.as_ref().is_some_and(|o| o.too_large()) {
+            too_large = true;
+            if let Some(handle) = &lock(&run.inner).handle {
+                handle.kill();
+            }
         }
     };
     // A descendant that escaped could hold a pipe open; do not wait forever.
@@ -3121,11 +3163,26 @@ fn launch(
             start.changed = changed;
         }
     }
-    // Also after a build with errors, which wrote what it could; one that
-    // was stopped leaves nothing to rely on.
-    if ended_itself && let Some(output) = output {
-        let reused = std::mem::take(&mut lock(&run.inner).reused);
-        let doubt = output.finish(&reused);
+    // One that was stopped leaves nothing to rely on, and perhaps much.
+    if !ended_itself && let Some(output) = &output {
+        output.discard();
+    }
+    // Also after a build with errors, which wrote what it could.
+    let mut files = None;
+    if ended_itself && let Some((output, folders, results)) = &compared {
+        let (made, done) = {
+            let mut inner = lock(&run.inner);
+            (
+                std::mem::take(&mut inner.made),
+                std::mem::take(&mut inner.done),
+            )
+        };
+        let finished = output.finish(folders, results.as_ref(), &made, &done, report.success);
+        let Finished {
+            doubt,
+            files: found,
+        } = finished;
+        files = found;
         if let Some(start) = &mut lock(&run.inner).agent {
             start.doubt = doubt;
         }
@@ -3147,6 +3204,7 @@ fn launch(
                 started_at,
                 ended_well,
                 plan.as_ref().map(|p| &p.definition),
+                files,
             );
         }
     }
@@ -3157,6 +3215,8 @@ fn launch(
             "stopped at once: {} changed while it was started",
             raced.join(", ")
         ))
+    } else if too_large {
+        RunState::Failed("stopped: it made more than Sorite keeps for an agent's build".into())
     } else if report.reason == ExitReason::DeadlineExceeded && run.agent.is_some() {
         RunState::Failed("stopped: it took longer than the person allowed".into())
     } else if report.reason == ExitReason::Killed || run.cancel.load(Ordering::SeqCst) {
@@ -3345,8 +3405,9 @@ fn item_limit(run: &RunShared) -> usize {
 
 /// Longest test failure message and details kept, in bytes.
 const MAX_TEST_MESSAGE: usize = 4 * 1024;
-/// Files of an agent's build kept as taken from an earlier one.
-const MAX_REUSED: usize = 100_000;
+/// Files kept of those a build tool says it made. Any more are not
+/// explained, and then nothing is said about the program.
+const MAX_MADE: usize = 100_000;
 const MAX_TEST_DETAILS: usize = 16 * 1024;
 
 fn cut(text: &mut String, max: usize) {
@@ -3371,14 +3432,19 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
         }
         return;
     }
-    if let ParsedItem::Reused(files) = item {
-        // Past the limit a path that no folder has: then nothing is said
-        // about what the build took over.
-        if inner.reused.len() + files.len() < MAX_REUSED {
-            inner.reused.extend(files);
-        } else {
-            inner.reused.resize(MAX_REUSED, PathBuf::new());
+    let agent = inner.agent.is_some();
+    if let ParsedItem::Done(paths) = item {
+        if agent {
+            inner.done.note(&paths);
         }
+        return;
+    }
+    if let ParsedItem::Made(files) = item {
+        if agent {
+            inner.done.note(&files);
+        }
+        let room = MAX_MADE.saturating_sub(inner.made.len());
+        inner.made.extend(files.into_iter().take(room));
         return;
     }
     if let ParsedItem::Artifact(artifact) = item {
@@ -3429,7 +3495,10 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .and_then(|(path, _)| inside(root, cwd, path));
             inner.tests.push(TaskTest { result, location });
         }
-        ParsedItem::Artifact(_) | ParsedItem::Discovered(_) | ParsedItem::Reused(_) => {}
+        ParsedItem::Artifact(_)
+        | ParsedItem::Discovered(_)
+        | ParsedItem::Made(_)
+        | ParsedItem::Done(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;
             if text.len() > 512 {

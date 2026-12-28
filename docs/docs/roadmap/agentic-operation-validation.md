@@ -1384,16 +1384,47 @@ The revised design, its measured costs and an independent review go to the owner
 
 | Request of the owner | Answer | Evidence |
 |---|---|---|
-| Output folders of the agent's own, with a bound | One for each project, two at most, below Sorite's cache, gone with the run. Alone it stops none of the seven failures | `the_folder_goes_with_its_owner`; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
-| Compiled scripts and libraries that were exchanged | Every file is compared before the next build | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
-| Conservative building again | Any doubt empties the folder, and the result says why | `what_the_build_tool_does_not_notice_builds_everything_again`, `a_changed_library_of_the_project_is_linked_again`, `a_build_that_was_stopped_leaves_nothing_to_use` |
-| Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the folder is compared after it, directly before the start, and what Cargo took over once more at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt` puts the same bytes back and is noticed on Unix |
+| Output folders of the agent's own, with a bound | One for each project, two at most over all runs, below Sorite's cache, gone when the session closes. Alone it stops none of the seven failures | `the_folder_goes_with_the_session`, `a_build_that_makes_too_much_is_stopped`; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
+| Compiled scripts and libraries that were exchanged | Every file is compared before the next build and accounted for after it | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
+| Conservative building again | An unknown change in the folder: everything. Any change in the project: all of the project. The result says which and why | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `a_build_that_was_stopped_leaves_nothing_to_use` |
+| Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the folder and the project are compared after it, directly before the start, and both once more at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt`, `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt` |
 | Plan, origin, compilation and inclusion told apart | Four fields of the result: `plan`, `took_over`, `state`, and `program` with `includes` | The same tests |
 | Never "verified current" when it cannot be established | *Not known*, and no proposal is named | The same, and `build_records` |
 | The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
 | The same for agent test runs | **Not done.** A folder of their own costs a full first build in each run and changes what product builds do today | For the owner to decide |
 
-Run on Linux. Windows compares by content and has not run these tests yet.
+Run on Linux, with Cargo 1.97 and 1.101. Windows compares by content; its result is recorded [below](#ag-020-reuse-ci).
+
+### Review of the revised design {#ag-020-reuse-review}
+
+2026-12-28, by a separate agent session that had not written the code, on `9693dede`. **Verdict: not ready to be turned on.** Exchanges between two builds, stopped builds and links in the folder were handled; what happens during and after a build was not. Nine tests were written before the correction. Eight of them failed on `9693dede`; the one about a build with errors passed there, because Cargo named the exchanged library in that case. It stays as a regression, and the rule behind it has its own test.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| F1 | P1 | The project's files were compared before the next build only: one that a script read could change during the build or before debugging | Compared at the end and before each debugging. `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt`, `a_project_file_that_changes_after_the_build_shows_before_debugging` |
+| F2 | P1 | After a build only files that Cargo reported as unchanged were compared; what an earlier script had written was not among them | Every changed file has to be explained. `what_a_script_wrote_and_something_exchanged_during_the_build_shows`, `what_a_built_unit_makes_is_explained_and_nothing_else` |
+| F3 | P1 | A build with errors sealed what had been exchanged while it ran | The same rule after errors. `what_was_exchanged_while_a_build_failed_is_not_kept`, `a_unit_that_failed_is_explained_only_when_the_build_did` |
+| F4 | P1 | Nothing of the project was compared when it had no build-time code, so a source with an old time was not built | Always compared. `an_older_source_is_built_also_where_the_build_runs_no_code` |
+| F5 | P1 | A Rust source that a script reads as data was taken for noticed | Any change builds the project's packages again. `a_source_that_a_script_reads_makes_the_script_run_again` |
+| F6 | P2 | A link put in the folder's place was followed, and files elsewhere were removed | The folder must be the one that was made. `a_link_in_the_folders_place_is_not_followed`, `a_link_or_another_folder_in_its_place_is_not_touched` |
+| F7 | P2 | The folder stayed after the session, two were allowed for each session, and one could stay after Sorite ended | Finished runs no longer hold it; two over all sessions; a lock tells which are abandoned. `the_folder_goes_with_the_session`, `folders_nobody_uses_are_removed_by_the_next_one` |
+| F8 | P2 | 8 GiB was looked at only after a build | Every two seconds; the build is stopped and the folder emptied. `a_build_that_makes_too_much_is_stopped` |
+| F9 | P2 | `build.build-dir` put intermediate files where nothing was compared | Overridden. `everything_a_build_makes_is_in_the_folder_of_the_run` |
+| F10 | P3 | A change seen right after the start was no reason for doubt, if the build ended before it was stopped | It is |
+| F11 | P3 | Lost output lines passed silently | A file nobody named is not explained |
+| F12 | P3 | Times of files and the clock decided | Contents decide; no time of a source is compared with another |
+| F13 | P3 | The program's working folder could lie outside the open folder | Only inside, else the project's folder |
+| F14 | P3 | The documents claimed too much | Corrected in [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse) |
+
+Found while correcting it:
+
+- **The newest Cargo sorts its results differently** (one folder for each unit). The extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) showed it: two tests failed on Linux because they looked in the old places. The correction reads both layouts, and every test ran with both.
+- **What is built again in the same build** could be exchanged between its compilation and the linking. Sorite now notes each file when Cargo says it is done. `what_changes_after_the_tool_said_it_was_done_leaves_it_in_doubt`.
+- **rust-analyzer can make the person's `target/` first**, without the mark of a cache. Its files then counted as the project's. The provider names that folder now.
+
+### CI of the revised design {#ag-020-reuse-ci}
+
+- `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
 
 ### What was built {#ag-020-built}
 

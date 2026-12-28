@@ -49,10 +49,12 @@ Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
 
 ## Design (tried on 2026-12-28)
 
-[ADR 0118, results that a build takes over](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.50, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
+[ADR 0118, results that a build takes over](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.51, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
+
+The independent review of 2026-12-28 found 14 points, five of them serious; the corrected design is in the same places ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review)).
 
 Left:
 
 1. The new tests on Windows (extended run).
-2. The independent review of the change.
+2. A second independent review.
 3. The card: turn it on or not; whether agent **test runs**, which product builds have, get a folder of their own at the price of a first full build in each run.

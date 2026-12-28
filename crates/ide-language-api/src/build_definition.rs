@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::provider::{Invocation, ProviderError};
 use crate::task::{RawOutput, TaskPlan};
@@ -87,11 +88,39 @@ pub struct AgentBuild {
     pub program: PathBuf,
     /// Where the build writes. One build at a time uses it.
     pub output: PathBuf,
-    /// Endings of the files whose changes the build tool notices by their
-    /// time (`rs`). Whatever else the build reads from the project, the
-    /// host compares (contract 3.50).
-    pub sources: &'static [&'static str],
+    /// What the tool leaves there, for the host that compares it
+    /// (contract 3.51).
+    pub results: Arc<dyn BuildResults>,
+    /// Folders the tool fills for the person's own builds. Other programs
+    /// write there at any time, so the host does not compare them
+    /// (contract 3.51).
+    pub passed_over: BTreeSet<PathBuf>,
     pub definition: BuildDefinition,
+}
+
+/// What a build tool leaves in the folder an agent's builds write to
+/// (contract 3.51). The host knows which files are not what they were; only
+/// the provider knows its tool's names. Reads and removes files below
+/// `output`, never elsewhere, and runs nothing.
+pub trait BuildResults: std::fmt::Debug + Send + Sync {
+    /// The first of `changed`, the files that a build changed, added or
+    /// removed, which it did not have to touch. `made` is what the tool
+    /// said it made ([`crate::task::ParsedItem::Made`]); `finished` whether
+    /// it ended without errors. What the provider cannot tell counts as
+    /// not explained.
+    fn unexplained(
+        &self,
+        output: &Path,
+        changed: &[PathBuf],
+        made: &[PathBuf],
+        finished: bool,
+    ) -> Option<PathBuf>;
+
+    /// Have the next build make every package of the project again and run
+    /// its build-time code, whatever the times of its files say; what comes
+    /// from elsewhere stays. `changed` are files of the project. `false`:
+    /// that is not enough for them, and everything has to go.
+    fn forget_project(&self, output: &Path, changed: &[PathBuf]) -> Result<bool, String>;
 }
 
 /// A test run an agent may start, under the same terms.

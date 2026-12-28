@@ -261,5 +261,15 @@
    ],
    "empty_s": 0.55
   }
- ]
+ ],
+ "project_again_2026_12_28": {
+  "package": "ide-core",
+  "commit": "9693dede",
+  "note": "two other measurements ran at the same time",
+  "first_s": 327.3,
+  "nothing_s": 0.46,
+  "cargo_by_time_s": 49.3,
+  "forget_s": 0.18,
+  "project_again_s": 78.7
+ }
 }

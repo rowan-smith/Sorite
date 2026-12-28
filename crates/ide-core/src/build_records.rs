@@ -8,6 +8,7 @@
 //! Values and file reads only; never used on the owner thread.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use ide_languages::provider::LanguageProvider;
@@ -15,6 +16,7 @@ use ide_process::Holder;
 use serde::Serialize;
 
 use crate::build_fingerprint::{FileMark, Stamp};
+use crate::build_outputs::ProjectFiles;
 
 /// Records kept; the oldest go first.
 pub(crate) const MAX_RECORDS: usize = 32;
@@ -118,6 +120,9 @@ pub(crate) struct BuildRecord {
     pub(crate) doubt: Option<String>,
     pub(crate) plan: Option<String>,
     pub(crate) applied: Vec<u64>,
+    /// Every file of the project, for a build whose tool does not say all
+    /// it read.
+    files: Option<Arc<ProjectFiles>>,
 }
 
 /// What is known of a build when it ends.
@@ -130,6 +135,8 @@ pub(crate) struct Ended<'a> {
     pub(crate) applied: &'a [u64],
     /// Why nothing can be said about what it made.
     pub(crate) doubt: Option<String>,
+    /// What the project was while it was built.
+    pub(crate) files: Option<Arc<ProjectFiles>>,
     /// What decided how it was built, as the approval of an agent's build
     /// names it: more than the build tool's own list, such as the files a
     /// build script is made of.
@@ -183,6 +190,10 @@ impl BuildRecord {
                 "the build tool had nothing to do, and Sorite did not see it make the program that is there; the person has to clean the project, so that the program is built again"
                     .into(),
             );
+        }
+        let left = ended.files.as_ref();
+        if doubt.is_none() && left.is_some_and(|f| !f.left(program, file.stamp)) {
+            doubt = Some("the program is not the one the build left".into());
         }
         // What is reached through a link can be exchanged without a trace in
         // the folder the person approved.
@@ -284,6 +295,7 @@ impl BuildRecord {
             doubt,
             plan: ended.plan.clone(),
             applied: ended.applied.to_vec(),
+            files: ended.files.clone(),
         }
     }
 
@@ -322,10 +334,13 @@ impl BuildRecord {
                 ProgramState::Outdated,
                 format!("{} changed since the program was built", name_of(path)),
             ),
-            None => (
-                ProgramState::Current,
-                "nothing it was built from changed since".into(),
-            ),
+            None => match self.files.as_ref().and_then(|f| f.moved()) {
+                Some(why) => (ProgramState::Unverifiable, why),
+                None => (
+                    ProgramState::Current,
+                    "nothing it was built from changed since".into(),
+                ),
+            },
         }
     }
 }
@@ -478,6 +493,7 @@ mod tests {
         fn made(&self, started: SystemTime, fresh: bool) -> BuildRecord {
             BuildRecord::make(
                 &Ended {
+                    files: None,
                     run: 3,
                     project: "p",
                     holder: Holder::AgentSession(1),
@@ -560,6 +576,7 @@ mod tests {
             doubt: None,
             definition: Vec::new(),
             unsaved: &[],
+            files: None,
         };
         let seen = before.and_then(|b| seen(std::slice::from_ref(b), &c.program));
         BuildRecord::make(&ended, &c.program, true, seen, &c.tool)
@@ -612,6 +629,7 @@ mod tests {
             doubt: None,
             definition: vec![helper.clone()],
             unsaved: &[],
+            files: None,
         };
         let record = BuildRecord::make(&ended, &c.program, false, None, &c.tool);
         assert_eq!(c.check(Some(&record)).state, ProgramState::Current);

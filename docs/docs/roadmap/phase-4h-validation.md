@@ -700,6 +700,11 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - *Reproduced* with a pause of that length: the old assumption fails every time.
 - *Correction.* The test counts from the copy, and both orders are tested: `the_last_edit_is_backed_up_without_another_event` and `an_edit_long_after_the_last_copy_is_backed_up_at_once`. Both still read the copy back and compare the text. 100 of 100 runs pass. Sorite itself is unchanged.
 
+**After the owner's conditional acceptance** (2026-12-28):
+
+- [52232030924](https://github.com/rowan-smith/Sorite/actions/runs/52232030924) on `f5d1bb11`, with the integrated allocator: Rust passed on Linux and Windows, and all real toolchains passed. Three macOS jobs, Rust among them, got no machine: **not verified**.
+- [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) on `9693dede`: **Rust passed on macOS**, all real toolchains passed. On Linux and Windows the same two tests of the agent builds (AG-020) failed, because the runner's newer Cargo sorts its results differently ([record](./agentic-operation-validation.md#ag-020-reuse-ci)). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
+
 ### Requirement to evidence {#p4h-008-trace}
 
 | Requirement | Evidence |

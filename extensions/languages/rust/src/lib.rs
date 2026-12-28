@@ -10,6 +10,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 mod agent_build;
+mod build_results;
 mod cargo_programs;
 mod dependencies;
 pub mod frameworks;

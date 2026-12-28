@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ide_contracts::CallContext;
 use ide_contracts::wire::{AgentSessionId, ContractError, EvidenceId, OperationClass};
@@ -39,7 +39,7 @@ use serde::Serialize;
 use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_sessions::{Acquire, AgentRefusal, AgentSessionState, OwnedResource};
-use crate::build_outputs::{AgentOutput, Reuse};
+use crate::build_outputs::{AgentOutput, MAX_FOLDERS, Reuse};
 use crate::build_records::{Looking, ProgramCheck, ProgramState};
 use crate::debug::Holder;
 use crate::invalidations::Invalidation;
@@ -62,8 +62,6 @@ pub const MAX_BUILD_MINUTES: u32 = 30;
 pub const MAX_BUILD_APPROVALS: usize = 16;
 /// Builds one session keeps for reading.
 const MAX_KEPT_BUILDS: usize = 16;
-/// Projects one session keeps the results of.
-const MAX_OUTPUTS: usize = 2;
 /// Problems one result has, and characters of one message.
 pub const MAX_BUILD_PROBLEMS: usize = 32;
 const MAX_MESSAGE: usize = 300;
@@ -305,6 +303,11 @@ fn shown(plan: &AgentPlan) -> ShownPlan {
 }
 
 impl SessionBuilds {
+    /// The session is over: its folders go.
+    pub(crate) fn close(&mut self) {
+        self.outputs.clear();
+    }
+
     /// The view of this session keeps no more than this many approvals: the
     /// oldest decided one makes room.
     fn add(&mut self, mut approval: BuildApproval) -> Option<u64> {
@@ -656,7 +659,7 @@ impl Ide {
                 Self::agent_build_task(target, provider),
                 AgentKind::Build {
                     program: target.program.clone(),
-                    output,
+                    output: Arc::downgrade(&output),
                 },
                 key,
             )
@@ -687,8 +690,8 @@ impl Ide {
         })
     }
 
-    /// The folder of this session's own that `project` is built in. A
-    /// session that builds many projects gives up the oldest folder.
+    /// The folder of this session's own that `project` is built in. Past
+    /// the limit, over every session, the oldest folder goes first.
     fn agent_build_output(
         &mut self,
         session: AgentSessionId,
@@ -704,10 +707,22 @@ impl Ide {
         let output = AgentOutput::new(&self.config_paths().cache_base())
             .map(Arc::new)
             .map_err(refused)?;
-        self.with_builds(session, |b| {
-            if b.outputs.len() >= MAX_OUTPUTS {
-                b.outputs.remove(0);
+        self.with_agent_sessions(|a, _| {
+            let mut held: Vec<(bool, Instant, AgentSessionId)> = a
+                .all_builds()
+                .flat_map(|(id, b)| b.outputs.iter().map(move |(_, o)| (id, o)))
+                // One that is built in is held by its run too.
+                .map(|(id, o)| (Arc::strong_count(o) > 1, o.made_at(), id))
+                .collect();
+            held.sort();
+            let extra = (held.len() + 1).saturating_sub(MAX_FOLDERS);
+            for (_, made_at, id) in held.into_iter().take(extra) {
+                if let Some(b) = a.builds_mut(id) {
+                    b.outputs.retain(|(_, o)| o.made_at() != made_at);
+                }
             }
+        });
+        self.with_builds(session, |b| {
             b.outputs.push((project.to_owned(), Arc::clone(&output)));
         })
         .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
@@ -764,7 +779,7 @@ impl Ide {
                 AgentForm {
                     kind: AgentKind::Build {
                         program: target.program.clone(),
-                        output,
+                        output: Arc::downgrade(&output),
                     },
                     approved: plan,
                     key,
@@ -888,6 +903,32 @@ impl Ide {
     #[cfg(any(test, feature = "testing"))]
     pub fn limit_agent_builds_for_test(&mut self, session: AgentSessionId, limit: Duration) {
         self.with_builds(session, |b| b.limit_for_test = Some(limit));
+    }
+
+    /// What is known now of the program of `configuration`, as before it is
+    /// debugged.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn agent_program_now_for_test(
+        &mut self,
+        session: AgentSessionId,
+        configuration: &str,
+    ) -> Option<ProgramCheck> {
+        self.agent_look_at_program(session, configuration)?;
+        for _ in 0..2_000 {
+            if let Some(found) = self.agent_program_seen(session, configuration) {
+                return Some(found);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    /// Less room than a build has, for the folders `session` has now.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn limit_agent_output_for_test(&mut self, session: AgentSessionId, bytes: u64) {
+        self.with_builds(session, |b| {
+            b.outputs.iter().for_each(|(_, o)| o.limit_for_test(bytes));
+        });
     }
 
     /// The person declines it.
@@ -1025,7 +1066,10 @@ impl Ide {
                 .and_then(|s| s.reuse.as_ref())
                 .map(|r| match r {
                     Reuse::First => "nothing: this was the first build".to_owned(),
-                    Reuse::Kept => "earlier results, which nothing else had touched".to_owned(),
+                    Reuse::Kept => "what the build before it made".to_owned(),
+                    Reuse::Dependencies(why) => format!(
+                        "packages from elsewhere; the project's own were built again, because {why}"
+                    ),
                     Reuse::Emptied(why) => {
                         format!("nothing: everything was built again, because {why}")
                     }
@@ -1341,7 +1385,7 @@ impl Ide {
     pub(crate) fn agent_end_build(&mut self, build: u64) -> String {
         if self.task_active(RunId(build)) {
             self.cancel_task(RunId(build));
-            format!("build {build}: stopped; what it had written stays")
+            format!("build {build}: stopped; what it had made is removed")
         } else {
             format!("build {build}: finished; its output stays in Tasks")
         }

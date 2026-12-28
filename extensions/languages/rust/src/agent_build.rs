@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use ide_language_api::build_definition::{
     AgentBuild, AgentTests, BuildBlocked, BuildCode, BuildCodeKind, BuildDefinition, BuildInputs,
@@ -22,6 +23,7 @@ use ide_language_api::prelude::{
 };
 use ide_language_api::support::read_small_file;
 
+use crate::build_results::CargoResults;
 use crate::providers::{CargoParser, cargo_env};
 use crate::script_sources::{self, Included};
 use crate::{cargo_programs, read_small_toml, vendored};
@@ -897,6 +899,8 @@ const VARIABLES: &[&str] = &[
 struct Resolved {
     tools: Tools,
     config: Config,
+    /// Names of the project's own packages.
+    packages: BTreeSet<String>,
     definition: BuildDefinition,
     /// The compiler is chosen by the person's settings, not by the
     /// toolchain.
@@ -995,6 +999,8 @@ fn resolve(
         .filter(|p| !definition.files.contains(p))
         .collect();
     definition.folders = packages.by_folder.keys().cloned().collect();
+    let names = packages.by_folder.values();
+    let names = names.map(|p| p.name.clone()).collect();
 
     let mut add = |role: String, value: &str, base: &Path, chosen: bool| {
         let found = program(value, base, path.as_deref())
@@ -1115,6 +1121,7 @@ fn resolve(
     Ok(Resolved {
         tools,
         config,
+        packages: names,
         definition,
         rustc_is_set,
     })
@@ -1259,6 +1266,18 @@ pub(crate) fn build(
     let mut env = environment(&resolved, vars)?;
     // Its own files would be most of what has to be compared.
     env.insert("CARGO_INCREMENTAL".into(), "0".into());
+    // `target` is not always marked as a cache: rust-analyzer can be first.
+    let packages = &resolved.definition.folders;
+    let passed_over = std::iter::once(output)
+        .chain(packages.iter().map(|folder| folder.join("target")))
+        .chain([project.root.join("target")])
+        .filter(|made| !packages.iter().any(|folder| folder.starts_with(made)))
+        .collect();
+    // A setting can put what is made on the way somewhere else.
+    env.insert(
+        "CARGO_BUILD_BUILD_DIR".into(),
+        own.to_string_lossy().into_owned(),
+    );
     Ok(AgentBuild {
         plan: TaskPlan {
             prepare: Vec::new(),
@@ -1274,7 +1293,11 @@ pub(crate) fn build(
         kind: kind.to_owned(),
         program: made,
         output: own.to_path_buf(),
-        sources: &["rs"],
+        results: Arc::new(CargoResults {
+            packages: resolved.packages,
+            vendored: vendored::folders(&resolved.config)?,
+        }),
+        passed_over,
         definition: resolved.definition,
     })
 }

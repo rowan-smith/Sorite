@@ -10,10 +10,12 @@
 //! them. Reads the disk; never used on the owner thread.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use ide_languages::provider::BuildResults;
 
 use crate::build_fingerprint::{FileMark, Stamp};
 
@@ -33,6 +35,26 @@ enum Mark {
     Link(PathBuf),
 }
 
+impl Mark {
+    /// Of a file; `None` when it cannot be read as one.
+    fn of(path: &Path) -> Option<Self> {
+        let stamp = Stamp::of(path)?;
+        if cfg!(unix) {
+            return Some(Self::Stamp(stamp));
+        }
+        let mark = FileMark::read(path, stamp.len());
+        (mark.stamp.is_some() && mark.content.is_some()).then_some(Self::Content(mark))
+    }
+
+    fn stamp(&self) -> Option<Stamp> {
+        match self {
+            Self::Stamp(stamp) => Some(*stamp),
+            Self::Content(mark) => mark.stamp,
+            Self::Link(_) => None,
+        }
+    }
+}
+
 /// The files of a folder at one moment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Seal {
@@ -41,12 +63,13 @@ pub(crate) struct Seal {
 }
 
 impl Seal {
-    /// Look at every file below `folder`. An error means that nothing can
-    /// be said about it, and what is in it must not be used again.
-    pub(crate) fn of(folder: &Path) -> Result<Self, String> {
+    #[cfg(test)]
+    fn of(folder: &Path) -> Result<Self, String> {
         Self::within(folder, MAX_FILES, MAX_BYTES)
     }
 
+    /// Look at every file below `folder`. An error means that nothing can
+    /// be said about it, and what is in it must not be used again.
     fn within(folder: &Path, max_files: usize, max_bytes: u64) -> Result<Self, String> {
         let unreadable = |path: &Path| format!("{} cannot be read", path.display());
         let mut found = Self::default();
@@ -65,22 +88,14 @@ impl Seal {
                 } else {
                     // Neither a file nor a folder: opening it could wait
                     // for ever.
-                    let stamp = Stamp::of(&path)
-                        .filter(|_| kind.is_file())
-                        .ok_or_else(|| unreadable(&path))?;
-                    found.bytes = found.bytes.saturating_add(stamp.len());
+                    let mark = kind.is_file().then(|| Mark::of(&path)).flatten();
+                    let mark = mark.ok_or_else(|| unreadable(&path))?;
+                    let len = mark.stamp().map_or(0, |s| s.len());
+                    found.bytes = found.bytes.saturating_add(len);
                     if found.bytes > max_bytes {
                         return Err("the build's results are larger than Sorite keeps".into());
                     }
-                    if cfg!(unix) {
-                        Mark::Stamp(stamp)
-                    } else {
-                        let mark = FileMark::read(&path, stamp.len());
-                        if mark.stamp.is_none() || mark.content.is_none() {
-                            return Err(unreadable(&path));
-                        }
-                        Mark::Content(mark)
-                    }
+                    mark
                 };
                 found.files.insert(path, mark);
                 if found.files.len() > max_files {
@@ -91,29 +106,21 @@ impl Seal {
         Ok(found)
     }
 
-    /// The first file that is not as `self` says, is missing or is new.
-    pub(crate) fn differs(&self, now: &Self) -> Option<PathBuf> {
-        self.files
-            .iter()
-            .find(|(path, mark)| now.files.get(*path) != Some(mark))
-            .or_else(|| {
-                now.files
-                    .iter()
-                    .find(|(path, _)| !self.files.contains_key(*path))
-            })
-            .map(|(path, _)| path.clone())
+    fn stamp(&self, path: &Path) -> Option<Stamp> {
+        self.files.get(path)?.stamp()
     }
 
-    /// The first of `paths` that is not the file it was, for those a build
-    /// said it did not have to make.
-    pub(crate) fn differs_at<'p>(&self, now: &Self, paths: &'p [PathBuf]) -> Option<&'p Path> {
-        paths
+    /// The files that are not as `self` says, are missing or are new.
+    fn changes(&self, now: &Self) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = self
+            .files
             .iter()
-            .find(|p| {
-                let was = self.files.get(*p);
-                was.is_none() || was != now.files.get(*p)
-            })
-            .map(PathBuf::as_path)
+            .filter(|(path, mark)| now.files.get(*path) != Some(mark))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let new = now.files.keys().filter(|p| !self.files.contains_key(*p));
+        found.extend(new.cloned());
+        found
     }
 
     #[cfg(test)]
@@ -142,6 +149,15 @@ const TOOL_FOLDERS: [&str; 6] = [
     "__pycache__",
 ];
 
+/// What of a project is compared.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Folders {
+    /// The project and its packages elsewhere.
+    pub(crate) compared: BTreeSet<PathBuf>,
+    /// Folders below them that the person's own builds fill.
+    pub(crate) passed_over: BTreeSet<PathBuf>,
+}
+
 /// The files of a project at one moment. Code that runs in a build can read
 /// or start any of them without the build tool knowing.
 #[derive(Debug, Clone, Default)]
@@ -150,22 +166,25 @@ struct Inputs(BTreeMap<PathBuf, FileMark>);
 impl Inputs {
     /// Read the files below `folders`; those that are still as `before`
     /// says are not read again.
-    fn of(folders: &BTreeSet<PathBuf>, before: Option<&Self>) -> Result<Self, String> {
+    fn of(folders: &Folders, before: Option<&Self>) -> Result<Self, String> {
         let mut found = BTreeMap::new();
         let mut left = MAX_INPUT_BYTES;
-        let mut waiting: Vec<PathBuf> = folders.iter().cloned().collect();
+        let mut waiting: Vec<PathBuf> = folders.compared.iter().cloned().collect();
         let mut seen = BTreeSet::new();
         while let Some(folder) = waiting.pop() {
-            if !seen.insert(folder.clone()) || folder.join("CACHEDIR.TAG").is_file() {
+            // By its real place, so that a link to a folder ends.
+            let real = crate::workspace::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+            if !seen.insert(real) || folder.join("CACHEDIR.TAG").is_file() {
                 continue;
             }
-            let entries = std::fs::read_dir(&folder)
-                .map_err(|_| format!("{} cannot be read", folder.display()))?;
-            for entry in entries.flatten() {
+            let unreadable = |path: &Path| format!("{} cannot be read", path.display());
+            for entry in std::fs::read_dir(&folder).map_err(|_| unreadable(&folder))? {
+                let entry = entry.map_err(|_| unreadable(&folder))?;
                 let path = entry.path();
-                if entry.file_type().is_ok_and(|k| k.is_dir()) {
+                // Through a link too: what it leads to can be read.
+                if path.is_dir() {
                     let tools = TOOL_FOLDERS.iter().any(|t| entry.file_name() == *t);
-                    if !tools {
+                    if !tools && !folders.passed_over.contains(&path) {
                         waiting.push(path);
                     }
                     continue;
@@ -177,6 +196,10 @@ impl Inputs {
                     Some(mark) => mark.clone(),
                     None => FileMark::read(&path, left),
                 };
+                // There, and yet not read: it was being written.
+                if mark.stamp.is_none() && path.is_file() {
+                    return Err(format!("{} changed while it was read", path.display()));
+                }
                 left -= mark.stamp.map_or(0, |s| s.len()).min(left);
                 found.insert(path, mark);
                 if found.len() > MAX_INPUTS || left == 0 {
@@ -187,30 +210,61 @@ impl Inputs {
         Ok(Self(found))
     }
 
-    /// The first file that changed since `self` without the build tool
-    /// surely noticing: it goes by the times of its own sources, and
-    /// `ended` is when it last looked.
-    fn unnoticed(&self, now: &Self, sources: &[&str], ended: SystemTime) -> Option<PathBuf> {
-        let same = |a: &FileMark, b: &FileMark| match (&a.content, &b.content) {
+    /// The files that are not as `self` says, by their content.
+    fn changed(&self, now: &Self) -> Vec<PathBuf> {
+        self.differing(now, |a, b| match (&a.content, &b.content) {
             (Some(a), Some(b)) => a == b,
-            _ => a.stamp.is_some() && a.stamp == b.stamp,
-        };
-        let source = |path: &Path| {
-            let ending = path.extension().and_then(OsStr::to_str);
-            ending.is_some_and(|e| sources.contains(&e))
-        };
-        self.0
-            .keys()
-            .chain(now.0.keys())
-            .find(|path| match (self.0.get(*path), now.0.get(*path)) {
-                (Some(was), Some(is)) if same(was, is) => false,
-                (_, Some(is)) if source(path) => is
-                    .stamp
-                    .and_then(|s| s.modified())
-                    .is_none_or(|t| t <= ended),
-                _ => true,
-            })
-            .cloned()
+            _ => a.stamp == b.stamp,
+        })
+    }
+
+    /// The first file something wrote since `self`, also when it has the
+    /// same content again: what ran in between can have read another.
+    fn touched(&self, now: &Self) -> Option<PathBuf> {
+        self.differing(now, |a, b| a == b).into_iter().next()
+    }
+
+    fn differing(&self, now: &Self, same: impl Fn(&FileMark, &FileMark) -> bool) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = self
+            .0
+            .iter()
+            .filter(|(path, was)| now.0.get(*path).is_none_or(|is| !same(was, is)))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let new = now.0.keys().filter(|path| !self.0.contains_key(*path));
+        found.extend(new.cloned());
+        found
+    }
+}
+
+/// The project's files as a build of it found them, all of which stood
+/// still while it ran.
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectFiles {
+    folders: Folders,
+    inputs: Inputs,
+    results: Arc<Seal>,
+}
+
+impl ProjectFiles {
+    /// Whether `path` is the file the build left, going by `stamp`.
+    pub(crate) fn left(&self, path: &Path, stamp: Option<Stamp>) -> bool {
+        stamp.is_some() && self.results.stamp(path) == stamp
+    }
+
+    /// Why the program that was built from them may not be what a build
+    /// would make now. The build tool does not say what code that ran in
+    /// the build read, so any file counts.
+    pub(crate) fn moved(&self) -> Option<String> {
+        match Inputs::of(&self.folders, Some(&self.inputs)) {
+            Err(why) => Some(why),
+            Ok(now) => self.inputs.changed(&now).first().map(|path| {
+                format!(
+                    "{} changed since the program was built, and Sorite cannot tell whether the build used it",
+                    in_project(path, &self.folders)
+                )
+            }),
+        }
     }
 }
 
@@ -221,24 +275,76 @@ pub(crate) enum Reuse {
     First,
     /// Results of an earlier one, every file as it left it.
     Kept,
+    /// Those of packages from elsewhere. The project's own are built
+    /// again, for this reason.
+    Dependencies(String),
     /// They were removed, for this reason, and everything is built again.
     Emptied(String),
 }
 
-/// What code that runs in the build can read.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Readable {
-    /// The project and its packages elsewhere; none when the build runs no
-    /// code of the project.
-    pub(crate) folders: BTreeSet<PathBuf>,
-    /// Endings whose changes the build tool notices by itself.
-    pub(crate) sources: &'static [&'static str],
+/// Files a build tool said were done, as they were when it said so. No
+/// later step of the build has a reason to change them.
+#[derive(Debug, Default)]
+pub(crate) struct Done {
+    files: BTreeMap<PathBuf, Mark>,
+    folders: Vec<PathBuf>,
+}
+
+impl Done {
+    /// Take note of `paths`, which are done now; a folder with all in it.
+    /// Past the limit they are not noted, and the whole folder's own limit
+    /// says that nothing can be told.
+    pub(crate) fn note(&mut self, paths: &[PathBuf]) {
+        let mut waiting: Vec<PathBuf> = paths.to_vec();
+        while let Some(path) = waiting.pop() {
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
+                waiting.extend(entries.map(|e| e.path()));
+                if paths.contains(&path) {
+                    self.folders.push(path);
+                }
+            } else if self.files.len() < MAX_FILES
+                && meta.is_file()
+                && let Some(mark) = Mark::of(&path)
+            {
+                self.files.insert(path, mark);
+            }
+        }
+    }
+
+    /// The first file that is another in `now`.
+    fn differs(&self, now: &Seal) -> Option<PathBuf> {
+        self.files
+            .iter()
+            .find(|(path, mark)| now.files.get(*path) != Some(mark))
+            .map(|(path, _)| path.clone())
+            .or_else(|| {
+                let new = |path: &&PathBuf| {
+                    now.stamp(path).is_some()
+                        && !self.files.contains_key(*path)
+                        && self.folders.iter().any(|f| path.starts_with(f))
+                };
+                now.files.keys().find(new).cloned()
+            })
+    }
+}
+
+/// What can be said about a build that ended.
+#[derive(Debug, Default)]
+pub(crate) struct Finished {
+    /// Why nothing can be said about what it made.
+    pub(crate) doubt: Option<String>,
+    /// What it was made from.
+    pub(crate) files: Option<ProjectFiles>,
 }
 
 #[derive(Debug, Default)]
 struct Known {
-    /// After the last build, if everything about it was seen.
-    after: Option<(Seal, SystemTime)>,
+    /// After the last build, if everything about it was explained.
+    after: Option<Arc<Seal>>,
     inputs: Option<Inputs>,
     /// Before the one that runs.
     before: Option<Seal>,
@@ -246,25 +352,85 @@ struct Known {
     used: bool,
 }
 
+/// Later than the clock's last step, so that a file that is changed after
+/// this has another time than one that was written before.
+fn settle() {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+}
+
+/// Folders one Sorite has at once, over every agent run.
+pub(crate) const MAX_FOLDERS: usize = 2;
+const PREFIX: &str = "sorite-build-";
+const LOCK: &str = "in-use";
+
 /// A folder of Sorite's own that one agent run builds one project in.
 /// Removed when it is dropped.
 #[derive(Debug)]
 pub(crate) struct AgentOutput {
     dir: Option<tempfile::TempDir>,
+    /// Held as long as the folder is used; the system lets go of it when
+    /// Sorite ends in any way.
+    lock: Option<std::fs::File>,
     path: PathBuf,
+    made_at: Instant,
+    /// Which folder it is, where the system says so.
+    identity: Option<(u64, u64)>,
+    max_bytes: AtomicU64,
     known: Mutex<Known>,
+}
+
+/// The device and file number of a folder itself, never of what a link
+/// leads to.
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    Some((0, 0))
+}
+
+/// Remove folders whose Sorite is gone: it was ended before it could.
+fn remove_abandoned(runs: &Path) {
+    for entry in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(PREFIX) {
+            continue;
+        }
+        let abandoned =
+            std::fs::File::open(entry.path().join(LOCK)).is_ok_and(|lock| lock.try_lock().is_ok());
+        if abandoned {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 impl AgentOutput {
     pub(crate) fn new(cache: &Path) -> Result<Self, String> {
         let failed = |e: std::io::Error| format!("no folder for the build: {e}");
-        let dir = crate::tool_runs::private_folder(cache, "sorite-build-").map_err(failed)?;
+        let dir = crate::tool_runs::private_folder(cache, PREFIX).map_err(failed)?;
+        if let Some(runs) = dir.path().parent() {
+            remove_abandoned(runs);
+        }
+        let lock = std::fs::File::create_new(dir.path().join(LOCK)).map_err(failed)?;
+        lock.try_lock()
+            .map_err(|_| "no folder for the build: it is in use".to_owned())?;
+        let path = dir.path().join("out");
+        std::fs::create_dir(&path).map_err(failed)?;
         // Named to the build tool as the system names it, so that what the
         // tool reports can be found again.
-        let path = crate::workspace::canonicalize(dir.path()).map_err(failed)?;
+        let path = crate::workspace::canonicalize(&path).map_err(failed)?;
         Ok(Self {
+            identity: identity(&path),
             dir: Some(dir),
+            lock: Some(lock),
             path,
+            made_at: Instant::now(),
+            max_bytes: AtomicU64::new(MAX_BYTES),
             known: Mutex::default(),
         })
     }
@@ -273,81 +439,198 @@ impl AgentOutput {
         &self.path
     }
 
+    pub(crate) fn made_at(&self) -> Instant {
+        self.made_at
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn limit_for_test(&self, bytes: u64) {
+        self.max_bytes.store(bytes, Ordering::Relaxed);
+    }
+
     fn known(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Right before a build: see whether what is here is what the last one
-    /// left and whether the build tool would notice what changed since.
-    /// Empties the folder if not.
-    pub(crate) fn begin(&self, readable: &Readable) -> Result<Reuse, String> {
+    /// Refuse a folder that is not the one that was made here: through a
+    /// link in its place, files elsewhere would be removed.
+    fn in_place(&self) -> Result<(), String> {
+        let same = identity(&self.path).is_some_and(|now| Some(now) == self.identity)
+            && crate::workspace::canonicalize(&self.path).is_ok_and(|p| p == self.path);
+        same.then_some(())
+            .ok_or_else(|| "something else is in the place of the build's folder".to_owned())
+    }
+
+    fn seal(&self) -> Result<Seal, String> {
+        self.in_place()?;
+        Seal::within(
+            &self.path,
+            MAX_FILES,
+            self.max_bytes.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Whether the folder holds more than it may, for a build that runs.
+    pub(crate) fn too_large(&self) -> bool {
+        let mut left = self.max_bytes.load(Ordering::Relaxed);
+        let mut waiting = vec![self.path.clone()];
+        while let Some(folder) = waiting.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                // Of the entry itself; files come and go meanwhile.
+                let Ok(meta) = entry.metadata() else { continue };
+                if meta.is_dir() {
+                    waiting.push(entry.path());
+                } else if meta.len() > left {
+                    return true;
+                } else {
+                    left -= meta.len();
+                }
+            }
+        }
+        false
+    }
+
+    /// Right before a build: see what of the last one can be used. A file
+    /// here that is not as that one left it means that nothing can. A
+    /// changed file of the project below `folders` means that the project
+    /// is built again: the build tool goes by the times of the files it
+    /// knows of, and code that runs in the build reads others.
+    pub(crate) fn begin(
+        &self,
+        folders: &Folders,
+        results: &dyn BuildResults,
+    ) -> Result<Reuse, String> {
+        self.in_place()?;
         let mut known = self.known();
         let used = std::mem::replace(&mut known.used, true);
         // Taken out: a build that is stopped leaves nothing to rely on.
         let after = known.after.take();
         let old = known.inputs.take();
-        let inputs = Inputs::of(&readable.folders, old.as_ref());
-        let why = match (&after, &old, &inputs) {
-            _ if !used => None,
-            (Some((seal, ended)), Some(old), Ok(now)) => match Seal::of(&self.path) {
+        settle();
+        let inputs = Inputs::of(folders, old.as_ref())?;
+        let changed_here = match &after {
+            None => Some("the build before it was stopped or could not be compared".to_owned()),
+            Some(seal) => match self.seal() {
                 Err(why) => Some(why),
                 Ok(is) => seal
-                    .differs(&is)
-                    .map(|p| format!("{} was changed by something else", self.name(&p)))
-                    .or_else(|| {
-                        old.unnoticed(now, readable.sources, *ended).map(|p| {
-                            format!(
-                                "{} changed, which the build tool may not notice",
-                                self.name(&p)
-                            )
-                        })
-                    }),
+                    .changes(&is)
+                    .first()
+                    .map(|p| format!("{} was changed by something else", self.name(p))),
             },
-            (_, _, Err(why)) => Some(why.clone()),
-            _ => Some("the build before it was stopped or could not be compared".into()),
         };
-        let reuse = match why {
-            None if used => Reuse::Kept,
-            None => Reuse::First,
-            Some(why) => {
-                self.empty()?;
-                Reuse::Emptied(why)
+        let (reuse, before) = if !used {
+            (Reuse::First, self.seal()?)
+        } else if let Some(why) = changed_here {
+            self.empty()?;
+            (Reuse::Emptied(why), Seal::default())
+        } else {
+            let (changed, why) = match &old {
+                None => (
+                    Vec::new(),
+                    Some("a file of the project changed during the build before it".to_owned()),
+                ),
+                Some(old) => {
+                    let changed = old.changed(&inputs);
+                    let why = changed.first().map(|p| {
+                        let more = match changed.len() {
+                            1 => String::new(),
+                            n => format!(" and {} more", n - 1),
+                        };
+                        format!("{}{more} changed", in_project(p, folders))
+                    });
+                    (changed, why)
+                }
+            };
+            match why {
+                None => (Reuse::Kept, self.seal()?),
+                Some(why) if results.forget_project(&self.path, &changed)? => {
+                    (Reuse::Dependencies(why), self.seal()?)
+                }
+                Some(why) => {
+                    self.empty()?;
+                    (Reuse::Emptied(why), Seal::default())
+                }
             }
         };
-        known.before = Some(match (&reuse, after) {
-            (Reuse::Kept, Some((seal, _))) => seal,
-            _ => Seal::default(),
-        });
-        known.inputs = inputs.ok();
+        known.before = Some(before);
+        known.inputs = Some(inputs);
         Ok(reuse)
     }
 
-    /// After a build that ended well. `reused`: what the tool says it took
-    /// as it was. An answer is why nothing can be said about the result.
-    pub(crate) fn finish(&self, reused: &[PathBuf]) -> Option<String> {
-        let mut known = self.known();
-        let before = known.before.take()?;
-        let now = match Seal::of(&self.path) {
-            Ok(now) => now,
-            Err(why) => return Some(why),
+    /// After a build that ended by itself, `well` or with errors. `made`:
+    /// what the tool says it made; `done`: what was done before the end.
+    pub(crate) fn finish(
+        &self,
+        folders: &Folders,
+        results: &dyn BuildResults,
+        made: &[PathBuf],
+        done: &Done,
+        well: bool,
+    ) -> Finished {
+        let doubt = |why: String| Finished {
+            doubt: Some(why),
+            files: None,
         };
-        if let Some(path) = before.differs_at(&now, reused) {
-            return Some(format!(
-                "{} was changed by something else while the program was built",
-                self.name(path)
+        let mut known = self.known();
+        let (Some(before), Some(inputs)) = (known.before.take(), known.inputs.take()) else {
+            return doubt("the build was not compared".into());
+        };
+        settle();
+        let now = match self.seal() {
+            Ok(now) => now,
+            Err(why) => {
+                self.discard();
+                return doubt(why);
+            }
+        };
+        if let Some(path) = done.differs(&now) {
+            return doubt(format!(
+                "{} changed after the build had made it, while the program was built",
+                self.name(&path)
             ));
         }
-        known.after = Some((now, SystemTime::now()));
-        None
+        let changes = before.changes(&now);
+        if let Some(path) = results.unexplained(&self.path, &changes, made, well) {
+            return doubt(format!(
+                "{} changed while the program was built, and not by a step of the build that Sorite knows",
+                self.name(&path)
+            ));
+        }
+        let now = Arc::new(now);
+        known.after = Some(Arc::clone(&now));
+        // The results are those of the build. What the project was meanwhile
+        // is not known, and the next build makes it again.
+        match Inputs::of(folders, Some(&inputs)) {
+            Err(why) => doubt(why),
+            Ok(is) => match inputs.touched(&is) {
+                Some(path) => doubt(format!(
+                    "{} changed while the program was built",
+                    in_project(&path, folders)
+                )),
+                None => {
+                    known.inputs = Some(is.clone());
+                    Finished {
+                        doubt: None,
+                        files: Some(ProjectFiles {
+                            folders: folders.clone(),
+                            inputs: is,
+                            results: now,
+                        }),
+                    }
+                }
+            },
+        }
     }
 
     fn name(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.path) {
-            Ok(rel) => rel.display().to_string(),
-            Err(_) => path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            ),
+        let rel = path.strip_prefix(&self.path).unwrap_or(path);
+        rel.display().to_string()
+    }
+
+    /// Remove what is here now, and not when the next build starts.
+    pub(crate) fn discard(&self) {
+        if let Err(why) = self.in_place().and_then(|()| self.empty()) {
+            log::warn!("{why}");
         }
     }
 
@@ -368,11 +651,27 @@ impl AgentOutput {
 impl Drop for AgentOutput {
     fn drop(&mut self) {
         let dir = self.dir.take();
+        let lock = self.lock.take();
         // Gigabytes take a while to remove. Without a thread it is done here.
         let _ = std::thread::Builder::new()
             .name("agent-build-folder".into())
-            .spawn(move || drop(dir));
+            .spawn(move || {
+                // Windows removes no file that is open.
+                drop(lock);
+                drop(dir);
+            });
     }
+}
+
+/// `path` for a person, from the outermost of `folders` it is in.
+fn in_project(path: &Path, folders: &Folders) -> String {
+    let outer = folders
+        .compared
+        .iter()
+        .filter(|f| path.starts_with(f))
+        .min_by_key(|f| f.components().count());
+    let rel = outer.and_then(|f| path.strip_prefix(f).ok());
+    rel.unwrap_or(path).display().to_string()
 }
 
 #[cfg(test)]
@@ -403,18 +702,13 @@ mod tests {
         let dir = folder();
         let lib = dir.path().join("debug/deps/lib");
         let seal = Seal::of(dir.path()).unwrap();
-        assert_eq!(seal.differs(&Seal::of(dir.path()).unwrap()), None);
+        assert!(seal.changes(&Seal::of(dir.path()).unwrap()).is_empty());
         assert_eq!((seal.len(), seal.bytes()), (2, 7));
         // Later than the clock's last step.
         std::thread::sleep(std::time::Duration::from_millis(20));
         exchange(&lib, "evil");
         let now = Seal::of(dir.path()).unwrap();
-        assert_eq!(seal.differs(&now), Some(lib.clone()));
-        assert_eq!(
-            seal.differs_at(&now, std::slice::from_ref(&lib)),
-            Some(&*lib)
-        );
-        assert_eq!(seal.differs_at(&now, &[dir.path().join("debug/app")]), None);
+        assert_eq!(seal.changes(&now), [lib]);
     }
 
     /// Content alone would say that nothing happened, and the build may
@@ -428,7 +722,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         exchange(&lib, "evil");
         exchange(&lib, "good");
-        assert_eq!(seal.differs(&Seal::of(dir.path()).unwrap()), Some(lib));
+        assert_eq!(seal.changes(&Seal::of(dir.path()).unwrap()), [lib]);
     }
 
     #[test]
@@ -437,19 +731,12 @@ mod tests {
         let seal = Seal::of(dir.path()).unwrap();
         let new = dir.path().join("debug/deps/new");
         fs::write(&new, "").unwrap();
-        assert_eq!(
-            seal.differs(&Seal::of(dir.path()).unwrap()),
-            Some(new.clone())
-        );
-        assert_eq!(
-            seal.differs_at(&seal, std::slice::from_ref(&new)),
-            Some(&*new)
-        );
+        assert_eq!(seal.changes(&Seal::of(dir.path()).unwrap()), [&*new]);
         fs::remove_file(new).unwrap();
         fs::remove_file(dir.path().join("debug/app")).unwrap();
         assert_eq!(
-            seal.differs(&Seal::of(dir.path()).unwrap()),
-            Some(dir.path().join("debug/app"))
+            seal.changes(&Seal::of(dir.path()).unwrap()),
+            [dir.path().join("debug/app")]
         );
     }
 
@@ -465,83 +752,271 @@ mod tests {
         assert_eq!(seal.len(), 3);
         fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(dir.path(), &link).unwrap();
-        assert_eq!(seal.differs(&Seal::of(dir.path()).unwrap()), Some(link));
+        assert_eq!(seal.changes(&Seal::of(dir.path()).unwrap()), [link]);
     }
 
-    /// A project beside a folder that was built in once.
-    fn built() -> (tempfile::TempDir, AgentOutput, Readable) {
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("project");
-        fs::create_dir_all(project.join("tools")).unwrap();
-        fs::write(project.join("tools/gen.sh"), "one").unwrap();
-        fs::write(project.join("lib.rs"), "one").unwrap();
-        let readable = Readable {
-            folders: BTreeSet::from([project]),
-            sources: &["rs"],
-        };
-        let out = AgentOutput::new(&dir.path().join("cache")).unwrap();
-        assert_eq!(out.begin(&readable), Ok(Reuse::First));
-        fs::write(out.path().join("lib"), "good").unwrap();
-        assert_eq!(out.finish(&[]), None);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        (dir, out, readable)
+    /// A tool that names what it made, and builds the project again by
+    /// removing `own`.
+    #[derive(Debug)]
+    struct Tool;
+
+    impl BuildResults for Tool {
+        fn unexplained(
+            &self,
+            _: &Path,
+            changed: &[PathBuf],
+            made: &[PathBuf],
+            _: bool,
+        ) -> Option<PathBuf> {
+            changed.iter().find(|p| !made.contains(p)).cloned()
+        }
+
+        fn forget_project(&self, output: &Path, changed: &[PathBuf]) -> Result<bool, String> {
+            let _ = fs::remove_file(output.join("own"));
+            Ok(!changed.iter().any(|p| p.ends_with("vendor")))
+        }
+    }
+
+    struct Case {
+        dir: tempfile::TempDir,
+        out: AgentOutput,
+        folders: Folders,
+    }
+
+    impl Case {
+        /// A project beside a folder that was built in once.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let project = dir.path().join("project");
+            fs::create_dir_all(project.join("tools")).unwrap();
+            fs::write(project.join("tools/gen.sh"), "one").unwrap();
+            fs::write(project.join("lib.rs"), "one").unwrap();
+            let out = AgentOutput::new(&dir.path().join("cache")).unwrap();
+            let case = Self {
+                dir,
+                out,
+                folders: Folders {
+                    passed_over: BTreeSet::from([project.join("target")]),
+                    compared: BTreeSet::from([project]),
+                },
+            };
+            assert_eq!(case.begin(), Ok(Reuse::First));
+            fs::write(case.made("lib"), "good").unwrap();
+            fs::write(case.made("own"), "mine").unwrap();
+            let done = case.finish(&["lib", "own"]);
+            assert_eq!(done.doubt, None);
+            assert_eq!(done.files.unwrap().moved(), None);
+            case
+        }
+
+        fn made(&self, name: &str) -> PathBuf {
+            self.out.path().join(name)
+        }
+
+        fn source(&self, name: &str) -> PathBuf {
+            self.dir.path().join("project").join(name)
+        }
+
+        fn begin(&self) -> Result<Reuse, String> {
+            self.out.begin(&self.folders, &Tool)
+        }
+
+        fn finish(&self, made: &[&str]) -> Finished {
+            let made: Vec<_> = made.iter().map(|n| self.made(n)).collect();
+            self.out
+                .finish(&self.folders, &Tool, &made, &Done::default(), true)
+        }
     }
 
     #[test]
     fn results_are_used_again_only_while_nothing_else_touched_them() {
-        let (_dir, out, readable) = built();
-        let lib = out.path().join("lib");
-        assert_eq!(out.begin(&readable), Ok(Reuse::Kept));
-        assert_eq!(out.finish(std::slice::from_ref(&lib)), None);
-        exchange(&lib, "evil");
-        assert!(matches!(out.begin(&readable), Ok(Reuse::Emptied(why)) if why.contains("lib")));
-        assert!(!lib.exists());
+        let case = Case::new();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        assert_eq!(case.finish(&[]).doubt, None);
+        exchange(&case.made("lib"), "evil");
+        assert!(matches!(case.begin(), Ok(Reuse::Emptied(why)) if why.contains("lib")));
+        assert!(!case.made("lib").exists());
     }
 
+    /// Whether or not the tool says anything about them.
     #[test]
-    fn a_result_exchanged_during_the_build_leaves_it_in_doubt() {
-        let (_dir, out, readable) = built();
-        let lib = out.path().join("lib");
-        assert_eq!(out.begin(&readable), Ok(Reuse::Kept));
-        exchange(&lib, "evil");
-        assert!(out.finish(std::slice::from_ref(&lib)).is_some());
-        // And what is there is not used again.
-        assert!(matches!(out.begin(&readable), Ok(Reuse::Emptied(_))));
+    fn what_the_build_does_not_explain_leaves_it_in_doubt() {
+        let changes: [fn(&Case); 3] = [
+            |case| exchange(&case.made("lib"), "evil"),
+            |case| fs::write(case.made("new"), "").unwrap(),
+            |case| fs::remove_file(case.made("lib")).unwrap(),
+        ];
+        for change in changes {
+            let case = Case::new();
+            assert_eq!(case.begin(), Ok(Reuse::Kept));
+            change(&case);
+            let done = case.finish(&["own"]);
+            assert!(done.doubt.is_some() && done.files.is_none());
+            // And what is there is not used again.
+            assert!(matches!(case.begin(), Ok(Reuse::Emptied(_))));
+        }
+    }
+
+    /// Even though the build made them: it did so before.
+    #[test]
+    fn what_changes_after_the_tool_said_it_was_done_leaves_it_in_doubt() {
+        let changes: [Option<fn(&Case)>; 4] = [
+            None,
+            Some(|case| exchange(&case.made("own"), "evil")),
+            Some(|case| exchange(&case.made("out/text"), "evil")),
+            Some(|case| fs::write(case.made("out/new"), "").unwrap()),
+        ];
+        for change in changes {
+            let case = Case::new();
+            assert_eq!(case.begin(), Ok(Reuse::Kept));
+            fs::create_dir(case.made("out")).unwrap();
+            fs::write(case.made("own"), "more").unwrap();
+            fs::write(case.made("out/text"), "good").unwrap();
+            let mut done = Done::default();
+            done.note(&[case.made("own"), case.made("out")]);
+            settle();
+            if let Some(change) = change {
+                change(&case);
+            }
+            let made = ["own", "out/text", "out/new"].map(|n| case.made(n));
+            let end = case.out.finish(&case.folders, &Tool, &made, &done, true);
+            assert_eq!(end.doubt.is_some(), change.is_some(), "{end:?}");
+        }
     }
 
     #[test]
     fn a_build_that_was_stopped_leaves_nothing_to_use() {
-        let (_dir, out, readable) = built();
-        assert_eq!(out.begin(&readable), Ok(Reuse::Kept));
-        assert!(matches!(out.begin(&readable), Ok(Reuse::Emptied(_))));
+        let case = Case::new();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        assert!(matches!(case.begin(), Ok(Reuse::Emptied(_))));
     }
 
     #[test]
-    fn what_the_build_tool_may_not_notice_builds_everything_again() {
-        let (dir, out, readable) = built();
-        let project = dir.path().join("project");
-        // Source written now: the tool sees its time.
-        fs::write(project.join("lib.rs"), "two").unwrap();
-        assert_eq!(out.begin(&readable), Ok(Reuse::Kept));
-        assert_eq!(out.finish(&[]), None);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        // The same with an old time.
-        exchange(&project.join("lib.rs"), "six");
-        assert!(matches!(out.begin(&readable), Ok(Reuse::Emptied(why)) if why.contains("lib.rs")));
-        assert_eq!(out.finish(&[]), None);
-        // Anything else that code in the build can read.
-        fs::write(project.join("tools/gen.sh"), "two").unwrap();
-        assert!(matches!(out.begin(&readable), Ok(Reuse::Emptied(why)) if why.contains("gen.sh")));
-        assert_eq!(out.finish(&[]), None);
+    fn any_change_in_the_project_has_it_built_again() {
+        let case = Case::new();
+        // A source the tool would notice, one with an old time, and what it
+        // knows nothing of.
+        let changes: [fn(&Case); 3] = [
+            |case| fs::write(case.source("lib.rs"), "two").unwrap(),
+            |case| exchange(&case.source("lib.rs"), "six"),
+            |case| fs::write(case.source("tools/gen.sh"), "two").unwrap(),
+        ];
+        for change in changes {
+            change(&case);
+            assert!(matches!(case.begin(), Ok(Reuse::Dependencies(_))));
+            assert!(case.made("lib").exists() && !case.made("own").exists());
+            fs::write(case.made("own"), "mine").unwrap();
+            assert_eq!(case.finish(&["own"]).doubt, None);
+        }
         // Written again as it was.
-        fs::write(project.join("tools/gen.sh"), "two").unwrap();
-        assert_eq!(out.begin(&readable), Ok(Reuse::Kept));
+        fs::write(case.source("tools/gen.sh"), "two").unwrap();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        assert_eq!(case.finish(&[]).doubt, None);
+        // Where the person's own builds write.
+        fs::create_dir(case.source("target")).unwrap();
+        fs::write(case.source("target/made"), "x").unwrap();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        fs::write(case.source("target/made"), "y").unwrap();
+        assert_eq!(case.finish(&[]).doubt, None);
+        // One the tool cannot do that for.
+        fs::write(case.source("vendor"), "x").unwrap();
+        assert!(matches!(case.begin(), Ok(Reuse::Emptied(_))));
+    }
+
+    /// Also one that is as it was again when the build ends.
+    #[test]
+    fn a_project_file_written_during_the_build_leaves_it_in_doubt() {
+        let case = Case::new();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        fs::write(case.source("tools/gen.sh"), "two").unwrap();
+        fs::write(case.source("tools/gen.sh"), "one").unwrap();
+        let done = case.finish(&[]);
+        assert!(done.doubt.is_some_and(|why| why.contains("gen.sh")));
+        // Only the project's own part is built again.
+        assert!(matches!(case.begin(), Ok(Reuse::Dependencies(_))));
+        fs::write(case.made("own"), "mine").unwrap();
+        assert_eq!(case.finish(&["own"]).doubt, None);
+    }
+
+    #[test]
+    fn a_project_file_that_changes_after_the_build_shows() {
+        let case = Case::new();
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        let files = case.finish(&[]).files.unwrap();
+        exchange(&case.source("tools/gen.sh"), "two");
+        assert!(files.moved().is_some_and(|why| why.contains("gen.sh")));
+        exchange(&case.source("tools/gen.sh"), "one");
+        assert_eq!(files.moved(), None);
+        fs::write(case.source("new"), "").unwrap();
+        assert!(files.moved().is_some_and(|why| why.contains("new")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_another_folder_in_its_place_is_not_touched() {
+        let case = Case::new();
+        let own = case.out.path().to_path_buf();
+        let elsewhere = case.dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("mine"), "mine").unwrap();
+        fs::rename(&own, case.dir.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &own).unwrap();
+        assert!(case.begin().is_err());
+        assert!(elsewhere.join("mine").exists());
+        fs::remove_file(&own).unwrap();
+        fs::rename(&elsewhere, &own).unwrap();
+        assert!(case.begin().is_err());
+        assert!(own.join("mine").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_behind_a_link_to_a_folder_count_and_a_circle_ends() {
+        let case = Case::new();
+        let elsewhere = case.dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("far"), "one").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, case.source("link")).unwrap();
+        std::os::unix::fs::symlink(case.source(""), case.source("circle")).unwrap();
+        std::os::unix::fs::symlink("nowhere", case.source("broken")).unwrap();
+        assert!(matches!(case.begin(), Ok(Reuse::Dependencies(_))));
+        assert_eq!(case.finish(&["own"]).doubt, None);
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        assert_eq!(case.finish(&[]).doubt, None);
+        fs::write(elsewhere.join("far"), "two").unwrap();
+        assert!(matches!(case.begin(), Ok(Reuse::Dependencies(why)) if why.contains("far")));
+    }
+
+    #[test]
+    fn a_folder_that_grew_too_large_is_emptied() {
+        let case = Case::new();
+        assert!(!case.out.too_large());
+        case.out.limit_for_test(10);
+        assert_eq!(case.begin(), Ok(Reuse::Kept));
+        fs::write(case.made("own"), "far too much").unwrap();
+        assert!(case.out.too_large());
+        assert!(case.finish(&["own"]).doubt.is_some());
+        assert_eq!(fs::read_dir(case.out.path()).unwrap().count(), 0);
+    }
+
+    /// One that a Sorite which was ended left behind goes, and one that is
+    /// used stays.
+    #[test]
+    fn folders_nobody_uses_are_removed_by_the_next_one() {
+        let case = Case::new();
+        let cache = case.dir.path().join("cache");
+        let left = cache.join("runs/sorite-build-left");
+        fs::create_dir_all(left.join("out")).unwrap();
+        fs::write(left.join(LOCK), "").unwrap();
+        let _other = AgentOutput::new(&cache).unwrap();
+        assert!(!left.exists());
+        assert!(case.made("lib").exists());
     }
 
     #[test]
     fn the_folder_goes_with_its_owner() {
-        let (_dir, out, _) = built();
-        let path = out.path().to_path_buf();
+        let Case { dir: _dir, out, .. } = Case::new();
+        let path = out.path().parent().unwrap().to_path_buf();
         drop(out);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while path.exists() {
