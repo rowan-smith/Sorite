@@ -1617,9 +1617,22 @@ After that, 9,600 random cases of the first kind and 4,000 of the second passed.
 
 **On Windows** the extended run on `c87fe33b` found one more: `node_modules` exchanged and put back while an output folder appears beside it was *current*, because Windows gives a moved folder neither a number that Sorite may read nor a new time. There a new time of the folder around now puts what is not compared in it in doubt.
 
-**The random test, built anew.** Changes happen mostly where nothing is compared, links pass through random folders with `..`, folders lie in one another, and it fails if too few real changes were judged. In 300 rounds with each of four seeds, about 140 real changes per seed were judged for agent builds and 430 for the person's, and none was missed; 700 rounds with each of three more seeds found none either. Taken out one at a time, these corrections make a test fail within 80 rounds: Z1, Y1, the folders passed through, the place behind a broken link and the comparison of both sides of a folder. Z2 and R4 need several hundred rounds. R3 was not hit in 2,100, so its own test has to show it.
+**The random test, built anew.** Changes happen mostly where nothing is compared, links pass through random folders with `..`, folders lie in one another, and it fails if too few real changes were judged. In 300 rounds with each of four seeds, about 140 real changes per seed were judged for agent builds and 430 for the person's, and none was missed; 700 rounds with each of three more seeds found none either. Taken out one at a time, these corrections make a test fail within 80 rounds: Z1, Y1, the place behind a broken link and the comparison of both sides of a folder. The folders passed through do so with some seeds only, not with the one that runs in every test run. Z2 and R4 were hit after several hundred rounds and with one of three seeds, R3 not in 2,100. These four have tests of their own.
 
 **Its limits**: it moves no folder outside the project that holds another one it uses, which stays open in ADR 0118, and it runs on Unix only.
+
+### Thirteenth check, of those corrections {#ag-020-reuse-review-13}
+
+2026-12-28, by a thirteenth separate agent session that had not written the code, on `47c9967b` and limited to that commit. **Verdict: ready for the owner's decision.** It ran 21 further cases with real Cargo builds, a first real `cargo build`, `npm ci`, `npm install` and `pytest` of the person during the agent's build among them, and took each correction out again. It found no false *current* and no frequent doubt.
+
+| Finding | Correction |
+|---|---|
+| Uncompared folders that appear for the first time at two neighbouring levels give one doubt | Said in decision 4 of ADR 0118, which is a list now |
+| No test showed the correction for Windows alone | `a_folder_that_is_put_back_inside_the_project_leaves_the_program_in_doubt` |
+| What this page said about the folders passed through held for some seeds only | Corrected above |
+| A first `target/` together with anything that comes or goes beside the project folder gives one doubt | Said in decision 4 |
+
+It did not run anything on Windows or macOS. The Windows result is in the [CI record](#ag-020-reuse-ci).
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1630,6 +1643,7 @@ After that, 9,600 random cases of the first kind and 4,000 of the second passed.
 - `432c3d10`, extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116): all tests that build with Cargo passed on Windows and Linux. One window test failed on macOS through a mistake of its own ([record](./phase-4h-validation.md#p4h-008-ci)).
 - `8358da40`, extended run [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859): all agent build tests passed on Windows and Linux. The macOS Rust job got no machine: **not verified**.
 - `ce8b4621`, extended run [52299599761](https://github.com/rowan-smith/Sorite/actions/runs/52299599761): all agent build tests passed on Windows and Linux; Rust passed on macOS too.
+- `c87fe33b`, extended run [52316938744](https://github.com/rowan-smith/Sorite/actions/runs/52316938744): all agent build tests passed on Linux and 65 of 66 on Windows. The one that failed was a real gap there ([twelfth review](#ag-020-reuse-review-12)). Rust passed on macOS.
 
 ### What was built {#ag-020-built}
 

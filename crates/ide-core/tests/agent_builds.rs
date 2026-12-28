@@ -2643,7 +2643,7 @@ fn meanwhile(
     let beside = |root: &Path, name: &str| root.parent().unwrap().join("signs").join(name);
     let mut f = Fixture::new(|root| {
         prepare(root);
-        fs::create_dir(beside(root, "")).unwrap();
+        fs::create_dir(root.parent().unwrap().join("signs")).unwrap();
         let mut named = "build.rs";
         if by_script {
             named = file;
@@ -3107,6 +3107,20 @@ fn a_folder_that_is_put_back_leaves_the_program_in_doubt() {
         fs::rename(&at, &away).unwrap();
         fs::rename(beside.join("other"), &at).unwrap();
         fs::rename(&at, beside.join("other")).unwrap();
+        fs::rename(away, at).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+    });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// The same without anything new beside the project: only the project's own
+/// folder has a new time, and the output folder explains it.
+#[test]
+fn a_folder_that_is_put_back_inside_the_project_leaves_the_program_in_doubt() {
+    let prepare = |root: &Path| two_files(&root.join("node_modules"), "old");
+    let report = meanwhile("../node_modules/text", true, prepare, |root| {
+        let (at, away) = (root.join("node_modules"), root.join("away"));
+        fs::rename(&at, &away).unwrap();
         fs::rename(away, at).unwrap();
         fs::create_dir(root.join("target")).unwrap();
     });
