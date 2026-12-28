@@ -1461,7 +1461,7 @@ Owner review of P4-011 to P4-015 ([queue](./phase-4.md)). Decisions asked: accep
 
 - **macOS WebView dev builds:** the x86_64 and aarch64 macOS WebView dev builds of run 50928137333 were cancelled before any step ran, in both attempts. They are not passed; they must be built in a later run (at the latest the next checkpoint run).
 - **Windows C++ discovery timeout:** `cpp_real` `meson_and_make_projects_build_test_and_run` timed out at project discovery on Windows once (50928137333 attempt 1) and passed on the re-run and in the two runs before. Intermittent verification item: investigate the next occurrence; no timeout raised.
-- **JDT LS rename with file operations:** on Windows (50898607636) JDT LS once answered a method rename with file operations; the direct apply was refused as designed. Cause not established. The test names the operations if it recurs (ed6d0aa); investigate then.
+- **JDT LS rename with file operations:** on Windows (50898607636) JDT LS once answered a method rename with file operations; the direct apply was refused as designed. Cause not established. The test names the operations if it recurs (ed6d0aa); investigate then. **Explained and refused since [P4H-008](./phase-4h-validation.md#p4h-008-ci).**
 - **.NET intelligence architecture:** proposal ([ADR 0108](../adr/0108-dotnet-intelligence-architecture.md)) for review; until a host is approved, Change Signature and Safe Delete stay unavailable rather than approximated.
 
 ## P4-016: Inspection framework, profiles and workspace-wide analysis {#p4-016}

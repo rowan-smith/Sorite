@@ -151,6 +151,16 @@ fn round(ide: &mut Ide, place: &Place, n: usize) {
     ide.open_workspace(&place.empty).unwrap();
 }
 
+/// What is open, by name: a count alone does not say what stayed.
+fn open_files() -> Vec<PathBuf> {
+    let mut names: Vec<_> = fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|fd| fs::read_link(fd.ok()?.path()).ok())
+        .collect();
+    names.sort();
+    names
+}
+
 /// Waits until nothing is held beyond `rest`; what is, when it stays.
 fn beyond(ide: &mut Ide, rest: Held, patience: Duration) -> Option<String> {
     let deadline = Instant::now() + patience;
@@ -165,8 +175,14 @@ fn beyond(ide: &mut Ide, rest: Held, patience: Duration) -> Option<String> {
 }
 
 /// The least the session holds between two rounds: work that is ending
-/// only adds to it.
+/// only adds to it. The empty folder has an index of its own, with a file
+/// and a thread, opened in the background: a count from before it was there
+/// made it look like a leak on a busy machine (4 of 320 runs, CI run
+/// 52199491353).
 fn at_rest(ide: &mut Ide) -> Held {
+    wait(ide, "the empty folder's own index", |ide| {
+        ide.index_store().is_some()
+    });
     let mut least = held();
     let mut same_since = Instant::now();
     let deadline = Instant::now() + PATIENCE;
@@ -194,7 +210,12 @@ fn a_project_that_was_left_holds_nothing() {
         round(&mut ide, &place, n);
     }
     let more = beyond(&mut ide, rest, PATIENCE);
-    assert_eq!(more, None, "after {ROUNDS} more rounds, beyond {rest:?}");
+    assert_eq!(
+        more,
+        None,
+        "after {ROUNDS} more rounds, beyond {rest:?}; open now: {:#?}",
+        open_files()
+    );
 }
 
 /// Each kind of leak, one more in every round, is seen and named.

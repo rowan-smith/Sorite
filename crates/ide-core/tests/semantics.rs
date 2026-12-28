@@ -720,6 +720,20 @@ fn references_formatting_rename_and_code_actions() {
         ide.rename_target().is_some()
     });
     assert_eq!(f.ide.rename_target().unwrap().placeholder, "helper");
+    // An answer that leaves the chosen name as it is never becomes a
+    // proposal (P4H-008).
+    f.ide.rename("RENAMES_ANOTHER").unwrap();
+    let events = poll_until(&mut f.ide, "the refusal", |_, events| {
+        events.iter().any(
+            |e| matches!(e, IdeEvent::Notice(Notice::Error(m)) if m.contains("something else")),
+        )
+    });
+    assert!(!events.iter().any(|e| matches!(e, IdeEvent::Review(_))));
+    assert_eq!(text(&f.ide, main), main_text);
+    f.ide.prepare_rename(main).unwrap();
+    poll_until(&mut f.ide, "prepare rename again", |ide, _| {
+        ide.rename_target().is_some()
+    });
     f.ide.rename("assist").unwrap();
     let events = poll_until(&mut f.ide, "rename proposal", |_, events| {
         events.iter().any(|e| matches!(e, IdeEvent::Review(_)))

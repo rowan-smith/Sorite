@@ -623,6 +623,18 @@ What part of it is the engine's was not measured before. CI now runs `preview_ho
 
 **A text search by an agent** read up to 32 MiB of files. Near that limit it passed over each file that did not fit in what was left, and said that these were "larger than 256 KiB". On this repository that were 717 files, of which most are small. It now stops at the limit and says so.
 
+### Found by the extended run {#p4h-008-ci}
+
+Run [52199491353](https://github.com/rowan-smith/sorite/actions/runs/52199491353) on `f1044fc4` failed two tests on Linux. Neither came from this package, and neither was run again until it passed.
+
+**A wrong rename from the Java server: product.** Asked to rename the method `withVat`, JDT LS answered with a rename of the class `Prices` and moved its file. The same was seen once on Windows (run 50898607636) and left open.
+
+- *Cause.* Reproduced here in 7 of 84 runs under load. The server's code looks for the method in what it knows of the file. Right after an edit it does not know the method there yet, and takes the class around it. That is from reading its compiled code, not from its authors.
+- *Correction, for every language.* An answer that leaves the chosen name as it is never becomes a proposal. A notice says so and asks to try again. Before, the review would have shown the moved file, and it would have been up to the person to notice.
+- *Evidence.* 48 of 48 runs with the real server; in two of them it answered wrongly, was refused, and answered rightly when asked again. `semantics.rs`: `references_formatting_rename_and_code_actions`; the unit test of `keeps_word`. clangd, rust-analyzer and typescript-language-server still rename in their real tests; the C# servers are not on this VM and are left to CI.
+
+**"One open file" after leaving a project: the test.** All ten files open at the end belong to the one folder that is open. The count to compare with was taken before that folder had opened its own index, which a busy machine delays: 4 of 320 runs here. The test now waits for the index. 400 of 400 runs pass, and a leak made on purpose is still seen.
+
 ### Requirement to evidence {#p4h-008-trace}
 
 | Requirement | Evidence |
@@ -651,3 +663,49 @@ Session 38 on this repository, five calls, 56 s of waiting, 2 KiB of answers. Th
 - **The two WebView builds of Phase 3 039** were not measured again. That build is frozen ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)); their earlier comparison stays the record.
 - **Typing with the engine's caret**: only in the frozen build.
 - **A machine with a graphics processor, and physical Windows and macOS machines**: not measured.
+
+## Review stop after P4H-008 {#p4h-008-stop}
+
+2026-12-28. The first block of the phase, P4H-001 to P4H-008, is done except for P4H-005, which is measured and proposed to be dropped. Work on P4H-009 waits for the owner.
+
+### The block as a whole {#p4h-008-block}
+
+The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of [P4H-001](#p4h-001-conditions), medians of five runs in turns; `data/phase-4h-008-block.json`. The last two rows are three runs.
+
+| | Before | Now |
+|---|---|---|
+| Start until usable | 108 ms | **97 ms** |
+| Open the large file of *scroll* | 45 ms | **38 ms** |
+| Open the 10 MB file | 53 ms | **47 ms** |
+| Open a folder in the core | 6.1 ms | **5.4 ms** |
+| Frame while typing, p95 | 3.0 ms | 3.0 ms |
+| Choose a tab, 50 open, p95 | 8.6 ms | 8.3 ms |
+| 200,000 lines in the terminal, p95 | 177 ms | 188 ms, within the scatter |
+| **One very long line: type a character, p95** | 13.8 ms | **14.2 ms, slower in 5 of 5** |
+| **One very long line: go to its end, p95** | 12.6 ms | **13.4 ms, slower in 5 of 5** |
+| Memory with 50 files | 223 MiB | 223 MiB |
+| Memory, Arrow open and idle | 239 MiB | **223 MiB** |
+| Memory, 1,000 tabs ([P4H-007](#p4h-007-measured), against P4H-006) | 586 MiB | **261 MiB** |
+
+**The long line is half a millisecond slower and the cause is not known.** No package of this block changed how lines are laid out. It stays a workload of the weekly report and goes to P4H-016, which looks at drawing.
+
+### Adopted and rejected {#p4h-008-choices}
+
+| Adopted | Rejected, with figures |
+|---|---|
+| Settings read once and while the window opens (004) | One arena, four arenas, fixed limits for giving memory back (006) |
+| Trees of files left alone are dropped (007) | A limit that follows the machine's free memory (007) |
+| Tabs out of sight are not drawn (007) | `WEBKIT_DISABLE_DMABUF_RENDERER` for previews (008) |
+| Tests and patterns kept once (006) | A binary transport in the frozen build (005, proposed) |
+
+### Security and correctness {#p4h-008-security}
+
+- No unsafe code, dependency, permission, network access or process was added.
+- Corrected on the way: a rename that could miss files in a second C++ project (004), a wrong rename from the Java server (008), an agent's search that called small files too large (008).
+- The exception for `RUSTSEC-2026-0724` stands until 2027-01-26 ([dependencies](../development/dependencies.md#rustsec-2026-0724)).
+
+### Asked of the owner {#p4h-008-asked}
+
+1. Accept the block, and start P4H-009.
+2. Drop P4H-005, and take its requirement into the connection for an IDE in the browser.
+3. jemalloc as the allocator on Linux ([figures and price](#p4h-006-choice)), with a decision record.

@@ -23,7 +23,7 @@ use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::provider::{OutputStream, TargetKind, TaskSeverity, TestOutcome};
 use ide_core::tasks::{RunId, RunState, TaskId};
 use ide_core::text::{Selection, TextPosition};
-use ide_core::{Ide, IdeEvent, IdeOptions, ProjectsState, SemanticStatus};
+use ide_core::{Ide, IdeEvent, IdeOptions, Notice, ProjectsState, SemanticStatus};
 
 const PRICES: &str = "package shop.core;
 
@@ -732,44 +732,63 @@ public class Main {
     });
     let at = text(&ide, prices).find("withVat(int").unwrap() + 3;
     ide.set_selection(prices, Selection::caret(at));
-    ide.prepare_rename(prices).unwrap();
-    let mut notices = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while ide.rename_target().is_none() {
-        assert!(
-            Instant::now() < deadline,
-            "no rename target: {notices:?}\n{}",
-            text(&ide, prices)
-        );
-        for event in ide.poll(Instant::now()) {
-            if let IdeEvent::Notice(n) = event {
-                notices.push(n);
+    // Until JDT LS has read the last edit it can answer with a rename of
+    // the class around the method, moving its file (3 of 36 runs under
+    // load, 2026-12-28). Sorite refuses that; asking again is what its
+    // notice says to do.
+    let mut refused = 0;
+    let proposal = loop {
+        ide.prepare_rename(prices).unwrap();
+        let mut notices = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while ide.rename_target().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "no rename target: {notices:?}\n{}",
+                text(&ide, prices)
+            );
+            for event in ide.poll(Instant::now()) {
+                if let IdeEvent::Notice(n) = event {
+                    notices.push(n);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.rename("withTax").unwrap();
+        let mut answer = None;
+        poll_for(&mut ide, "rename proposal", |ide| {
+            for event in ide.poll(Instant::now()) {
+                match event {
+                    IdeEvent::Review(p) => answer = Some(Ok(p)),
+                    IdeEvent::Notice(Notice::Error(m)) if m.contains("something else") => {
+                        answer = Some(Err(m));
+                    }
+                    _ => {}
+                }
+            }
+            answer.is_some()
+        });
+        match answer.unwrap() {
+            Ok(proposal) => break proposal,
+            Err(notice) => {
+                refused += 1;
+                eprintln!("refused {refused}: {notice}");
+                assert!(refused < 10, "JDT LS never renames the method");
+                std::thread::sleep(Duration::from_millis(500));
             }
         }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    ide.rename("withTax").unwrap();
-    let mut proposal = None;
-    poll_for(&mut ide, "rename proposal", |ide| {
-        for event in ide.poll(Instant::now()) {
-            if let IdeEvent::Review(p) = event {
-                proposal = Some(p);
-            }
-        }
-        proposal.is_some()
-    });
-    let proposal = proposal.unwrap();
+    };
     assert!(proposal.changes.len() >= 2, "{proposal:?}");
     assert!(
         text(&ide, main).contains("Prices.withVat(100)"),
         "nothing changes before review"
     );
-    // A method rename needs no file operations; if JDT LS sends some (seen
-    // once on Windows, run 50898607636), say which.
+    // A method rename needs no file operations.
     assert!(
         proposal.resources.is_empty(),
-        "file operations in a method rename: {:?}",
-        proposal.resources
+        "file operations in a method rename: {:?}\nwith {:#?}",
+        proposal.resources,
+        proposal.changes
     );
     ide.apply_proposal(&proposal, &|_, _| true).unwrap();
     assert!(text(&ide, prices).contains("withTax(int net)"));

@@ -837,6 +837,14 @@ pub fn handle(method: &str, params: &Value, docs: &HashMap<String, Open>) -> Opt
             let (start, end) = word_at(doc, at(doc, params));
             let word = doc.slice_to_string(start..end);
             let new_name = params["newName"].as_str().unwrap_or_default();
+            // JDT LS after an edit it has not read: another name is renamed.
+            let word = match new_name {
+                "RENAMES_ANOTHER" => {
+                    let (start, end) = word_at(doc, 0);
+                    doc.slice_to_string(start..end)
+                }
+                _ => word,
+            };
             let mut uris: Vec<&String> = docs.keys().collect();
             uris.sort();
             let changes: Vec<Value> = uris

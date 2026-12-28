@@ -82,3 +82,7 @@ The owner brought the rendering reassessment forward. It is now carried out by t
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Use EM-015 matched attribution (~10.5 MiB native presentation growth, including driver allocations, glyph atlas, fonts and resident UI code) to guide targeted profiling in the existing egui frontend. Separate software renderer, physical GPU, shared driver mappings and Sorite-owned resources. Measure atlas/font/cache lifetimes, idle/active PSS or platform metric, first frame, input/frame latency, scaling and visual correctness. Optimise only measured causes with tests; no frontend replacement or unapproved rendering migration. Physical verification remains under FINAL-000.
+
+## From the review after P4H-008
+
+- One very long line: typing and going to its end are 0.5 to 0.8 ms slower (p95) than before Phase 4H, in five of five runs, cause unknown (/docs/docs/roadmap/phase-4h-validation.md#p4h-008-block).

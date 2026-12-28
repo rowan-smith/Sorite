@@ -88,6 +88,11 @@ pub(crate) enum Purpose {
     Actions(ActionScope),
     /// A structural search or replace by the server (P4-019).
     Structural,
+    /// Rename the name at these characters; the answer must change it.
+    Rename {
+        start: usize,
+        end: usize,
+    },
 }
 
 /// Which code actions to ask for. Every scope is the server's own actions
@@ -3017,8 +3022,63 @@ impl Ide {
                 position: lsp_types::Position::new(p.line, p.character),
                 new_name: new_name.to_owned(),
             },
-            Purpose::Plain,
+            Purpose::Rename {
+                start: target.range.start,
+                end: target.range.end,
+            },
         )
+    }
+
+    /// Whether a rename answer changes the name it was asked for. JDT LS
+    /// renames the class around a method when it has not read the last
+    /// edit yet (P4H-008), and moves the file with it.
+    fn renames(&self, id: DocumentId, name: Range<usize>, proposal: &EditProposal) -> bool {
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        proposal
+            .changes
+            .iter()
+            .filter(|c| match &c.target {
+                ChangeTarget::Document { id: other, .. } => *other == id,
+                ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                    *path == doc.path
+                }
+            })
+            .flat_map(|c| &c.edits)
+            .any(|edit| {
+                let range = match &edit.range {
+                    ChangeRange::Chars(r) => r.clone(),
+                    ChangeRange::Utf16(a, b) => {
+                        let at = |p| doc.text.checked_utf16_to_char(p);
+                        match (at(*a), at(*b)) {
+                            (Some(a), Some(b)) => a..b,
+                            _ => return false,
+                        }
+                    }
+                    ChangeRange::LineColumns { line, columns } => {
+                        let Some(start) =
+                            (*line < doc.text.len_lines()).then(|| doc.text.line_to_char(*line))
+                        else {
+                            return false;
+                        };
+                        start + columns.start..start + columns.end
+                    }
+                };
+                if range.end < name.start || range.start > name.end {
+                    return false;
+                }
+                if range.start >= name.start && range.end <= name.end {
+                    return true;
+                }
+                // Several places in one edit: the text between them, and
+                // perhaps the name, is written again as it was.
+                let old = doc.text.slice_to_string(range.clone());
+                let before = doc
+                    .text
+                    .slice_to_string(range.start..name.start.max(range.start));
+                !keeps_word(&old, before.len(), &edit.new_text)
+            })
     }
 
     /// Ask for code actions (quick fixes) at the selection, passing the
@@ -4314,6 +4374,17 @@ impl Ide {
                     return;
                 };
                 match self.proposal_from_lsp(&pending.key.server_id, "Rename symbol", &edit) {
+                    Ok(proposal)
+                        if matches!(pending.purpose, Purpose::Rename { start, end }
+                            if !self.renames(id, start..end, &proposal)) =>
+                    {
+                        events.push(IdeEvent::Notice(Notice::Error(format!(
+                            "{} answered with changes that leave the chosen name as it is, so \
+                             it would rename something else. Nothing was changed. Try again in \
+                             a moment.",
+                            pending.key.server_id
+                        ))));
+                    }
                     Ok(mut proposal) => {
                         proposal.explanation =
                             format!("Rename proposed by {}", pending.key.server_id);
@@ -4607,6 +4678,39 @@ pub(crate) fn trusted(
             Some(why),
         ),
         _ => (certainty, None),
+    }
+}
+
+/// Whether `new` surely still has the word that `old` has at byte `at`: both
+/// have the same number of words, and the one in its place is the same.
+fn keeps_word(old: &str, at: usize, new: &str) -> bool {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+    }
+    let index = words(&old[..at]).count();
+    words(old).count() == words(new).count()
+        && words(old).nth(index).is_some()
+        && words(old).nth(index) == words(new).nth(index)
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::keeps_word;
+
+    #[test]
+    fn a_word_is_kept_only_when_its_place_shows_it() {
+        let old = "class Prices {\n    int withVat(int net)";
+        let at = old.find("withVat").unwrap();
+        assert!(keeps_word(old, at, &old.replace("Prices", "withTax")));
+        assert!(!keeps_word(old, at, &old.replace("withVat", "withTax")));
+        // The same name elsewhere stays, the chosen one changes.
+        let two = "withVat(1); withVat(net)";
+        let second = two.rfind("withVat").unwrap();
+        assert!(!keeps_word(two, second, "withVat(1); withTax(net)"));
+        assert!(keeps_word(two, 0, "withVat(1); withTax(net)"));
+        // Words were added (`{ a }` becomes `{ a: b }`): not sure, so no.
+        assert!(!keeps_word("f({ a })", 4, "f({ a: b })"));
     }
 }
 
