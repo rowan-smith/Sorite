@@ -64,12 +64,25 @@ pub struct ProgramCheck {
     /// An agent's build made it, and something else wrote it since.
     #[serde(skip)]
     pub(crate) replaced: bool,
+    /// Everything the build could use was compared: an agent's build.
+    #[serde(skip)]
+    pub(crate) compared: bool,
     /// The file as it was when it was looked at.
     #[serde(skip)]
     pub(crate) stamp: Option<Stamp>,
 }
 
 impl ProgramCheck {
+    /// As an agent may be told: the person's own builds take over what lies
+    /// in their folder, and nobody compared that.
+    pub(crate) fn for_an_agent(mut self) -> Self {
+        if self.state == ProgramState::Current && !self.compared {
+            self.state = ProgramState::Unverifiable;
+            self.reason = "the person's build made it, and Sorite did not compare the earlier results which that build used".into();
+        }
+        self
+    }
+
     pub(crate) fn unknown(why: &str) -> Self {
         Self {
             state: ProgramState::Unverifiable,
@@ -78,6 +91,7 @@ impl ProgramCheck {
             plan: None,
             applied: Vec::new(),
             replaced: false,
+            compared: false,
             stamp: None,
         }
     }
@@ -388,6 +402,7 @@ pub(crate) fn check(
             plan: None,
             applied: Vec::new(),
             replaced: false,
+            compared: false,
             stamp,
         };
     };
@@ -399,6 +414,7 @@ pub(crate) fn check(
         plan: record.plan.clone(),
         applied: record.applied.clone(),
         replaced: matches!(record.holder, Holder::AgentSession(_)) && !same(&record.file, program),
+        compared: record.files.is_some(),
         stamp,
     }
 }

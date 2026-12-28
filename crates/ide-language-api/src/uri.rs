@@ -10,7 +10,7 @@ fn is_unreserved(byte: u8) -> bool {
 
 /// Remove the Windows verbatim prefix that `fs::canonicalize` adds
 /// (`\\?\C:\x` → `C:\x`, `\\?\UNC\server\share` → `\\server\share`).
-fn strip_verbatim_prefix(path: &str) -> std::borrow::Cow<'_, str> {
+pub fn strip_verbatim_prefix(path: &str) -> std::borrow::Cow<'_, str> {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}").into();
     }

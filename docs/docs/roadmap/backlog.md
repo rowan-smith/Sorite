@@ -304,7 +304,7 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 ### P2-10 Rust tasks use the newest installed toolchain, not rustup's default
 
 - **Outcome:** without a toolchain file or a choice in Sorite, a Rust project's tasks use the toolchain rustup would use, or Sorite says why it takes another.
-- **Why:** found on 2026-12-28 with AG-020. With 1.101 installed beside a default of 1.97, Sorite's tasks ran 1.101 while `cargo` in a terminal and rust-analyzer's checks ran 1.97, because real installations are preferred to launchers and the newest one wins (`crates/ide-toolchains/src/requirements.rs`). Results can differ between the two.
+- **Why:** found on 2026-12-28 with AG-020. With 1.101 installed beside a default of 1.97, Sorite's tasks ran 1.101 while `cargo` in a terminal and rust-analyzer's checks ran 1.97, because real installations are preferred to launchers and the newest one wins (`crates/ide-toolchains/src/requirements.rs`). Results can differ between the two. A toolchain that the project's own file names is followed by Cargo as well since AG-020's second review; before, only the compiler was. Two cases are left where the newest one is taken although the file asks for another: nothing fits, and several fit equally (`1.97` with `stable` and `1.97.0` installed). Sorite says so among the project's problems, and an agent's build is refused.
 
 ### P3-3 Natural-language code search with embeddings (assessed, not planned)
 

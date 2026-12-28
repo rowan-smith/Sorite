@@ -428,6 +428,7 @@ impl Ide {
             self.debug_stop_session(debug);
             return Err(agent_refusal_error(&refusal));
         }
+        self.agent_debugs(session, configuration, debug);
         let program = checked.map(|check| self.agent_launched_program(session, debug, check));
         Ok((debug, program))
     }

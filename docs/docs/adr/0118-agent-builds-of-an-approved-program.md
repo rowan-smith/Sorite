@@ -112,39 +112,41 @@ The approval says what a build runs as far as files show it. These cases it does
 - **A library of the project that a build script links** (`cargo:rustc-link-search`). When it changes and the script does not say `rerun-if-changed`, Cargo finds nothing to do, and the program is reported as up to date with the old library in it.
 - **The system's own programs, libraries and headers**, and downloaded packages in Cargo's cache.
 
-## Amendment: results that a build takes over {#reuse}
+## Amendment: every build starts from nothing {#reuse}
 
 - Status: **Proposed** on 2026-12-28 and built the same day for test builds. It answers the first three [limits](#limits), which the owner asked for before another decision about activation. **Product builds still refuse agent builds.**
 
 ### What went wrong {#reuse-cases}
 
-Each case was built with a small real Cargo workspace (`experiments/agent-builds/try.py cases`, with the first version of the design; the corrected one has the same cases as tests). One thing changes between two builds, and the finished program says which version is in it. Cargo reported success every time.
+Each case was built with a small real Cargo workspace (`experiments/agent-builds/try.py cases`). One thing changes between two builds, and the finished program says which version is in it. Cargo reported success every time.
 
-| What changed | The project's own output folder (as built) | The design below | A clean build every time |
-|---|---|---|---|
-| A compiled build script was exchanged | **wrong program** | right | right |
-| A compiled library was exchanged | **wrong** | right | right |
-| A compiled macro was exchanged | **wrong** | right | right |
-| What a script had written was exchanged | **wrong** | right | right |
-| A program that a script starts by a worked-out path | **old one** | right | right |
-| A library in the project that a script links | **old one** | right | right |
-| A source file, with an old time | **old one** | right | right |
-| An ordinary edit | right | right, and the folder is kept | right |
+| What changed | The project's own output folder (as built) | A build from nothing |
+|---|---|---|
+| A compiled build script was exchanged | **wrong program** | right |
+| A compiled library was exchanged | **wrong** | right |
+| A compiled macro was exchanged | **wrong** | right |
+| What a script had written was exchanged | **wrong** | right |
+| A program that a script starts by a worked-out path | **old one** | right |
+| A library in the project that a script links | **old one** | right |
+| A source file, with an old time | **old one** | right |
+| An ordinary edit | right | right |
 
 An output folder of its own stops none of these by itself: the first four happen in any folder that something else can write to, and the last three come from the project.
 
+**Two designs that kept some of the earlier results were reviewed and were not ready** ([first](../roadmap/agentic-operation-validation.md#ag-020-reuse-review), [second](../roadmap/agentic-operation-validation.md#ag-020-reuse-review-2)). They compared every file of the folder and of the project and removed what a change could reach. Each review found more that such a rule has to know: what an older script left for the next one, a setting that a downloaded package's script reads, a package that Cargo looks at once, what Cargo writes down about a script. That list is Cargo's own business and has no end that could be shown. So the design below keeps nothing.
+
 ### Decision {#reuse-decision}
 
-The first version of this design was reviewed on 2026-12-28 and was not ready ([findings](../roadmap/agentic-operation-validation.md#ag-020-reuse-review)). This is the corrected one.
-
 1. **A folder of the agent's own**, private to Sorite, for one project at one place. The person's output folder is neither read nor written, and a setting that puts Cargo's intermediate files elsewhere (`build.build-dir`) is overridden. When the agent starts the approved configuration after it built it, the program of that folder is started. Its working folder is the one the person's program would get, or the project's if that one is not inside the open folder. The approval shows its path.
-2. **Sealed after each build.** Sorite keeps in memory, never in the folder, what the system says of every file in it. Before the next build it compares. A file that changed, is missing or is new empties the folder, and everything is built again. If something else is in the folder's place, a link for example, nothing is built and nothing is removed.
-3. **Any change in the project builds the whole project again.** Every file of the project and of its packages elsewhere is compared by content, whether or not the build runs code of the project. If one differs, Sorite removes what Cargo remembers of the project's own packages. Cargo then runs their scripts again and compiles them again, and keeps only the packages from elsewhere. Times of files play no part. If the file belongs to a vendored package, which Cargo does not look at again, everything is built again. Not compared are the folders of version control, `node_modules`, `.venv`, `__pycache__`, folders that call themselves a cache (`CACHEDIR.TAG`) and the person's own output folder. A project with more than 50,000 files or 1 GiB is refused, because nothing could be said about its program.
-4. **Every changed file is explained after the build, also after one with errors.** A file in the folder that changed, is missing or is new must belong to a step that Cargo said it carried out just now, to a build script that ran, or, after errors, to a step that Cargo itself will repeat. The names that tell which step a file belongs to are Cargo's own; both layouts are known (up to 1.97 and as in 1.101). What does not fit is *not explained*. Then the program is *not known*, never *current*, and the next build starts from nothing. A file that changes after Cargo said it was done counts as not explained too.
-5. **The project must stand still.** If a file of it was written while the build ran, even with the same text, the program is *not known*. If one differs before the program is debugged, the program is *not known* as well, because Cargo does not say what a script read.
-6. **By change time on Linux, by content on Windows.** macOS has the same change time, but this was tried on Linux only, and agent builds are refused on macOS anyway (section 3). The system sets the change time itself, and a program without administrator rights cannot set it. So a file that was exchanged during a build and put back is noticed, which a comparison of contents **missed** in the experiment. Windows lets a program set all its times.
-7. **Bounds.** One folder for each project, at most two over all agent runs, and none larger than 8 GiB. The size is looked at every two seconds while a build runs, and a build that goes past it is stopped. What a stopped build made is removed at once. The folder is removed when the agent session closes. One that a crash left behind goes when the next agent build makes a folder, or after a week. The memory record is about 300 bytes for each file, worked out from its parts and not measured: under 1 MiB for `ide-core`. Incremental compilation is off in it.
-8. **Five things are told apart** in the result, and none stands for another: the plan was approved; what was taken over from the build before, and why not more; the compilation succeeded; the program is current, outdated or not known; the reviewed changes that are in it.
+2. **Emptied before each build**, and at once after one that was stopped or had errors. If something else is in the folder's place, a link for example, nothing is built and nothing is removed, also when the session ends.
+3. **What is in it after the build must come from the build.** Every file has to belong to a step that Cargo said it carried out. The names that tell which step a file belongs to are Cargo's own; both layouts are known (up to 1.97 and as in 1.101). Sorite notes each file, and a script's whole folder, when Cargo says it is done; one that is another at the end counts as well. Then the program is *not known*, never *current*.
+4. **The project must stand still.** Every file of the project and of its packages elsewhere, vendored ones included, is read before the build. If one was written while the build ran, even with the same text, or a folder of them was exchanged for a while, the program is *not known*. Not compared are the folders of version control, `node_modules`, `.venv`, `__pycache__`, folders that call themselves a cache (`CACHEDIR.TAG`) and the person's own output folder. The sources that Cargo names for the program are compared wherever they lie. A project with more than 50,000 files or 1 GiB is refused, because nothing could be said about its program.
+5. **Looked at again before the program is debugged**: the project, because Cargo does not say what a script read, and everything the build made, because a program can load libraries of its own when it starts.
+6. **By change time on Linux, by content on Windows.** macOS has the same change time, but this was tried on Linux only, and agent builds are refused on macOS anyway (section 3 of the decision above). The system sets the change time itself, and a program without administrator rights cannot set it. So a file that was exchanged after Sorite noted it and put back shows, which a comparison of contents **missed** in the experiment. Windows lets a program set all its times, and there that case does not show.
+7. **The person's own builds** take over what lies in their folder, and nobody compares that. An agent is told that such a program is *not known*, never that it is *current*. The person sees the same as before.
+8. **The toolchain the project asks for, or none.** If its files name one that is not installed, or that fits several installations equally, the build is refused and the person chooses.
+9. **Bounds.** One folder for each project, at most two over all agent runs, and none larger than 8 GiB. The size is looked at every two seconds while a build runs, and a build that goes past it is stopped. A folder whose program is being debugged stays: another build that needs its place is refused until the debug session ends. The folder is removed when the agent session closes. One that a crash left behind goes when the next agent build makes a folder, or after a week; one that a running Sorite uses never does. Incremental compilation is off in it.
+10. **Four things are told apart** in the result, and none stands for another: the plan was approved; the compilation succeeded; the program is current, outdated or not known, and why; the reviewed changes that are in it.
 
 ### What it costs {#reuse-cost}
 
@@ -152,39 +154,35 @@ The first version of this design was reviewed on 2026-12-28 and was not ready ([
 
 | | `ide-text` | `ide-core` |
 |---|---|---|
-| First build | 8 s | **232 s** |
-| Nothing to do | 0.16 s | 0.25 s |
+| A build from nothing, which is **every build** | 8 s | **232 s** |
 | Files, size | 123, 54 MiB | 2,896, **2.4 GiB** |
-| Comparing by change time | 1 ms | **12 ms** |
-| Comparing by content | 40 ms | 1.7 s |
+| Looking at the folder again by change time | 1 ms | **12 ms** |
+| Looking at it by content | 40 ms | 1.7 s |
 | Emptying | 0.04 s | 0.6 s |
 
-The comparison costs next to nothing. What costs is the **first build of each agent run**, because nothing is taken from the person's folder, and the disk space beside it. That is why a clean build every time is not proposed: five builds of `ide-core` would take 20 minutes.
+What the rejected designs would have saved was measured while the computer was busy with other work, so these figures compare only with each other. After a change in `ide-core`:
 
-**What the stricter rule costs** (section 3 of the decision). The same computer was busy with two other measurements this time, so these figures compare only with each other. After a change in `ide-core`:
+| `ide-core`, development build | Time | What it takes on trust |
+|---|---|---|
+| **From nothing** | **327 s** | nothing of an earlier build |
+| Packages from elsewhere kept, all of the project's built again | 79 s | that no downloaded package's script, macro or notes depend on anything that changed |
+| Cargo decides by time | 49 s | everything in the [table above](#reuse-cases) |
 
-| `ide-core`, development build | Time |
-|---|---|
-| First build | 327 s |
-| Nothing changed | 0.5 s |
-| Cargo decides by time: `ide-core` alone | 49 s |
-| **Every package of the project** | **79 s** |
-
-Half a minute more for each build, for a package near the top of the project. It buys that no file has to be guessed about.
+**The price is time:** about four times that of the design which keeps downloaded packages. Five builds of `ide-core`, the most one approval allows by default, take about 20 minutes and as much processor time as five clean builds by hand. Small projects take seconds. The build runs with the existing limit of one at a time over all agent sessions. If this price is too high for a project, the way to lower it is a separate decision about what may be taken on trust, not a quiet exception.
 
 ### What stays open {#reuse-open}
 
-- **A result exchanged in the moment between Cargo writing it and saying so.** For what was built just now there is nothing to compare with until then.
-- **Something that imitates Cargo**: a program that writes the marks of a script that ran beside the file it exchanges, or an empty fingerprint in a build with errors.
+- **A result exchanged in the moment between Cargo writing it and saying so**, and a folder that Cargo is still filling, exchanged as a whole and put back. For what is being built there is nothing to compare with until then.
+- **Something that imitates Cargo**: a program that writes, during the build, the marks of a script that ran.
 - **A program with the person's rights** that attacks Sorite itself, or changes the program between the last look and its start.
-- **The system's own programs, libraries and headers**, and packages in Cargo's download cache.
+- **The system's own programs, libraries and headers**, and packages in Cargo's download cache. Cargo checks a package when it unpacks it and trusts the folder afterwards.
 - **A script that reads something outside the project** or from the network. The approval says that it can.
-- **The build script of a package from elsewhere that reads the project.** It is kept when the project changes. Its procedural macros run again, because the packages that use them are built again.
-- **A library outside the project** that a build script links. Cargo reads it only when it links again.
-- **What a script reads in a folder that is not compared** (section 3), such as the version control's own files or the person's `target/`.
-- **Projects whose build writes into the project itself**, or beside Cargo's own files in the output folder: their program is never *current*.
+- **A library outside the project** that a build script links.
+- **What a script reads in a folder that is not compared** (section 4), such as the version control's own files or the person's `target/`.
+- **Projects whose build writes into the project itself**, or beside Cargo's own files in the output folder: their program is never *current*. That includes `-Csave-temps` together with `--emit=asm`, whose files Cargo 1.97 does not name.
+- **A debug session that the person takes over** keeps running after the agent's session ends, and the folder goes. On Linux the program goes on; a library it would load only later is no longer there.
 - **Only the debugger** starts the program the agent built. Its read-only inspection takes programs in the open folders only, and says so.
-- Agent **test runs** take over the person's results, in product builds as well, so a test run says nothing about where they come from. The same folder would protect them, at the price of a full first build in each agent run (232 s for `ide-core`), and would change what product builds do today. **That is a decision of the owner.**
+- Agent **test runs** take over the person's results, in product builds as well, so a test run says nothing about where they come from. Building from nothing would protect them, at the price of a full build for each run (232 s for `ide-core`), and would change what product builds do today. **That is a decision of the owner.**
 
 ## Finding: agent test runs {#finding-test-runs}
 

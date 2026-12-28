@@ -10,8 +10,8 @@
 //! are.
 //!
 //! These names are Cargo's own business and can change. Whatever does not
-//! fit is not explained: then the host says nothing about the program and
-//! builds everything again, which is slower and never wrong.
+//! fit is not explained: then the host says nothing about the program, which
+//! is never wrong.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -31,11 +31,8 @@ const OF_THE_FOLDER: [&str; 6] = [
 
 #[derive(Debug)]
 pub(crate) struct CargoResults {
-    /// Names of the project's own packages.
-    pub(crate) packages: BTreeSet<String>,
-    /// Folders of vendored packages: Cargo never looks at those again once
-    /// they are built.
-    pub(crate) vendored: BTreeSet<PathBuf>,
+    /// The folder of the profile, which has a name the project chose.
+    pub(crate) profile: String,
 }
 
 /// The unit a file or folder name carries: 16 hexadecimal digits, alone or
@@ -45,14 +42,6 @@ fn unit(name: &str) -> Option<&str> {
     let hash = stem.rsplit('-').next()?;
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     (hash.len() == 16 && hash.bytes().all(hex)).then_some(hash)
-}
-
-fn unit_of<'p>(output: &Path, path: &'p Path) -> Option<&'p str> {
-    path.strip_prefix(output)
-        .ok()?
-        .iter()
-        .filter_map(OsStr::to_str)
-        .find_map(unit)
 }
 
 /// `libmy_app.so`, `my-app` and `my_app.pdb` are of the target `my_app`.
@@ -82,28 +71,6 @@ fn fingerprint_of(folder: &Path) -> Option<&str> {
     Some(name.rsplit_once('-')?.0)
 }
 
-/// Every such folder below `output`.
-fn fingerprints(output: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    let mut waiting = vec![(output.to_path_buf(), 0)];
-    while let Some((folder, depth)) = waiting.pop() {
-        for entry in std::fs::read_dir(folder)? {
-            let entry = entry?;
-            // The longest is `TARGET/debug/build/app/HASH/fingerprint`.
-            if !entry.file_type()?.is_dir() || depth > 5 {
-                continue;
-            }
-            let path = entry.path();
-            if fingerprint_of(&path).is_some() {
-                found.push(path);
-            } else {
-                waiting.push((path, depth + 1));
-            }
-        }
-    }
-    Ok(found)
-}
-
 /// Whether `path` is written when a build script is run, and then only.
 fn ran(path: &Path) -> bool {
     path.ends_with("invoked.timestamp")
@@ -122,44 +89,39 @@ fn compared(path: &Path) -> bool {
     })
 }
 
-/// Cargo empties what it compares before it builds a unit and writes it
-/// when that is done: without it, the unit is built again.
-fn unfinished(unit: &Path) -> bool {
-    let Ok(read) = std::fs::read_dir(unit) else {
-        return false;
-    };
-    read.flatten()
-        .filter(|e| compared(&e.path()))
-        .all(|e| e.metadata().is_ok_and(|m| m.len() == 0))
-}
-
 /// `app` of `bin-app`, for the files Cargo compares.
 fn target_of(path: &Path) -> Option<String> {
     let name = name_of(path).filter(|_| compared(path))?;
     Some(name.split_once('-')?.1.replace('-', "_"))
 }
 
+impl CargoResults {
+    /// The unit whose hash is in `path`, past the profile's own folder.
+    fn unit_of<'p>(&self, output: &Path, path: &'p Path) -> Option<&'p str> {
+        path.strip_prefix(output)
+            .ok()?
+            .iter()
+            .filter_map(OsStr::to_str)
+            .filter(|part| *part != self.profile)
+            .find_map(unit)
+    }
+}
+
 impl BuildResults for CargoResults {
-    fn unexplained(
-        &self,
-        output: &Path,
-        changed: &[PathBuf],
-        made: &[PathBuf],
-        finished: bool,
-    ) -> Option<PathBuf> {
+    fn unexplained(&self, output: &Path, files: &[PathBuf], made: &[PathBuf]) -> Option<PathBuf> {
         let mut units: BTreeSet<String> = BTreeSet::new();
         // Of targets whose files carry no hash.
         let mut names: BTreeSet<String> = BTreeSet::new();
         for file in made {
-            match unit_of(output, file) {
+            match self.unit_of(output, file) {
                 Some(hash) => {
                     units.insert(hash.to_owned());
                 }
                 None => names.extend(plain_name(file)),
             }
         }
-        for path in changed {
-            let Some(hash) = unit_of(output, path) else {
+        for path in files {
+            let Some(hash) = self.unit_of(output, path) else {
                 continue;
             };
             // Cargo names a build script whether or not it ran.
@@ -170,24 +132,13 @@ impl BuildResults for CargoResults {
                 units.insert(hash.to_owned());
             }
         }
-        if !finished {
-            for folder in fingerprints(output).unwrap_or_default() {
-                if !unfinished(&folder) {
-                    continue;
-                }
-                units.extend(unit_of(output, &folder).map(str::to_owned));
-                names.extend(fingerprint_of(&folder).map(|n| n.replace('-', "_")));
-                let files = std::fs::read_dir(&folder).into_iter().flatten().flatten();
-                names.extend(files.filter_map(|e| target_of(&e.path())));
-            }
-        }
-        changed
+        files
             .iter()
             .find(|path| {
                 if made.contains(path) {
                     return false;
                 }
-                if let Some(hash) = unit_of(output, path) {
+                if let Some(hash) = self.unit_of(output, path) {
                     return !units.contains(hash);
                 }
                 let Some(name) = path.file_name().and_then(OsStr::to_str) else {
@@ -208,22 +159,6 @@ impl BuildResults for CargoResults {
                     .is_some_and(|name| names.iter().any(|made| same_target(made, &name)))
             })
             .cloned()
-    }
-
-    fn forget_project(&self, output: &Path, changed: &[PathBuf]) -> Result<bool, String> {
-        if changed
-            .iter()
-            .any(|p| self.vendored.iter().any(|v| p.starts_with(v)))
-        {
-            return Ok(false);
-        }
-        let failed = |e: std::io::Error| format!("the earlier results cannot be removed: {e}");
-        for folder in fingerprints(output).map_err(failed)? {
-            if fingerprint_of(&folder).is_some_and(|name| self.packages.contains(name)) {
-                std::fs::remove_dir_all(&folder).map_err(failed)?;
-            }
-        }
-        Ok(true)
     }
 }
 
@@ -263,14 +198,13 @@ mod tests {
             self.0.path().join(file)
         }
 
-        fn unexplained(&self, changed: &[&str], made: &[&str], finished: bool) -> Option<PathBuf> {
+        fn unexplained(&self, changed: &[&str], made: &[&str]) -> Option<PathBuf> {
             let all = |names: &[&str]| names.iter().map(|n| self.at(n)).collect::<Vec<_>>();
             let results = CargoResults {
-                packages: BTreeSet::from(["app".into(), "helper".into()]),
-                vendored: BTreeSet::from([self.at("vendor")]),
+                profile: "debug".into(),
             };
             results
-                .unexplained(self.0.path(), &all(changed), &all(made), finished)
+                .unexplained(self.0.path(), &all(changed), &all(made))
                 .map(|p| p.strip_prefix(self.0.path()).unwrap().to_path_buf())
         }
     }
@@ -301,7 +235,7 @@ mod tests {
             "debug/deps/app.pdb",
             ".rustc_info.json",
         ];
-        assert_eq!(tree.unexplained(&own, &["debug/app"], true), None);
+        assert_eq!(tree.unexplained(&own, &["debug/app"]), None);
         // The library was not built, whatever else was.
         for other in [
             format!("debug/deps/libhelper-{LIB}.rlib"),
@@ -313,12 +247,12 @@ mod tests {
             let mut changed = own.to_vec();
             changed.push(&other);
             assert_eq!(
-                tree.unexplained(&changed, &["debug/app"], true),
+                tree.unexplained(&changed, &["debug/app"]),
                 Some(PathBuf::from(&other))
             );
         }
         // The program itself, when Cargo had nothing to do.
-        assert!(tree.unexplained(&["debug/app"], &[], true).is_some());
+        assert!(tree.unexplained(&["debug/app"], &[]).is_some());
     }
 
     #[test]
@@ -326,8 +260,8 @@ mod tests {
         let tree = Tree::new();
         let wrote = format!("debug/build/app-{RUN}/out/made.txt");
         let ran = format!("debug/build/app-{RUN}/invoked.timestamp");
-        assert_eq!(tree.unexplained(&[&wrote, &ran], &[], true), None);
-        assert!(tree.unexplained(&[&wrote], &[], true).is_some());
+        assert_eq!(tree.unexplained(&[&wrote, &ran], &[]), None);
+        assert!(tree.unexplained(&[&wrote], &[]).is_some());
     }
 
     #[test]
@@ -346,61 +280,33 @@ mod tests {
             fs::write(tree.at(file), "x").unwrap();
         }
         let built = [&*app, &of("app", APP, "out/app"), "debug/app"];
-        assert_eq!(tree.unexplained(&built, &["debug/app"], true), None);
-        assert_eq!(tree.unexplained(&[&wrote, &script], &[], true), None);
+        assert_eq!(tree.unexplained(&built, &["debug/app"]), None);
+        assert_eq!(tree.unexplained(&[&wrote, &script], &[]), None);
         for other in [&library, &wrote] {
             assert!(
-                tree.unexplained(&[&built[..], &[other]].concat(), &["debug/app"], true)
+                tree.unexplained(&[&built[..], &[other]].concat(), &["debug/app"])
                     .is_some()
             );
         }
-        fs::write(tree.at(&app), "").unwrap();
-        assert_eq!(tree.unexplained(&built[..2], &[], false), None);
-        let results = CargoResults {
-            packages: BTreeSet::from(["app".into()]),
-            vendored: BTreeSet::new(),
-        };
-        assert_eq!(results.forget_project(tree.0.path(), &[]), Ok(true));
-        assert!(!tree.at(&app).exists() && tree.at(&library).exists());
     }
 
+    /// `[profile.p-0123456789abcdef]` is allowed.
     #[test]
-    fn a_unit_that_failed_is_explained_only_when_the_build_did() {
-        let tree = Tree::new();
-        fs::write(
-            tree.at(&format!("debug/.fingerprint/app-{APP}/bin-app")),
-            "",
-        )
-        .unwrap();
-        let changed = [&*format!("debug/deps/app-{APP}"), "debug/deps/app.pdb"];
-        assert_eq!(tree.unexplained(&changed, &[], false), None);
-        assert!(tree.unexplained(&changed, &[], true).is_some());
-        let library = format!("debug/deps/libhelper-{LIB}.rlib");
-        assert!(tree.unexplained(&[&library], &[], false).is_some());
-    }
-
-    #[test]
-    fn only_the_projects_packages_are_forgotten() {
-        let tree = Tree::new();
+    fn a_profile_that_is_named_like_a_unit_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = format!("p-{RUN}");
         let results = CargoResults {
-            packages: BTreeSet::from(["app".into(), "helper".into()]),
-            vendored: BTreeSet::from([tree.at("vendor")]),
+            profile: profile.clone(),
         };
-        let left = || {
-            let mut names: Vec<_> = fs::read_dir(tree.at("debug/.fingerprint"))
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        };
-        let vendored = tree.at("vendor/far/src/lib.rs");
+        let at = |file: String| dir.path().join(&profile).join(file);
+        let (program, library) = (at("app".into()), at(format!("deps/libhelper-{LIB}.rlib")));
+        let fingerprint = at(format!(".fingerprint/app-{APP}/bin-app"));
+        let files = [program.clone(), fingerprint, library.clone()];
+        let made = [program];
+        assert_eq!(results.unexplained(dir.path(), &files[..2], &made), None);
         assert_eq!(
-            results.forget_project(tree.0.path(), &[vendored]),
-            Ok(false)
+            results.unexplained(dir.path(), &files, &made),
+            Some(library)
         );
-        assert_eq!(left().len(), 3);
-        assert_eq!(results.forget_project(tree.0.path(), &[]), Ok(true));
-        assert_eq!(left(), [format!("far-{RUN}")]);
     }
 }

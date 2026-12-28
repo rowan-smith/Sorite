@@ -286,7 +286,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 impl Ide {
-    fn project_descriptor(&self, project: &str) -> Option<&ProjectDescriptor> {
+    pub(crate) fn project_descriptor(&self, project: &str) -> Option<&ProjectDescriptor> {
         match &self.projects {
             ProjectsState::Ready(report) => report.projects.iter().find(|p| p.id == project),
             _ => None,

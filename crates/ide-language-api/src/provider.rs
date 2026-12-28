@@ -132,7 +132,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LanguageProvider::agent_build`]), AG-020. 3.51 has the provider say
 /// what a build explains in that folder
 /// ([`crate::build_definition::BuildResults`]) and the parser name what was
-/// made ([`crate::task::ParsedItem::Made`]), after its second review.
+/// made ([`crate::task::ParsedItem::Made`]), after its first review. 3.52
+/// has every such build start in an empty folder, so the provider no longer
+/// says what of an earlier one can stay.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -141,7 +143,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 51);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 52);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -41,11 +41,24 @@ pub(crate) fn private_folder(cache: &Path, prefix: &str) -> std::io::Result<temp
             .metadata()
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > LEFT_BEHIND));
-        if old && entry.file_name().to_string_lossy().starts_with("sorite-") {
+        if old
+            && entry.file_name().to_string_lossy().starts_with("sorite-")
+            && lock_of(&entry.path()) != Some(true)
+        {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
     owner_only(tempfile::Builder::new().prefix(prefix)).tempdir_in(&base)
+}
+
+/// The file that a Sorite holds locked in a folder it keeps for longer than
+/// one run.
+pub(crate) const LOCK: &str = "in-use";
+
+/// Whether the lock file of `folder` is held; `None` when it has none.
+pub(crate) fn lock_of(folder: &Path) -> Option<bool> {
+    let file = std::fs::File::open(folder.join(LOCK)).ok()?;
+    Some(file.try_lock().is_err())
 }
 
 /// Folders of `builder` can be opened by this user only: without this,

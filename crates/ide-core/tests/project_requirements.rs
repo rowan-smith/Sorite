@@ -284,3 +284,44 @@ fn a_component_the_project_asks_for_and_the_toolchain_lacks_is_a_problem() {
     });
     assert!(rustc(&view).unwrap().problems.is_empty());
 }
+
+/// The file names the compiler; Cargo has to come from the same place, not
+/// from the newest toolchain there is (AG-020, second review).
+#[test]
+fn cargo_comes_with_the_toolchain_the_project_asks_for() {
+    let f = Fixture::new();
+    let toolchains = f.dotnet.parent().unwrap().join(".rustup/toolchains");
+    let bin = |version: &str| {
+        let name = format!("{version}-x86_64-unknown-linux-gnu");
+        toolchains.join(name).join("bin")
+    };
+    for version in ["1.83.0", "1.90.0"] {
+        for tool in ["rustc", "cargo"] {
+            exe(&bin(version).join(tool));
+        }
+    }
+    let manifest = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+    fs::write(f.ws.join("Cargo.toml"), manifest).unwrap();
+    let file = "[toolchain]\nchannel = \"1.83.0\"\n";
+    fs::write(f.ws.join("rust-toolchain.toml"), file).unwrap();
+    let mut ide = f.ide();
+    settled(&mut ide, |v| {
+        v.projects
+            .iter()
+            .flat_map(|p| &p.resolutions)
+            .any(|r| r.requirement.tool == "rustc" && r.chosen().is_some())
+    });
+    let ide_core::ProjectsState::Ready(report) = ide.projects() else {
+        panic!("no projects");
+    };
+    let rust =
+        |p: &&ide_core::languages::provider::ProjectDescriptor| p.language.as_str() == "rust";
+    let project = report.projects.iter().find(rust).unwrap();
+    let tools = ide.resolved_tools(&project.language, Some(project));
+    assert_eq!(tools.get("rustc"), Some(&*bin("1.83.0").join("rustc")));
+    assert_eq!(tools.get("cargo"), Some(&*bin("1.83.0").join("cargo")));
+    // What a task finds first on its path.
+    let folders = ide.task_environment(Some(project)).path;
+    let first = folders.iter().find(|d| d.starts_with(&toolchains));
+    assert_eq!(first, Some(&bin("1.83.0")));
+}

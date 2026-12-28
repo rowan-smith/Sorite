@@ -61,6 +61,7 @@ pub(crate) fn add(
                 continue;
             }
             count += 1;
+            definition.folders.insert(package.clone());
             let mut code = |kind, path| {
                 definition.code.insert(BuildCode {
                     kind,
@@ -95,7 +96,7 @@ pub(crate) fn add(
 }
 
 /// The folders packages are taken from.
-pub(crate) fn folders(config: &Config) -> Result<BTreeSet<PathBuf>, ProviderError> {
+fn folders(config: &Config) -> Result<BTreeSet<PathBuf>, ProviderError> {
     let mut folders = BTreeSet::new();
     for (file, base, table) in &config.files {
         for (name, source) in table

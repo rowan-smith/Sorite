@@ -70,6 +70,32 @@ pub(crate) fn on_path(program: &str, path: Option<&str>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The package `name` in `folder`, as `cargo -p` takes it. Cargo escapes
+/// what it reads the way it escaped its own; only what would end the path or
+/// is an escape already has to be written here.
+fn spec(folder: &Path, name: &str) -> Option<String> {
+    let folder = ide_language_api::uri::strip_verbatim_prefix(folder.to_str()?);
+    if folder.contains(char::is_control) {
+        return None;
+    }
+    let mut url = String::from("file://");
+    if !folder.starts_with('/') {
+        // `C:/…`, or a server's name.
+        url.push_str(if folder.starts_with(r"\\") { "" } else { "/" });
+    }
+    for c in folder.trim_start_matches(r"\\").chars() {
+        match c {
+            '%' => url.push_str("%25"),
+            '#' => url.push_str("%23"),
+            '?' => url.push_str("%3F"),
+            '\\' if cfg!(windows) => url.push('/'),
+            '\\' => url.push_str("%5C"),
+            c => url.push(c),
+        }
+    }
+    Some(format!("{url}#{name}"))
+}
+
 /// A program as a setting names it: with a separator it is relative to
 /// `base`, otherwise it is looked up on `PATH`.
 pub(crate) fn program(value: &str, base: &Path, path: Option<&str>) -> Option<PathBuf> {
@@ -899,8 +925,8 @@ const VARIABLES: &[&str] = &[
 struct Resolved {
     tools: Tools,
     config: Config,
-    /// Names of the project's own packages.
-    packages: BTreeSet<String>,
+    /// Names and folders of the project's own packages.
+    packages: Vec<(String, PathBuf)>,
     definition: BuildDefinition,
     /// The compiler is chosen by the person's settings, not by the
     /// toolchain.
@@ -998,9 +1024,12 @@ fn resolve(
         .into_iter()
         .filter(|p| !definition.files.contains(p))
         .collect();
-    definition.folders = packages.by_folder.keys().cloned().collect();
-    let names = packages.by_folder.values();
-    let names = names.map(|p| p.name.clone()).collect();
+    definition
+        .folders
+        .extend(packages.by_folder.keys().cloned());
+    let own = packages.by_folder.iter();
+    let own = own.map(|(folder, p)| (p.name.clone(), folder.clone()));
+    let own = own.collect();
 
     let mut add = |role: String, value: &str, base: &Path, chosen: bool| {
         let found = program(value, base, path.as_deref())
@@ -1121,7 +1150,7 @@ fn resolve(
     Ok(Resolved {
         tools,
         config,
-        packages: names,
+        packages: own,
         definition,
         rustc_is_set,
     })
@@ -1249,7 +1278,16 @@ pub(crate) fn build(
         TargetKind::Example => ("--example", "example"),
         _ => ("--bin", "bin"),
     };
-    let mut args: Vec<String> = ["build", "--frozen", "-p", package, flag, name]
+    // By its place: a package from elsewhere can have the same name.
+    let mut places = resolved.packages.iter().filter(|(n, _)| n == package);
+    let (Some((_, place)), None) = (places.next(), places.next()) else {
+        return Err(refuse(format!(
+            "`{package}` is not the name of one package of the project"
+        )));
+    };
+    let spec = spec(place, package)
+        .ok_or_else(|| refuse(format!("{} cannot be named to Cargo", place.display())))?;
+    let mut args: Vec<String> = ["build", "--frozen", "-p", &spec, flag, name]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
@@ -1294,8 +1332,7 @@ pub(crate) fn build(
         program: made,
         output: own.to_path_buf(),
         results: Arc::new(CargoResults {
-            packages: resolved.packages,
-            vendored: vendored::folders(&resolved.config)?,
+            profile: folder.to_owned(),
         }),
         passed_over,
         definition: resolved.definition,

@@ -34,7 +34,7 @@ use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, 
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
 use crate::build_fingerprint::{Compared, Fingerprint};
-use crate::build_outputs::{AgentOutput, Done, Finished, Folders, ProjectFiles, Reuse};
+use crate::build_outputs::{AgentOutput, Done, Finished, Folders, ProjectFiles};
 use crate::build_records::{BuildRecord, Ended, Looking, ProgramCheck};
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 pub use crate::shared_ids::RunId;
@@ -2388,8 +2388,6 @@ pub(crate) struct AgentStart {
     pub(crate) changed: Vec<String>,
     /// Whether the run builds what it runs.
     pub(crate) builds: bool,
-    /// What a build found of earlier ones.
-    pub(crate) reuse: Option<Reuse>,
     /// Why nothing can be said about what it took over.
     pub(crate) doubt: Option<String>,
 }
@@ -2674,6 +2672,18 @@ type BeforeStart = (PathBuf, Box<dyn FnOnce() + Send>);
 #[cfg(any(test, feature = "testing"))]
 static BEFORE_AGENT_START: Mutex<Vec<BeforeStart>> = Mutex::new(Vec::new());
 
+#[cfg(any(test, feature = "testing"))]
+impl Ide {
+    /// Whether `run` was told that the file `path` is done.
+    pub fn task_noted_for_test(&self, run: RunId, path: &Path) -> bool {
+        self.tasks
+            .runs
+            .iter()
+            .find(|r| r.id == run)
+            .is_some_and(|r| lock(&r.inner).done.has(path))
+    }
+}
+
 /// Have `act` happen once, right before the next agent run in `root`
 /// starts and after everything it would run was compared.
 #[cfg(any(test, feature = "testing"))]
@@ -2713,7 +2723,6 @@ fn admit(run: &RunShared, form: &AgentForm, prepared: &Prepared) -> Result<Agent
         raced: Vec::new(),
         changed: Vec::new(),
         builds: now.builds,
-        reuse: None,
         doubt: None,
     };
     if changes.is_empty() {
@@ -2984,7 +2993,8 @@ fn launch(
         Some(Ok(plan)) => Some(plan),
         None => None,
     };
-    // The build tool takes what lies in its output folder for its own work.
+    // The build tool takes what lies in its output folder for its own work,
+    // so that is emptied.
     let output = match run.agent.as_ref().map(|form| &form.kind) {
         Some(AgentKind::Build { output, .. }) => match output.upgrade() {
             Some(output) => Some(output),
@@ -2996,15 +3006,10 @@ fn launch(
         let results = p.results.clone()?;
         Some((Arc::clone(o), p.folders(), results))
     });
-    if let Some((output, folders, results)) = &compared {
-        match output.begin(folders, results.as_ref()) {
-            Ok(reuse) => {
-                if let Some(start) = &mut lock(&run.inner).agent {
-                    start.reuse = Some(reuse);
-                }
-            }
-            Err(why) => return finish(run, RunState::Failed(why)),
-        }
+    if let Some((output, folders, _)) = &compared
+        && let Err(why) = output.begin(folders)
+    {
+        return finish(run, RunState::Failed(why));
     }
     let Prepared {
         mut spec,
@@ -3163,13 +3168,12 @@ fn launch(
             start.changed = changed;
         }
     }
-    // One that was stopped leaves nothing to rely on, and perhaps much.
-    if !ended_itself && let Some(output) = &output {
+    // One that was stopped or has errors made no program, and perhaps much.
+    if !ended_well && let Some(output) = &output {
         output.discard();
     }
-    // Also after a build with errors, which wrote what it could.
     let mut files = None;
-    if ended_itself && let Some((output, folders, results)) = &compared {
+    if ended_well && let Some((output, folders, results)) = &compared {
         let (made, done) = {
             let mut inner = lock(&run.inner);
             (
@@ -3177,7 +3181,7 @@ fn launch(
                 std::mem::take(&mut inner.done),
             )
         };
-        let finished = output.finish(folders, results.as_ref(), &made, &done, report.success);
+        let finished = output.finish(folders, results.as_ref(), &made, &done);
         let Finished {
             doubt,
             files: found,

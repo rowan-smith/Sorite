@@ -1384,14 +1384,14 @@ The revised design, its measured costs and an independent review go to the owner
 
 | Request of the owner | Answer | Evidence |
 |---|---|---|
-| Output folders of the agent's own, with a bound | One for each project, two at most over all runs, below Sorite's cache, gone when the session closes. Alone it stops none of the seven failures | `the_folder_goes_with_the_session`, `a_build_that_makes_too_much_is_stopped`; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
-| Compiled scripts and libraries that were exchanged | Every file is compared before the next build and accounted for after it | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
-| Conservative building again | An unknown change in the folder: everything. Any change in the project: all of the project. The result says which and why | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `a_build_that_was_stopped_leaves_nothing_to_use` |
-| Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the folder and the project are compared after it, directly before the start, and both once more at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt`, `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt` |
-| Plan, origin, compilation and inclusion told apart | Four fields of the result: `plan`, `took_over`, `state`, and `program` with `includes` | The same tests |
-| Never "verified current" when it cannot be established | *Not known*, and no proposal is named | The same, and `build_records` |
+| Output folders of the agent's own, with a bound | One for each project, two at most over all runs, below Sorite's cache, gone when the session closes. Alone it stops none of the seven failures | `the_folder_goes_with_the_session`, `a_build_that_makes_too_much_is_stopped`, `a_program_that_is_debugged_keeps_its_folder` with a real lldb-dap; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
+| Compiled scripts and libraries that were exchanged | Nothing of an earlier build is there when one starts, and every file is accounted for at the end | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
+| Conservative building again | Every build makes everything. Two designs that kept a part were rejected after their reviews ([first](#ag-020-reuse-review), [second](#ag-020-reuse-review-2)) | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `packages_from_elsewhere_follow_their_files_and_the_settings`, `a_build_finds_nothing_of_the_one_before_it` |
+| Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the project is read after it, directly before the start, and compared at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt`, `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt` |
+| Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`. The origin is always the build itself | The same tests |
+| Never "verified current" when it cannot be established | *Not known*, and no proposal is named. That holds for programs the person built too, when an agent asks | The same, `build_records` and `a_program_the_person_built_is_not_vouched_for_to_an_agent` |
 | The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
-| The same for agent test runs | **Not done.** A folder of their own costs a full first build in each run and changes what product builds do today | For the owner to decide |
+| The same for agent test runs | **Not done.** Each run would be a full build, which changes what product builds do today | For the owner to decide |
 
 Run on Linux, with Cargo 1.97 and 1.101. Windows compares by content; its result is recorded [below](#ag-020-reuse-ci).
 
@@ -1422,9 +1422,44 @@ Found while correcting it:
 - **What is built again in the same build** could be exchanged between its compilation and the linking. Sorite now notes each file when Cargo says it is done. `what_changes_after_the_tool_said_it_was_done_leaves_it_in_doubt`.
 - **rust-analyzer can make the person's `target/` first**, without the mark of a cache. Its files then counted as the project's. The provider names that folder now.
 
+### Second review of the revised design {#ag-020-reuse-review-2}
+
+2026-12-28, by another separate agent session that had not written the code, on `6df00fca`. **Verdict: not ready to be turned on**, with 16 findings, eight of them serious. Of the first review, F3, F4, F6, F8 and F9 were closed, F10, F11 and F13 looked closed from reading, and F1, F2, F5, F7, F12 and F14 were open in part.
+
+Four of the first six findings have one cause: the design kept some of what an earlier build made and had to know everything that such a result depends on. Correcting them one by one would have been the third version of the same rule. **Nothing is kept any more** ([ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse)); what that costs is measured there. Findings marked * were reproduced with a test that failed on `6df00fca` first.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| G1* | P1 | A script that ran again found what the older one had written, and kept it | The folder is empty. `what_an_earlier_script_left_is_not_found_by_the_next` |
+| G2 | P1 | A vendored package outside the project was not compared | Built from nothing, and its files are read with the project's. `packages_from_elsewhere_follow_their_files_and_the_settings`, `a_package_from_elsewhere_that_changes_after_the_build_shows` |
+| G3* | P1 | Packages from elsewhere that were kept did not follow a changed setting that their script reads | The same: the first of these two tests |
+| G4 | P1 | What Cargo saves of a script's output could be exchanged for the next build | There is no next build that reads it |
+| G5 | P1 | A folder of the project that was exchanged as a whole and put back was not noticed | Folders are compared too. `a_project_file_written_during_the_build_leaves_it_in_doubt` |
+| G6 | P1 | The same in the output folder | For what Cargo said is done: `what_changes_after_the_tool_said_it_was_done_leaves_it_in_doubt` (Linux). While Cargo still fills a folder: [a stated limit](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open) |
+| G7 | P1 | Libraries that the program loads at its start were not looked at before debugging | Everything the build made is. `a_file_that_changes_after_the_build_shows`, `a_project_file_that_changes_after_the_build_shows_before_debugging` |
+| G8* | P1 | The person's builds were called *current* to an agent although nobody compared what they took over | *Not known* to an agent. **This also changes product builds**, where agents debug programs the person built. `a_program_the_person_built_is_not_vouched_for_to_an_agent` |
+| G9 | P2 | Another build could take the folder of a program that was running | It stays, and the build is refused. `a_program_that_is_debugged_keeps_its_folder` |
+| G10 | P2 | A folder in use for more than a week could be removed as an old one | Its lock is looked at. `folders_nobody_uses_are_removed_by_the_next_one` |
+| G11 | P3 | When the session ended, whatever was in the folder's place was removed | Only the folder that was made. `a_link_or_another_folder_in_its_place_is_not_touched` |
+| G12 | P3 | A profile called like one of Cargo's hashes made all files one unit | The profile's folder is not taken for one. `a_profile_that_is_named_like_a_unit_is_none` |
+| G13* | P3 | A package from elsewhere with the project's name made the build fail | The package is named by its place. `a_package_from_elsewhere_can_have_the_name_of_the_projects_own`, `a_package_is_named_by_its_place` |
+| G14 | P3 | A source in a folder that calls itself a cache stayed as it was for ever | Everything is built. Its later changes show, because Cargo names it |
+| G15 | P3 | `rust-toolchain.toml` was not followed with several toolchains installed | **A defect of the person's tasks as well**: the compiler came from the version the file names, and Cargo from the newest one. Both come from one place now: `cargo_comes_with_the_toolchain_the_project_asks_for`. An agent's build is refused when the file's toolchain is not there: `a_toolchain_that_is_not_there_is_not_replaced_by_another` |
+| G16 | P3 | With `-Csave-temps` and `--emit=asm` the program is never *current* | [A stated limit](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open): it errs on the safe side |
+
+Five statements of ADR 0118 went further than the code did. The amendment was written again.
+
+Found while correcting it:
+
+- **A language server can make the person's `target/` during an agent's build**, which changes the project's folder. That is no change of the project and does not count.
+- **Whatever stands in a log message is not carried out when nobody reads the log.** The first correction of G11 left the folder in place as part of a message, so it was removed after all. Its test showed it.
+
+Not looked at by this review: Windows, macOS, a real debug session and two Sorites at once.
+
 ### CI of the revised design {#ag-020-reuse-ci}
 
 - `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
+- `6df00fca`, extended run [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140): all agent build tests passed on Windows and Linux.
 
 ### What was built {#ag-020-built}
 

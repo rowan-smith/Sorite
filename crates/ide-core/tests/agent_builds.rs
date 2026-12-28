@@ -133,6 +133,9 @@ impl Fixture {
                 .clone(),
             _ => unreachable!(),
         };
+        wait(&mut ide, "what the project asks for", |ide| {
+            ide.project_requirements_read_for_test(&project)
+        });
         let more = more(&project);
         let mut c = RunConfiguration::new("app", "app", RunKind::Launch);
         c.project = Some(project);
@@ -270,6 +273,24 @@ impl Fixture {
         program.ancestors().nth(2).unwrap().to_path_buf()
     }
 
+    /// Have the agent debug `app`.
+    fn debug(&mut self) -> u64 {
+        // The debugger's version is found out first.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self.ide.agent_debug_launch(&self.cx, "app") {
+                Ok(id) => return id,
+                Err(why) => {
+                    let why = refusal::<()>(Err(why));
+                    assert!(why.contains("still being checked"), "{why}");
+                    assert!(Instant::now() < deadline, "{why}");
+                }
+            }
+            self.ide.poll(Instant::now());
+            self.ide.wait_for_background(Duration::from_millis(5));
+        }
+    }
+
     fn program(&self) -> String {
         let out = std::process::Command::new(self.own_program())
             .output()
@@ -324,16 +345,11 @@ fn the_person_approves_what_a_build_runs_and_it_is_built() {
     assert_eq!(f.program(), "first 42 by the script");
     // Not among the person's own results.
     assert!(!f.root.join("target").exists());
-    assert_eq!(
-        report.took_over.as_deref(),
-        Some("nothing: this was the first build")
-    );
 
-    // A second time there is nothing to do, and that is said.
+    // A second time it is made again.
+    let made = fs::metadata(f.own_program()).unwrap().modified().unwrap();
     let again = f.build();
-    assert!(again.fresh, "{again:?}");
-    let kept = again.took_over.as_deref().unwrap();
-    assert_eq!(kept, "what the build before it made");
+    assert!(fs::metadata(f.own_program()).unwrap().modified().unwrap() > made);
     assert_eq!(state(&again), ProgramState::Current, "{again:?}");
     // Both builds are used: the person decides again.
     let next = f.asked();
@@ -366,11 +382,7 @@ fn an_ordinary_source_is_built_again_without_asking_and_shows_when_it_changed_si
         "pub fn name() -> &'static str {\n    \"second\"\n}\n",
     );
     let report = f.build();
-    assert_eq!(
-        (report.state.as_str(), report.fresh),
-        ("built", false),
-        "{report:?}"
-    );
+    assert_eq!(report.state, "built", "{report:?}");
     assert_eq!(state(&report), ProgramState::Current);
     assert_eq!(f.program(), "second 42 by the script");
 }
@@ -1384,21 +1396,8 @@ fn a_program_something_else_wrote_is_not_taken_over() {
     fs::write(f.own_program(), "something else").unwrap();
     let report = f.build();
     assert_eq!(report.state, "built", "{report:?}");
-    assert!(!report.fresh, "{report:?}");
-    assert!(emptied(&report), "{report:?}");
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(f.program(), "first 42 by the script");
-}
-
-fn emptied(report: &AgentBuildReport) -> bool {
-    let from = report.took_over.as_deref().unwrap();
-    from.contains("everything was built again")
-}
-
-/// The project's packages were built again and the others kept.
-fn own_again(report: &AgentBuildReport) -> bool {
-    let from = report.took_over.as_deref().unwrap();
-    from.starts_with("packages from elsewhere")
 }
 
 #[test]
@@ -1541,7 +1540,7 @@ fn a_program_is_not_debugged_while_an_agents_build_replaces_it() {
     f.end(build);
 }
 
-// ---- results a build takes over (ADR 0118, #reuse) -------------------------
+// ---- every build starts from nothing (ADR 0118, #reuse) -------------------------
 
 /// Build `source` with `text` elsewhere, and put what that makes of the
 /// files with `made` in their name where the agent's builds have theirs,
@@ -1637,7 +1636,6 @@ fn exchanged_results_of_earlier_builds_are_never_taken_over() {
         f.write("app/src/main.rs", &format!("{main}// more\n"));
         let report = f.build();
         assert_eq!(report.state, "built", "{source}: {report:?}");
-        assert!(emptied(&report), "{source}: {report:?}");
         assert_eq!(state(&report), ProgramState::Current, "{source}");
         assert_eq!(f.program(), "first 42 by the script", "{source}");
     }
@@ -1678,15 +1676,13 @@ fn what_the_build_tool_does_not_notice_is_built_again() {
             }
         }
     }
-    let report = f.build();
-    assert!(emptied(&report), "{report:?}");
+    assert_eq!(f.build().state, "built");
     assert_eq!(f.program(), "first one");
 
     // A file the script takes without telling Cargo.
     f.write("tools/gen", "two\n");
     let report = f.build();
     assert_eq!(report.state, "built", "{report:?}");
-    assert!(own_again(&report), "{report:?}");
     assert_eq!(f.program(), "first two");
 
     // A source whose time did not move forward.
@@ -1696,14 +1692,13 @@ fn what_the_build_tool_does_not_notice_is_built_again() {
     f.write("helper/src/lib.rs", &text.replace("first", "other"));
     set_time(&lib, when);
     let report = f.build();
-    assert!(own_again(&report), "{report:?}");
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(f.program(), "other two");
 
     // An ordinary edit.
     f.write("helper/src/lib.rs", &text.replace("first", "third"));
     let report = f.build();
-    assert!(own_again(&report) && !report.fresh, "{report:?}");
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(f.program(), "third two");
 }
 
@@ -1743,18 +1738,15 @@ fn a_changed_library_of_the_project_is_linked_again() {
     native(&f.root, 2);
     let report = f.build();
     assert_eq!(report.state, "built", "{report:?}");
-    assert!(own_again(&report), "{report:?}");
     assert_eq!(f.program(), "2");
 }
 
 /// After the comparison, while the build runs: nothing is said about the
-/// program, and nothing of it is used again.
+/// program.
 #[test]
 fn a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt() {
     let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
     let mut f = Fixture::new(|root| {
-        // Runs whenever a file of `app` changed.
-        fs::write(beside(root, "GO"), "").unwrap();
         fs::write(
             root.join("app/build.rs"),
             "fn main() {\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{app}/../../{name}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }\n    println!(\"cargo:rustc-env=MADE=x\");\n}\n",
@@ -1763,19 +1755,19 @@ fn a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt() {
     });
     let (runs, go) = (beside(&f.root, "RUNS"), beside(&f.root, "GO"));
     f.approve();
-    let first = f.build();
-    assert_eq!(state(&first), ProgramState::Current, "{first:?}");
-
-    fs::remove_file(&runs).unwrap();
-    fs::remove_file(&go).unwrap();
-    let main = fs::read_to_string(f.root.join("app/src/main.rs")).unwrap();
-    f.write("app/src/main.rs", &format!("{main}// more\n"));
     let build = f.start();
     wait(&mut f.ide, "the script", |_| runs.exists());
-    let library = files_named(&f.own_output(), "libhelper-")
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .unwrap();
+    // Cargo builds the library meanwhile, and says so.
+    let own = f.own_output();
+    let mut library = None;
+    wait(&mut f.ide, "the library", |ide| {
+        library = files_named(&own, "libhelper-").into_iter().find(|p| {
+            p.extension().is_some_and(|e| e == "rlib")
+                && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
+        });
+        library.is_some()
+    });
+    let library = library.unwrap();
     // The same bytes again: the build may have read others in between.
     let bytes = fs::read(&library).unwrap();
     let when = fs::metadata(&library).unwrap().modified().unwrap();
@@ -1786,7 +1778,6 @@ fn a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt() {
     set_time(&library, when);
     fs::write(&go, "").unwrap();
     let report = f.end(build);
-    assert!(own_again(&report), "{report:?}");
     assert_ne!(state(&report), ProgramState::Current, "{report:?}");
     if cfg!(unix) {
         assert_eq!(report.state, "built", "{report:?}");
@@ -1794,7 +1785,6 @@ fn a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt() {
         assert!(why.contains("while the program was built"), "{why}");
     }
     let next = f.build();
-    assert!(emptied(&next), "{next:?}");
     assert_eq!(state(&next), ProgramState::Current, "{next:?}");
 }
 
@@ -1815,20 +1805,7 @@ fn the_agent_debugs_the_program_it_built() {
         "not a program",
     );
     for expected in [theirs.clone(), f.root.clone()] {
-        // The debugger's version is found out first.
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let debug = loop {
-            match f.ide.agent_debug_launch(&f.cx, "app") {
-                Ok(id) => break id,
-                Err(why) => {
-                    let why = refusal::<()>(Err(why));
-                    assert!(why.contains("still being checked"), "{why}");
-                    assert!(Instant::now() < deadline, "{why}");
-                }
-            }
-            f.ide.poll(Instant::now());
-            f.ide.wait_for_background(Duration::from_millis(5));
-        };
+        let debug = f.debug();
         let mut said = String::new();
         wait(&mut f.ide, "its end", |ide| {
             let Some(s) = ide.debug_session_by_id(debug) else {
@@ -1841,6 +1818,28 @@ fn the_agent_debugs_the_program_it_built() {
         assert!(said.contains(&expected), "{said}");
         fs::remove_dir_all(f.root.join("target")).ok();
     }
+}
+
+/// A program that runs keeps its folder: neither the next build of its
+/// project nor those of others take it.
+#[test]
+#[ignore = "requires lldb-dap"]
+fn a_program_that_is_debugged_keeps_its_folder() {
+    let main = "shape::answer!();\nfn main() {\n    println!(\"{} {}\", helper::name(), answer());\n    std::thread::sleep(std::time::Duration::from_secs(60));\n}\n";
+    let mut f = Fixture::new(|root| fs::write(root.join("app/src/main.rs"), main).unwrap());
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    let debug = f.debug();
+    let own = f.own_output();
+    let why = refusal(f.call());
+    assert!(why.contains("being debugged"), "{why}");
+    assert!(own.join("debug").is_dir());
+    f.ide.debug_stop_session(debug);
+    wait(&mut f.ide, "its end", |ide| {
+        ide.debug_session_by_id(debug)
+            .is_none_or(|s| !s.state().is_live())
+    });
+    assert_eq!(f.build().state, "built");
 }
 
 // ---- what the review of 2026-12-28 found ------------------------------------
@@ -1878,53 +1877,19 @@ fn swap_at_start(f: &Fixture, path: PathBuf, text: &'static str) {
     });
 }
 
-/// Cargo says nothing about what an earlier build script wrote.
+/// What a build with errors made is of no use, and goes.
 #[test]
-fn what_a_script_wrote_and_something_exchanged_during_the_build_shows() {
-    let mut f = Fixture::new(generating);
-    f.approve();
-    assert_eq!(state(&f.build()), ProgramState::Current);
-    let made = files_named(&f.own_output(), "made.txt").remove(0);
-    swap_at_start(&f, made, "bad");
-    let report = f.build();
-    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
-    let report = f.build();
-    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
-    assert_eq!(f.program(), "first one");
-}
-
-/// A build with errors ends too, and what it leaves is used again.
-#[test]
-fn what_was_exchanged_while_a_build_failed_is_not_kept() {
-    let mut f = Fixture::new(|_| ());
-    f.approve();
-    assert_eq!(state(&f.build()), ProgramState::Current);
-    let main = fs::read_to_string(f.root.join("app/src/main.rs")).unwrap();
-    f.write("app/src/main.rs", "fn main() { nothing }\n");
-    let libraries = files_named(&f.own_output(), "libhelper-");
-    let library = libraries
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e == "rlib"))
-        .unwrap();
-    swap_at_start(&f, library, "no library");
-    assert_eq!(f.build().state, "failed");
-    f.write("app/src/main.rs", &main);
-    let report = f.build();
-    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
-    assert_eq!(f.program(), "first 42 by the script");
-}
-
-/// An error in the sources is no reason to build everything again.
-#[test]
-fn a_build_after_one_with_errors_keeps_what_is_good() {
+fn a_build_with_errors_leaves_nothing() {
     let mut f = Fixture::new(|_| ());
     f.approve();
     let main = fs::read_to_string(f.root.join("app/src/main.rs")).unwrap();
     f.write("app/src/main.rs", "fn main() { nothing }\n");
-    assert_eq!(f.build().state, "failed");
+    let report = f.build();
+    assert_eq!(report.state, "failed", "{report:?}");
+    assert!(!report.problems.is_empty(), "{report:?}");
+    assert_eq!(fs::read_dir(f.own_output()).unwrap().count(), 0);
     f.write("app/src/main.rs", &main);
     let report = f.build();
-    assert!(!emptied(&report), "{report:?}");
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(f.program(), "first 42 by the script");
 }
@@ -1959,6 +1924,12 @@ fn a_project_file_that_changes_after_the_build_shows_before_debugging() {
     assert!(found.reason.contains("gen changed since"), "{found:?}");
     f.write("tools/gen", "one\n");
     assert_eq!(now(&mut f).state, ProgramState::Current);
+    // A program can load what lies beside it when it starts.
+    let made = files_named(&f.own_output(), "made.txt").remove(0);
+    fs::write(made, "bad").unwrap();
+    let found = now(&mut f);
+    assert_ne!(found.state, ProgramState::Current, "{found:?}");
+    assert!(found.reason.contains("made.txt changed since"), "{found:?}");
 }
 
 /// A build that fills the disk ends, and what it made goes.
@@ -2079,7 +2050,6 @@ fn everything_a_build_makes_is_in_the_folder_of_the_run() {
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert!(!f.root.join("between").exists());
     let report = f.build();
-    assert!(!emptied(&report), "{report:?}");
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
 }
 
@@ -2094,4 +2064,201 @@ fn the_folder_goes_with_the_session() {
     let session = f.session();
     f.ide.end_agent_session(session);
     wait(&mut f.ide, "the folder's end", |_| !own.exists());
+}
+
+// ---- what the second review of 2026-12-28 found ------------------------------
+
+/// Have `app` depend on the package `name`, which lies in a folder beside
+/// the project (`far/NAME`) and stands for a downloaded one.
+fn from_elsewhere(root: &Path, name: &str, dependency: &str, files: &[(&str, &str)]) {
+    let sum = "0".repeat(64);
+    let version = "9.0.0";
+    // Cargo writes the version too where the name alone is not enough.
+    let wanted = match name {
+        "app" => format!("{name} {version}"),
+        _ => name.to_owned(),
+    };
+    let locked = format!(
+        "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{sum}\"\n"
+    );
+    let lock = LOCK.replacen(
+        "dependencies = [\n",
+        &format!("dependencies = [\n \"{wanted}\",\n"),
+        1,
+    );
+    // Packages are in the order of their names.
+    let lock = lock.replacen(
+        "\n[[package]]\nname = \"helper\"",
+        &format!("{locked}\n[[package]]\nname = \"helper\""),
+        1,
+    );
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[env]\nKIND = \"one\"\n[source.crates-io]\nreplace-with = \"v\"\n[source.v]\ndirectory = \"../far\"\n",
+    )
+    .unwrap();
+    let package = root.parent().unwrap().join("far").join(name);
+    fs::create_dir_all(package.join("src")).unwrap();
+    let manifest =
+        format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n");
+    fs::write(package.join("Cargo.toml"), manifest).unwrap();
+    fs::write(
+        package.join(".cargo-checksum.json"),
+        format!("{{\"files\":{{}},\"package\":\"{sum}\"}}"),
+    )
+    .unwrap();
+    for (file, text) in files {
+        fs::write(package.join(file), text).unwrap();
+    }
+    let manifest = root.join("app/Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(manifest, format!("{text}{dependency}\n")).unwrap();
+}
+
+/// A script that keeps what it finds: an older version of what it writes
+/// must not be there.
+#[test]
+fn what_an_earlier_script_left_is_not_found_by_the_next() {
+    let mut f = Fixture::new(|root| {
+        generating(root);
+        let script = fs::read_to_string(root.join("app/build.rs")).unwrap();
+        let script = script.replace(
+            "    std::fs::write(",
+            "    if !std::path::Path::new(&format!(\"{out}/made.txt\")).exists() { std::fs::write(",
+        );
+        let script = script.replace(
+            ".unwrap();\n    println!(\"cargo:rustc-env",
+            ".unwrap(); }\n    println!(\"cargo:rustc-env",
+        );
+        fs::write(root.join("app/build.rs"), script).unwrap();
+    });
+    f.approve();
+    assert_eq!(state(&f.build()), ProgramState::Current);
+    assert_eq!(f.program(), "first one");
+    f.write("tools/gen", "two\n");
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "first two");
+}
+
+/// Cargo looks at a package from elsewhere once, and does not run its
+/// script again when a setting changes that the script reads.
+#[test]
+fn packages_from_elsewhere_follow_their_files_and_the_settings() {
+    let mut f = Fixture::new(|root| {
+        from_elsewhere(
+            root,
+            "far",
+            "far = \"9.0.0\"",
+            &[
+                (
+                    "src/lib.rs",
+                    "pub fn said() -> &'static str {\n    concat!(\"far \", env!(\"SAID\"))\n}\n",
+                ),
+                (
+                    "build.rs",
+                    "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    println!(\"cargo:rustc-env=SAID={}\", std::env::var(\"KIND\").unwrap());\n}\n",
+                ),
+            ],
+        );
+        fs::write(
+            root.join("app/src/main.rs"),
+            "fn main() {\n    println!(\"{}\", far::said());\n}\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    assert_eq!(state(&f.build()), ProgramState::Current);
+    assert_eq!(f.program(), "far one");
+    let settings = fs::read_to_string(f.root.join(".cargo/config.toml")).unwrap();
+    f.write(".cargo/config.toml", &settings.replace("one", "two"));
+    asks_again(&mut f, "a setting");
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "far two");
+    let library = f.root.join("../far/far/src/lib.rs");
+    let text = fs::read_to_string(&library).unwrap();
+    fs::write(&library, text.replace("\"far \"", "\"near \"")).unwrap();
+    asks_again(&mut f, "a package from elsewhere");
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "near two");
+}
+
+/// Also after the build: the program is not made of it any more.
+#[test]
+fn a_package_from_elsewhere_that_changes_after_the_build_shows() {
+    let mut f = Fixture::new(|root| {
+        from_elsewhere(
+            root,
+            "far",
+            "far = \"9.0.0\"",
+            &[("src/lib.rs", "pub fn said() {}\n")],
+        );
+    });
+    f.approve();
+    assert_eq!(state(&f.build()), ProgramState::Current);
+    let session = f.session();
+    fs::write(f.root.join("../far/far/src/lib.rs"), "pub fn other() {}\n").unwrap();
+    let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+    assert_ne!(found.state, ProgramState::Current, "{found:?}");
+}
+
+/// The person's own builds take over what lies in their folder, and Sorite
+/// does not compare that: an agent is not told that such a program is up to
+/// date.
+#[test]
+fn a_program_the_person_built_is_not_vouched_for_to_an_agent() {
+    let mut f = Fixture::new(|_| ());
+    let task = f
+        .ide
+        .task_configs()
+        .iter()
+        .find(|c| c.action == ide_core::languages::provider::TaskAction::Build)
+        .unwrap()
+        .id
+        .clone();
+    let run = f.ide.run_task(&task).unwrap();
+    wait(&mut f.ide, "the person's build", |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    assert!(f.root.join("target/debug").is_dir());
+    let session = f.session();
+    let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+    assert_eq!(found.state, ProgramState::Unverifiable, "{found:?}");
+    assert!(found.reason.contains("the person"), "{found:?}");
+    // That something changed since is still known.
+    f.write("helper/src/lib.rs", "pub fn other() {}\n");
+    let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+    assert_eq!(found.state, ProgramState::Outdated, "{found:?}");
+}
+
+/// Another toolchain than the project asks for would make another program.
+#[test]
+fn a_toolchain_that_is_not_there_is_not_replaced_by_another() {
+    let file = "[toolchain]\nchannel = \"1.12.7\"\n";
+    let mut f = Fixture::new(|root| fs::write(root.join("rust-toolchain.toml"), file).unwrap());
+    let why = refusal(f.call());
+    assert!(why.contains("1.12.7") && why.contains("choose"), "{why}");
+}
+
+/// Cargo builds the package of the project, whatever else has its name.
+#[test]
+fn a_package_from_elsewhere_can_have_the_name_of_the_projects_own() {
+    let mut f = Fixture::new(|root| {
+        from_elsewhere(
+            root,
+            "app",
+            "far = { package = \"app\", version = \"9.0.0\" }",
+            &[("src/lib.rs", "pub fn said() {}\n")],
+        );
+    });
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "first 42 by the script");
 }

@@ -300,6 +300,11 @@ impl Ide {
         self.requirements.read.get(project).map(|r| r.as_ref())
     }
 
+    #[cfg(any(test, feature = "testing"))]
+    pub fn project_requirements_read_for_test(&self, project: &str) -> bool {
+        self.requirements_read(project).is_some()
+    }
+
     /// The executable the user chose for `tool` in `project`, if any.
     pub(crate) fn tool_selection(
         &self,

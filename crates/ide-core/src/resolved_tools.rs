@@ -149,6 +149,21 @@ impl Ide {
         self.tools_from(&snapshot, project)
     }
 
+    /// Why no installed `tool` is the one `project`'s own files ask for.
+    pub(crate) fn unresolved_requirement(
+        &self,
+        project: &ProjectDescriptor,
+        tool: &str,
+    ) -> Option<String> {
+        let read = self.requirements_read(&project.id)?;
+        let wanted = read.requirements.iter().find(|r| r.tool == tool)?;
+        let ecosystems = self.ecosystems_of(project.language.as_str());
+        let (snapshot, _) = self.snapshot_for(&ecosystems);
+        let selection = self.tool_selection(project, tool);
+        let found = resolve(wanted, &snapshot, selection.as_deref());
+        found.chosen().is_none().then_some(found.explanation)
+    }
+
     fn tools_from(
         &self,
         snapshot: &Snapshot,
@@ -174,12 +189,32 @@ impl Ide {
         let Some(project) = project else {
             return tools;
         };
+        let provider = self.language_provider(&project.language, ProviderRole::Toolchain);
+        let companions = provider
+            .as_ref()
+            .map(|p| p.toolchain_tools())
+            .unwrap_or_default();
+        let selected = self.selection_tool_of(project);
+        // The programs that come with `path`, the toolchain in use: they are
+        // of one version only if they are taken from one place.
+        let with_companions = |tools: &mut ResolvedTools, path: &Path, why: &str| {
+            for other in companions {
+                let own = path.with_file_name(format!("{other}{}", std::env::consts::EXE_SUFFIX));
+                if self.tool_selection(project, other).is_none() && own.is_file() {
+                    tools.prefer(other, own, why.to_owned());
+                }
+            }
+        };
         // The project's own requirements (013B), when they have been read.
         if let Some(read) = self.requirements_read(&project.id) {
             for requirement in &read.requirements {
                 let selection = self.tool_selection(project, &requirement.tool);
                 let resolution = resolve(requirement, snapshot, selection.as_deref());
                 if let Some(chosen) = resolution.chosen() {
+                    if selected == Some(chosen.tool.as_str()) {
+                        let why = format!("comes with the {} of this project", chosen.tool);
+                        with_companions(&mut tools, &chosen.executable, &why);
+                    }
                     tools.prefer(
                         &chosen.tool,
                         chosen.executable.clone(),
@@ -191,20 +226,14 @@ impl Ide {
         // The project's toolchain, chosen or its own, comes before what a
         // requirement alone resolves to: providers, tasks and home
         // variables all follow one choice (P4-037).
-        if let Some(tool) = self.selection_tool_of(project)
+        if let Some(tool) = selected
             && let Some(path) = self.effective_toolchain(project)
         {
             let why = match project.toolchain {
                 Some(_) => "chosen for this project",
                 None => "the project's own environment",
             };
-            let provider = self.language_provider(&project.language, ProviderRole::Toolchain);
-            for other in provider.iter().flat_map(|p| p.toolchain_tools()) {
-                let own = path.with_file_name(format!("{other}{}", std::env::consts::EXE_SUFFIX));
-                if self.tool_selection(project, other).is_none() && own.is_file() {
-                    tools.prefer(other, own, format!("comes with the {tool} {why}"));
-                }
-            }
+            with_companions(&mut tools, &path, &format!("comes with the {tool} {why}"));
             // Which one it is, where discovery knows it.
             let known = snapshot
                 .installations

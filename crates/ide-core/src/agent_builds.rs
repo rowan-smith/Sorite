@@ -39,7 +39,7 @@ use serde::Serialize;
 use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_sessions::{Acquire, AgentRefusal, AgentSessionState, OwnedResource};
-use crate::build_outputs::{AgentOutput, MAX_FOLDERS, Reuse};
+use crate::build_outputs::{AgentOutput, MAX_FOLDERS};
 use crate::build_records::{Looking, ProgramCheck, ProgramState};
 use crate::debug::Holder;
 use crate::invalidations::Invalidation;
@@ -206,6 +206,8 @@ pub(crate) struct SessionBuilds {
     last: BTreeMap<String, AgentBuildStart>,
     /// Where it builds each project, the newest last.
     outputs: Vec<(String, Arc<AgentOutput>)>,
+    /// Debug sessions it started, with the program of its own each runs.
+    debugged: Vec<(u64, PathBuf)>,
     /// Looks at the program of a configuration before it is debugged.
     looks: BTreeMap<String, (PathBuf, Arc<Looking>)>,
     /// The session's own, for digests of variables.
@@ -239,12 +241,6 @@ pub struct AgentBuildReport {
     /// The approval asked for because something changed.
     pub approval: Option<u64>,
     pub program: Option<ProgramCheck>,
-    /// The build tool found nothing to do.
-    pub fresh: bool,
-    /// What it took over from earlier builds: `nothing` in the first one,
-    /// `earlier results` that nothing else had touched, or `nothing` with
-    /// the reason why they were removed.
-    pub took_over: Option<String>,
     pub errors: usize,
     pub warnings: usize,
     /// Errors first, at most [`MAX_BUILD_PROBLEMS`].
@@ -454,6 +450,33 @@ impl Ide {
             .copied()
     }
 
+    /// Refuse a build while the project's own files ask for a toolchain and
+    /// none can be named: the person's tasks take another one then, and the
+    /// person sees which. An agent's build would say that its program is
+    /// what the project makes.
+    fn agent_toolchain_known(&self, project: &str) -> Result<(), ContractError> {
+        let Some(descriptor) = self.project_descriptor(project) else {
+            return Ok(());
+        };
+        let Some(tool) = self.selection_tool_of(descriptor) else {
+            return Ok(());
+        };
+        if self.effective_toolchain(descriptor).is_some() {
+            return Ok(());
+        }
+        if self.requirements_read(project).is_none() {
+            return Err(refused(
+                "Sorite is still reading which toolchain the project asks for; ask again",
+            ));
+        }
+        match self.unresolved_requirement(descriptor, tool) {
+            Some(why) => Err(refused(format!(
+                "the toolchain is not known: {why} The person has to choose one for the project first"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The program an agent may build under `configuration`, refused unless
     /// it launches one program of a project and does nothing else.
     fn agent_build_target(
@@ -500,6 +523,7 @@ impl Ide {
             .and_then(|p| self.owner_root(&p.root))
             .map(|r| r.root().to_path_buf())
             .ok_or_else(|| refused(format!("there is no project `{project}`")))?;
+        self.agent_toolchain_known(&project)?;
         let program: PathBuf = folder
             .join(Path::new(program).components().collect::<PathBuf>())
             .components()
@@ -702,21 +726,38 @@ impl Ide {
             .and_then(|b| b.outputs.iter().find(|(p, _)| p == project))
             .map(|(_, o)| Arc::clone(o));
         if let Some(output) = kept {
+            if self.agent_output_runs(&output) {
+                return Err(refused(
+                    "the program of the last build is being debugged; end that debug session first",
+                ));
+            }
             return Ok(output);
+        }
+        // One that is built in or whose program runs stays.
+        let mut held: Vec<(Instant, AgentSessionId, bool)> = self
+            .agent_sessions
+            .iter()
+            .flat_map(|a| a.all_builds())
+            .flat_map(|(id, b)| b.outputs.iter().map(move |(_, o)| (id, o)))
+            // A build holds its folder too.
+            .map(|(id, o)| {
+                let busy = Arc::strong_count(o) > 1 || self.agent_output_runs(o);
+                (o.made_at(), id, busy)
+            })
+            .collect();
+        held.sort();
+        let extra = (held.len() + 1).saturating_sub(MAX_FOLDERS);
+        held.retain(|(.., busy)| !busy);
+        if held.len() < extra {
+            return Err(refused(format!(
+                "agents have programs of {MAX_FOLDERS} other builds in use; end one of those builds or debug sessions first"
+            )));
         }
         let output = AgentOutput::new(&self.config_paths().cache_base())
             .map(Arc::new)
             .map_err(refused)?;
         self.with_agent_sessions(|a, _| {
-            let mut held: Vec<(bool, Instant, AgentSessionId)> = a
-                .all_builds()
-                .flat_map(|(id, b)| b.outputs.iter().map(move |(_, o)| (id, o)))
-                // One that is built in is held by its run too.
-                .map(|(id, o)| (Arc::strong_count(o) > 1, o.made_at(), id))
-                .collect();
-            held.sort();
-            let extra = (held.len() + 1).saturating_sub(MAX_FOLDERS);
-            for (_, made_at, id) in held.into_iter().take(extra) {
+            for (made_at, id, _) in held.into_iter().take(extra) {
                 if let Some(b) = a.builds_mut(id) {
                     b.outputs.retain(|(_, o)| o.made_at() != made_at);
                 }
@@ -727,6 +768,30 @@ impl Ide {
         })
         .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
         Ok(output)
+    }
+
+    /// Whether a debug session runs a program in `output`.
+    fn agent_output_runs(&self, output: &AgentOutput) -> bool {
+        self.agent_sessions
+            .iter()
+            .flat_map(|a| a.all_builds())
+            .flat_map(|(_, b)| &b.debugged)
+            .any(|(debug, program)| {
+                program.starts_with(output.path()) && self.debug_session_live(*debug)
+            })
+    }
+
+    /// Debug session `debug` was started for `configuration`.
+    pub(crate) fn agent_debugs(
+        &mut self,
+        session: AgentSessionId,
+        configuration: &str,
+        debug: u64,
+    ) {
+        let Some(program) = self.agent_built_program(session, configuration) else {
+            return;
+        };
+        self.with_builds(session, |b| b.debugged.push((debug, program)));
     }
 
     /// The program this session's last build for `configuration` was to
@@ -1060,20 +1125,6 @@ impl Ide {
             reason: None,
             approval: None,
             program: kept.checked.clone(),
-            fresh: false,
-            took_over: start
-                .as_ref()
-                .and_then(|s| s.reuse.as_ref())
-                .map(|r| match r {
-                    Reuse::First => "nothing: this was the first build".to_owned(),
-                    Reuse::Kept => "what the build before it made".to_owned(),
-                    Reuse::Dependencies(why) => format!(
-                        "packages from elsewhere; the project's own were built again, because {why}"
-                    ),
-                    Reuse::Emptied(why) => {
-                        format!("nothing: everything was built again, because {why}")
-                    }
-                }),
             errors: count(TaskSeverity::Error),
             warnings: count(TaskSeverity::Warning),
             problems: Vec::new(),
@@ -1091,7 +1142,6 @@ impl Ide {
             .artifacts
             .iter()
             .find(|a| a.target == kept.target && a.kind == kept.kind && !a.test);
-        report.fresh = artifact.is_some_and(|a| a.fresh);
         let (state, reason) = match &view.state {
             RunState::Exited { success: true, .. } => match artifact {
                 Some(a) if a.executable == kept.program => ("built", None),
@@ -1344,11 +1394,8 @@ impl Ide {
         session: AgentSessionId,
         configuration: &str,
     ) -> Option<ProgramCheck> {
-        self.session_builds(session)?
-            .looks
-            .get(configuration)?
-            .1
-            .now()
+        let looking = &self.session_builds(session)?.looks.get(configuration)?.1;
+        looking.now().map(ProgramCheck::for_an_agent)
     }
 
     /// Refuse to start a program an agent built and something else wrote
@@ -1364,7 +1411,7 @@ impl Ide {
         else {
             return Ok(None);
         };
-        let Some(check) = looking.now() else {
+        let Some(check) = looking.now().map(ProgramCheck::for_an_agent) else {
             return Err("the program was still being looked at; ask again".into());
         };
         if check.replaced {

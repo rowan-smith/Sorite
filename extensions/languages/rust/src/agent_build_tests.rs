@@ -312,8 +312,16 @@ fn the_command_builds_the_launched_program_and_nothing_else() {
             own.display()
         )
     };
-    let args = |b: AgentBuild| b.plan.invocation.args.join(" ");
-    assert_eq!(args(m.app()), to("build --frozen -p app --bin app"));
+    // The package by its place: others can have its name.
+    let folder = m.root().join("crates/app");
+    let place = folder.to_str().unwrap().replace('\\', "/");
+    let place = format!("file:///{}#app", place.trim_start_matches('/'));
+    let args = |b: AgentBuild| {
+        let args = b.plan.invocation.args.join(" ");
+        assert!(args.contains(&place), "{args}");
+        args.replace(&place, "PLACE")
+    };
+    assert_eq!(args(m.app()), to("build --frozen -p PLACE --bin app"));
     let built = m.build(&format!("target/release/{}", exe("app"))).unwrap();
     assert_eq!((built.target.as_str(), built.kind.as_str()), ("app", "bin"));
     // Never the person's own output folder.
@@ -322,7 +330,7 @@ fn the_command_builds_the_launched_program_and_nothing_else() {
     assert_eq!(built.plan.invocation.env["CARGO_INCREMENTAL"], "0");
     assert_eq!(
         args(built),
-        to("build --frozen -p app --bin app --profile release")
+        to("build --frozen -p PLACE --bin app --profile release")
     );
     for (program, why) in [
         ("target/debug/other", "no package"),
@@ -547,4 +555,30 @@ fn a_tool_that_is_not_there_yet_is_refused() {
         let built = m.build(&format!("target/debug/{}", exe("app")));
         assert_eq!(built.is_err(), refused, "{variable}: {:?}", built.err());
     }
+}
+
+/// Cargo's own escapes are left to Cargo: versions differ in them.
+#[cfg(unix)]
+#[test]
+fn a_package_is_named_by_its_place() {
+    let named = |folder: &str| spec(Path::new(folder), "app");
+    assert_eq!(named("/a b/x").as_deref(), Some("file:///a b/x#app"));
+    assert_eq!(
+        named("/50%/a#b/c?\\d").as_deref(),
+        Some("file:///50%25/a%23b/c%3F%5Cd#app")
+    );
+    assert_eq!(named("/a\nb"), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_package_is_named_by_its_place() {
+    let named = |folder: &str| spec(Path::new(folder), "app");
+    let expected = Some("file:///C:/a b/x#app");
+    assert_eq!(named(r"C:\a b\x").as_deref(), expected);
+    assert_eq!(named(r"\\?\C:\a b\x").as_deref(), expected);
+    assert_eq!(
+        named(r"\\server\share\x").as_deref(),
+        Some("file://server/share/x#app")
+    );
 }

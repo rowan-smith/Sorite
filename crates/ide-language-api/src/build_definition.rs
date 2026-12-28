@@ -99,28 +99,16 @@ pub struct AgentBuild {
 }
 
 /// What a build tool leaves in the folder an agent's builds write to
-/// (contract 3.51). The host knows which files are not what they were; only
-/// the provider knows its tool's names. Reads and removes files below
-/// `output`, never elsewhere, and runs nothing.
+/// (contract 3.52). The host knows which files are there; only the provider
+/// knows its tool's names. Reads files below `output`, never elsewhere,
+/// changes none and runs nothing.
 pub trait BuildResults: std::fmt::Debug + Send + Sync {
-    /// The first of `changed`, the files that a build changed, added or
-    /// removed, which it did not have to touch. `made` is what the tool
-    /// said it made ([`crate::task::ParsedItem::Made`]); `finished` whether
-    /// it ended without errors. What the provider cannot tell counts as
-    /// not explained.
-    fn unexplained(
-        &self,
-        output: &Path,
-        changed: &[PathBuf],
-        made: &[PathBuf],
-        finished: bool,
-    ) -> Option<PathBuf>;
-
-    /// Have the next build make every package of the project again and run
-    /// its build-time code, whatever the times of its files say; what comes
-    /// from elsewhere stays. `changed` are files of the project. `false`:
-    /// that is not enough for them, and everything has to go.
-    fn forget_project(&self, output: &Path, changed: &[PathBuf]) -> Result<bool, String>;
+    /// The first of `files`, all that is in `output` after a build that
+    /// began with an empty folder and ended without errors, which is not
+    /// from a step of that build. `made` is what the tool said it made
+    /// ([`crate::task::ParsedItem::Made`]). What the provider cannot tell
+    /// counts as not explained.
+    fn unexplained(&self, output: &Path, files: &[PathBuf], made: &[PathBuf]) -> Option<PathBuf>;
 }
 
 /// A test run an agent may start, under the same terms.
