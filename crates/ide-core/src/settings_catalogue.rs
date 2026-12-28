@@ -377,6 +377,12 @@ const META: &[Meta] = &[
         C::Languages,
         Live,
     ),
+    meta(
+        "experiments.servers_load_less",
+        "Language servers load less ahead (experimental)",
+        C::Languages,
+        Live,
+    ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
     meta(
         "experiments.change_impact",
@@ -1170,6 +1176,9 @@ impl Ide {
             .then(|| self.hidden_diagnostics());
         self.settings = next;
         self.ai_workbench_sync();
+        if key == "experiments.servers_load_less" {
+            self.reconfigure_all_services();
+        }
         if let Some(hidden) = owners {
             self.feature_owners_changed(&hidden);
         }

@@ -78,7 +78,8 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED)
                 .with_open_project(use_toolchain)
-                .with_selection(apply_selection),
+                .with_selection(apply_selection)
+                .with_less_ahead(less_ahead),
         ),
         Arc::new(ide_language_api::embedded::LiteralsProvider::new(
             "sorite.rust/literals",
@@ -144,6 +145,20 @@ pub fn apply_selection(
     vec!["project.variant".to_owned()]
 }
 
+/// rust-analyzer without `cachePriming`: it does not work out the names of
+/// every crate before the first question. Measured on Sorite's own code
+/// (P4H-010): half the memory and less than half the processor time once it
+/// is ready, the same answers, and a first Find References that takes 13 s
+/// where it took 3 s.
+fn less_ahead(server: &mut ServerConfig) {
+    let off = serde_json::json!({ "cachePriming": { "enable": false } });
+    merge(&mut server.initialization_options, off.clone());
+    merge(
+        &mut server.settings,
+        serde_json::json!({ "rust-analyzer": off }),
+    );
+}
+
 /// Merge `extra` into `into` (objects key by key).
 fn merge(into: &mut Option<serde_json::Value>, extra: serde_json::Value) {
     fn deep(a: &mut serde_json::Value, b: serde_json::Value) {
@@ -175,6 +190,21 @@ fn read_small_toml(path: &std::path::Path) -> Option<toml::Table> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loading_less_ahead_keeps_the_other_options() {
+        let mut server = super::rust_analyzer();
+        server.initialization_options = Some(serde_json::json!({ "cargo": { "features": ["a"] } }));
+        super::less_ahead(&mut server);
+        assert_eq!(
+            server.initialization_options.unwrap(),
+            serde_json::json!({ "cargo": { "features": ["a"] }, "cachePriming": { "enable": false } })
+        );
+        assert_eq!(
+            server.settings.unwrap()["rust-analyzer"]["cachePriming"]["enable"],
+            false
+        );
+    }
+
     #[test]
     fn rust_analyzer_inherits_the_cargo_and_rustup_variables_only() {
         let server = super::rust_analyzer();

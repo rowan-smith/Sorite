@@ -30,8 +30,10 @@ pub(crate) fn pressure(available: u64, total: u64) -> Option<MemoryPressure> {
     })
 }
 
+/// Free against total memory, from a small text the kernel makes: cheap
+/// enough for any thread, but read it only when something depends on it.
 #[cfg(target_os = "linux")]
-fn memory() -> Option<MemoryPressure> {
+pub(crate) fn memory() -> Option<MemoryPressure> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     let field = |name: &str| -> Option<u64> {
         text.lines()
@@ -45,7 +47,7 @@ fn memory() -> Option<MemoryPressure> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn memory() -> Option<MemoryPressure> {
+pub(crate) fn memory() -> Option<MemoryPressure> {
     None
 }
 

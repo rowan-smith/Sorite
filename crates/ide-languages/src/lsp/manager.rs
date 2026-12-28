@@ -39,6 +39,7 @@ use ide_process::{Decision, ExecutionTarget, ServicePolicy, Stop, Supervision, S
 use super::client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 use super::inbox::{InboundBudget, Inbox, Terminal};
 use super::semantic::{SemanticOp, SemanticRequest, SemanticResponse, TriggerCharacters};
+use super::start_watch::{self, CpuProbe, StartWatch, Verdict};
 use super::{ServerConfig, path_to_uri};
 use crate::{Capability, CapabilitySet};
 
@@ -60,7 +61,12 @@ pub struct ResourcePolicy {
     /// Automatic restarts after crashes before giving up.
     pub max_restarts: u32,
     pub restart_backoff: Duration,
+    /// How long a server may take to answer `initialize` when it does
+    /// nothing visible.
     pub init_timeout: Duration,
+    /// The same for one that is at work (P4H-010): uses the processor or
+    /// writes something.
+    pub init_limit: Duration,
     /// How long a server that announces when its project is loaded
     /// ([`super::ServerStartup::ready`]) may take after `initialize`.
     pub project_load_timeout: Duration,
@@ -91,7 +97,10 @@ impl ResourcePolicy {
             PendingKind::Semantic { op, .. } if op.is_search() => return None,
             // The starting service's own deadline ends it, with the
             // server's last output; an answer before that still counts.
-            PendingKind::Initialize => self.init_timeout.max(self.request_timeout),
+            PendingKind::Initialize => self
+                .init_limit
+                .max(self.init_timeout)
+                .max(self.request_timeout),
             PendingKind::Command { .. } => self.command_timeout.max(self.request_timeout),
             // Asked for by the person, cancellable, and the first answer
             // compiles the project.
@@ -102,6 +111,10 @@ impl ResourcePolicy {
             } => self.command_timeout.max(self.request_timeout),
             _ => self.request_timeout,
         })
+    }
+
+    fn start_watch(&self) -> StartWatch {
+        StartWatch::new(Instant::now(), self.init_timeout, self.init_limit)
     }
 
     /// The shared supervised-service policy with this policy's restart
@@ -123,6 +136,7 @@ impl Default for ResourcePolicy {
             max_restarts: 3,
             restart_backoff: Duration::from_secs(2),
             init_timeout: Duration::from_secs(60),
+            init_limit: Duration::from_secs(300),
             project_load_timeout: Duration::from_secs(600),
             request_timeout: Duration::from_secs(10),
             command_timeout: Duration::from_secs(60),
@@ -142,6 +156,17 @@ pub struct ServiceKey {
     /// Where the server runs (PF-011). Only `Local` starts; a service of
     /// any other target is refused at launch, never run here instead.
     pub target: ExecutionTarget,
+}
+
+/// What a running service is used for ([`LanguageServiceManager::uses`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceUse {
+    pub key: ServiceKey,
+    pub ready_since: Instant,
+    pub has_documents: bool,
+    /// A request is unanswered, or something such as a debug session holds
+    /// the server.
+    pub waited_for: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +250,9 @@ pub enum ManagerEvent {
         generation: u64,
         result: Result<Value, String>,
     },
+    /// The server is past its ordinary time to start and goes on because
+    /// it is at work ([`LanguageServiceManager::is_starting_slowly`]).
+    StartingSlowly { key: ServiceKey },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
     /// The server sent an edit (`workspace/applyEdit`). It was not
@@ -346,7 +374,10 @@ struct Service {
     supervision: Supervision,
     /// Stderr lines of this connection already reported as `Log`.
     stderr_seen: u64,
-    started_at: Instant,
+    /// Whether it still starts or hangs, until `initialize` is answered.
+    start: StartWatch,
+    /// Messages received from this process.
+    heard: u64,
     /// Initialised and loading its project since then: still `Starting`
     /// until the server says it is loaded ([`super::ServerStartup::ready`]).
     loading_since: Option<Instant>,
@@ -357,6 +388,8 @@ struct Service {
     /// The check it runs after a save (contract 3.31).
     save_check: super::save_check::Tracker,
     stop_deadline: Option<Instant>,
+    /// When it last became usable.
+    ready_since: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
     /// The `serverInfo` name and version from `initialize`, when sent.
     server_info: Option<(String, Option<String>)>,
@@ -419,18 +452,19 @@ fn retire(service: &mut Service, reason: &str, events: &mut Vec<ManagerEvent>) {
 }
 
 impl Service {
-    /// When a starting service has taken too long: to initialise, or to
-    /// load its project.
+    /// When a starting service may have taken too long: to initialise, or
+    /// to load its project.
     fn start_deadline(&self, policy: &ResourcePolicy) -> Instant {
         match self.loading_since {
             Some(since) => since + policy.project_load_timeout,
-            None => self.started_at + policy.init_timeout,
+            None => self.start.deadline(),
         }
     }
 
     /// Initialised, and loaded where the server says so: usable now.
     fn became_ready(&mut self, events: &mut Vec<ManagerEvent>) {
         self.loading_since = None;
+        self.ready_since = Some(Instant::now());
         self.state = ServiceState::Running;
         if self.documents.is_empty() {
             self.idle_since = Some(Instant::now());
@@ -618,6 +652,7 @@ pub struct LanguageServiceManager {
     policy: ResourcePolicy,
     services: HashMap<ServiceKey, Service>,
     waker: Waker,
+    cpu_probe: Option<CpuProbe>,
     /// Round-robin start position for fair polling.
     poll_cursor: usize,
     /// Events left in a queue after the last poll's budget ran out.
@@ -678,6 +713,7 @@ impl LanguageServiceManager {
             outbox: Vec::new(),
             queued: Vec::new(),
             waker: Arc::new(waker),
+            cpu_probe: None,
             next_generation: 0,
             #[cfg(test)]
             wait_for_the_end_first: false,
@@ -724,6 +760,26 @@ impl LanguageServiceManager {
             .collect();
         statuses.sort_by(|a, b| a.key.cmp(&b.key));
         statuses
+    }
+
+    /// What each running service is used for, by key.
+    pub fn uses(&self) -> Vec<ServiceUse> {
+        let mut uses: Vec<_> = self
+            .services
+            .iter()
+            .filter(|(_, s)| s.state == ServiceState::Running)
+            .filter_map(|(key, s)| {
+                Some(ServiceUse {
+                    key: key.clone(),
+                    ready_since: s.ready_since?,
+                    has_documents: !s.documents.is_empty(),
+                    waited_for: s.holds > 0
+                        || s.client.as_ref().is_some_and(|c| c.pending_count() > 0),
+                })
+            })
+            .collect();
+        uses.sort_by(|a, b| a.key.cmp(&b.key));
+        uses
     }
 
     /// The executables of services with a live process (starting,
@@ -1339,6 +1395,19 @@ impl LanguageServiceManager {
     }
 
     /// The state of the server at `key`, if it is known.
+    /// Whether the server at `key` still starts after its ordinary time.
+    pub fn is_starting_slowly(&self, key: &ServiceKey) -> bool {
+        self.services
+            .get(key)
+            .is_some_and(|s| s.state == ServiceState::Starting && s.start.is_late())
+    }
+
+    /// How the processor time of a server is read; where this gives
+    /// nothing, its process tree is asked (Windows).
+    pub fn set_cpu_probe(&mut self, probe: CpuProbe) {
+        self.cpu_probe = Some(probe);
+    }
+
     pub fn state(&self, key: &ServiceKey) -> Option<&ServiceState> {
         self.services.get(key).map(|s| &s.state)
     }
@@ -1586,6 +1655,9 @@ impl LanguageServiceManager {
                 if let Some((generation, (event, reservation))) = next {
                     handled += 1;
                     progressed = true;
+                    if let Some(service) = self.services.get_mut(key) {
+                        service.heard += 1;
+                    }
                     self.handle_transport(key, generation, event, &mut events);
                     // The event's memory is released once it is applied.
                     drop(reservation);
@@ -1770,12 +1842,14 @@ impl LanguageServiceManager {
                         holds: 0,
                         supervision: Supervision::new(),
                         stderr_seen: 0,
-                        started_at: Instant::now(),
+                        start: self.policy.start_watch(),
+                        heard: 0,
                         loading_since: None,
                         extension: Default::default(),
                         readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
                         save_check: super::save_check::Tracker::new(&config.save_check),
                         stop_deadline: None,
+                        ready_since: None,
                         capabilities: None,
                         server_info: None,
                         pulls: HashMap::new(),
@@ -1833,12 +1907,14 @@ impl LanguageServiceManager {
                 supervision
             },
             stderr_seen: 0,
-            started_at: Instant::now(),
+            start: self.policy.start_watch(),
+            heard: 0,
             loading_since: None,
             extension: Default::default(),
             readiness: super::readiness::Tracker::new(&config.readiness, &config.id),
             save_check: super::save_check::Tracker::new(&config.save_check),
             stop_deadline: None,
+            ready_since: None,
             capabilities: None,
             server_info: None,
             pulls: HashMap::new(),
@@ -2302,7 +2378,26 @@ impl LanguageServiceManager {
                     }
                 }
                 ServiceState::Starting => {
-                    if now > service.start_deadline(&policy) {
+                    let too_long = if service.loading_since.is_some() {
+                        now > service.start_deadline(&policy)
+                    } else {
+                        let was_late = service.start.is_late();
+                        let heard = service.stderr_seen + service.heard;
+                        let pid = service.client.as_ref().and_then(LspClient::pid);
+                        let verdict = service.start.step(now, heard, || {
+                            start_watch::read_cpu(
+                                pid,
+                                self.supervisor.clone(),
+                                self.cpu_probe.clone(),
+                                Arc::clone(&self.waker),
+                            )
+                        });
+                        if verdict == Verdict::Working && !was_late {
+                            events.push(ManagerEvent::StartingSlowly { key: key.clone() });
+                        }
+                        verdict == Verdict::GiveUp
+                    };
+                    if too_long {
                         // What the server last wrote says why (a missing
                         // runtime, a locked index, a slow import).
                         let tail: Vec<String> = service

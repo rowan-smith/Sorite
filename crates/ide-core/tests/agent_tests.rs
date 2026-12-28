@@ -280,6 +280,54 @@ fn the_persons_runs_are_never_touched() {
     finish(&mut f.ide, person);
 }
 
+/// P4H-010: with two agents at work, one tests at a time, and what each
+/// agent's programs used is counted for that agent alone, over the whole
+/// tree, also once they ended.
+#[test]
+fn two_agents_test_in_turn_and_each_is_counted_for_itself() {
+    let mut f = agent_fixture();
+    results(&f, &["SLEEP 5000", "PASS cart.spect::adds"]);
+    f.ide
+        .set_setting(
+            "ai.agent.limits.processes",
+            &ide_core::settings_catalogue::SettingScope::Application,
+            7.into(),
+        )
+        .unwrap();
+    let first = approve_for(&mut f, &[SHOP], RUN);
+    let second = approve_for(&mut f, &[SHOP], RUN + 1);
+    let (a, b) = (session_of(&first), session_of(&second));
+    let run = f
+        .ide
+        .agent_tests_run(&first, SHOP, &[id("adds")], false)
+        .unwrap();
+    let why = reason(f.ide.agent_tests_run(&second, SHOP, &[id("adds")], false));
+    assert!(why.contains("already running"), "{why}");
+    wait(&mut f.ide, "a sample of the first agent", |ide| {
+        ide.agent_program_use(a)
+            .is_some_and(|u| u.trees == 1 && u.now.memory_bytes.is_some())
+    });
+    // Held to what the person set, not to the built-in limits.
+    let share = f.ide.agent_program_use(a).unwrap().budget;
+    assert_eq!(share.limits.processes, Some(7));
+    assert_eq!(f.ide.agent_program_use(b), None);
+    f.ide.agent_tests_cancel(&first, run).unwrap();
+    finish(&mut f.ide, TestRunId(run));
+
+    let run = f
+        .ide
+        .agent_tests_run(&second, SHOP, &[id("adds")], false)
+        .unwrap();
+    wait(&mut f.ide, "a sample of the second agent", |ide| {
+        ide.agent_program_use(b).is_some_and(|u| u.trees == 1)
+    });
+    let ended = f.ide.agent_program_use(a).expect("remembered");
+    assert_eq!(ended.trees, 0);
+    assert!(ended.peak_memory_bytes.is_some_and(|m| m > 0), "{ended:?}");
+    f.ide.agent_tests_cancel(&second, run).unwrap();
+    finish(&mut f.ide, TestRunId(run));
+}
+
 #[test]
 fn cleanup_ends_the_sessions_own_runs() {
     let mut f = agent_fixture();

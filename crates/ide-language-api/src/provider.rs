@@ -140,7 +140,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`crate::build_definition::BuildDefinition::settings`]).
 /// 3.55 had it name the manifests that a program was built with; since 3.56
 /// the parser does, from the tool's own words
-/// ([`crate::task::ParsedItem::Made`]).
+/// ([`crate::task::ParsedItem::Made`]). 3.57 added a server's launch that
+/// loads less ahead ([`LanguageProvider::load_less_ahead`]), P4H-010.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -149,7 +150,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 56);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 57);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1051,6 +1052,16 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _server: &mut crate::server::ServerConfig,
     ) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Change the language server's launch so that it loads less before it
+    /// is asked, for the person's experiment "load less ahead": less memory
+    /// and processor time after a start, a slower first answer about the
+    /// whole project. Answers must stay the same. Returns whether the
+    /// server has such a mode; without one the launch is left as it is.
+    /// Contract 3.57.
+    fn load_less_ahead(&self, _server: &mut crate::server::ServerConfig) -> bool {
+        false
     }
 
     /// Tell the language server which project to open, for servers that do

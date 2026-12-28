@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::LanguageId;
+use ide_core::languages::lsp::semantic::CompletionTrigger;
 use ide_core::languages::lsp::{Readiness, ServerConfig, ServerReadiness, ServiceState};
 use ide_core::text::{EditCommand, Selection};
 use ide_core::{Ide, IdeEvent, IdeOptions, SemanticStatus};
@@ -366,6 +367,98 @@ fn a_restarted_server_must_report_readiness_again() {
     assert!(rename(&mut f, main).is_err());
 }
 
+/// P4H-010: a server that takes long to start holds nothing up. Typing,
+/// undo and saving work before it answers, asking it something does not wait
+/// for it, and it then gets the text as it is by now.
+#[test]
+fn editing_goes_on_while_a_server_starts() {
+    let mut f = fixture(
+        &["--semantic", "--delay", "initialize=3000"],
+        ServerReadiness::Running,
+    );
+    let main = f.ide.open_file(&f.root.join("src/main.rs")).unwrap();
+    let starting = |ide: &Ide| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Starting,
+                ..
+            }
+        )
+    };
+    poll_until(&mut f.ide, "the server to start", |ide, _| starting(ide));
+    caret_after(&mut f.ide, main, "helper();\n");
+    type_text(&mut f.ide, main, "    // gone\n");
+    f.ide.undo(main);
+    type_text(&mut f.ide, main, "    // LINT typed early\n");
+    f.ide.save(main).unwrap();
+    poll_until(&mut f.ide, "the save", |ide, _| {
+        !ide.document(main).unwrap().is_dirty()
+    });
+    // Asking for what only the server knows is refused or waits; it does
+    // not hold the thread that asked.
+    let _ = f.ide.request_completion(main, CompletionTrigger::Invoked);
+    f.ide.poll(Instant::now());
+    assert!(starting(&f.ide), "all of that before the server answered");
+    let saved = fs::read_to_string(f.root.join("src/main.rs")).unwrap();
+    assert!(saved.contains("typed early"), "{saved}");
+
+    poll_until(
+        &mut f.ide,
+        "what the server says of the new text",
+        |ide, _| {
+            let doc = ide.document(main).unwrap();
+            doc.diagnostics
+                .iter()
+                .any(|d| doc.text.slice_to_string(d.range.clone()).contains("LINT"))
+        },
+    );
+}
+
+/// P4H-010: the experiment under which servers load less ahead starts the
+/// servers that have such a mode again, both ways; setting what is already
+/// so restarts nothing.
+#[test]
+fn loading_less_ahead_restarts_the_server_and_can_be_taken_back() {
+    use ide_core::settings_catalogue::SettingScope;
+    let mut f = fixture(&["--semantic"], ServerReadiness::Running);
+    let main = open(&mut f, "src/main.rs");
+    let pid = |ide: &Ide| {
+        let statuses = ide.service_statuses();
+        assert_eq!(statuses.len(), 1);
+        (statuses[0].state == ServiceState::Running)
+            .then_some(statuses[0].pid)
+            .flatten()
+    };
+    poll_until(&mut f.ide, "the server", |ide, _| pid(ide).is_some());
+    let first = pid(&f.ide);
+    let set = |ide: &mut Ide, on: bool| {
+        ide.set_setting(
+            "experiments.servers_load_less",
+            &SettingScope::Application,
+            serde_json::Value::Bool(on),
+        )
+        .unwrap();
+    };
+    // Its value now: nothing to do.
+    set(&mut f.ide, false);
+    f.ide.poll(Instant::now());
+    assert_eq!(pid(&f.ide), first);
+    set(&mut f.ide, true);
+    poll_until(&mut f.ide, "the server with less ahead", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != first)
+    });
+    let second = pid(&f.ide);
+    set(&mut f.ide, false);
+    poll_until(&mut f.ide, "the server as before", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != second)
+    });
+    assert!(matches!(
+        f.ide.language_status(main).semantic,
+        SemanticStatus::Service { .. }
+    ));
+}
+
 /// P4-040: a question that finds no answer in time says that the server is
 /// still reading the project and how to wait for it. Before, it said only
 /// that the time ran out, which reads as a failure of the question.
@@ -451,6 +544,183 @@ fn a_question_that_runs_out_of_time_while_the_server_loads_says_so() {
     mark(&mut f, lib, "FINISH_LOADING", true);
     let why = ask(&mut f);
     assert_eq!(why.message, "the call ran past its time limit");
+}
+
+/// P4H-010: with memory short, the server of files that have been hidden
+/// for a while stops, keeps their unsaved text, and is back as soon as one
+/// is shown.
+#[test]
+fn a_server_of_hidden_files_gives_way_to_short_memory_and_comes_back() {
+    use ide_core::indexing::governor::MemoryPressure;
+    let mut f = fixture(&[], ServerReadiness::Running);
+    fs::write(f.root.join("notes.txt"), "notes\n").unwrap();
+    let main = open(&mut f, "src/main.rs");
+    f.ide.open_file(&f.root.join("notes.txt")).unwrap();
+    type_text(&mut f.ide, main, "// unsaved\n");
+    let show = |f: &mut Fixture, name: &str| {
+        let path = f.root.join(name);
+        f.ide
+            .set_indexing_focus(Some(&path), std::slice::from_ref(&path));
+    };
+    let running = |ide: &Ide| {
+        matches!(
+            ide.language_status(main).semantic,
+            SemanticStatus::Service {
+                state: ServiceState::Running,
+                ..
+            }
+        )
+    };
+    let start = Instant::now();
+    let after = |s: u64| start + Duration::from_secs(s);
+    f.ide.pretend_memory_pressure(MemoryPressure::Critical);
+
+    // On screen: it stays, however long.
+    show(&mut f, "src/main.rs");
+    f.ide.reclaim_at(after(10_000));
+    assert!(running(&f.ide));
+
+    // Hidden: it stays for five minutes, and while memory is only getting
+    // short.
+    show(&mut f, "notes.txt");
+    f.ide.reclaim_at(after(20_000));
+    f.ide.reclaim_at(after(20_299));
+    f.ide.pretend_memory_pressure(MemoryPressure::Elevated);
+    f.ide.reclaim_at(after(20_900));
+    assert!(running(&f.ide));
+    f.ide.pretend_memory_pressure(MemoryPressure::Critical);
+    f.ide.reclaim_at(after(20_901));
+    let events = poll_until(&mut f.ide, "the server to stop", |ide, _| !running(ide));
+    let said = |events: &[IdeEvent]| {
+        events.iter().any(
+            |e| matches!(e, IdeEvent::Notice(n) if format!("{n:?}").contains("Memory is short")),
+        )
+    };
+    if !said(&events) {
+        poll_until(&mut f.ide, "the notice", |_, events| said(events));
+    }
+    // Nothing brings it back while the file is hidden.
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!running(&f.ide));
+    assert!(
+        f.ide
+            .document(main)
+            .unwrap()
+            .text
+            .text()
+            .contains("// unsaved")
+    );
+
+    show(&mut f, "src/main.rs");
+    poll_until(&mut f.ide, "the server to come back", |ide, _| running(ide));
+}
+
+/// Measurement (P4H-010, contention): how long a real server takes to be
+/// ready, to report an error typed into the open file and to complete a name
+/// while other programs keep the processors busy, and the longest time that
+/// Sorite's own thread was held meanwhile. `SORITE_INDEX_CORPUS` and
+/// `SORITE_INDEX_FILE` as below; `SORITE_LOAD` names the program to run
+/// beside it and its arguments (JSON list, `{n}` is the copy's number),
+/// started again whenever it ends; `SORITE_LOAD_COPIES` how many at once.
+#[test]
+#[ignore = "requires a language server and a corpus entry"]
+fn measure_a_server_that_starts_beside_builds() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let corpus = std::env::var_os("SORITE_INDEX_CORPUS").expect("SORITE_INDEX_CORPUS");
+    let file = std::env::var("SORITE_INDEX_FILE").expect("SORITE_INDEX_FILE");
+    let load: Vec<String> =
+        serde_json::from_str(&std::env::var("SORITE_LOAD").expect("SORITE_LOAD")).unwrap();
+    let copies: Vec<usize> = std::env::var("SORITE_LOAD_COPIES")
+        .unwrap_or_else(|_| "0,1,4".into())
+        .split(',')
+        .map(|n| n.parse().unwrap())
+        .collect();
+    let root = ide_core::workspace::canonicalize(std::path::Path::new(&corpus)).unwrap();
+    for copies in copies {
+        let stop = Arc::new(AtomicBool::new(false));
+        let builds: Vec<_> = (0..copies)
+            .map(|n| {
+                let (stop, load) = (stop.clone(), load.clone());
+                std::thread::spawn(move || {
+                    let args = load[1..].iter().map(|a| a.replace("{n}", &n.to_string()));
+                    let args: Vec<String> = args.collect();
+                    let mut ran = 0;
+                    while !stop.load(Ordering::SeqCst) {
+                        let mut build = Command::new(&load[0])
+                            .args(&args)
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                            .unwrap();
+                        ran += 1;
+                        while build.try_wait().unwrap().is_none() {
+                            if stop.load(Ordering::SeqCst) {
+                                let _ = build.kill();
+                            }
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                    }
+                    ran
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(if copies > 0 { 2 } else { 0 }));
+        let dir = tempfile::tempdir().unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
+        let began = Instant::now();
+        ide.open_workspace(&root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        let doc = ide.open_file(&root.join(&file)).unwrap();
+        let mut held = Duration::ZERO;
+        let mut wait = |ide: &mut Ide, what: &str, done: &mut dyn FnMut(&mut Ide) -> bool| {
+            loop {
+                assert!(began.elapsed() < Duration::from_secs(600), "{what}");
+                let at = Instant::now();
+                ide.poll(at);
+                held = held.max(at.elapsed());
+                if done(ide) {
+                    return began.elapsed();
+                }
+                ide.wait_for_background(Duration::from_millis(5));
+            }
+        };
+        let ready = wait(&mut ide, "ready", &mut |ide| {
+            ide.document_readiness(doc)
+                .is_some_and(|s| s.state.is_ready())
+        });
+        let before = ide.document(doc).unwrap().diagnostics.len();
+        let end = ide.document(doc).unwrap().text.len_chars();
+        ide.set_selection(doc, Selection::caret(end));
+        type_text(&mut ide, doc, "\nfn sorite_probe() -> i32 { \"\" }\n");
+        let asked = began.elapsed();
+        let error = wait(&mut ide, "an error", &mut |ide| {
+            ide.document(doc).unwrap().diagnostics.len() > before
+        });
+        type_text(&mut ide, doc, "fn sorite_other() { sorite_pro");
+        ide.request_completion(doc, CompletionTrigger::Invoked)
+            .unwrap();
+        let again = began.elapsed();
+        let completed = wait(&mut ide, "a completion", &mut |ide| {
+            ide.completion().is_some_and(|v| {
+                v.entries
+                    .iter()
+                    .any(|e| e.label.starts_with("sorite_probe"))
+            })
+        });
+        stop.store(true, Ordering::SeqCst);
+        let ran: usize = builds.into_iter().map(|b| b.join().unwrap()).sum();
+        println!(
+            "beside {copies} builds ({ran} started): ready {ready:.1?}, error {:.1?}, completion {:.1?}, longest hold {held:.1?}",
+            error.saturating_sub(asked),
+            completed.saturating_sub(again),
+        );
+        ide.shutdown();
+    }
 }
 
 /// Measurement (P4H-009): how long a real server takes to load a project

@@ -101,3 +101,8 @@ Include P4-037 managed durable tool store/download cache and P4-037A bounded run
 
 - The window makes three lists again for each picture: test projects, dependency projects and run targets.
 - Memory of the agents' and skills' pages after they are closed was not measured.
+
+## From P4H-010 (2026-12-28)
+
+- Embedded regions (amendments of 2026-12-16 to P4H-010): the region sets of the syntax worker, analysis results (64 for a document, 256 in all) and region jobs; that they go when a document closes or an extension is disabled.
+- What the resource monitor costs hidden and shown, with several views and compound runs; what a profiler or counter collector adds to the program; what the catalogue of recommended extensions costs (amendments of 2026-12-17 and 2026-12-23 to P4H-010).

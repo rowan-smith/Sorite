@@ -12,6 +12,7 @@ mod manager;
 pub mod readiness;
 pub mod save_check;
 pub mod semantic;
+mod start_watch;
 mod uri;
 
 pub use client::{
@@ -20,8 +21,9 @@ pub use client::{
 pub use inbox::{InboundBudget, Terminal};
 pub use manager::{
     LanguageServiceManager, LogLevel, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey,
-    ServiceState, ServiceStatus,
+    ServiceState, ServiceStatus, ServiceUse,
 };
+pub use start_watch::CpuProbe;
 pub use uri::{normalize_uri, path_to_uri, uri_to_path};
 
 pub use ide_process::ExecutionTarget;

@@ -186,6 +186,9 @@ pub struct OpenDocument {
     /// attached again (by discovery, trust or root changes) until that
     /// service, or every service, is restarted.
     pub(crate) unloaded: Option<ServiceKey>,
+    /// Its language service gave way when memory was short: it is attached
+    /// again when the document is shown.
+    pub(crate) reclaimed: bool,
     /// The version last loaded or saved; `None` before the first save.
     pub(crate) fingerprint: Option<Fingerprint>,
     pub disk_state: DiskState,

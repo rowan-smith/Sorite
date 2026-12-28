@@ -101,6 +101,22 @@ Nothing of this exists until the first agent-held tree starts: no thread, no pro
 
 :::
 
+## Who gives way {#gives-way}
+
+Builds, checks, restores and test runs give way with everything they start (`ProcessSpec::gives_way`), so that they cannot starve Sorite or a language server that starts. On Linux and macOS their process group gets nice 10; on Windows their job runs below normal priority. They have every processor that nothing else wants. Programs you run or debug, terminals and language servers keep normal priority. [Measured](../roadmap/phase-4h-validation.md#p4h-010-builds): beside four builds, rust-analyzer is ready after 24 s, where it took 58 s.
+
+A build daemon that such a build starts (Gradle, MSBuild) keeps the lower priority for later builds.
+
+## When Sorite itself is killed {#sorite-killed}
+
+| Programs | Linux, macOS | Windows |
+|---|---|---|
+| Of agents | Their supervisor removes the tree | Their job ends them |
+| Language servers | Their input ends, and they end by themselves: rust-analyzer, Pyright and the TypeScript server within 2 s | Their job ends them |
+| Tasks and programs you run | They go on, like programs started in a terminal that was detached; Sorite does not find them again | Their job ends them |
+
+`when_sorite_is_killed_its_language_server_ends` checks this with a stand-in server on every system. A server that hangs while its input ends would stay.
+
 ## Why no console windows
 
 The released Windows application is a GUI-subsystem program: it has no console. Windows gives a console program started by such a parent a new, visible console window, unless the parent asks for none. With Windows Terminal as the default terminal, each of those windows is a Windows Terminal window that takes focus; a program that has already exited shows `0x800700E8` (the pipe is being closed). Debug builds have a console, so developers never saw it.

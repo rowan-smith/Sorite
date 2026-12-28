@@ -352,3 +352,72 @@ fn hardened_paths_hold_together_in_one_session() {
     assert_eq!(ide.agent_scans_running(), 0);
     ide.shutdown();
 }
+
+/// Whether a process with this id runs, on every system.
+fn runs(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        alive(pid)
+    }
+    #[cfg(not(unix))]
+    {
+        let listed = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""))
+    }
+}
+
+/// P4H-010: when Sorite is killed, so that it can tidy up nothing, the
+/// language server it started ends too: its input ends, and on Windows its
+/// job does. The test starts itself again as the Sorite that is killed.
+#[test]
+fn when_sorite_is_killed_its_language_server_ends() {
+    use std::io::{BufRead, BufReader};
+    const FOLDER: &str = "SORITE_TEST_KILLED_FOLDER";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        let folder = PathBuf::from(folder);
+        let mut ide = Ide::new(options(&folder.join("config")));
+        ide.open_workspace(&folder.join("work")).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        ide.open_file(&folder.join("work/src/main.rs")).unwrap();
+        until(&mut ide, "the server", |ide| !ide.service_pids().is_empty());
+        println!("\nserver {}", ide.service_pids()[0]);
+        // Until it is killed; never for ever.
+        for _ in 0..600 {
+            ide.poll(Instant::now());
+            ide.wait_for_background(Duration::from_millis(100));
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(folder.join("work/src")).unwrap();
+    fs::write(folder.join("work/Cargo.toml"), "[package]\nname = \"w\"\n").unwrap();
+    fs::write(folder.join("work/src/main.rs"), "fn main() {}\n").unwrap();
+    // Built before the stand-in needs it.
+    built("ide-languages", "ide-fake-lsp");
+    let mut sorite = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "when_sorite_is_killed_its_language_server_ends"])
+        .arg("--nocapture")
+        .env(FOLDER, &folder)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server: u32 = BufReader::new(sorite.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix("server ")?.trim().parse().ok())
+        .expect("the server's process id");
+    let ran = runs(server);
+    sorite.kill().unwrap();
+    sorite.wait().unwrap();
+    assert!(ran, "the server ran before");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runs(server) {
+        assert!(Instant::now() < deadline, "the server outlived Sorite");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

@@ -516,6 +516,18 @@
     "type": "boolean"
   },
   {
+    "description": "Language servers load less before they are asked, where a server can (rust-analyzer). About half the memory after a start; the first Find References or rename in a large project takes several seconds longer. Off by default; changing it restarts those servers.",
+    "group": "Languages and Frameworks",
+    "key": "experiments.servers_load_less",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Language servers load less ahead (experimental)",
+    "type": "boolean"
+  },
+  {
     "default": [],
     "description": "The six colours, outermost first. Defaults come from the theme.",
     "extension": "sorite.rainbow-brackets",

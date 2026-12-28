@@ -89,6 +89,21 @@ pub fn sample_tree(root: u32, limit: usize) -> Option<(Vec<ProcessSample>, bool)
     imp::sample_tree(root, limit)
 }
 
+/// Processor time that `root` and its descendants have used so far, in
+/// nanoseconds; children that have ended are not in it. `None` where it
+/// cannot be read (on Windows the job of a process tree says it).
+pub fn tree_cpu_ns(root: u32) -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        use ide_sys::process_metrics as pm;
+        let (samples, _) = walk_tree(root, TREE_CPU_PROCESSES, &mut pm::read, &mut pm::children)?;
+        return samples.iter().map(|s| s.cpu_ns).sum();
+    }
+    imp::tree_cpu_ticks(root, TREE_CPU_PROCESSES).map(|t| t.saturating_mul(NS_PER_TICK))
+}
+
+/// Processes counted by [`tree_cpu_ns`].
+const TREE_CPU_PROCESSES: usize = 256;
+
 /// This process alone, in the measures its platform gives (Linux `/proc`,
 /// Windows and macOS E-06): what the measuring runs report about
 /// themselves where no process table can be walked.
@@ -435,6 +450,20 @@ mod imp {
         num(11).zip(num(12)).map(|(u, s)| u + s)
     }
 
+    pub fn tree_cpu_ticks(root: u32, limit: usize) -> Option<u64> {
+        let mut total = stat(root)?.1?;
+        let mut stack = children(root);
+        let mut seen = std::collections::HashSet::from([root]);
+        while let Some(pid) = stack.pop() {
+            if seen.len() >= limit || !seen.insert(pid) {
+                continue;
+            }
+            total += stat(pid).and_then(|s| s.1).unwrap_or(0);
+            stack.extend(children(pid));
+        }
+        Some(total)
+    }
+
     pub fn sample_tree(root: u32, limit: usize) -> Option<(Vec<super::ProcessSample>, bool)> {
         let mut out = vec![sample(root)?];
         let mut stack = children(root);
@@ -480,6 +509,10 @@ mod imp {
         None
     }
 
+    pub fn tree_cpu_ticks(_root: u32, _limit: usize) -> Option<u64> {
+        None
+    }
+
     pub fn sample_tree(_root: u32, _limit: usize) -> Option<(Vec<super::ProcessSample>, bool)> {
         None
     }
@@ -520,6 +553,19 @@ mod tests {
             "{tree:?}"
         );
         assert!(tree.total_rss_kib() >= tree.processes[0].rss_kib);
+    }
+
+    #[test]
+    fn a_trees_processor_time_grows_with_work() {
+        let own = std::process::id();
+        let before = super::tree_cpu_ns(own).unwrap();
+        let start = std::time::Instant::now();
+        let mut n = 0u64;
+        while start.elapsed() < std::time::Duration::from_millis(60) {
+            n = std::hint::black_box(n + 1);
+        }
+        assert!(super::tree_cpu_ns(own).unwrap() > before);
+        assert_eq!(super::tree_cpu_ns(u32::MAX), None);
     }
 
     #[test]

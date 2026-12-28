@@ -142,6 +142,9 @@ impl Ide {
         request: ListingRequest,
         holder: ide_process::Holder,
     ) -> Result<ArtifactId, String> {
+        if holder != ide_process::Holder::Person {
+            self.apply_agent_limits();
+        }
         if source
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))

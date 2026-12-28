@@ -129,6 +129,7 @@ pub use ide_contracts as contracts;
 pub use ide_extensions as extensions;
 pub use ide_languages as languages;
 /// The one outbound HTTP client and its request log (PF-012).
+pub use ide_process::budget::{self as process_budget, HolderUse};
 pub use ide_process::outbound;
 pub mod containment;
 pub use ide_schemas as schemas;

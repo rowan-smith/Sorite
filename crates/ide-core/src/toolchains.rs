@@ -794,6 +794,7 @@ impl Ide {
             }
         }
         let Some(project) = project else {
+            self.load_less_ahead(provider.as_deref(), &mut config);
             return config;
         };
         if let Some(provider) = &provider {
@@ -812,7 +813,42 @@ impl Ide {
         {
             provider.apply_selection(project, &selected, &mut config);
         }
+        self.load_less_ahead(provider.as_deref(), &mut config);
         config
+    }
+
+    /// The person's experiment `experiments.servers_load_less`, where the
+    /// server has such a mode.
+    fn load_less_ahead(
+        &self,
+        provider: Option<&dyn ide_languages::provider::LanguageProvider>,
+        config: &mut ServerConfig,
+    ) {
+        if self.settings.experiments.servers_load_less
+            && let Some(provider) = provider
+        {
+            provider.load_less_ahead(config);
+        }
+    }
+
+    /// Restart every language service whose launch the settings changed;
+    /// the others are untouched.
+    pub(crate) fn reconfigure_all_services(&mut self) {
+        let keys: Vec<ServiceKey> = self
+            .services
+            .statuses()
+            .into_iter()
+            .map(|s| s.key)
+            .collect();
+        for key in keys {
+            let Some((language, server)) = self.languages.iter().find_map(|l| {
+                let server = l.server.as_ref()?;
+                (server.id == key.server_id).then(|| (l.id.clone(), server.clone()))
+            }) else {
+                continue;
+            };
+            self.reconfigure_service(&key, &server, &language);
+        }
     }
 
     /// An installed server extension by file name, never one a workspace
@@ -1005,16 +1041,25 @@ impl Ide {
             server_id: server.id.clone(),
             target: self.target_of(&project.root),
         };
-        let config = match self.launch_config(&server, &project.language, &project.root) {
+        self.reconfigure_service(&key, &server, &project.language);
+    }
+
+    fn reconfigure_service(
+        &mut self,
+        key: &ServiceKey,
+        server: &ServerConfig,
+        language: &LanguageId,
+    ) {
+        let config = match self.launch_config(server, language, &key.root) {
             Ok(config) => config,
             Err(reason) => {
                 self.notices.push(Notice::Warning(reason));
                 return;
             }
         };
-        if let Err(err) = self.services.reconfigure(&key, &config) {
+        if let Err(err) = self.services.reconfigure(key, &config) {
             self.notices.push(Notice::Warning(format!(
-                "{} could not restart with the new toolchain: {err}",
+                "{} could not restart with its new settings: {err}",
                 server.id
             )));
         }

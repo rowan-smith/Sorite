@@ -182,6 +182,10 @@ pub struct ProcessSpec {
     /// Left at `Local`, it becomes the target of the folder the process
     /// works in or for ([`place_folder`]).
     pub target: ExecutionTarget,
+    /// The whole tree gives way when the processors are busy, so that a
+    /// build cannot starve Sorite or a language server that starts (P4H-010).
+    /// It has every processor that nothing else wants.
+    pub gives_way: bool,
 }
 
 impl ProcessSpec {
@@ -202,7 +206,14 @@ impl ProcessSpec {
             owner,
             holder: Holder::Person,
             target: ExecutionTarget::Local,
+            gives_way: false,
         }
+    }
+
+    /// See [`ProcessSpec::gives_way`].
+    pub fn giving_way(mut self, gives_way: bool) -> Self {
+        self.gives_way = gives_way;
+        self
     }
 
     /// Set who answers for the tree.
@@ -795,7 +806,7 @@ impl Supervisor {
         // never retried as spawn-then-assign (ADR 0102 section 4).
         #[cfg(windows)]
         let owned = Some(
-            platform::spawn_suspended_in_job(&mut command, affinity).map_err(
+            platform::spawn_suspended_in_job(&mut command, affinity, spec.gives_way).map_err(
                 |(err, started)| {
                     if started {
                         not_owned(err)
@@ -812,7 +823,13 @@ impl Supervisor {
             None => {
                 let mut child = spawn_retrying_busy(&mut command).map_err(not_started)?;
                 match platform::Tree::adopt(&child) {
-                    Ok(tree) => (child, tree),
+                    Ok(tree) => {
+                        #[cfg(unix)]
+                        if spec.gives_way {
+                            platform::give_way(child.id());
+                        }
+                        (child, tree)
+                    }
                     Err(err) => {
                         // Fail closed: a process we cannot own is not left
                         // running.
@@ -1012,6 +1029,9 @@ impl Supervisor {
         }
         control.hold(reservation);
         let pid = control.root.0;
+        if spec.gives_way {
+            platform::give_way(pid);
+        }
         let handle = self.finish_spawn(
             &spec,
             waker,

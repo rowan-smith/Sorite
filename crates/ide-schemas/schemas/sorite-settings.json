@@ -155,7 +155,8 @@
       "additionalProperties": false,
       "properties": {
         "language_servers": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Experimental language servers used instead of a language's own, by provider id (`sorite.csharp/roslyn`)."},
-        "change_impact": {"type": "boolean", "description": "Change impact analysis: what a change may affect (changed declarations, dependent projects and files, affected tests), from the commit and refactoring previews. Approximate; off by default."}
+        "change_impact": {"type": "boolean", "description": "Change impact analysis: what a change may affect (changed declarations, dependent projects and files, affected tests), from the commit and refactoring previews. Approximate; off by default."},
+        "servers_load_less": {"type": "boolean", "description": "Language servers load less before they are asked, where a server can (rust-analyzer). About half the memory after a start; the first Find References or rename in a large project takes several seconds longer. Off by default; changing it restarts those servers."}
       }
     },
     "resources": {

@@ -465,12 +465,12 @@ impl fmt::Debug for TaskState {
 }
 
 impl TaskState {
-    pub(crate) fn new(limits: TaskLimits) -> Self {
+    pub(crate) fn new(limits: TaskLimits, supervisor: Supervisor) -> Self {
         Self {
             configs: Vec::new(),
             runs: VecDeque::new(),
             queue: VecDeque::new(),
-            supervisor: Supervisor::new(),
+            supervisor,
             limits,
             next_run: 1,
             next_custom: 1,
@@ -829,6 +829,9 @@ impl Ide {
         holder: ide_process::Holder,
         agent: Option<AgentForm>,
     ) -> Result<RunId, String> {
+        if holder != ide_process::Holder::Person {
+            self.apply_agent_limits();
+        }
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the folder it was given,
         // else the primary root.
@@ -2655,9 +2658,12 @@ fn prepare(
         provider: format!("task:{}", config.id),
         operation: asked.run,
     };
+    // A build, check, restore or test run gives way to the editor and the
+    // language servers; the person's own program does not.
     let mut spec = ProcessSpec::new(&resolved, &cwd, owner)
         .args(&args)
-        .held_by(asked.holder);
+        .held_by(asked.holder)
+        .giving_way(config.action != TaskAction::Run);
     spec.env = env
         .into_iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))

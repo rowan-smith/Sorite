@@ -134,6 +134,7 @@ pub struct ServerProvider {
     inspections: &'static [crate::inspections::InspectionFamily],
     unused_code: Option<&'static crate::inspections::UnusedCode>,
     selection: Option<SelectionFn>,
+    less_ahead: Option<fn(&mut ServerConfig)>,
     open: Option<OpenProjectFn>,
     experimental: Option<ExperimentalServer>,
 }
@@ -159,6 +160,7 @@ impl ServerProvider {
             inspections: &[],
             unused_code: None,
             selection: None,
+            less_ahead: None,
             open: None,
             experimental: None,
         }
@@ -168,6 +170,13 @@ impl ServerProvider {
     /// ([`LanguageProvider::apply_selection`]).
     pub fn with_selection(mut self, apply: SelectionFn) -> Self {
         self.selection = Some(apply);
+        self
+    }
+
+    /// How the server is told to load less before it is asked
+    /// ([`LanguageProvider::load_less_ahead`]).
+    pub fn with_less_ahead(mut self, change: fn(&mut ServerConfig)) -> Self {
+        self.less_ahead = Some(change);
         self
     }
 
@@ -268,6 +277,9 @@ impl LanguageProvider for ServerProvider {
         self.selection
             .map(|apply| apply(project, selected, server))
             .unwrap_or_default()
+    }
+    fn load_less_ahead(&self, server: &mut ServerConfig) -> bool {
+        self.less_ahead.map(|change| change(server)).is_some()
     }
     fn open_project(
         &self,

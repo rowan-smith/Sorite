@@ -97,3 +97,11 @@ Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-
 ## Amendment 2026-12-25: EM-016 follow-up
 
 Include a separate EM-016 regression-disposition table: matched idle/large-file memory, live versus retained allocations, duplicate parsing, startup/first frame, workspace switching and first VCS action. Compare independent candidate and combined results against the retained baseline with variation, trade-offs and platform limits; identify unresolved regressions and owner decisions rather than assuming savings. Confirm no semantic regressions, removed useful features, new unsafe exception or unapproved allocator/default changes. Reference P4H-018 deterministic/model evidence separately; do not claim agent productivity or block Phase 4H solely on unavailable/unauthorised model evaluations.
+
+## From P4H-010 (2026-12-28)
+
+- Native and provider answers on matched questions, with memory of the whole tree and independent checks of correctness (verified hybrid intelligence, 2026-12-23).
+- One setting at a time for servers other than rust-analyzer, and modes such as Economy, Adaptive and Full (analyser feature ownership, 2026-12-23). For rust-analyzer: /docs/docs/roadmap/phase-4h-validation.md#p4h-010-rust.
+- csharp-ls misses references of other target frameworks on Windows; compare a second server for more languages than C#.
+- csharp-ls starting beside builds on Windows, now that builds give way and a server at work may start for up to 300 s.
+- Default of `experiments.servers_load_less`: owner decision.

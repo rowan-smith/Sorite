@@ -44,6 +44,10 @@ pub struct SessionRow {
     pub paused: bool,
     /// "operations 3/40 · state-changing 1/10 · …".
     pub budget: String,
+    /// What the programs it started use ([`programs_line`]).
+    pub programs: Option<String>,
+    /// Some of them run now.
+    pub programs_live: bool,
     /// Debug sessions, test runs, breakpoints and folders it owns.
     pub resources: Vec<String>,
     /// Operations dispatched whose effect may still arrive.
@@ -263,6 +267,26 @@ impl Agents {
             self.stale = false;
             self.read(ide);
         }
+        if shown {
+            self.measure(ide);
+        }
+    }
+
+    /// The figures of the agents' programs, which change without an event.
+    /// They are measured anyway, to hold each agent to its limits.
+    fn measure(&mut self, ide: &Ide) {
+        for session in self.rows.iter_mut().filter_map(|r| r.session.as_mut()) {
+            let used = ide.agent_program_use(session.id);
+            session.programs = used.as_ref().map(programs_line);
+            session.programs_live = used.is_some_and(|u| u.trees > 0);
+        }
+    }
+
+    /// Programs of some agent run: their figures change while shown.
+    pub fn programs_live(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|r| r.session.as_ref().is_some_and(|s| s.programs_live))
     }
 
     pub fn set_filter(&mut self, ide: &Ide, filter: Filter) {
@@ -368,6 +392,36 @@ impl Agents {
     }
 }
 
+/// "Programs: 340 MiB of 2 GiB, 4 processes, 12 s of processor time".
+fn programs_line(used: &ide_core::HolderUse) -> String {
+    use super::resource_monitor::bytes_text;
+    let cpu = used.cpu_usec.map_or_else(
+        || "processor time unavailable".to_owned(),
+        |us| format!("{:.1} s of processor time", us as f64 / 1e6),
+    );
+    if used.trees == 0 {
+        return format!(
+            "Programs, ended: at most {} of memory, {cpu}",
+            bytes_text(used.peak_memory_bytes)
+        );
+    }
+    let limit = used
+        .budget
+        .limits
+        .memory_bytes
+        .map(|b| format!(" of {}", bytes_text(Some(b))))
+        .unwrap_or_default();
+    let processes = match used.now.processes {
+        Some(1) => ", 1 process".to_owned(),
+        Some(n) => format!(", {n} processes"),
+        None => String::new(),
+    };
+    format!(
+        "Programs: {}{limit} of memory{processes}, {cpu}",
+        bytes_text(used.now.memory_bytes)
+    )
+}
+
 fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
     let b = s.charter.budgets();
     let c = &s.counters;
@@ -407,6 +461,8 @@ fn session_row(ide: &Ide, s: &AgentSessionView) -> SessionRow {
         ),
         paused: matches!(s.state, AgentSessionState::Paused { .. }),
         budget,
+        programs: None,
+        programs_live: false,
         resources,
         in_flight: s.in_flight.len(),
         minutes_left: s.remaining.as_secs() / 60,
@@ -799,6 +855,30 @@ fn folder_label(ide: &ide_core::Ide, path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_programs_of_an_agent_use_reads_as_a_line() {
+        let pool = ide_core::process_budget::Pool::new(1);
+        let _share = pool.reserve(3).unwrap();
+        pool.track(3, "a", std::sync::Arc::new(|_| {}));
+        let usage = ide_core::process_budget::Usage {
+            memory_bytes: Some(340 << 20),
+            processes: Some(4),
+            cpu_usec: Some(12_300_000),
+        };
+        pool.observe("a", usage);
+        let line = programs_line(&pool.used(3).unwrap());
+        assert!(line.starts_with("Programs: 340.0 MiB of "), "{line}");
+        assert!(
+            line.ends_with(" of memory, 4 processes, 12.3 s of processor time"),
+            "{line}"
+        );
+        pool.untrack("a", true);
+        assert_eq!(
+            programs_line(&pool.used(3).unwrap()),
+            "Programs, ended: at most 340.0 MiB of memory, 12.3 s of processor time"
+        );
+    }
 
     #[test]
     fn session_states_read_as_words() {

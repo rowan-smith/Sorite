@@ -49,6 +49,12 @@ Without a choice, rustup picks the toolchain from `rust-toolchain.toml` or its d
 - rust-analyzer needs the toolchain's `rust-src` component for the standard library (`rustup component add rust-src --toolchain <name>`).
 - If the chosen toolchain is removed, Sorite says so and asks for another one. It never switches by itself.
 
+## Use less memory {#less-memory}
+
+rust-analyzer reads the whole project ahead, so that the first search is fast. In a large project that takes several GiB. To have it read on demand, turn on **Language servers load less ahead (experimental)** in Settings, Languages (`experiments.servers_load_less = true`). rust-analyzer restarts.
+
+In Sorite's own source it then needs 2.1 GiB in place of 4.1 until the first **Find References** or rename. That first one takes 13 s where it took 3 s, and memory is as before from then on. Completion and errors are as fast. It pays if you mostly edit.
+
 ## More
 
 - **Coverage:** run tests with coverage (cargo-llvm-cov); covered and missed lines are marked in the gutter, and results from an older revision are marked stale.

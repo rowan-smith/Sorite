@@ -550,6 +550,16 @@ Show the Sorite splash while starting, with the stages actually running. It is s
 
 ## Languages and Frameworks
 
+### Language servers load less ahead (experimental)
+
+`experiments.servers_load_less`
+
+Language servers load less before they are asked, where a server can (rust-analyzer). About half the memory after a start; the first Find References or rename in a large project takes several seconds longer. Off by default; changing it restarts those servers.
+
+- **Type:** boolean
+- **Default:** none
+- **Scopes:** application
+
 ### Who answers in general
 
 `language.analysis`

@@ -266,7 +266,7 @@ impl std::fmt::Debug for ArtifactState {
 }
 
 impl ArtifactState {
-    pub(crate) fn new(cache_folder: PathBuf) -> Self {
+    pub(crate) fn new(cache_folder: PathBuf, supervisor: ide_process::Supervisor) -> Self {
         let (registry, listings) = Self::registrations(&Default::default());
         Self {
             registry,
@@ -279,7 +279,7 @@ impl ArtifactState {
             next: 0,
             last_stale_check: None,
             calls: Arc::new(AtomicUsize::new(0)),
-            supervisor: ide_process::Supervisor::new(),
+            supervisor,
             cache_folder,
             listings,
             disabled: Default::default(),

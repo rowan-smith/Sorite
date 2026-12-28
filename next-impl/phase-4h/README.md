@@ -24,7 +24,6 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 ## Order
 
 - 001 to 008 are accepted by the owner (2026-12-28); their extended CI run has passed (/docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner). 005 is superseded.
-- 010: Language-service, debugger and process-tree resource governance (`010-service-resource-governance.md`; depends: P4H-001)
 - 011: Cache sizing and eviction audit (`011-cache-sizing-eviction.md`; depends: P4H-001)
 - 012: Binary and archive size (`012-binary-size.md`; depends: P4H-001)
 - 013: Security hardening of outstanding limitations (`013-security-hardening.md`; depends: P4H-001)

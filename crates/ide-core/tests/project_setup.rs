@@ -250,6 +250,41 @@ fn a_folder_with_everything_is_not_disturbed() {
     assert!(notices(&ide).is_empty());
 }
 
+/// P4H-010: until the machine's tools were looked for once, nothing is said
+/// of any project. Before, they were looked for again for each project, on
+/// the thread that draws the window, and the answer was thrown away.
+#[test]
+fn projects_are_not_judged_while_the_tools_are_looked_for() {
+    use std::os::unix::fs::PermissionsExt;
+    let m = Machine::new(&[
+        ("a/pyproject.toml", "[project]\nname = \"a\"\n"),
+        ("b/pyproject.toml", "[project]\nname = \"b\"\n"),
+    ]);
+    // Discovery asks it for its version, and it takes its time.
+    let python = m.base.join("bin/python3");
+    fs::write(&python, "#!/bin/sh\n/bin/sleep 1\necho Python 3.12.1\n").unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut ide = m.open();
+    ide.request_projects().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut looked = 0;
+    let setup = loop {
+        assert!(Instant::now() < deadline, "never settled");
+        ide.poll(Instant::now());
+        let setup = ide.workspace_setup();
+        let known = matches!(ide.projects(), ide_core::ProjectsState::Ready(_));
+        if known && ide.toolchains().is_none() {
+            assert!(setup.reading && setup.languages.is_empty(), "{setup:#?}");
+            looked += 1;
+        } else if !setup.reading && !ide.toolchains_discovering() {
+            break setup;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(looked > 0, "the tools were known before the projects");
+    assert_eq!(setup.languages[0].projects, 2);
+}
+
 #[test]
 fn a_solution_needs_the_runtimes_of_all_its_projects() {
     let csproj = |frameworks: &str| {

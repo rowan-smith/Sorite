@@ -144,6 +144,9 @@ pub mod settings_transfer;
 
 #[path = "resource_monitor.rs"]
 pub mod resource_monitor;
+/// Language servers that give way when memory is short.
+#[path = "service_reclaim.rs"]
+mod service_reclaim;
 
 #[path = "profiling.rs"]
 pub mod profiling;
@@ -368,6 +371,8 @@ pub enum SemanticStatus {
         server: String,
         state: ServiceState,
         capabilities: CapabilitySet,
+        /// Still starting after its ordinary time, and at work.
+        slow_start: bool,
     },
 }
 
@@ -1005,14 +1010,26 @@ impl Ide {
         }
         let syntax = SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker));
         let syntax_trees = syntax.trees();
+        let mut services =
+            LanguageServiceManager::new(profile.resources.policy(), move || manager_waker());
+        services.set_cpu_probe(Arc::new(crate::metrics::tree_cpu_ns));
+        // Whatever starts programs for agents starts them from one pool, so
+        // that a session's limits hold for its debugging, tests, builds,
+        // listings and conversions of profiles together, and keeps residual records of their trees in
+        // one folder (ADR 0102), created with the first one.
+        let agent_pool = Arc::<ide_process::budget::Pool>::default();
+        let agent_records = paths.cache_base().join("agent-trees");
+        let over_agents = || {
+            ide_process::Supervisor::new()
+                .with_agent_pool(Arc::clone(&agent_pool))
+                .with_record_dir(agent_records.clone())
+        };
         let mut ide = Self {
             selections,
             tool_selections,
             saved_overrides,
             requirements: project_requirements::RequirementState::default(),
-            services: LanguageServiceManager::new(profile.resources.policy(), move || {
-                manager_waker()
-            }),
+            services,
             syntax,
             supporting: supporting::SupportingState {
                 structured: ide_languages::structured::StructuredService::new(
@@ -1050,7 +1067,7 @@ impl Ide {
             run_configs: crate::run_configs::RunConfigState::new(&paths),
             test_explorer: crate::test_explorer::TestExplorer::new(),
             coverage: crate::coverage::CoverageState::new(),
-            dependencies: crate::dependencies::DependencyState::new(),
+            dependencies: crate::dependencies::DependencyState::new(over_agents()),
             resource_monitor: resource_monitor::ResourceMonitor::new(),
             profiling: profiling::ProfilingState::new(),
             http: http_client::HttpClientState::new(),
@@ -1097,7 +1114,7 @@ impl Ide {
                 settings.appearance.clone(),
                 &base_languages,
             ),
-            artifacts: crate::artifacts::ArtifactState::new(paths.cache_base()),
+            artifacts: crate::artifacts::ArtifactState::new(paths.cache_base(), over_agents()),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -1110,9 +1127,9 @@ impl Ide {
                 options.managed_toolchains.clone(),
             ),
             waker,
-            tasks: tasks::TaskState::new(options.tasks),
+            tasks: tasks::TaskState::new(options.tasks, over_agents()),
             terminals: terminals::TerminalState::default(),
-            debug: debug::DebugState::new(options.debug, paths.cache_base().join("agent-trees")),
+            debug: debug::DebugState::new(options.debug, over_agents()),
             prediction: prediction::PredictionState::new(options.prediction),
             exclusions: crate::exclusions::Exclusions::new(
                 crate::workspace::DEFAULT_EXCLUDED_DIRS
@@ -1803,6 +1820,7 @@ impl Ide {
             lsp_base: 0,
             service: None,
             unloaded: None,
+            reclaimed: false,
             fingerprint,
             disk_state: DiskState::InSync,
             external: None,
@@ -3191,11 +3209,13 @@ impl Ide {
                             server: server.id.clone(),
                             state: status.state,
                             capabilities: status.capabilities,
+                            slow_start: self.services.is_starting_slowly(&key),
                         },
                         None => SemanticStatus::Service {
                             server: server.id.clone(),
                             state: ServiceState::Stopped,
                             capabilities: CapabilitySet::empty(),
+                            slow_start: false,
                         },
                     }
                 }
@@ -3218,6 +3238,7 @@ impl Ide {
         self.reset_semantics();
         for doc in self.documents.values_mut() {
             doc.unloaded = None;
+            doc.reclaimed = false;
         }
         let keys: BTreeSet<_> = self
             .documents
@@ -3306,11 +3327,11 @@ impl Ide {
     }
 
     /// Register a document with its language service if policy allows.
-    fn attach_service(&mut self, id: DocumentId) {
+    pub(crate) fn attach_service(&mut self, id: DocumentId) {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        if doc.service.is_some() || doc.unloaded.is_some() || doc.is_large() {
+        if doc.service.is_some() || doc.unloaded.is_some() || doc.reclaimed || doc.is_large() {
             return;
         }
         // Authorised by the root that owns the document.
@@ -3451,6 +3472,7 @@ impl Ide {
         self.hosting_tick();
         self.services_tick();
         self.resources_tick();
+        self.reclaim_tick(now);
         self.decorations_tick();
         self.tests_tick(now);
         self.coverage_tick();
@@ -3629,6 +3651,14 @@ impl Ide {
                 // Shown with the server's status; plans check it when
                 // asked and answered (`semantic_readiness`).
                 ManagerEvent::Readiness { .. } => events.push(IdeEvent::Changed),
+                ManagerEvent::StartingSlowly { key } => {
+                    self.log_language(
+                        &key.server_id,
+                        ide_languages::lsp::LogLevel::Info,
+                        "takes longer than usual to start and is at work: Sorite waits for it",
+                    );
+                    events.push(IdeEvent::Changed);
+                }
                 ManagerEvent::Refresh { key, kind } => {
                     self.semantic_refresh(&key, kind);
                     events.push(IdeEvent::Changed);
@@ -4430,6 +4460,7 @@ impl Ide {
         [
             self.services.next_deadline(),
             self.semantics_deadline(),
+            self.reclaim_deadline(),
             self.debug.next_deadline(),
             self.recovery_deadline(),
             self.watch.next_deadline(),
@@ -4514,6 +4545,7 @@ impl Ide {
         for (name, due) in [
             ("services", self.services.next_deadline()),
             ("semantics", self.semantics_deadline()),
+            ("memory for servers", self.reclaim_deadline()),
             ("debug", self.debug.next_deadline()),
             ("recovery", self.recovery_deadline()),
             ("vcs", self.vcs.next_deadline()),

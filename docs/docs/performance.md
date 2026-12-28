@@ -35,6 +35,8 @@ Advisory: no figure fails a build. [Where the memory comes from](./roadmap/phase
 
 Start and readiness after P4H-004, same machine: usable after 110 ms (before: 124), and 197 ms after the system forgot every file (before: 216). [Where the time goes, and how long each language server needs until its answers are complete](./roadmap/phase-4h-validation.md#p4h-004).
 
+Language servers and builds after P4H-010, same machine: rust-analyzer on Sorite's own source is ready after 13 s alone and 24 s beside four builds (before: 58 s), and takes 4.1 GiB, 2.1 GiB when it [reads less ahead](./languages/rust.md#less-memory). [All figures](./roadmap/phase-4h-validation.md#p4h-010).
+
 ## Results by class of machine {#hardware}
 
 **No result comes from a physical machine yet.** Everything else on this page is from one virtual machine without a graphics card. A result is only compared within its class, and one class never stands for another.

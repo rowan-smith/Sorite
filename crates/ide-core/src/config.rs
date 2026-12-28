@@ -1120,6 +1120,10 @@ pub struct ExperimentSettings {
     /// commit and refactoring previews. Off until its measured quality is
     /// accepted.
     pub change_impact: bool,
+    /// Start language servers so that they load less before they are asked,
+    /// where a server has such a mode (P4H-010): less memory, a slower first
+    /// answer about the whole project.
+    pub servers_load_less: bool,
 }
 
 impl ExperimentSettings {

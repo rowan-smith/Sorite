@@ -3,7 +3,7 @@
 //! share of the machine, and reserved before any process starts, so
 //! concurrent launches can never together exceed it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -50,6 +50,36 @@ pub struct Usage {
     /// system counts them.
     pub cpu_usec: Option<u64>,
 }
+
+/// What a holder's programs use together, as last sampled (P4H-010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HolderUse {
+    /// Over its live trees now; all of them ended when `trees` is zero.
+    pub now: Usage,
+    pub trees: usize,
+    pub peak_memory_bytes: Option<u64>,
+    /// Processor time of every tree so far, ended ones included.
+    pub cpu_usec: Option<u64>,
+    /// The share it was last granted.
+    pub budget: Budget,
+}
+
+#[derive(Debug)]
+struct Remembered {
+    of: HolderUse,
+    ended_cpu: Option<u64>,
+}
+
+/// The sum of what is known.
+fn add(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Holders whose use is remembered.
+const MAX_USES: usize = 64;
 
 /// Called to stop a tree whose holder went over its share, with the
 /// reason.
@@ -146,6 +176,9 @@ pub struct Pool {
     /// CPU time of a holder's trees that already ended, counted until the
     /// holder's last reservation is returned.
     spent: Mutex<HashMap<u64, u64>>,
+    /// What each holder used, also after its trees ended. The holder with
+    /// the lowest id, the oldest session, is forgotten first.
+    uses: Mutex<BTreeMap<u64, Remembered>>,
 }
 
 impl std::fmt::Debug for Tracked {
@@ -165,6 +198,7 @@ impl Pool {
             held: Mutex::new(HashMap::new()),
             trees: Mutex::new(HashMap::new()),
             spent: Mutex::new(HashMap::new()),
+            uses: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -216,6 +250,60 @@ impl Pool {
         })
     }
 
+    /// What `holder`'s programs use and have used; `None` before its first
+    /// sample.
+    pub fn used(&self, holder: u64) -> Option<HolderUse> {
+        crate::lock(&self.uses).get(&holder).map(|u| u.of)
+    }
+
+    /// Count again what `holder`'s live trees use.
+    fn note_use(&self, holder: u64, ended_cpu: Option<u64>) {
+        let budget = crate::lock(&self.held).get(&holder).map(|(_, b)| *b);
+        let (now, trees) = {
+            let trees = crate::lock(&self.trees);
+            let live: Vec<Usage> = trees
+                .values()
+                .filter(|t| t.holder == holder)
+                .map(|t| t.usage)
+                .collect();
+            let sum = |get: fn(&Usage) -> Option<u64>| {
+                let known: Vec<u64> = live.iter().filter_map(get).collect();
+                (!known.is_empty()).then(|| known.iter().sum())
+            };
+            let now = Usage {
+                memory_bytes: sum(|u| u.memory_bytes),
+                processes: sum(|u| u.processes),
+                cpu_usec: sum(|u| u.cpu_usec),
+            };
+            (now, live.len())
+        };
+        let mut uses = crate::lock(&self.uses);
+        let Some(budget) = budget.or_else(|| uses.get(&holder).map(|u| u.of.budget)) else {
+            return;
+        };
+        let entry = uses.entry(holder).or_insert(Remembered {
+            ended_cpu: None,
+            of: HolderUse {
+                now,
+                trees,
+                peak_memory_bytes: None,
+                cpu_usec: None,
+                budget,
+            },
+        });
+        entry.ended_cpu = add(entry.ended_cpu, ended_cpu);
+        entry.of = HolderUse {
+            now,
+            trees,
+            peak_memory_bytes: entry.of.peak_memory_bytes.max(now.memory_bytes),
+            cpu_usec: add(entry.ended_cpu, now.cpu_usec),
+            budget,
+        };
+        while uses.len() > MAX_USES {
+            uses.pop_first();
+        }
+    }
+
     /// The sampling interval for monitored limits.
     pub fn sample_interval(&self) -> std::time::Duration {
         let ms = crate::lock(&self.configured)
@@ -241,11 +329,15 @@ impl Pool {
     /// except that an agent tree's CPU time stays spent for its holder.
     pub fn untrack(&self, tree: &str, keep_cpu: bool) {
         let gone = crate::lock(&self.trees).remove(tree);
+        let ended = gone.as_ref().map(|t| (t.holder, t.usage.cpu_usec));
         if let Some(t) = gone
             && keep_cpu
             && let Some(cpu) = t.usage.cpu_usec
         {
             *crate::lock(&self.spent).entry(t.holder).or_insert(0) += cpu;
+        }
+        if let Some((holder, cpu)) = ended {
+            self.note_use(holder, cpu.filter(|_| keep_cpu));
         }
     }
 
@@ -277,6 +369,7 @@ impl Pool {
             }
             (holder, stops, total)
         };
+        self.note_use(holder, None);
         let spent = crate::lock(&self.spent).get(&holder).copied().unwrap_or(0);
         let budget = crate::lock(&self.held).get(&holder).map(|(_, b)| *b)?;
         let why = over(&budget, &total, spent)?;
@@ -326,6 +419,7 @@ impl Default for Pool {
             held: Mutex::new(HashMap::new()),
             trees: Mutex::new(HashMap::new()),
             spent: Mutex::new(HashMap::new()),
+            uses: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -451,6 +545,35 @@ mod tests {
         assert_eq!(b.limits.processes, Some(1));
         assert_eq!(b.limits.cpu_millicores, Some(100));
         assert_eq!(b.cpu_seconds, 60);
+    }
+
+    #[test]
+    fn a_holders_use_is_summed_and_remembered_after_its_trees_ended() {
+        const MIB: u64 = 1 << 20;
+        let pool = Pool::new(2);
+        let share = pool.reserve(7).unwrap();
+        let other = pool.reserve(8).unwrap();
+        pool.track(7, "a", Arc::new(|_| {}));
+        pool.track(7, "b", Arc::new(|_| {}));
+        pool.track(8, "o", Arc::new(|_| {}));
+        assert_eq!(pool.used(7), None, "not sampled yet");
+        pool.observe("a", usage(100 * MIB, 2, 3_000_000));
+        pool.observe("b", usage(50 * MIB, 1, 1_000_000));
+        pool.observe("o", usage(9 * MIB, 9, 9_000_000));
+        let used = pool.used(7).unwrap();
+        assert_eq!((used.trees, used.now), (2, usage(150 * MIB, 3, 4_000_000)));
+        assert_eq!(used.cpu_usec, Some(4_000_000));
+        pool.untrack("a", true);
+        pool.observe("b", usage(60 * MIB, 1, 2_000_000));
+        let used = pool.used(7).unwrap();
+        assert_eq!((used.trees, used.now.memory_bytes), (1, Some(60 * MIB)));
+        assert_eq!(used.cpu_usec, Some(5_000_000));
+        pool.untrack("b", true);
+        drop((share, other));
+        let used = pool.used(7).unwrap();
+        assert_eq!((used.trees, used.now), (0, Usage::default()));
+        assert_eq!(used.cpu_usec, Some(5_000_000));
+        assert_eq!(used.peak_memory_bytes, Some(150 * MIB));
     }
 
     #[test]

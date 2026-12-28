@@ -34,6 +34,22 @@ mod imp {
         command.process_group(0);
     }
 
+    /// How much a tree that gives way yields: at 10 a busy processor gives it
+    /// about a ninth of what it gives a program of normal priority.
+    const YIELDING: i32 = 10;
+
+    /// Lower the priority of the group that `root` leads, not reaped yet.
+    /// What the group starts later inherits it. A system that refuses leaves
+    /// the tree as it is: it runs all the same.
+    pub(crate) fn give_way(root: u32) {
+        let group = i32::try_from(root).ok().and_then(Pid::from_raw);
+        if let Some(group) = group
+            && let Err(err) = rustix::process::setpriority_pgrp(Some(group), YIELDING)
+        {
+            log::debug!("process group {root} keeps its priority: {err}");
+        }
+    }
+
     impl Tree {
         pub(crate) fn adopt(child: &Child) -> std::io::Result<Self> {
             if cfg!(target_os = "openbsd") {
@@ -156,15 +172,20 @@ mod imp {
     /// spawner killed it) or not.
     ///
     /// `affinity` restricts the job to those processors from the start
-    /// (agent trees' CPU placement, ADR 0102 section 5).
+    /// (agent trees' CPU placement, ADR 0102 section 5). `gives_way` has
+    /// every process of it run below normal priority.
     pub(crate) fn spawn_suspended_in_job(
         command: &mut Command,
         affinity: Option<usize>,
+        gives_way: bool,
     ) -> Result<(Child, Tree), (std::io::Error, bool)> {
         let mut info = ExtendedLimitInfo::new();
         info.limit_kill_on_job_close();
         if let Some(mask) = affinity {
             info.limit_affinity(mask);
+        }
+        if gives_way {
+            info.limit_priority_class(win32job::PriorityClass::BelowNormal);
         }
         let job =
             Job::create_with_limit_info(&info).map_err(|e| (std::io::Error::other(e), false))?;
@@ -361,6 +382,8 @@ mod imp {
     }
 }
 
+#[cfg(unix)]
+pub(crate) use imp::give_way;
 #[cfg(windows)]
 pub(crate) use imp::spawn_suspended_in_job;
 pub(crate) use imp::{Tree, describe, prepare, wait_then_reap};

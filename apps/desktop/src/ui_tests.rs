@@ -5835,7 +5835,11 @@ fn the_agents_window_lists_runs_and_controls_them() {
     frames(&mut h, 2);
     h.get_by_label(&format!("Run {}: Explain main", run.0));
     h.get_by_label(&format!("Run {}: Summarise notes", other.0));
-    assert_eq!(h.get_all_by_label("CPU and memory: unavailable").count(), 2);
+    assert_eq!(
+        h.get_all_by_label("Programs: none, it works inside Sorite")
+            .count(),
+        2
+    );
     // The badge counts both runs waiting.
     h.get_by_label("Agents (2, warnings)");
     command(&mut h, "sorite.ai.showSessions");

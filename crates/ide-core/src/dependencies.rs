@@ -257,11 +257,11 @@ impl std::fmt::Debug for DependencyState {
 }
 
 impl DependencyState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(supervisor: ide_process::Supervisor) -> Self {
         DependencyState {
             projects: BTreeMap::new(),
             pending: Vec::new(),
-            supervisor: ide_process::Supervisor::new(),
+            supervisor,
             ops: Default::default(),
         }
     }

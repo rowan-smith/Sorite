@@ -249,11 +249,9 @@ pub(crate) struct DebugState {
 }
 
 impl DebugState {
-    pub(crate) fn new(limits: DebugLimits, agent_records: std::path::PathBuf) -> Self {
+    pub(crate) fn new(limits: DebugLimits, supervisor: Supervisor) -> Self {
         Self {
-            // Agent-held trees keep residual records there (ADR 0102); the
-            // folder is created with the first one.
-            supervisor: Supervisor::new().with_record_dir(agent_records),
+            supervisor,
             agent_residuals: Vec::new(),
             attach_expected: None,
             limits,
@@ -466,10 +464,33 @@ impl Ide {
         true
     }
 
+    /// Hold agent programs that start from here on to `[ai.agent.limits]`
+    /// as it is now.
+    pub(crate) fn apply_agent_limits(&self) {
+        let limits = self
+            .settings()
+            .ai
+            .as_ref()
+            .map(|ai| ai.agent.limits.configured())
+            .unwrap_or_default();
+        self.agent_process_pool().configure(limits);
+    }
+
     /// The budget pool every agent-held process tree of this workbench
     /// reserves its share from (ADR 0102 section 5).
     pub fn agent_process_pool(&self) -> std::sync::Arc<ide_process::budget::Pool> {
         std::sync::Arc::clone(self.debug.supervisor.agent_pool())
+    }
+
+    /// What the programs of agent session `id` use and have used, over
+    /// every process below them; `None` before the first sample. Taken from
+    /// the samples that hold the session to its limits, so asking measures
+    /// nothing.
+    pub fn agent_program_use(
+        &self,
+        id: ide_contracts::wire::AgentSessionId,
+    ) -> Option<ide_process::budget::HolderUse> {
+        self.debug.supervisor.agent_pool().used(id.0)
     }
 
     // ---- breakpoints ---------------------------------------------------
@@ -774,15 +795,7 @@ impl Ide {
         // An agent debugs only with an adapter whose inspection is verified
         // for its version (ADR 0077 amendment 4): fail closed.
         if let Holder::AgentSession(_) = holder {
-            // The budget comes from `[ai.agent.limits]` as it is now; it
-            // applies to reservations made from here on.
-            let limits = self
-                .settings()
-                .ai
-                .as_ref()
-                .map(|ai| ai.agent.limits.configured())
-                .unwrap_or_default();
-            self.agent_process_pool().configure(limits);
+            self.apply_agent_limits();
             // Trees an earlier session left behind are removed or reported
             // first; an unconfirmed one blocks agent debugging until the
             // person confirms it (ADR 0102 section 2).

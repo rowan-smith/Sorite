@@ -135,6 +135,11 @@ impl SoriteApp {
 
     fn agents_view(&mut self, ui: &mut egui::Ui) {
         self.follow_agents();
+        if self.agents.programs_live() {
+            // As often as they are sampled.
+            ui.ctx()
+                .request_repaint_after(self.ide.agent_process_pool().sample_interval());
+        }
         let mut acts = Vec::new();
         let mut this_conversation = matches!(self.agents.filter, Filter::Conversation(_));
         ui.horizontal(|ui| {
@@ -1344,8 +1349,15 @@ fn agent_row(
                     .color(c.muted),
             );
         }
-        // The supervisor measures no process of an agent run: say so.
-        ui.label(egui::RichText::new("CPU and memory: unavailable").color(c.muted));
+        let programs = match &row.session {
+            Some(session) => session
+                .programs
+                .as_deref()
+                .unwrap_or("Programs: none has been measured yet"),
+            // Its requests and tools run inside Sorite.
+            None => "Programs: none, it works inside Sorite",
+        };
+        ui.label(egui::RichText::new(programs).color(c.muted));
         crate::components::protected_area(ui, |ui| {
             let c = style::colors(ui.ctx());
             ui.horizontal_wrapped(|ui| {

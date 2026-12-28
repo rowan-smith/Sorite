@@ -775,6 +775,18 @@ pub fn language_badge(status: &SemanticStatus) -> Option<(String, String, bool)>
             format!("Trust this folder to start {server} (it may run code from the folder)"),
             false,
         ),
+        SemanticStatus::Service {
+            server,
+            state: ServiceState::Starting,
+            slow_start: true,
+            ..
+        } => (
+            format!("{server}: still starting"),
+            format!(
+                "Language server {server} takes longer than usual to start. It is at work, so Sorite waits for it, up to five minutes in all. You can go on editing."
+            ),
+            false,
+        ),
         SemanticStatus::Service { server, state, .. } => match state {
             ServiceState::Starting | ServiceState::Running | ServiceState::Stopping => (
                 format!("{server}: {}", state.label()),
@@ -1091,6 +1103,7 @@ mod tests {
                 message: "exit 1".into(),
             },
             capabilities: Default::default(),
+            slow_start: false,
         };
         assert_eq!(
             language_badge(&crashed),
@@ -1104,12 +1117,14 @@ mod tests {
             server: "pyright".into(),
             state: ServiceState::Stopped,
             capabilities: Default::default(),
+            slow_start: false,
         };
         assert_eq!(language_badge(&idle).unwrap().0, "pyright: idle");
         let running = SemanticStatus::Service {
             server: "rust-analyzer".into(),
             state: ServiceState::Running,
             capabilities: Default::default(),
+            slow_start: false,
         };
         use ide_core::languages::lsp::Readiness;
         let loading = Readiness::Loading("rust-analyzer is loading the project (Indexing)".into());

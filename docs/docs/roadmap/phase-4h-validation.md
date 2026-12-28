@@ -1084,6 +1084,82 @@ Typing stops the index, so it costs nothing. Going through a file does not stop 
 - `6b342cde`, extended run [52368899092](https://github.com/rowan-smith/Sorite/actions/runs/52368899092): Linux passed. **One test failed on Windows**, `an_open_page_costs_no_work_and_opening_again_leaves_nothing`: "19 after 16". A fault of the test: it took the difference of two numbers that count the readings of the whole process, tests beside it included (they began anywhere from 8 to 25 in 25 local runs). It now counts its own page's readings; the limit is the same. macOS had no machine: **not verified**.
 - `d81527dd`, extended run [52380225844](https://github.com/rowan-smith/Sorite/actions/runs/52380225844): Linux and Windows passed. The Rust tests on macOS were cancelled for want of a machine: **not verified**.
 
+- `647a9486`, extended run [52391956037](https://github.com/rowan-smith/Sorite/actions/runs/52391956037): Linux and Windows passed, the failed test of `6b342cde` with them. The three macOS jobs were cancelled for want of a machine: **not verified**.
+
 ### With Sorite itself {#p4h-009-cli}
 
 Session 39 through the persistent CLI asked where source text is parsed: 8 calls, none refused, 1.5 s of waiting, 4 KiB of answers. The definitions and their callers led to the two places above.
+
+## P4H-010: language servers, builds and agents under control {#p4h-010}
+
+Done on 2026-12-28. Development VM as in [P4H-001](#p4h-001-conditions), rust-analyzer 1.97.0. Provider contract 3.57.
+
+### A slow start and a server that hangs {#p4h-010-start}
+
+A server had 60 s to initialise, whatever the machine did meanwhile. csharp-ls missed that on Windows beside other builds in 4 of 7 runs. It now may go on **while it is at work**, up to 300 s: its process tree uses processor time, or it writes something. The status bar says "still starting". A server that does nothing is still given up after 60 s, plus one look of at most 15 s.
+
+Evidence: `start_watch.rs`, `a_slow_server_at_work_may_go_on_starting_until_the_last_limit`, `editing_goes_on_while_a_server_starts` (typing, undo and saving while the server has not answered; it then gets the text as it is by now).
+
+**Not verified:** the csharp-ls case itself on a Windows machine under load.
+
+### Builds beside a server that starts {#p4h-010-builds}
+
+`measure_a_server_that_starts_beside_builds`: Sorite's own source, rust-analyzer, release build, ripgrep built again and again beside it. Two runs each; the first of all, with cold build scripts, is left out.
+
+| Beside it | Ready | First completion | Longest hold of Sorite's thread |
+|---|---|---|---|
+| Nothing | 13.1, 13.5 s | 0.6, 1.1 s | 9, 17 ms |
+| One build | 54.3, 25.9 s | 2.9, 1.5 s | 54, 36 ms |
+| Four builds | 57.7, 57.7 s | 3.6, 2.9 s | 48, 70 ms |
+| **One build that gives way** | **19.6, 18.9 s** | 0.6, 0.9 s | 13, 24 ms |
+| **Four builds that give way** | **24.3, 24.7 s** | 1.3, 1.4 s | 21, 24 ms |
+
+So builds, checks, restores and test runs now [give way](../architecture/process-supervision.md#gives-way) with everything they start. In this measurement the builds got the lower priority from `nice`; that Sorite sets the same is checked by `a_tree_that_gives_way_does_so_with_its_descendants` on every system. How much longer such a build takes was not measured: beside four, one round was started in the 24 s that the server needed, where it had been three in 58 s. Alone, a build has all processors as before.
+
+**What held the thread** was looked at with every step of a turn timed. Most of it is the system taking the processor away for 4 ms at a time, in any step. One part was Sorite's own: until the machine's tools were looked for, the check for missing tools looked for them again for each project and threw the answer away (10 to 38 ms with 23 projects, more with more). It now waits (`projects_are_not_judged_while_the_tools_are_looked_for`).
+
+**Not measured:** Windows, macOS, and other servers.
+
+### rust-analyzer's memory {#p4h-010-rust}
+
+Sorite's own source, 474,000 lines, one setting changed at a time, two runs each. Memory is that of the process.
+
+| | Ready | Memory when ready | Processor time | First Find References | Memory after it |
+|---|---|---|---|---|---|
+| As it is | 10 to 14 s | 4.1 to 4.3 GiB | 26 to 28 s | 2.5 to 2.7 s | the same |
+| **`cachePriming` off** | 1.8 s | **2.1 GiB** | 10 s | **13.2 to 13.5 s** | 4.2 GiB |
+| `cachePriming` with one thread | 19.5 to 20 s | the same | the same | the same | the same |
+| `lru.capacity` 32, no check on save, two threads | 10 to 15 s | 4.1 to 4.4 GiB | 26 to 34 s | 2.5 to 2.9 s | the same |
+
+All gave the same 240 references and 7 symbols. Completion and Go to Definition took 25 to 60 ms in all.
+
+Only one setting matters, and what it saves is gone after the first search through the project. It is an experiment, **off by default**: `experiments.servers_load_less`, "Language servers load less ahead" (`loading_less_ahead_restarts_the_server_and_can_be_taken_back`). Whether it should be the default is for the owner to decide after P4H-014.
+
+### Short memory {#p4h-010-memory}
+
+A server whose files are all hidden [gives way](../architecture/lazy-loading.md) when the system says that programs wait for memory (`a_server_of_hidden_files_gives_way_to_short_memory_and_comes_back`). Linux only, for want of a reading elsewhere. The test pretends the shortage; a machine that really ran short was not tried.
+
+### What each agent uses {#p4h-010-agents}
+
+The Agents window shows memory, processes and processor time of the programs that an agent's session started, with everything below them, also after they ended. Nothing new is sampled: the figures are those that hold the session to its limits.
+
+**A defect found on the way.** An agent's test runs, builds, listings and conversions of profiles each had a pool of their own. They did not follow `[ai.agent.limits]` but the built-in limits, did not share them with the session's debugging, and left no record for a restart after a crash. ADR 0102 asks for one pool. Now there is one (`two_agents_test_in_turn_and_each_is_counted_for_itself`, which fails without the fix).
+
+Two agents cannot test at the same time: the second is refused until the first is done. So there is no sum of two test runs to measure.
+
+### Processes left behind {#p4h-010-orphans}
+
+[What happens to each kind of program when Sorite is killed](../architecture/process-supervision.md#sorite-killed). rust-analyzer, Pyright and the TypeScript server were started as Sorite starts them and their parent was killed: all processes had ended after 1.5 to 1.9 s, with and without the parent's id in the handshake. Closing, withdrawn trust and a crashed supervisor were covered before (`agent_cleanup.rs`, `tasks.rs`, `contained.rs`).
+
+### Limits on tasks and debug sessions {#p4h-010-limits}
+
+Four tasks and four debug sessions at once **stay**. Four builds that give way no longer starve a server, and no workload here wanted more.
+
+### Not done, and where it goes {#p4h-010-open}
+
+- To [P4H-011](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/011-cache-sizing-eviction.md): clean-up of embedded regions, and what the resource monitor, profiling and extension recommendations cost.
+- To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/017-performance-assessment-acceptance.md): native and provider answers on matched questions, further servers one setting at a time, modes such as Economy, and the references of other target frameworks that csharp-ls misses on Windows.
+
+### With Sorite itself {#p4h-010-cli}
+
+Session 41 through the persistent CLI asked who starts programs for an agent: 5 calls, one refused, 90 s of waiting, 3 KiB of answers. *References* listed four places where two were known, and one of them, the conversion of profiles, still had its own pool. What failed: the first 80 s went to waiting for rust-analyzer in a copy that had never been built.

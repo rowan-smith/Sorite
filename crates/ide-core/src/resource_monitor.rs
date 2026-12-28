@@ -1061,6 +1061,8 @@ pub(crate) struct ResourceMonitor {
     started: u64,
     /// What the samples said about each task and debug session (P4-037A).
     programs: Programs,
+    /// Servers that give way when memory is short (P4H-010).
+    pub(super) reclaim: super::service_reclaim::Reclaim,
 }
 
 impl ResourceMonitor {
@@ -1075,6 +1077,7 @@ impl ResourceMonitor {
             now: false,
             started: 0,
             programs: Programs::default(),
+            reclaim: Default::default(),
         }
     }
 
@@ -1347,6 +1350,7 @@ impl Ide {
                     if doc.unloaded.as_ref() == Some(key) {
                         doc.unloaded = None;
                     }
+                    doc.reclaimed = false;
                 }
                 self.services.restart(key).map_err(|e| e.to_string())?;
                 self.attach_unattached();

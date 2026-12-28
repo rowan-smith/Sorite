@@ -200,7 +200,7 @@ Opening or reopening a conversation sends nothing and starts no run. Limits: [co
 - the objective, its state and a dot for it, and a link to its conversation;
 - what it is doing now, and its progress against its limits (steps, tool calls, files, tokens, cost);
 - the folders it works in, and whether it **may propose changes** or **looks only**, and the files it has read or changed;
-- **CPU and memory: unavailable**: Sorite does not measure a run's own usage yet.
+- **Programs**: the memory, number of processes and processor time of the programs its agent session started (debugged programs, tests, builds), every process below them included, as last sampled. After they ended it says how much memory they had at most. A run without a session starts no programs and works inside Sorite.
 
 The buttons are the same as in the run's conversation tab: **Review Plan…**, **Review Task…** or **Decline**, **Review Proposal**, **Stop** and **Revoke permission**. **Stop** ends only that run. When a run waits for you, the Agents and Sessions icons show how many are waiting. Hiding the window or closing a tab never stops a run.
 
@@ -341,7 +341,7 @@ On Linux and Windows an agent can debug a program to gather evidence: it launche
 
 **What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. The program must be built already: a configuration that builds first is refused, so build it yourself after you accept a change. See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
 
-**Limits.** Each session has limits on minutes, operations, breakpoints, launches and stops, which you can narrow in the dialog. The agent's processes run under process limits set under `[ai.agent.limits]` (`memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`). The session card says whether each limit is enforced by the kernel, monitored by Sorite or unavailable. This is resource containment, not a security sandbox: approve only configurations you would run yourself.
+**Limits.** Each session has limits on minutes, operations, breakpoints, launches and stops, which you can narrow in the dialog. The agent's processes run under process limits set under `[ai.agent.limits]` (`memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`). They hold for everything the session starts together: debugged programs, tests and what else it runs. The session card says whether each limit is enforced by the kernel, monitored by Sorite or unavailable. This is resource containment, not a security sandbox: approve only configurations you would run yourself.
 
 **Turning it off.** With AI off, no agent session can start, and running ones end.
 

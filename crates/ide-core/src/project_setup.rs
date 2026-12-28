@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use ide_languages::dev_container::DevContainer;
 use ide_languages::provider::{
@@ -316,14 +317,21 @@ impl crate::Ide {
     }
 
     fn setup_of(&self, view: &RequirementsView) -> WorkspaceSetup {
-        let ProjectsState::Ready(report) = &self.projects else {
-            return WorkspaceSetup {
-                reading: view.reading,
-                containers: self.setup_containers().to_vec(),
-                ..WorkspaceSetup::default()
-            };
+        let unread = || WorkspaceSetup {
+            reading: view.reading,
+            containers: self.setup_containers().to_vec(),
+            ..WorkspaceSetup::default()
         };
-        let snapshot = self.toolchains().unwrap_or_default();
+        let ProjectsState::Ready(report) = &self.projects else {
+            return unread();
+        };
+        let snapshot = match self.toolchains() {
+            Some(snapshot) => snapshot,
+            // The tools are still being looked for: asking for each project's
+            // now would look for them once a project, on this thread.
+            None if view.reading => return unread(),
+            None => Arc::default(),
+        };
         let mut setup = WorkspaceSetup {
             reading: view.reading,
             containers: self.setup_containers().to_vec(),

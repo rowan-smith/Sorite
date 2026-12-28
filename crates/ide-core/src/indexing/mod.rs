@@ -462,8 +462,10 @@ impl Ide {
     }
 
     /// The editor the person works in and the documents on screen: indexed
-    /// first. The frontend calls this when the active editor changes.
+    /// first, and their language servers stay when memory is short. The
+    /// frontend calls this when what is on screen changes.
     pub fn set_indexing_focus(&mut self, active: Option<&Path>, visible: &[PathBuf]) {
+        self.set_shown_files(visible);
         let active = active.map(Path::to_path_buf);
         if active == self.indexing.active {
             return;

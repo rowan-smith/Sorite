@@ -1508,6 +1508,53 @@ fn a_server_that_does_not_finish_starting_says_what_it_last_wrote() {
     );
 }
 
+/// Past the ordinary limit a server that is at work goes on, says so once
+/// and starts; the limit after that ends one that never answers.
+#[test]
+fn a_slow_server_at_work_may_go_on_starting_until_the_last_limit() {
+    let start = |delay_ms: u64, limit_ms: u64| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let config = fake_server(&["--delay", &format!("initialize={delay_ms}")]);
+        let mut manager = LanguageServiceManager::new(
+            ResourcePolicy {
+                init_timeout: Duration::from_millis(400),
+                init_limit: Duration::from_millis(limit_ms),
+                ..policy(60_000)
+            },
+            || {},
+        );
+        // A tenth of a second of processor time more at each reading.
+        let used = std::sync::atomic::AtomicU64::new(0);
+        manager.set_cpu_probe(std::sync::Arc::new(move |_| {
+            Some(used.fetch_add(100_000_000, std::sync::atomic::Ordering::SeqCst))
+        }));
+        let a = Document::from_text("fn main() {}\n");
+        let ua = uri(&root, "a.rs");
+        manager
+            .open_document(&key(&root), &config, ua.clone(), "rust", 0, || a.text())
+            .unwrap();
+        let mut slow = 0;
+        let state = wait_for(&mut manager, &[(ua, &a)], |event| match event {
+            ManagerEvent::StartingSlowly { .. } => {
+                slow += 1;
+                None
+            }
+            ManagerEvent::StateChanged { state, .. } => Some(state.clone()),
+            _ => None,
+        });
+        assert!(!manager.is_starting_slowly(&key(&root)));
+        (state, slow)
+    };
+    assert_eq!(start(1_500, 60_000), (ServiceState::Running, 1));
+    let (state, slow) = start(60_000, 1_200);
+    assert!(
+        matches!(&state, ServiceState::Failed { message } if message.starts_with("language server did not finish initialising in time")),
+        "{state:?}"
+    );
+    assert_eq!(slow, 1);
+}
+
 /// A server told which solution to open, slow to load it.
 fn loading_server(delay_ms: u64, record: &Path) -> ServerConfig {
     let delay = format!("solution/open={delay_ms}");

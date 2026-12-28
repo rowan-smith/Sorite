@@ -1,8 +1,6 @@
 //! Supervisor behaviour against a real child process (`ide-fake-proc`).
 
-use std::io::Write;
-#[cfg(target_os = "linux")]
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -567,4 +565,48 @@ fn an_ended_process_lets_go_of_who_was_told() {
         assert!(Instant::now() < deadline, "still held");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The priority of a process, as the system's own tool names it: the nice
+/// value, or the priority class on Windows.
+fn priority(pid: u32) -> String {
+    let id = pid.to_string();
+    let output = if cfg!(windows) {
+        let ask = format!("(Get-Process -Id {id}).PriorityClass");
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ask])
+            .output()
+    } else {
+        std::process::Command::new("ps")
+            .args(["-o", "nice=", "-p", &id])
+            .output()
+    };
+    let text = String::from_utf8(output.unwrap().stdout).unwrap();
+    text.trim().to_owned()
+}
+
+/// P4H-010: a build gives way to the editor and the language servers with
+/// everything it starts; other programs keep the priority they had.
+#[test]
+fn a_tree_that_gives_way_does_so_with_its_descendants() {
+    let supervisor = Supervisor::new();
+    let started = |gives_way: bool| {
+        let mut s = spec(&["tree"]).giving_way(gives_way);
+        s.stdout = OutputMode::Piped;
+        let mut handle = supervisor.spawn(s, None).unwrap();
+        let mut line = String::new();
+        BufReader::new(handle.take_stdout().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let pids = line.split_whitespace().skip(1);
+        let found: Vec<String> = pids.map(|p| priority(p.parse().unwrap())).collect();
+        assert_eq!(found.len(), 2);
+        handle.kill();
+        assert!(handle.wait_timeout(WAIT).is_some());
+        found
+    };
+    let own = priority(std::process::id());
+    assert_eq!(started(false), [own.as_str(), own.as_str()]);
+    let lower = if cfg!(windows) { "BelowNormal" } else { "10" };
+    assert_eq!(started(true), [lower, lower]);
 }
