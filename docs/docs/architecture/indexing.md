@@ -164,7 +164,7 @@ Measured on the VM used for development (release build, warm file cache, `crates
 - The symbol index is on by default, so the coordinator runs in every workspace with source files; with it off and the text index off, nothing runs and Quick Open walks the folders.
 - Declarations from syntax miss what macros, source generators and preprocessors produce, and their containers are what the syntax shows (an out-of-line C++ method's container is its namespace, not its class).
 - Listings skip names that are not UTF-8, so a root with such names lists them only through a walk (search still reads them).
-- Battery, memory and thermal signals are read on Linux only; elsewhere they are unknown until P4H-009.
-- Store files are larger than they need to be until compacted. With the text index, the largest corpus entry's file was 2.5 times its live entries (P4-005); compaction is tracked for P4H-009.
+- Battery and memory signals are read on Linux only, and the thermal state nowhere. On Windows and macOS each needs a system call that Sorite may not make yet ([why](../roadmap/phase-4h-validation.md#p4h-009-signals)); the budget there follows input, other work and the person's switches.
+- A store file can hold free pages, up to half as much as what is used. When a store of 16 MiB or more has more than that, the next session gives them back while it opens the file, before anyone reads (P4H-009).
 - On Linux a closed store's memory is reused by the process, but the resident size does not drop at once (the allocator keeps the pages).
 - A second window on the same workspace cannot index until the first closes.

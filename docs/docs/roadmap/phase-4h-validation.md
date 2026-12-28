@@ -955,6 +955,44 @@ The test of the agents' search turned the text index on in a folder of 36 MiB, a
 
 Now the order to read a file again is kept in its stamp, so it survives a full batch, typing and a restart. `reindexing_a_folder_larger_than_a_batch_gets_to_the_end` and `a_reindex_that_a_shutdown_cuts_off_goes_on_in_the_next_session` failed before: 154,700 readings of 706 files without an end, and 41 of 300 files done. No search gave a wrong answer through it: the text search reads every file that the index does not cover. The symbol search could lack names.
 
+### The file watcher {#p4h-009-watcher}
+
+| | Before | Now |
+|---|---|---|
+| **A file that is written without a pause**, such as a log | Every event put the batch off again: no other change was seen as long as it went on | A batch waits one second at most, up to four while it goes on |
+| 5,000 files change at once while 5,000 are open: longest turn of the main thread | 1,710 ms | **18 ms** |
+| 202 folders that are polled, 5,000 files open: longest turn | 67 ms, every five seconds | 9 ms |
+| 512 new folders, as **Agents & Skills** can bring | One turn of 18 ms | 64 folders in a turn |
+
+Two of these were one mistake: each changed path, and each polled folder, was compared with every open document. Tests: `a_file_that_is_written_all_the_time_holds_no_change_up` (failed before), `many_folders_are_watched_a_few_in_each_turn`; measurement `measure_a_large_batch_with_many_files_open`, release build, two runs.
+
+- **The budgets stay** at 2,048 watched and 256 polled folders. Nothing measured asks for others.
+- **Watching whole trees was considered and left out.** Windows and macOS offer it, but it reports every file that a build writes into ignored folders, and Linux would still need a watch for each folder. What it would bring is that the index hears of changes in folders nobody has opened. Today a rescan finds those. **Not measured**: this VM has only Linux.
+
+### The text index {#p4h-009-text-index}
+
+It is off by default. With it on, a search was **slower** than one that reads every file, because for each file that it ruled out it unpacked thousands of stored trigrams to look at one number. Building it spent most of its time in small sets of numbers.
+
+| Release build, 4 CPUs | Files, text | Build, before and now | Search for a word that is nowhere: without the index, before, now | File on disk after the first session, after the next |
+|---|---|---|---|---|
+| cpp-medium | 1,715, 22 MiB | 5.5, **3.6 s** | 100, 89, **19 ms** | 26, 26 MiB |
+| Sorite | 2,321, 37 MiB | 30.1, **9.9 s** | 158, 204, **36 ms** | 78, **41 MiB** |
+| polyglot-monorepo | 5,408, 64 MiB | 50.4, **15.0 s** | 325, 384, **79 ms** | 104, 104 MiB |
+
+- The build time includes the symbol index. What is left is mostly parsing for that.
+- **Free pages are given back** when a store is opened and they are more than half of what is used. It takes 0.3 s for the 78 MiB, once, before anyone reads. The third project's file stays below that. Test: `a_store_full_of_free_pages_shrinks_when_it_is_opened` (failed without it).
+- The figures above were taken with all files in the memory of the system. A first search after a start of the computer gains more; **that was not measured**.
+- **The setting stays off.** Turning it on for everyone changes a default of the product, so it is a question for the owner at the next stop. For it speaks a search four to five times as fast, against it 1.1 to 1.6 times the size of the source on disk.
+
+### Symbol search in very large projects {#p4h-009-symbols}
+
+- **The best match could be missing.** A search kept the first 20,000 matches it met and sorted those. In a larger project the exact name could come after them. Now only the worst are dropped (`the_best_match_is_found_behind_thousands_of_others`).
+- 500,000 declarations, one letter typed: 97 to 151 ms, before 157 to 160 ms, on a worker that stops when the next letter comes. An index by name would help here, but the package excludes new kinds of index, and 500,000 declarations are more than any project measured so far (83,000).
+
+### Memory, battery and heat on Windows and macOS {#p4h-009-signals}
+
+The indexer slows down when memory runs short or a laptop runs on battery. It knows that on Linux only, from files. Windows and macOS tell it through system calls (`GlobalMemoryStatusEx`, `GetSystemPowerStatus`, `host_statistics64`, IOKit), and Sorite has no approved `unsafe` code for them ([ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)). Starting a system program to ask would cost more than it saves. **Not built, and nothing is guessed**: the reading is shown as unknown. An exception would need the owner's approval.
+
 ### With Sorite itself {#p4h-009-cli}
 
 Session 39 through the persistent CLI asked where source text is parsed: 8 calls, none refused, 1.5 s of waiting, 4 KiB of answers. The definitions and their callers led to the two places above.

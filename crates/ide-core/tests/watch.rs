@@ -324,3 +324,85 @@ fn removing_a_root_drops_its_subscriptions() {
         "{native:?} {polled:?}"
     );
 }
+
+/// P4H-009: each event put the batch off again, so a log that is written
+/// without a pause kept every other change from being seen.
+#[test]
+fn a_file_that_is_written_all_the_time_holds_no_change_up() {
+    let mut f = fixture(WatchLimits {
+        debounce: Duration::from_millis(200),
+        ..WatchLimits::default()
+    });
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let log = f.root.join("run.log");
+    let writer = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            use std::io::Write;
+            let mut file = fs::File::create(log).unwrap();
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                file.write_all(b"line\n").unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let new = f.root.join("new.txt");
+    fs::write(&new, "x").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !f.listed(&new) && Instant::now() < deadline {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+    let seen = f.listed(&new);
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(seen, "{:?}", f.ide.watch_status());
+}
+
+/// What the owner thread does for one batch and one round of polling with
+/// many files open. Run with `--ignored --nocapture --release`.
+#[test]
+#[ignore]
+fn measure_a_large_batch_with_many_files_open() {
+    let mut f = fixture(WatchLimits {
+        max_native_dirs: 1,
+        ..fast()
+    });
+    let mut paths = Vec::new();
+    for n in 0..5000 {
+        let path = f.root.join(format!("many/d{:03}/f{n}.txt", n % 200));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x\n").unwrap();
+        paths.push(path);
+    }
+    for path in &paths {
+        f.ide.open_file(path).unwrap();
+    }
+    let polls = f.ide.watch_status().polls;
+    let round = |f: &mut Fixture, until: &dyn Fn(&Ide) -> bool| {
+        let mut longest = Duration::ZERO;
+        while !until(&f.ide) {
+            f.ide.wait_for_background(Duration::from_millis(5));
+            let started = Instant::now();
+            f.ide.poll(Instant::now());
+            longest = longest.max(started.elapsed());
+        }
+        longest
+    };
+    round(&mut f, &|ide| ide.watch_status().polls >= polls + 3);
+    let longest = round(&mut f, &|ide| ide.watch_status().polls >= polls + 13);
+    eprintln!(
+        "longest turn while {} folders are polled: {longest:?}",
+        f.ide.watch_status().polled
+    );
+    for path in &paths {
+        fs::write(path, "changed\n").unwrap();
+    }
+    let batches = f.ide.watch_status().batches;
+    let longest = round(&mut f, &|ide| ide.watch_status().batches > batches);
+    eprintln!(
+        "longest turn with {} changed files: {longest:?}",
+        paths.len()
+    );
+}

@@ -418,9 +418,12 @@ impl IndexStore {
             Err(e) => Err(e),
         };
         let db = match opened {
-            Ok(db) => {
+            Ok(mut db) => {
                 if unclean {
                     notices.push(StoreNotice::Checked);
+                }
+                if existed {
+                    compact(&mut db, &path);
                 }
                 db
             }
@@ -700,6 +703,30 @@ impl Drop for IndexStore {
             let _ = fs::File::create(dir.join(CLEAN_MARKER));
         }
     }
+}
+
+/// A smaller file is never compacted.
+const COMPACT_FROM_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Give free pages back to the disk when they are at least half as much as
+/// what is used. Building an index leaves many, because each of its small
+/// writes copies the pages it changes. Only here, where nobody reads yet:
+/// the engine needs the file for itself. A failure changes nothing, and
+/// one that is cut off leaves a file as whole as any other write does.
+fn compact(db: &mut redb::Database, path: &Path) {
+    let size = fs::metadata(path).map_or(0, |m| m.len());
+    if size < COMPACT_FROM_BYTES {
+        return;
+    }
+    let used = db.begin_write().ok().and_then(|tx| {
+        let stats = tx.stats().ok()?;
+        let _ = tx.abort();
+        Some(stats.allocated_pages() * stats.page_size() as u64)
+    });
+    if used.is_none_or(|used| size < used + used / 2) {
+        return;
+    }
+    let _ = db.compact(redb::CompactionMode::Balanced);
 }
 
 /// Write the layout version into a new store; refuse another layout.

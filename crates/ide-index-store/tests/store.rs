@@ -646,3 +646,54 @@ fn owners_need_only_the_engine_neutral_traits() {
     };
     assert_eq!(count_with(&store, &family), 2);
 }
+
+/// P4H-009: many small writes leave free pages behind, and closing the
+/// store keeps them. The next session gives them back before anyone reads.
+#[test]
+fn a_store_full_of_free_pages_shrinks_when_it_is_opened() {
+    const WORDS: FamilySpec = FamilySpec {
+        name: "test.words",
+        schema: 1,
+    };
+    let key = |n: u32| n.wrapping_mul(2_654_435_761).to_be_bytes();
+    let value = |n: u32| vec![n as u8; 40 + (n % 400) as usize];
+    let dir = tempfile::tempdir().unwrap();
+    let size = || {
+        let file = dir.path().join(STORE_FILE);
+        std::fs::metadata(file).unwrap().len()
+    };
+    let store = open(dir.path());
+    for part in 0..100u32 {
+        let mut batch = Batch::new();
+        for n in part * 1000..(part + 1) * 1000 {
+            batch.put(&key(n), &value(n)).unwrap();
+        }
+        store.write(&WORDS, &batch).unwrap();
+    }
+    for part in 0..90u32 {
+        let mut batch = Batch::new();
+        for n in part * 1000..(part + 1) * 1000 {
+            batch.delete(&key(n)).unwrap();
+        }
+        store.write(&WORDS, &batch).unwrap();
+    }
+    drop(store);
+    let grown = size();
+
+    let store = open(dir.path());
+    assert!(store.take_notices().is_empty());
+    let snap = store.read(&WORDS).unwrap();
+    assert_eq!(snap.len().unwrap(), 10_000);
+    for n in 90_000..100_000u32 {
+        assert_eq!(snap.get(&key(n)).unwrap().unwrap(), value(n));
+    }
+    drop(snap);
+    put(&store, &FILES, &[("after", "written")]);
+    drop(store);
+    let shrunk = size();
+    assert!(shrunk * 3 < grown * 2, "{grown} bytes, then {shrunk}");
+
+    // Nothing is left to do the next time.
+    drop(open(dir.path()));
+    assert_eq!(size(), shrunk);
+}

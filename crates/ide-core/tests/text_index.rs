@@ -613,4 +613,20 @@ fn measure_text_index_on_a_corpus_entry() {
             r.files_searched,
         );
     }
+
+    // What stays on disk, and after the next session, which gives free
+    // pages back.
+    let mib = |config: &Path| dir_bytes(&config.join("indexed")) as f64 / 1048576.0;
+    drop(scan);
+    indexed.shutdown();
+    drop(indexed);
+    let first = mib(&config);
+    let mut next = open(true, "indexed");
+    until(&mut next, "indexing", Ide::indexing_idle);
+    next.shutdown();
+    drop(next);
+    eprintln!(
+        "P4H-009 on disk: {first:.1} MiB, after the next session {:.1} MiB",
+        mib(&config)
+    );
 }

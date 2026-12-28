@@ -4,7 +4,7 @@
 //!
 //! Linux reads `/proc/meminfo` and `/sys/class/power_supply`. Other
 //! platforms report nothing yet (`None`: no constraint, shown as unknown);
-//! their readers come with the measurement and tuning in P4H-009. No
+//! their readers need system calls without an approved exception (ADR 0064). No
 //! platform reports thermal state here yet.
 
 use super::governor::{MemoryPressure, Signals};

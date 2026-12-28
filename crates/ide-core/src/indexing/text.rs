@@ -350,8 +350,7 @@ impl TextPrefilter {
             .get(&key)
             .ok()
             .flatten()
-            .and_then(|v| postings::Forward::decode(&v))
-            .map(|f| f.slot);
+            .and_then(|v| postings::Forward::slot_of(&v));
         let Some(slot) = slot else {
             return false;
         };

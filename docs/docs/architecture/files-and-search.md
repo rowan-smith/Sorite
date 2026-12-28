@@ -49,7 +49,7 @@ Consumers ask through `Consumer`: the Explorer lists ignored files (marked), sea
 - Folders reached through a link that leads out of the workspace are not watched at all.
 - Budgets: 2048 native folders, 256 polled; beyond that a folder is checked when the window regains focus. Without a platform watcher everything within the polling budget is polled.
 
-Events are coalesced. The first one wakes the owner thread; the batch is applied after 100 ms of quiet:
+Events are coalesced. The first one wakes the owner thread; the batch is applied after 100 ms of quiet, and at the latest one second after its first event, so a file that is written all the time holds nothing up. While that goes on, later batches wait up to four seconds. Many new folders are watched 64 in each turn of the main thread:
 
 | Change | Effect |
 |---|---|
@@ -147,6 +147,6 @@ Measured on the corpus (release build, 4-core VM):
 | rust-large | 2,400 | 21 MiB | 26 MiB | 8.9 s | 134–147 ms vs 19–68 ms |
 | polyglot-monorepo | 5,384 | 64 MiB | 104 MiB | 35 s | 291–326 ms vs 42–89 ms |
 
-On the largest entry, the index's own entries were about 60% of the source. The rest of the file is free space that the storage engine keeps from the build's many small writes. **Because the index file is 1.2 to 5.7 times the source and builds in the background for seconds to a minute, it is opt-in.** The decision is recorded in the [phase 4 ledger](../roadmap/phase-4-validation.md#p4-005). Making the file smaller is tracked for P4H-009.
+P4H-009 made the build three times as fast and a search with the index four to five times as fast as before it ([measured](../roadmap/phase-4h-validation.md#p4h-009-text-index)). The index file is 1.1 to 1.6 times the source of a larger project, and free space in it is given back when the folder is opened the next time. **It stays opt-in** until the owner decides otherwise.
 
 **Workspace symbols** (`#` in Go to File, or *Go to Symbol in Workspace…*) ask every **running** language server (`workspace/symbol`) and merge answers as they arrive. Nothing is started for it, so it reuses the servers' own indexes, including dependency symbols where a server offers them (shown as outside the workspace). A new query cancels the previous one; a permission change or server restart makes outstanding answers stale. Results are bounded (2000 per server, 5000 in all, 500 sent to the page).

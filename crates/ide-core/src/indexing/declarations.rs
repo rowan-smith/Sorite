@@ -14,7 +14,8 @@
 //!
 //! [`Confidence::Approximate`]: ide_contracts::Confidence::Approximate
 
-use std::collections::HashMap;
+use std::cmp::Ordering as Order;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -39,7 +40,7 @@ pub const DECLARATIONS_FAMILY: FamilySpec = FamilySpec {
 pub const MAX_DECLARATION_FILE: usize = 1024 * 1024;
 /// Most results of one lookup.
 pub const MAX_LOOKUP_RESULTS: usize = 2_000;
-/// Matches kept before ranking; past it the lookup is truncated.
+/// Matches held at a time. Beyond it only the best stay ([`Best`]).
 const MAX_MATCHES: usize = 20_000;
 
 /// Reads declarations of every file whose language has a grammar with a
@@ -222,6 +223,15 @@ pub fn decode(v: &[u8]) -> Option<Declaration> {
     })
 }
 
+/// The name in an encoded declaration, without the rest.
+fn name_of(v: &[u8]) -> Option<&str> {
+    let len = u16::from_be_bytes(v.get(10..12)?.try_into().ok()?);
+    if len == NONE {
+        return None;
+    }
+    std::str::from_utf8(v.get(12..12 + usize::from(len))?).ok()
+}
+
 /// How well a name matches a query, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MatchRank {
@@ -236,16 +246,28 @@ pub enum MatchRank {
 /// search in language servers); `None` if the characters of the query do
 /// not appear in order.
 pub fn rank(name: &str, query: &str) -> Option<MatchRank> {
+    rank_lower(name, query, &query.to_lowercase())
+}
+
+/// [`rank`] with the query in lower case at hand: a lookup asks for every
+/// declaration there is, and most of them have no such letters.
+fn rank_lower(name: &str, query: &str, q: &str) -> Option<MatchRank> {
     if name == query {
         return Some(MatchRank::Exact);
     }
+    if name.is_ascii() && q.is_ascii() {
+        let mut letters = name.bytes();
+        let within = (q.bytes()).all(|c| letters.any(|x| x.to_ascii_lowercase() == c));
+        if !within {
+            return None;
+        }
+    }
     let n = name.to_lowercase();
-    let q = query.to_lowercase();
     if n == q {
         Some(MatchRank::ExactIgnoringCase)
-    } else if n.starts_with(&q) {
+    } else if n.starts_with(q) {
         Some(MatchRank::Prefix)
-    } else if n.contains(&q) {
+    } else if n.contains(q) {
         Some(MatchRank::Substring)
     } else {
         let mut chars = n.chars();
@@ -357,6 +379,67 @@ pub struct DeclarationLookup {
     pub(crate) types_only: bool,
 }
 
+/// The best matches so far. More than fit are sorted now and then and the
+/// worst dropped, so a good match late in a large workspace is not lost.
+struct Best {
+    hits: Vec<DeclarationHit>,
+    limit: usize,
+    /// The last one that was kept when some were dropped: what is worse
+    /// need not be looked at.
+    worst: Option<(MatchRank, usize)>,
+    dropped: bool,
+}
+
+impl Best {
+    fn new(limit: usize) -> Self {
+        Self {
+            hits: Vec::new(),
+            limit,
+            worst: None,
+            dropped: false,
+        }
+    }
+
+    /// Whether a match like this can still be among the best.
+    fn wants(&self, rank: MatchRank, name: &str) -> bool {
+        self.worst.is_none_or(|worst| (rank, name.len()) <= worst)
+    }
+
+    fn push(&mut self, hit: DeclarationHit) {
+        self.hits.push(hit);
+        if self.hits.len() >= MAX_MATCHES.max(self.limit.saturating_mul(2)) {
+            self.shrink();
+        }
+    }
+
+    fn shrink(&mut self) {
+        self.hits.sort_by(better);
+        if self.hits.len() > self.limit {
+            self.hits.truncate(self.limit);
+            self.dropped = true;
+            self.worst = (self.hits.last()).map(|h| (h.rank, h.declaration.name.len()));
+        }
+    }
+
+    fn finish(mut self) -> (Vec<DeclarationHit>, bool) {
+        self.shrink();
+        (self.hits, self.dropped)
+    }
+}
+
+fn better(a: &DeclarationHit, b: &DeclarationHit) -> Order {
+    let key = |h: &DeclarationHit| (h.rank, h.declaration.name.len());
+    (key(a).cmp(&key(b)))
+        .then_with(|| a.declaration.name.cmp(&b.declaration.name))
+        .then_with(|| a.path.cmp(&b.path))
+}
+
+/// The path of the file `rel` (its parts joined with `/`) in `root`.
+fn path_of(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(root.to_path_buf(), |p, part| p.join(part))
+}
+
 impl DeclarationLookup {
     /// Run the lookup; stops early (with what it has) when `cancel` is set.
     pub fn run(&self, cancel: &AtomicBool) -> Result<DeclarationHits, String> {
@@ -370,31 +453,29 @@ impl DeclarationLookup {
             Err(ide_index_store::StoreError::Missing) => None,
             Err(e) => return Err(e.to_string()),
         };
-        let mut matches: Vec<DeclarationHit> = Vec::new();
-        let mut keep = |path: &Path, d: Declaration, hits: &mut DeclarationHits| {
-            hits.scanned += 1;
-            if self.types_only && !d.kind.is_type() {
-                return;
-            }
-            if let Some(rank) = rank(&d.name, query) {
-                if matches.len() >= MAX_MATCHES {
-                    hits.truncated = true;
-                    return;
-                }
-                matches.push(DeclarationHit {
-                    path: path.to_path_buf(),
-                    declaration: d,
-                    rank,
-                    confidence: Confidence::Approximate,
-                    source: crate::symbols::SYNTAX_SOURCE.into(),
-                });
-            }
+        let lower = query.to_lowercase();
+        let mut best = Best::new(self.limit);
+        let hit = |path: PathBuf, declaration: Declaration, rank: MatchRank| DeclarationHit {
+            path,
+            declaration,
+            rank,
+            confidence: Confidence::Approximate,
+            source: crate::symbols::SYNTAX_SOURCE.into(),
         };
         if let Some(snap) = &snap {
             for root in &self.roots {
+                // An unsaved buffer answers for its file.
+                let unsaved: HashSet<String> = (self.overlays.iter())
+                    .filter_map(|o| o.path.strip_prefix(root).ok())
+                    .map(|rel| {
+                        let parts = rel.components().map(|c| c.as_os_str().to_string_lossy());
+                        parts.collect::<Vec<_>>().join("/")
+                    })
+                    .collect();
                 let mut prefix = root_id(root).to_vec();
                 prefix.push(b'F');
-                let mut current: Option<(Vec<u8>, Option<PathBuf>)> = None;
+                // The file at hand; `None` when its entries do not count.
+                let mut current: (Vec<u8>, Option<String>) = Default::default();
                 snap.visit_prefix(&prefix, &mut |k, v| {
                     if cancel.load(Ordering::Relaxed) {
                         return false;
@@ -404,18 +485,21 @@ impl DeclarationLookup {
                         return true;
                     };
                     let rel = &rest[..end];
-                    if current.as_ref().is_none_or(|(r, _)| r.as_slice() != rel) {
-                        let path = std::str::from_utf8(rel)
-                            .ok()
-                            .map(|rel| rel.split('/').fold(root.clone(), |p, part| p.join(part)));
-                        // An unsaved buffer answers for its file.
-                        let path = path.filter(|p| !self.overlays.iter().any(|o| o.path == *p));
-                        current = Some((rel.to_vec(), path));
+                    if current.0.as_slice() != rel {
+                        let name = std::str::from_utf8(rel).ok();
+                        let name = name.filter(|n| !unsaved.contains(*n));
+                        current = (rel.to_vec(), name.map(str::to_owned));
                     }
-                    if let Some((_, Some(path))) = &current
+                    let (Some(rel), Some(name)) = (&current.1, name_of(v)) else {
+                        return true;
+                    };
+                    hits.scanned += 1;
+                    if let Some(rank) = rank_lower(name, query, &lower)
+                        && best.wants(rank, name)
                         && let Some(d) = decode(v)
+                        && (!self.types_only || d.kind.is_type())
                     {
-                        keep(path, d, &mut hits);
+                        best.push(hit(path_of(root, rel), d, rank));
                     }
                     true
                 })
@@ -428,7 +512,12 @@ impl DeclarationLookup {
                 break;
             }
             for d in self.unsaved.of(overlay, &self.trees).iter() {
-                keep(&overlay.path, d.clone(), &mut hits);
+                hits.scanned += 1;
+                if let Some(rank) = rank_lower(&d.name, query, &lower)
+                    && (!self.types_only || d.kind.is_type())
+                {
+                    best.push(hit(overlay.path.clone(), d.clone(), rank));
+                }
             }
         }
         // Provider exports, current generations only.
@@ -437,7 +526,7 @@ impl DeclarationLookup {
             &mut |d| {
                 (!self.types_only
                     || DeclarationKind::from_label(&d.kind).is_some_and(DeclarationKind::is_type))
-                    && rank(&d.name, query).is_some()
+                    && rank_lower(&d.name, query, &lower).is_some()
             },
             &[],
             cancel,
@@ -454,13 +543,9 @@ impl DeclarationLookup {
                 .path
                 .parts()
                 .fold(root.clone(), |p, part| p.join(part));
-            if matches.len() >= MAX_MATCHES {
-                hits.truncated = true;
-                break;
-            }
-            matches.push(DeclarationHit {
+            best.push(DeclarationHit {
                 path,
-                rank: rank(&d.name, query).unwrap_or(MatchRank::Subsequence),
+                rank: rank_lower(&d.name, query, &lower).unwrap_or(MatchRank::Subsequence),
                 declaration: Declaration {
                     kind: DeclarationKind::from_label(&d.kind).unwrap_or(DeclarationKind::Variable),
                     name: d.name,
@@ -474,25 +559,7 @@ impl DeclarationLookup {
             });
         }
         hits.stale = facts.stale;
-        matches.sort_by(|a, b| {
-            (
-                a.rank,
-                a.declaration.name.len(),
-                &a.declaration.name,
-                &a.path,
-            )
-                .cmp(&(
-                    b.rank,
-                    b.declaration.name.len(),
-                    &b.declaration.name,
-                    &b.path,
-                ))
-        });
-        if matches.len() > self.limit {
-            matches.truncate(self.limit);
-            hits.truncated = true;
-        }
-        hits.items = matches;
+        (hits.items, hits.truncated) = best.finish();
         Ok(hits)
     }
 }
@@ -533,6 +600,96 @@ mod tests {
         assert_eq!(rank("NewOrder", "order"), Some(MatchRank::Substring));
         assert_eq!(rank("open_order_line", "ool"), Some(MatchRank::Subsequence));
         assert_eq!(rank("Order", "xyz"), None);
+    }
+
+    /// A store with `count` declarations, 40 in each file.
+    fn lookup(dir: &Path, count: u32, query: &str) -> DeclarationLookup {
+        let root = dir.join("work");
+        let store = IndexStore::open(&dir.join("store"), &Default::default());
+        let words = [
+            "Order", "customer", "Invoice", "parse", "render", "http", "Client",
+        ];
+        let mut batch = ide_index_store::Batch::new();
+        for n in 0..count {
+            let word = |k: u32| words[(n.wrapping_mul(2_654_435_761) >> (k * 7)) as usize % 7];
+            let name = match n {
+                _ if n == count - 1 => "run".into(),
+                _ => format!("{}{}Runner{n}", word(0), word(2)),
+            };
+            let d = Declaration {
+                name,
+                kind: DeclarationKind::Function,
+                container: Some(format!("{}Module", word(1))),
+                line: n % 1000,
+                character: 4,
+                visibility: None,
+            };
+            let mut key = root_id(&root).to_vec();
+            key.extend_from_slice(format!("Fsrc/d{:03}/f{:06}.rs", n / 4000, n / 40).as_bytes());
+            key.push(0);
+            key.extend_from_slice(&n.to_be_bytes());
+            batch.put(&key, &encode(&d)).unwrap();
+            if batch.len() == 20_000 || n == count - 1 {
+                store
+                    .write(&DECLARATIONS_FAMILY, &std::mem::take(&mut batch))
+                    .unwrap();
+            }
+        }
+        DeclarationLookup {
+            store: Arc::new(store),
+            roots: vec![root.clone()],
+            root_ids: vec![(1, root)],
+            overlays: Vec::new(),
+            unsaved: Arc::default(),
+            trees: SyntaxTrees::default(),
+            query: query.into(),
+            limit: MAX_LOOKUP_RESULTS,
+            types_only: false,
+        }
+    }
+
+    /// P4H-009: the first 20,000 matches were kept, whatever came later.
+    #[test]
+    fn the_best_match_is_found_behind_thousands_of_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let lookup = lookup(dir.path(), 45_000, "run");
+        let hits = lookup.run(&AtomicBool::new(false)).unwrap();
+        assert_eq!(hits.items[0].declaration.name, "run");
+        assert_eq!(hits.items[0].rank, MatchRank::Exact);
+        assert_eq!(hits.items.len(), MAX_LOOKUP_RESULTS);
+        assert_eq!(hits.scanned, 45_000);
+        assert!(hits.truncated);
+        assert!(hits.items.is_sorted_by(|a, b| better(a, b).is_le()));
+        // Exactly the best: the same as when nothing is dropped.
+        let mut all = lookup;
+        all.limit = 45_000;
+        let all = all.run(&AtomicBool::new(false)).unwrap();
+        assert!(!all.truncated);
+        assert_eq!(hits.items, all.items[..MAX_LOOKUP_RESULTS]);
+    }
+
+    /// Advisory: `cargo test -p ide-core --features testing --release --lib
+    /// measure_lookups -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measurement"]
+    fn measure_lookups_in_a_very_large_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lookup = lookup(dir.path(), 500_000, "");
+        for query in ["run", "r", "customerorderrunner4999", "zzqqxx"] {
+            lookup.query = query.into();
+            let mut times: Vec<f64> = (0..9)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    lookup.run(&AtomicBool::new(false)).unwrap();
+                    started.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "{query}: median {:.0} ms, slowest {:.0} ms",
+                times[4], times[8]
+            );
+        }
     }
 
     #[test]

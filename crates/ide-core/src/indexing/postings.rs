@@ -20,6 +20,7 @@
 //! posting set; `[0xFF]`-prefixed keys for slot counters and slot paths
 //! (terms are at most [`MAX_TERM`] bytes, so the two never meet).
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ide_index_store::{Batch, FamilySpec, IndexStore, Snapshot};
@@ -58,8 +59,14 @@ impl Forward {
         out
     }
 
+    /// The slot alone: a search asks for it for each file, and the terms
+    /// are thousands.
+    pub fn slot_of(bytes: &[u8]) -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?))
+    }
+
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let slot = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+        let slot = Self::slot_of(bytes)?;
         let mut terms = Vec::new();
         let mut rest = &bytes[4..];
         while let Some((&len, tail)) = rest.split_first() {
@@ -100,43 +107,71 @@ pub fn slot_key(root: &[u8; 8], slot: u32) -> Vec<u8> {
     k
 }
 
-/// Slots (offsets in a block) as stored.
-fn decode_set(bytes: &[u8]) -> BTreeSet<u16> {
-    match bytes.split_first() {
-        Some((&LIST, rest)) => rest
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
-            .collect(),
-        Some((&BITS, rest)) => {
-            let mut out = BTreeSet::new();
-            for (i, byte) in rest.iter().enumerate() {
-                for bit in 0..8 {
-                    if byte & (1 << bit) != 0 {
-                        out.insert((i * 8 + bit) as u16);
-                    }
+/// The slots (offsets in a block) that hold a term, one bit each. Building
+/// an index changes one for every trigram of every folder, so this is a
+/// plain array and allocates nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Slots([u8; BLOCK as usize / 8]);
+
+impl Slots {
+    fn none() -> Self {
+        Self([0; BLOCK as usize / 8])
+    }
+
+    fn decode(bytes: &[u8]) -> Self {
+        let mut out = Self::none();
+        match bytes.split_first() {
+            Some((&LIST, rest)) => {
+                for c in rest.chunks_exact(2) {
+                    out.set(u16::from_be_bytes([c[0], c[1]]), true);
                 }
             }
+            Some((&BITS, rest)) => {
+                let len = rest.len().min(out.0.len());
+                out.0[..len].copy_from_slice(&rest[..len]);
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Past the end of a block nothing is stored.
+    fn set(&mut self, slot: u16, on: bool) {
+        if let Some(byte) = self.0.get_mut(usize::from(slot) / 8) {
+            let bit = 1 << (slot % 8);
+            *byte = if on { *byte | bit } else { *byte & !bit };
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.0.iter().map(|b| b.count_ones() as usize).sum()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = u16> + '_ {
+        (self.0.iter().enumerate())
+            .filter(|(_, byte)| **byte != 0)
+            .flat_map(|(i, byte)| {
+                (0..8)
+                    .filter(move |bit| byte & (1 << bit) != 0)
+                    .map(move |bit| (i * 8 + bit) as u16)
+            })
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let len = self.len();
+        if len <= LIST_MAX {
+            let mut out = Vec::with_capacity(1 + len * 2);
+            out.push(LIST);
+            for s in self.iter() {
+                out.extend_from_slice(&s.to_be_bytes());
+            }
+            out
+        } else {
+            let mut out = Vec::with_capacity(1 + self.0.len());
+            out.push(BITS);
+            out.extend_from_slice(&self.0);
             out
         }
-        _ => BTreeSet::new(),
-    }
-}
-
-fn encode_set(set: &BTreeSet<u16>) -> Vec<u8> {
-    if set.len() <= LIST_MAX {
-        let mut out = Vec::with_capacity(1 + set.len() * 2);
-        out.push(LIST);
-        for s in set {
-            out.extend_from_slice(&s.to_be_bytes());
-        }
-        out
-    } else {
-        let mut out = vec![0u8; 1 + (BLOCK as usize) / 8];
-        out[0] = BITS;
-        for s in set {
-            out[1 + usize::from(*s) / 8] |= 1 << (s % 8);
-        }
-        out
     }
 }
 
@@ -144,8 +179,9 @@ fn encode_set(set: &BTreeSet<u16>) -> Vec<u8> {
 /// files and written in bounded store batches.
 #[derive(Debug, Default)]
 pub struct Changes {
-    /// `(posting key) -> (slots to add, slots to remove)`.
-    sets: BTreeMap<Vec<u8>, (BTreeSet<u16>, BTreeSet<u16>)>,
+    /// Per posting key the slots to add (`true`) or remove, in order: the
+    /// last word about a slot counts.
+    sets: BTreeMap<Vec<u8>, Vec<(u16, bool)>>,
     /// Slot counters that moved, per root.
     counters: BTreeMap<[u8; 8], u32>,
     /// Slot paths to write (`Some`) or delete (`None`).
@@ -181,17 +217,27 @@ impl Changes {
     ) {
         let block = (slot / BLOCK) as u16;
         let offset = (slot % BLOCK) as u16;
-        let old_set: BTreeSet<&Vec<u8>> = old.iter().collect();
-        let new_set: BTreeSet<&Vec<u8>> = new.iter().collect();
-        for t in old_set.difference(&new_set) {
-            let entry = self.sets.entry(posting_key(t, root, block)).or_default();
-            entry.0.remove(&offset);
-            entry.1.insert(offset);
-        }
-        for t in new_set.difference(&old_set) {
-            let entry = self.sets.entry(posting_key(t, root, block)).or_default();
-            entry.1.remove(&offset);
-            entry.0.insert(offset);
+        let mut change = |term: &[u8], on: bool| {
+            let slots = self.sets.entry(posting_key(term, root, block));
+            slots.or_default().push((offset, on));
+        };
+        // Both lists are sorted: walk them side by side.
+        let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
+        loop {
+            let order = match (old.peek(), new.peek()) {
+                (Some(o), Some(n)) => o.cmp(n),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => break,
+            };
+            match order {
+                Ordering::Less => change(old.next().expect("peeked"), false),
+                Ordering::Greater => change(new.next().expect("peeked"), true),
+                Ordering::Equal => {
+                    old.next();
+                    new.next();
+                }
+            }
         }
         let key = slot_key(root, slot);
         match rel {
@@ -217,26 +263,21 @@ impl Changes {
             }
             Ok(())
         };
-        for (key, (add, remove)) in self.sets {
-            let mut set = snap
-                .as_ref()
-                .and_then(|s| s.get(&key).ok().flatten())
-                .map(|v| decode_set(&v))
-                .unwrap_or_default();
-            let before = set.len();
-            for s in &remove {
-                set.remove(s);
+        for (key, changes) in self.sets {
+            let stored = snap.as_ref().and_then(|s| s.get(&key).ok().flatten());
+            let mut slots = stored.as_deref().map_or_else(Slots::none, Slots::decode);
+            for (slot, on) in changes {
+                slots.set(slot, on);
             }
-            set.extend(add);
-            if set.is_empty() {
-                if before > 0 {
+            let bytes = slots.encode();
+            // `LIST` and nothing after it: no file is left.
+            if bytes.len() == 1 {
+                if stored.is_some() {
                     batch.delete(&key).map_err(|e| e.to_string())?;
                     ops += 1;
                 }
-            } else {
-                batch
-                    .put(&key, &encode_set(&set))
-                    .map_err(|e| e.to_string())?;
+            } else if stored.as_ref() != Some(&bytes) {
+                batch.put(&key, &bytes).map_err(|e| e.to_string())?;
                 ops += 1;
             }
             if ops >= OPS_PER_BATCH {
@@ -277,8 +318,8 @@ pub fn slots_with(snap: &Snapshot, term: &[u8], root: &[u8; 8]) -> BTreeSet<u32>
             };
             let block = u32::from(u16::from_be_bytes([block[0], block[1]]));
             out.extend(
-                decode_set(&v)
-                    .into_iter()
+                Slots::decode(&v)
+                    .iter()
                     .map(|o| block * BLOCK + u32::from(o)),
             );
         }
@@ -300,12 +341,23 @@ mod tests {
 
     #[test]
     fn sets_round_trip_as_lists_and_bitsets() {
-        for n in [0usize, 1, 5, 256, 257, 4000] {
+        let of = |slots: &mut dyn Iterator<Item = u16>| {
+            let mut out = Slots::none();
+            slots.for_each(|s| out.set(s, true));
+            out
+        };
+        for n in [0usize, 1, 5, 256, 257, 4000, 4096] {
             let set: BTreeSet<u16> = (0..n as u16).map(|i| i.wrapping_mul(7) % 4096).collect();
-            assert_eq!(decode_set(&encode_set(&set)), set, "{n}");
+            let slots = of(&mut set.iter().copied());
+            assert_eq!(slots.len(), set.len());
+            assert!(slots.iter().eq(set.iter().copied()), "{n}");
+            assert_eq!(Slots::decode(&slots.encode()), slots, "{n}");
         }
-        assert_eq!(encode_set(&[1, 2].into()).len(), 5);
-        assert_eq!(encode_set(&(0..300).collect()).len(), 513);
+        assert_eq!(of(&mut [1, 2].into_iter()).encode(), [0, 0, 1, 0, 2]);
+        assert_eq!(of(&mut (0..300)).encode().len(), 513);
+        // What does not belong in a block is left out.
+        assert_eq!(Slots::decode(&[LIST, 0x10, 0]), Slots::none());
+        assert_eq!(Slots::decode(&[9, 1, 1]), Slots::none());
     }
 
     #[test]
@@ -330,9 +382,9 @@ mod tests {
             &[b"bcd".to_vec(), b"cde".to_vec()],
         );
         let removed = &c.sets[&posting_key(b"abc", &root, 1)];
-        assert!(removed.1.contains(&1) && removed.0.is_empty());
+        assert_eq!(*removed, [(1, false)]);
         let added = &c.sets[&posting_key(b"cde", &root, 1)];
-        assert!(added.0.contains(&1));
+        assert_eq!(*added, [(1, true)]);
         assert!(!c.sets.contains_key(&posting_key(b"bcd", &root, 1)));
     }
 }

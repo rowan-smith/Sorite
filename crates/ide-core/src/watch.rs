@@ -17,7 +17,7 @@
 //! dropped. Folders over the native budget, or when the platform watcher
 //! is unavailable, are polled by modification time at a slow interval.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,6 +44,11 @@ pub struct WatchLimits {
     pub max_polled_dirs: usize,
     /// Quiet time before a batch of events is applied.
     pub debounce: Duration,
+    /// A batch is applied this long after its first event even without a
+    /// quiet moment: a file that is written all the time holds nothing up.
+    /// While that goes on, the next ones wait twice and four times as long,
+    /// because each batch has its price (the version control status, say).
+    pub max_wait: Duration,
     /// How often polled folders are checked.
     pub poll_interval: Duration,
     /// Events queued between batches; more means a rescan.
@@ -59,6 +64,7 @@ impl Default for WatchLimits {
             max_native_dirs: 2048,
             max_polled_dirs: 256,
             debounce: Duration::from_millis(100),
+            max_wait: Duration::from_secs(1),
             poll_interval: Duration::from_secs(5),
             max_queued_events: 4096,
             max_batch_paths: 8192,
@@ -90,6 +96,10 @@ pub struct WatchStatus {
     pub config_version: u64,
 }
 
+/// Native watches set up in one turn. The rest follows in the next turns,
+/// so many folders at once do not hold up the window.
+const WATCHES_PER_TURN: usize = 64;
+
 type EventResult = notify::Result<notify::Event>;
 
 pub(crate) struct WatchState {
@@ -102,7 +112,11 @@ pub(crate) struct WatchState {
     /// owner is woken once per batch.
     signalled: Arc<AtomicBool>,
     watched: BTreeSet<PathBuf>,
+    /// Folders still to be watched natively, most important first.
+    adding: VecDeque<PathBuf>,
     polled: BTreeMap<PathBuf, Option<Stamp>>,
+    /// What was known of a polled folder that is tried natively again.
+    stamps: BTreeMap<PathBuf, Option<Stamp>>,
     pending: BTreeSet<PathBuf>,
     /// Those of `pending` that are read again without being known to have
     /// changed: a folder polling checks for the first time, or whose
@@ -113,6 +127,11 @@ pub(crate) struct WatchState {
     relist: BTreeSet<PathBuf>,
     rescan: bool,
     deadline: Option<Instant>,
+    /// The first event of the batch that waits.
+    first_event: Option<Instant>,
+    last_event: Option<Instant>,
+    /// Batches in a row that had no quiet moment.
+    restless: u32,
     next_poll: Option<Instant>,
     /// Inputs of the last reconciliation.
     inputs: u64,
@@ -145,12 +164,17 @@ impl WatchState {
             overflow: Arc::new(AtomicBool::new(false)),
             signalled: Arc::new(AtomicBool::new(false)),
             watched: BTreeSet::new(),
+            adding: VecDeque::new(),
             polled: BTreeMap::new(),
+            stamps: BTreeMap::new(),
             pending: BTreeSet::new(),
             rechecked: BTreeSet::new(),
             relist: BTreeSet::new(),
             rescan: false,
             deadline: None,
+            first_event: None,
+            last_event: None,
+            restless: 0,
             next_poll: None,
             inputs: 0,
             status: WatchStatus::default(),
@@ -199,12 +223,14 @@ impl WatchState {
     }
 
     /// Watch exactly `wanted` (in priority order): natively up to the
-    /// budget, then polled, the rest not at all.
+    /// budget, then polled, the rest not at all. New native watches are
+    /// set up by [`WatchState::add_some`], a few in each turn.
     fn subscribe(&mut self, wanted: Vec<(PathBuf, bool)>) {
         if !wanted.is_empty() {
             self.ensure_native();
         }
         let mut native = BTreeSet::new();
+        let mut adding = VecDeque::new();
         let mut polled = BTreeSet::new();
         let mut unwatched = 0;
         for (dir, natively) in wanted {
@@ -212,6 +238,9 @@ impl WatchState {
                 continue;
             }
             if natively && self.native.is_some() && native.len() < self.limits.max_native_dirs {
+                if !self.watched.contains(&dir) {
+                    adding.push_back(dir.clone());
+                }
                 native.insert(dir);
             } else if polled.len() < self.limits.max_polled_dirs {
                 polled.insert(dir);
@@ -219,39 +248,59 @@ impl WatchState {
                 unwatched += 1;
             }
         }
-        // Native: drop what is no longer wanted, add what is new; a folder
-        // the platform refuses (gone, or out of watches) is polled.
         if let Some(watcher) = &mut self.native {
-            for gone in self.watched.difference(&native) {
-                let _ = watcher.unwatch(gone);
-            }
-            for dir in native.difference(&self.watched) {
-                match watcher.watch(dir, notify::RecursiveMode::NonRecursive) {
+            self.watched.retain(|dir| {
+                let kept = native.contains(dir);
+                if !kept {
+                    let _ = watcher.unwatch(dir);
+                }
+                kept
+            });
+        }
+        let mut before = std::mem::take(&mut self.polled);
+        self.polled = polled
+            .into_iter()
+            .map(|dir| {
+                let stamp = before.remove(&dir).flatten();
+                (dir, stamp)
+            })
+            .collect();
+        self.stamps = before;
+        self.adding = adding;
+        self.status.unwatched = unwatched;
+        self.add_some();
+    }
+
+    /// Set up the next native watches; a folder the platform refuses
+    /// (gone, or out of watches) is polled.
+    fn add_some(&mut self) {
+        if let Some(watcher) = &mut self.native {
+            for _ in 0..WATCHES_PER_TURN {
+                let Some(dir) = self.adding.pop_front() else {
+                    break;
+                };
+                match watcher.watch(&dir, notify::RecursiveMode::NonRecursive) {
                     Ok(()) => {
                         self.relist.insert(dir.clone());
+                        self.watched.insert(dir);
                     }
                     Err(err) => {
                         log::debug!("not watching {}: {err}", dir.display());
-                        if dir.is_dir() && polled.len() < self.limits.max_polled_dirs {
-                            polled.insert(dir.clone());
+                        if dir.is_dir() && self.polled.len() < self.limits.max_polled_dirs {
+                            let stamp = self.stamps.remove(&dir).flatten();
+                            self.polled.insert(dir, stamp);
                         } else {
-                            unwatched += 1;
+                            self.status.unwatched += 1;
                         }
                     }
                 }
             }
-            native.retain(|d| !polled.contains(d));
         }
-        self.watched = native;
-        let mut next = BTreeMap::new();
-        for dir in polled {
-            let stamp = self.polled.remove(&dir).flatten();
-            next.insert(dir, stamp);
+        if self.adding.is_empty() {
+            self.stamps.clear();
         }
-        self.polled = next;
         self.status.native = self.watched.len();
         self.status.polled = self.polled.len();
-        self.status.unwatched = unwatched;
         if self.polled.is_empty() {
             self.next_poll = None;
         } else if self.next_poll.is_none() {
@@ -297,8 +346,12 @@ impl WatchState {
             self.rescan = true;
         }
         if arrived {
-            // Applied once the folder has been quiet for a moment.
-            self.deadline = Some(now + self.limits.debounce);
+            // Applied once the folders have been quiet for a moment, or
+            // after a while if they never are.
+            let first = *self.first_event.get_or_insert(now);
+            self.last_event = Some(now);
+            let longest = self.limits.max_wait * (1 << self.restless.min(2));
+            self.deadline = Some((now + self.limits.debounce).min(first + longest));
         }
         arrived
     }
@@ -309,6 +362,9 @@ impl WatchState {
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        if !self.adding.is_empty() {
+            return Some(Instant::now());
+        }
         [self.deadline, self.next_poll].into_iter().flatten().min()
     }
 
@@ -357,7 +413,15 @@ impl Ide {
             self.poll_folders();
         }
         if self.watch.deadline.is_some_and(|t| now >= t) {
+            let quiet =
+                (self.watch.last_event).is_none_or(|t| t + self.watch.limits.debounce <= now);
+            self.watch.restless = if quiet {
+                0
+            } else {
+                self.watch.restless.saturating_add(1)
+            };
             self.watch.deadline = None;
+            self.watch.first_event = None;
             self.apply_watch_batch(events);
         }
     }
@@ -382,12 +446,20 @@ impl Ide {
         self.project_model_watched_inputs().0.hash(&mut h);
         self.guidance_scan_shown().hash(&mut h);
         let inputs = h.finish();
-        if inputs == self.watch.inputs {
+        if inputs != self.watch.inputs {
+            self.watch.inputs = inputs;
+            let wanted = self.wanted_folders();
+            self.watch.subscribe(wanted);
+        } else if !self.watch.adding.is_empty() {
+            self.watch.add_some();
+        } else {
             return;
         }
-        self.watch.inputs = inputs;
-        let wanted = self.wanted_folders();
-        self.watch.subscribe(wanted);
+        // Together at the end, so that what reads a whole set of folders
+        // does it once.
+        if !self.watch.adding.is_empty() {
+            return;
+        }
         // Newly watched folders that are already listed are read once more
         // (a change between their listing and the watch had no event).
         let relist = std::mem::take(&mut self.watch.relist);
@@ -515,8 +587,17 @@ impl Ide {
     /// Check polled folders for changes by modification time.
     fn poll_folders(&mut self) {
         self.watch.status.polls += 1;
-        let docs: Vec<PathBuf> = self.documents.values().map(|d| d.path.clone()).collect();
         let dirs: Vec<PathBuf> = self.watch.polled.keys().cloned().collect();
+        // The open documents of each polled folder.
+        let mut docs: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+        for doc in self.documents.values() {
+            if let Some(dir) = doc.path.parent()
+                && self.watch.polled.contains_key(dir)
+            {
+                let of = docs.entry(dir.to_path_buf()).or_default();
+                of.push(doc.path.clone());
+            }
+        }
         // Project roots: a manifest edited in place changes no folder time,
         // so their manifests are stamped too (P4-010 metadata detection).
         let markers = self.manifest_markers();
@@ -526,7 +607,8 @@ impl Ide {
         let (_, evaluated) = self.project_model_watched_inputs();
         for dir in dirs {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
+            let docs = docs.remove(&dir).unwrap_or_default();
+            for doc in &docs {
                 crate::exclusions::stamp(doc).hash(&mut h);
             }
             let mut manifests = if project_roots.contains(dir.as_path()) {
@@ -584,7 +666,7 @@ impl Ide {
                 } else if changed {
                     self.watch.rechecked.remove(&dir);
                 }
-                for doc in docs.iter().filter(|d| d.parent() == Some(&dir)) {
+                for doc in &docs {
                     if self.watch.pending.insert(doc.clone()) {
                         self.watch.rechecked.insert(doc.clone());
                     }
@@ -638,6 +720,12 @@ impl Ide {
             }
             docs.extend(self.documents.keys().copied());
         } else {
+            docs.extend(
+                self.documents
+                    .values()
+                    .filter(|d| paths.contains(&d.path))
+                    .map(|d| d.id),
+            );
             for path in &paths {
                 rules |= self.exclusions.file_changed(path);
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -651,11 +739,6 @@ impl Ide {
                     self.watch.status.config_version += 1;
                 }
                 manifests |= is_manifest(name, &manifest_markers);
-                for doc in self.documents.values() {
-                    if doc.path == *path {
-                        docs.insert(doc.id);
-                    }
-                }
                 for root in &self.roots {
                     for candidate in [Some(path.as_path()), path.parent()].into_iter().flatten() {
                         if let Some(id) = root.tree.find(candidate)
@@ -839,5 +922,64 @@ mod tests {
             state.next_deadline().is_none(),
             "nothing to poll, no wakeups"
         );
+    }
+
+    #[test]
+    fn a_batch_waits_for_quiet_but_not_for_ever() {
+        let limits = WatchLimits::default();
+        let mut state = WatchState::new(limits.clone(), Arc::new(|| {}));
+        let (tx, rx) = crossbeam_channel::unbounded();
+        state.events = Some(rx);
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let event = |state: &mut WatchState, at: Duration| {
+            let event = notify::Event::new(notify::EventKind::Any).add_path("/w/run.log".into());
+            tx.send(Ok(event)).unwrap();
+            assert!(state.drain(start + at));
+            state.deadline.unwrap() - start
+        };
+        // One event: after the quiet time. Events all the time: a second.
+        assert_eq!(event(&mut state, ms(0)), limits.debounce);
+        assert_eq!(event(&mut state, ms(50)), ms(150));
+        assert_eq!(event(&mut state, ms(980)), ms(1000));
+        // It goes on: the next batches wait longer, four times at most.
+        for (restless, longest) in [(1, 2000), (2, 4000), (9, 4000)] {
+            state.restless = restless;
+            state.first_event = None;
+            event(&mut state, ms(5000));
+            assert_eq!(event(&mut state, ms(4990 + longest)), ms(5000 + longest));
+        }
+    }
+
+    /// P4H-009: 512 folders in one turn held the window for 18 ms.
+    #[test]
+    fn many_folders_are_watched_a_few_in_each_turn() {
+        let mut state = WatchState::new(WatchLimits::default(), Arc::new(|| {}));
+        let dir = tempfile::tempdir().unwrap();
+        let wanted: Vec<(PathBuf, bool)> = (0..200)
+            .map(|n| {
+                let d = dir.path().join(format!("d{n:03}"));
+                std::fs::create_dir(&d).unwrap();
+                (d, true)
+            })
+            .collect();
+        state.subscribe(wanted.clone());
+        assert_eq!(state.status.native, WATCHES_PER_TURN);
+        assert!(state.watched.contains(&wanted[0].0), "the first ones first");
+        assert!(state.next_deadline().is_some(), "the next turn is due");
+        let mut turns = 1;
+        while !state.adding.is_empty() {
+            state.add_some();
+            turns += 1;
+        }
+        assert_eq!((state.status.native, turns), (200, 4));
+        assert_eq!(state.relist.len(), 200, "each is read once more");
+        assert!(state.next_deadline().is_none());
+        // Asked for again: nothing is set up twice.
+        state.relist.clear();
+        state.subscribe(wanted);
+        assert!(state.adding.is_empty() && state.relist.is_empty());
+        state.subscribe(Vec::new());
+        assert_eq!(state.status.native, 0);
     }
 }

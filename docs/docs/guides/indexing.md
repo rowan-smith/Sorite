@@ -35,8 +35,8 @@ Results never change because of the index. A file that changed since it was inde
 | | Value |
 |---|---|
 | Files indexed | Text files up to 2 MiB (UTF-8, no NUL in the first 8 KiB), the same files search reads |
-| Disk space | Measured from 1.2 to 5.7 times the source size (on the largest entry measured, the entries themselves were about 60% of the source; the rest is space the storage engine keeps) |
-| First build | About 9 s for 2,400 files and 35 s for 5,400 files on a 4-core machine, slower when you type or on battery |
+| Disk space | Measured from 1.1 to 1.6 times the source size in projects of 1,700 to 5,400 files, more in very small ones. Free space in the file is given back when you open the folder the next time |
+| First build | About 10 s for 2,300 files and 15 s for 5,400 files on a 4-core machine, slower when you type or on battery |
 
 
 ## Power Save Mode
