@@ -1003,6 +1003,8 @@ impl Ide {
         for refused in vcs.refused() {
             notices.push(Notice::Warning(refused.reason.clone()));
         }
+        let syntax = SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker));
+        let syntax_trees = syntax.trees();
         let mut ide = Self {
             selections,
             tool_selections,
@@ -1011,7 +1013,7 @@ impl Ide {
             services: LanguageServiceManager::new(profile.resources.policy(), move || {
                 manager_waker()
             }),
-            syntax: SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker)),
+            syntax,
             supporting: supporting::SupportingState {
                 structured: ide_languages::structured::StructuredService::new(
                     ide_languages::structured::Limits::default(),
@@ -1070,6 +1072,7 @@ impl Ide {
                     &options.indexers,
                     &settings.search,
                     &base_languages,
+                    syntax_trees,
                 ),
                 Arc::clone(&waker),
             ),
@@ -1840,6 +1843,11 @@ impl Ide {
             doc.untitled = true;
         }
         id
+    }
+
+    /// The syntax trees of the open documents, for work on other threads.
+    pub(crate) fn syntax_trees(&self) -> ide_languages::syntax_service::SyntaxTrees {
+        self.syntax.trees()
     }
 
     /// Hand a document to the syntax worker (or stop if it has no grammar).

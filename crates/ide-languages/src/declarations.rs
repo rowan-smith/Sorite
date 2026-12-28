@@ -17,6 +17,7 @@
 //! skipped, a parse stops at its deadline, and at most
 //! [`DeclarationLimits::max_declarations`] are kept.
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use tree_sitter::{Node, ParseOptions, Parser, Query, QueryCursor, StreamingIterator};
 
 use crate::syntax::GrammarId;
+use crate::syntax_service::SyntaxTrees;
 
 /// What a declaration is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -289,11 +291,39 @@ pub fn declarations(
     if source.len() > limits.max_bytes {
         return Err(DeclarationError::TooLarge);
     }
+    let deadline = Instant::now() + limits.deadline;
+    let tree = parse(grammar, source, deadline)?;
+    Ok(read(compiled, grammar, &tree, source, limits, deadline))
+}
+
+/// The same declarations, from the tree of an open document when one has
+/// exactly this text, so that it is not parsed a second time.
+pub fn declarations_with(
+    trees: &SyntaxTrees,
+    grammar: GrammarId,
+    source: &str,
+    limits: &DeclarationLimits,
+) -> Result<Declarations, DeclarationError> {
+    let compiled = compiled(grammar).ok_or(DeclarationError::NoQuery)?;
+    if source.len() > limits.max_bytes {
+        return Err(DeclarationError::TooLarge);
+    }
+    let Some(tree) = trees.of(grammar, source) else {
+        return declarations(grammar, source, limits);
+    };
+    let deadline = Instant::now() + limits.deadline;
+    Ok(read(compiled, grammar, &tree, source, limits, deadline))
+}
+
+fn parse(
+    grammar: GrammarId,
+    source: &str,
+    deadline: Instant,
+) -> Result<tree_sitter::Tree, DeclarationError> {
     let mut parser = Parser::new();
     parser
         .set_language(&grammar.language())
         .map_err(|_| DeclarationError::Unparsable)?;
-    let deadline = Instant::now() + limits.deadline;
     let mut timed_out = false;
     let mut over = |_: &tree_sitter::ParseState| {
         if Instant::now() >= deadline {
@@ -311,15 +341,25 @@ pub fn declarations(
         None,
         Some(ParseOptions::new().progress_callback(&mut over)),
     );
-    let Some(tree) = tree else {
-        return Err(if timed_out {
-            DeclarationError::Timeout
-        } else {
-            DeclarationError::Unparsable
-        });
-    };
+    tree.ok_or(if timed_out {
+        DeclarationError::Timeout
+    } else {
+        DeclarationError::Unparsable
+    })
+}
 
+/// The declarations of `source` in its `tree`.
+fn read(
+    compiled: &Compiled,
+    grammar: GrammarId,
+    tree: &tree_sitter::Tree,
+    source: &str,
+    limits: &DeclarationLimits,
+    deadline: Instant,
+) -> Declarations {
+    let bytes = source.as_bytes();
     let mut found: Vec<Found<'_>> = Vec::new();
+    let mut taken = HashSet::new();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&compiled.query, tree.root_node(), bytes);
     let mut truncated = false;
@@ -344,10 +384,7 @@ pub fn declarations(
         };
         // The first pattern to capture a node wins (patterns are ordered
         // from specific to general).
-        if found
-            .iter()
-            .any(|f| f.node == node && f.kind.is_some() == kind.is_some())
-        {
+        if !taken.insert((node.id(), kind.is_some())) {
             continue;
         }
         found.push(Found { node, name, kind });
@@ -400,7 +437,7 @@ pub fn declarations(
             visibility: visibility(grammar, f.node, bytes),
         });
     }
-    Ok(Declarations { items, truncated })
+    Declarations { items, truncated }
 }
 
 fn clip(text: &str, max: usize) -> String {

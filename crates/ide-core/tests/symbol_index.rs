@@ -168,6 +168,13 @@ fn unsaved_buffers_and_file_changes_are_followed() {
     );
     let s = symbols(&mut ide, "shipment", SymbolScope::All);
     assert_eq!(names(&s), [("Shipment".into(), "enum", "orders.rs".into())]);
+    // So does the next one: nothing of the revision before is kept.
+    ide.edit(id, EditCommand::Type("pub enum Parcel { Small }\n".into()));
+    let s = symbols(&mut ide, "parcel", SymbolScope::All);
+    assert_eq!(names(&s), [("Parcel".into(), "enum", "orders.rs".into())]);
+    ide.undo(id);
+    let s = symbols(&mut ide, "parcel", SymbolScope::All);
+    assert!(s.items.is_empty(), "{:?}", names(&s));
     // The stored Order of that file is not listed twice.
     let s = symbols(&mut ide, "Order", SymbolScope::Types);
     assert_eq!(
@@ -276,6 +283,86 @@ fn a_new_query_drops_the_old_lookup() {
     );
     ide.clear_workspace_symbols();
     assert!(ide.workspace_symbols().is_none());
+}
+
+/// Measurement (ignored, P4H-009): a query typed letter by letter while a
+/// 900 KB file has unsaved changes, and what indexing it costs once it is
+/// saved. Linux, `cargo test -p ide-core --features testing --release
+/// --test symbol_index large_unsaved -- --ignored --nocapture`
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement"]
+fn measure_lookups_with_a_large_unsaved_file() {
+    let ticks = || {
+        let stat = fs::read_to_string("/proc/self/stat").unwrap();
+        let rest = stat.rsplit(") ").next().unwrap();
+        let field = |n: usize| rest.split(' ').nth(n).unwrap().parse::<u64>().unwrap();
+        (field(11) + field(12)) * 10
+    };
+    let report = |what: &str, mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        let p95 = all[all.len() * 95 / 100];
+        eprintln!(
+            "{what}: median {:.2} ms, p95 {p95:.2} ms",
+            all[all.len() / 2]
+        );
+    };
+    let f = fixture();
+    let mut text = String::new();
+    let mut n = 0;
+    while text.len() < 900 * 1024 {
+        text += &format!(
+            "/// Part {n}.\npub struct Part{n} {{ size: usize }}\nimpl Part{n} {{\n    pub fn size(&self) -> usize {{ self.size * 2 }}\n}}\n"
+        );
+        n += 1;
+    }
+    write(&f.root, "src/large.rs", &text);
+    let mut ide = indexed(&f, "config-large");
+    let path = f.root.join("src/large.rs");
+    let id = ide.open_file(&path).unwrap();
+    let (mut asked, mut answered, mut cpu) = (Vec::new(), Vec::new(), 0);
+    for round in 0..10 {
+        ide.edit(id, EditCommand::Type(format!("pub struct Fresh{round};\n")));
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        let before = ticks();
+        for end in 1..=6 {
+            let started = Instant::now();
+            ide.request_symbols(&"Part12"[..end], SymbolScope::All)
+                .unwrap();
+            asked.push(started.elapsed().as_secs_f64() * 1000.0);
+            while ide.workspace_symbols().unwrap().index_pending {
+                ide.poll(Instant::now());
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            answered.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        cpu += ticks() - before;
+    }
+    report("owner thread for one letter", asked);
+    report("until the answer", answered);
+    eprintln!("processor time for six letters: {} ms", cpu / 10);
+    cpu = 0;
+    for round in 0..10 {
+        ide.edit(id, EditCommand::Type(format!("pub struct Saved{round};\n")));
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        let before = ticks();
+        ide.save(id).unwrap();
+        // It waits until nobody types. Looking for the name meanwhile would
+        // cost more than indexing it.
+        for idle in [false, true] {
+            while ide.indexing_idle() != idle {
+                std::thread::sleep(Duration::from_millis(5));
+                ide.poll(Instant::now());
+            }
+        }
+        cpu += ticks() - before;
+        let name = format!("Saved{round}");
+        let entries = ide.index_reader().unwrap();
+        let entries = entries.file_entries("sorite.declarations", &path).unwrap();
+        let has = |v: &[u8]| v.windows(name.len()).any(|w| w == name.as_bytes());
+        assert!(entries.iter().any(|(_, v)| has(v)), "{name}");
+    }
+    eprintln!("processor time to index it when saved: {} ms", cpu / 10);
 }
 
 /// Measurement (ignored): index a corpus entry and report declarations,

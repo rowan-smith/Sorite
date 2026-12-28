@@ -843,3 +843,31 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 1. Accept the block, and start P4H-009.
 2. Drop P4H-005, and take its requirement into the connection for an IDE in the browser.
 3. jemalloc as the allocator on Linux ([figures and price](#p4h-006-choice)), with a decision record.
+
+## P4H-009: background work, indexing and search at scale {#p4h-009}
+
+Started on 2026-12-28, after the first block was verified. **Not finished.** Linux VM (4 CPUs), release builds; figures are advisory.
+
+### A text is parsed once {#p4h-009-syntax}
+
+The editor's syntax worker already has a tree of each open document. Two places parsed the same text again: a symbol search did so with every unsaved file **for each letter typed**, and the index did with every file that was saved.
+
+- **Now both read the editor's tree** (`SyntaxTrees`). It is found by grammar and by comparing the whole text, never by a path or a number of a revision, so it cannot be the tree of another text. When there is none, because it was dropped (P4H-007) or is not ready, the text is parsed as before.
+- **What an unsaved file declares is kept for its last revision**, so the next letter does not read the tree again. The unsaved text itself never goes into the index on disk.
+- The session's main thread hands over a shared snapshot instead of a copy of each file.
+- One quadratic step in reading declarations is gone.
+
+| 900 KB Rust file with 27,000 declarations | Before | Now |
+|---|---|---|
+| One letter in the symbol search, until the answer (median, p95) | 225 and 249 ms | 2.7 and 46 ms |
+| The main thread's part (median) | 0.62 ms | 0.20 ms |
+| Processor time for six letters | 1.47 s | 0.07 s |
+| Processor time to index the file once it is saved | 290 ms | 95 ms |
+
+The 46 ms are the first letter after an edit, which reads the tree. Measured with `measure_lookups_with_a_large_unsaved_file` in `tests/symbol_index.rs`, three runs of each version. A first version of that measurement said that saving takes three seconds of processor time; that was the measurement itself waiting in a busy loop.
+
+**The answers are the same.** `the_tree_of_an_open_document_declares_the_same` makes random edits in six languages, broken text included, and compares each time with a parse from the start: 900 edits in every run, 18,000 once. `unsaved_buffers_and_file_changes_are_followed` checks that nothing of an older revision is answered.
+
+### Threads of the index {#p4h-009-threads}
+
+The index made new threads for every batch, even for one file. The coordinator now takes part itself, so one changed file starts none. Large batches still use up to six, and none stays when a batch ends.

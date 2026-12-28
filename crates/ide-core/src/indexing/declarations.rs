@@ -17,15 +17,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use ide_contracts::Confidence;
 use ide_index_store::{FamilySpec, IndexStore};
 use ide_languages::LanguageRegistry;
 use ide_languages::declarations::{
-    Declaration, DeclarationKind, DeclarationLimits, Visibility, declarations,
+    Declaration, DeclarationKind, DeclarationLimits, Visibility, declarations_with,
 };
 use ide_languages::syntax::GrammarId;
+use ide_languages::syntax_service::SyntaxTrees;
 
 use super::worker::{Indexer, IndexerSpec, root_id};
 
@@ -47,6 +48,7 @@ const MAX_MATCHES: usize = 20_000;
 pub struct DeclarationIndexer {
     spec: IndexerSpec,
     grammars: HashMap<String, GrammarId>,
+    trees: SyntaxTrees,
 }
 
 /// `(extension, grammar)` pairs the registry maps to a grammar with a
@@ -113,7 +115,14 @@ impl DeclarationIndexer {
                 postings: None,
             },
             grammars: pairs.into_iter().collect(),
+            trees: SyntaxTrees::default(),
         })
+    }
+
+    /// Reads a file from the tree of the open document that has the same
+    /// text, instead of parsing it once more (P4H-009).
+    pub fn with_trees(self, trees: SyntaxTrees) -> Self {
+        Self { trees, ..self }
     }
 
     fn grammar(&self, rel: &str) -> Option<GrammarId> {
@@ -140,7 +149,7 @@ impl Indexer for DeclarationIndexer {
         let Ok(text) = std::str::from_utf8(bytes) else {
             return Ok(());
         };
-        let found = match declarations(grammar, text, &limits()) {
+        let found = match declarations_with(&self.trees, grammar, text, &limits()) {
             Ok(found) => found,
             // A file that cannot be read in time has no declarations; the
             // coordinator reports slow files.
@@ -271,6 +280,65 @@ pub struct DeclarationHits {
     pub stale: usize,
 }
 
+/// An open file with unsaved changes, at one revision.
+#[derive(Debug)]
+pub(crate) struct Overlay {
+    pub(crate) id: crate::documents::DocumentId,
+    pub(crate) revision: u64,
+    pub(crate) path: PathBuf,
+    pub(crate) grammar: GrammarId,
+    pub(crate) text: ide_text::Rope,
+}
+
+/// What unsaved files declare, kept for their last revision: a lookup runs
+/// for each letter of a query, and the files do not change meanwhile. Holds
+/// at most the files that are unsaved.
+#[derive(Debug, Default)]
+pub(crate) struct UnsavedDeclarations(Mutex<HashMap<crate::documents::DocumentId, Unsaved>>);
+
+#[derive(Debug)]
+struct Unsaved {
+    revision: u64,
+    grammar: GrammarId,
+    items: Arc<Vec<Declaration>>,
+}
+
+impl UnsavedDeclarations {
+    fn all(&self) -> MutexGuard<'_, HashMap<crate::documents::DocumentId, Unsaved>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn forget_all_but(&self, overlays: &[Overlay]) {
+        self.all()
+            .retain(|id, _| overlays.iter().any(|o| o.id == *id));
+    }
+
+    fn of(&self, overlay: &Overlay, trees: &SyntaxTrees) -> Arc<Vec<Declaration>> {
+        let known = self.all().get(&overlay.id).and_then(|u| {
+            (u.revision == overlay.revision && u.grammar == overlay.grammar)
+                .then(|| Arc::clone(&u.items))
+        });
+        if let Some(items) = known {
+            return items;
+        }
+        let text = overlay.text.to_string();
+        let Ok(found) = declarations_with(trees, overlay.grammar, &text, &limits()) else {
+            // Not kept: it may only have taken too long this time.
+            return Arc::default();
+        };
+        let items = Arc::new(found.items);
+        self.all().insert(
+            overlay.id,
+            Unsaved {
+                revision: overlay.revision,
+                grammar: overlay.grammar,
+                items: Arc::clone(&items),
+            },
+        );
+        items
+    }
+}
+
 /// A lookup to run on a worker: the store, the folders and the unsaved
 /// buffers to read instead of their stored entries.
 #[derive(Debug)]
@@ -279,8 +347,10 @@ pub struct DeclarationLookup {
     pub(crate) roots: Vec<PathBuf>,
     /// Root ids of the folders, for provider facts' workspace paths.
     pub(crate) root_ids: Vec<(u64, PathBuf)>,
-    /// Absolute path, grammar and text of open files with unsaved changes.
-    pub(crate) overlays: Vec<(PathBuf, GrammarId, String)>,
+    /// Open files with unsaved changes.
+    pub(crate) overlays: Vec<Overlay>,
+    pub(crate) unsaved: Arc<UnsavedDeclarations>,
+    pub(crate) trees: SyntaxTrees,
     pub(crate) query: String,
     pub(crate) limit: usize,
     /// Only types (the Classes category).
@@ -339,7 +409,7 @@ impl DeclarationLookup {
                             .ok()
                             .map(|rel| rel.split('/').fold(root.clone(), |p, part| p.join(part)));
                         // An unsaved buffer answers for its file.
-                        let path = path.filter(|p| !self.overlays.iter().any(|(o, _, _)| o == p));
+                        let path = path.filter(|p| !self.overlays.iter().any(|o| o.path == *p));
                         current = Some((rel.to_vec(), path));
                     }
                     if let Some((_, Some(path))) = &current
@@ -352,14 +422,13 @@ impl DeclarationLookup {
                 .map_err(|e| e.to_string())?;
             }
         }
-        for (path, grammar, text) in &self.overlays {
+        self.unsaved.forget_all_but(&self.overlays);
+        for overlay in &self.overlays {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            if let Ok(found) = declarations(*grammar, text, &limits()) {
-                for d in found.items {
-                    keep(path, d, &mut hits);
-                }
+            for d in self.unsaved.of(overlay, &self.trees).iter() {
+                keep(&overlay.path, d.clone(), &mut hits);
             }
         }
         // Provider exports, current generations only.

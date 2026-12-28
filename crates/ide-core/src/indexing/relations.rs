@@ -25,11 +25,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ide_index_store::{FamilySpec, IndexStore};
 use ide_languages::LanguageRegistry;
-use ide_languages::declarations::declarations;
+use ide_languages::declarations::declarations_with;
 use ide_languages::relations::{
     Anchor, DeclaredName, End, FileInput, MAX_ANCHORS_PER_FILE, RelationKind, RelationProvider,
 };
 use ide_languages::syntax::GrammarId;
+use ide_languages::syntax_service::SyntaxTrees;
 use serde::{Deserialize, Serialize};
 
 use super::declarations::{grammar_extensions, limits};
@@ -104,6 +105,7 @@ pub struct RelationIndexer {
     spec: IndexerSpec,
     providers: Vec<Arc<dyn RelationProvider>>,
     grammars: HashMap<String, GrammarId>,
+    trees: SyntaxTrees,
 }
 
 impl std::fmt::Debug for RelationIndexer {
@@ -176,7 +178,13 @@ impl RelationIndexer {
             },
             providers,
             grammars: grammar_extensions(registry).into_iter().collect(),
+            trees: SyntaxTrees::default(),
         })
+    }
+
+    /// As [`super::declarations::DeclarationIndexer::with_trees`].
+    pub fn with_trees(self, trees: SyntaxTrees) -> Self {
+        Self { trees, ..self }
     }
 
     pub fn providers(&self) -> &[Arc<dyn RelationProvider>] {
@@ -196,7 +204,7 @@ impl RelationIndexer {
             cached
                 .get_or_init(|| {
                     self.grammar(rel)
-                        .and_then(|g| declarations(g, text, &limits()).ok())
+                        .and_then(|g| declarations_with(&self.trees, g, text, &limits()).ok())
                         .map(|found| {
                             found
                                 .items

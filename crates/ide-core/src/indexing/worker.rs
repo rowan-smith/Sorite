@@ -1424,8 +1424,9 @@ impl Coordinator {
         }
     }
 
-    /// Read and index `items` on up to `budget.workers` scoped threads,
-    /// then commit outputs, then stamps. Returns the items not started
+    /// Read and index `items` on up to `budget.workers` threads, this one
+    /// among them, then commit outputs, then stamps. So one changed file
+    /// starts no thread, and none is left when a batch ends. Returns the items not started
     /// because the batch yielded.
     fn index_batch(
         &mut self,
@@ -1459,48 +1460,47 @@ impl Coordinator {
         let indexers = &self.indexers;
         let limits = &self.limits;
         let stop = AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| {
-                    loop {
-                        if shared.cancel.load(Ordering::Relaxed)
-                            || stop.load(Ordering::Relaxed)
-                            || (!priority.interactive()
-                                && shared.input_seq.load(Ordering::Relaxed) != seq)
-                        {
-                            stop.store(true, Ordering::Relaxed);
-                            return;
-                        }
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(item) = items.get(i) else {
-                            return;
-                        };
-                        let Some((outcome, hits)) =
-                            index_one(roots, indexers, limits, shared, item)
-                        else {
-                            stop.store(true, Ordering::Relaxed);
-                            return;
-                        };
-                        if let Outcome::Indexed { outputs, .. } = &outcome {
-                            let bytes: usize = outputs
-                                .iter()
-                                .flat_map(|(_, e)| e.iter())
-                                .map(|(k, v)| k.len() + v.len())
-                                .sum::<usize>()
-                                .max(item.stamp.0 as usize);
-                            let before = budget_bytes.fetch_sub(
-                                bytes.min(budget_bytes.load(Ordering::Relaxed)),
-                                Ordering::Relaxed,
-                            );
-                            if before <= bytes {
-                                // The batch's byte budget is spent.
-                                stop.store(true, Ordering::Relaxed);
-                            }
-                        }
-                        locked(&results).push((i, outcome, hits));
+        let work = || {
+            loop {
+                if shared.cancel.load(Ordering::Relaxed)
+                    || stop.load(Ordering::Relaxed)
+                    || (!priority.interactive() && shared.input_seq.load(Ordering::Relaxed) != seq)
+                {
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                }
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else {
+                    return;
+                };
+                let Some((outcome, hits)) = index_one(roots, indexers, limits, shared, item) else {
+                    stop.store(true, Ordering::Relaxed);
+                    return;
+                };
+                if let Outcome::Indexed { outputs, .. } = &outcome {
+                    let bytes: usize = outputs
+                        .iter()
+                        .flat_map(|(_, e)| e.iter())
+                        .map(|(k, v)| k.len() + v.len())
+                        .sum::<usize>()
+                        .max(item.stamp.0 as usize);
+                    let before = budget_bytes.fetch_sub(
+                        bytes.min(budget_bytes.load(Ordering::Relaxed)),
+                        Ordering::Relaxed,
+                    );
+                    if before <= bytes {
+                        // The batch's byte budget is spent.
+                        stop.store(true, Ordering::Relaxed);
                     }
-                });
+                }
+                locked(&results).push((i, outcome, hits));
             }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..workers {
+                scope.spawn(work);
+            }
+            work();
         });
         let mut results = results.into_inner().unwrap_or_else(|e| e.into_inner());
         results.sort_by_key(|(i, _, _)| *i);

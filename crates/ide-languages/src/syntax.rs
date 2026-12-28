@@ -688,6 +688,12 @@ impl SyntaxTree {
         self.tree.is_some()
     }
 
+    /// The tree of exactly the text that was parsed last; `None` when edits
+    /// came since that no parse has taken in. The copy shares its nodes.
+    pub(crate) fn current(&self) -> Option<Tree> {
+        self.tree.clone().filter(|_| !self.stale)
+    }
+
     /// Inform the tree of an edit. Must be called for every change, in
     /// order, before the next [`SyntaxTree::parse`].
     pub fn edit(&mut self, change: &AppliedChange) {

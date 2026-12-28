@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,7 @@ use ide_language_api::embedded::{
     Dropped, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource,
 };
 use ide_text::Rope;
+use tree_sitter::Tree;
 
 use crate::lexical::LexicalLanguage;
 use crate::syntax::{GrammarId, HighlightSpan, MAX_SYNTAX_BYTES, SyntaxEdit, SyntaxTree};
@@ -168,6 +169,46 @@ struct State {
     busy: bool,
     /// Trees the worker holds and trees it dropped to keep to the limit.
     trees: TreeCounts,
+    /// The trees the worker holds, for others to read, each with the text
+    /// it describes. One goes with the worker's own.
+    parsed: HashMap<SyntaxDoc, Parsed>,
+}
+
+/// A tree and the text it was made from.
+struct Parsed {
+    grammar: GrammarId,
+    text: Rope,
+    tree: Tree,
+}
+
+/// The syntax trees of open documents, for work elsewhere that would parse
+/// the same text again (P4H-009). A tree is found by its grammar and its
+/// text, never by a path or a revision, so it cannot be one of another
+/// text. Without a service, or for a text nobody has open, there is none.
+#[derive(Clone, Default)]
+pub struct SyntaxTrees(Weak<Shared>);
+
+impl std::fmt::Debug for SyntaxTrees {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyntaxTrees").finish_non_exhaustive()
+    }
+}
+
+impl SyntaxTrees {
+    /// The tree of `text` read as `grammar`, if a document has it now.
+    pub(crate) fn of(&self, grammar: GrammarId, text: &str) -> Option<Tree> {
+        let shared = self.0.upgrade()?;
+        // Compared outside the lock, which the owner of the documents needs.
+        let same_length: Vec<(Rope, Tree)> = lock(&shared)
+            .parsed
+            .values()
+            .filter(|p| p.grammar == grammar && p.text.len_bytes() == text.len())
+            .map(|p| (p.text.clone(), p.tree.clone()))
+            .collect();
+        same_length
+            .into_iter()
+            .find_map(|(rope, tree)| (rope == *text).then_some(tree))
+    }
 }
 
 /// The syntax trees in memory ([`SyntaxService::tree_counts`]).
@@ -402,6 +443,11 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// The trees of the open documents, for work on other threads.
+    pub fn trees(&self) -> SyntaxTrees {
+        SyntaxTrees(Arc::downgrade(&self.shared))
+    }
+
     /// How many trees are in memory, and how many were dropped.
     pub fn tree_counts(&self) -> TreeCounts {
         lock(&self.shared).trees
@@ -518,6 +564,10 @@ fn take_job(state: &mut State) -> Option<Job> {
     let lexical = Arc::clone(&state.lexical);
     let mailbox = state.docs.get_mut(&doc)?;
     mailbox.dirty = false;
+    // Its tree is about to change or to be made from the start.
+    if mailbox.gap || !mailbox.edits.is_empty() || mailbox.closed {
+        state.parsed.remove(&doc);
+    }
     let job = Job {
         doc,
         grammar: mailbox.grammar,
@@ -598,6 +648,20 @@ fn worker_loop(shared: &Shared) {
             .docs
             .get(&job.doc)
             .is_some_and(|m| !m.closed && Arc::ptr_eq(&m.latest, &job.latest));
+        let State { parsed, .. } = &mut *state;
+        parsed.retain(|id, _| *id != job.doc && trees.contains_key(id));
+        if current && let Some(tree) = trees.get(&job.doc).and_then(|t| t.tree.current()) {
+            let text = job.snapshot.clone();
+            let grammar = job.grammar;
+            parsed.insert(
+                job.doc,
+                Parsed {
+                    grammar,
+                    text,
+                    tree,
+                },
+            );
+        }
         if let Some(answer) = enclosing
             && current
         {

@@ -109,6 +109,7 @@ pub(crate) fn standard_indexers(
     indexers: &[Arc<dyn Indexer>],
     search: &crate::search_job::SearchSettings,
     languages: &ide_languages::LanguageRegistry,
+    trees: ide_languages::syntax_service::SyntaxTrees,
 ) -> Vec<Arc<dyn Indexer>> {
     let mut all = indexers.to_vec();
     if search.symbol_index
@@ -117,7 +118,7 @@ pub(crate) fn standard_indexers(
             .any(|i| i.spec().id == declarations::DECLARATIONS_ID)
         && let Some(indexer) = declarations::DeclarationIndexer::new(languages)
     {
-        all.push(Arc::new(indexer));
+        all.push(Arc::new(indexer.with_trees(trees)));
     }
     if search.text_index && !all.iter().any(|i| i.spec().id == text::TEXT_ID) {
         all.push(Arc::new(text::TextIndexer::default()));
@@ -126,6 +127,7 @@ pub(crate) fn standard_indexers(
 }
 
 pub(crate) struct Indexing {
+    unsaved: Arc<declarations::UnsavedDeclarations>,
     indexers: Vec<Arc<dyn Indexer>>,
     limits: IndexLimits,
     handle: Option<Handle>,
@@ -149,6 +151,7 @@ pub(crate) struct Indexing {
 impl Indexing {
     pub(crate) fn new(indexers: Vec<Arc<dyn Indexer>>, waker: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
+            unsaved: Arc::default(),
             indexers,
             limits: IndexLimits::default(),
             handle: None,
@@ -276,7 +279,7 @@ pub struct IndexReader {
     indexers: Vec<Arc<dyn Indexer>>,
     roots: Vec<PathBuf>,
     /// Unsaved buffers: absolute path and text.
-    overlays: Vec<(PathBuf, String)>,
+    overlays: Vec<(PathBuf, ide_text::Rope)>,
 }
 
 /// One file's entries for an indexer.
@@ -315,11 +318,11 @@ impl IndexReader {
             .rel(path)
             .ok_or("the file is outside every open folder")?;
         if let Some((_, text)) = self.overlays.iter().find(|(p, _)| p == path) {
-            if !spec.spec().reads(&rel) || text.len() > spec.spec().max_file_bytes {
+            if !spec.spec().reads(&rel) || text.len_bytes() > spec.spec().max_file_bytes {
                 return Ok(Vec::new());
             }
             let mut out = Vec::new();
-            spec.index(&rel, text.as_bytes(), &mut out)?;
+            spec.index(&rel, text.to_string().as_bytes(), &mut out)?;
             return Ok(out);
         }
         let mut prefix = root_key(&self.roots[ri], &rel);
@@ -512,7 +515,7 @@ impl Ide {
         }
         let indexer: Option<Arc<dyn Indexer>> = if on {
             match declarations::DeclarationIndexer::new(self.languages()) {
-                Some(i) => Some(Arc::new(i)),
+                Some(i) => Some(Arc::new(i.with_trees(self.syntax_trees()))),
                 None => return,
             }
         } else {
@@ -534,6 +537,7 @@ impl Ide {
     pub(crate) fn symbol_index_languages_changed(&mut self) {
         let wanted = if self.settings().search.symbol_index {
             declarations::DeclarationIndexer::new(self.languages())
+                .map(|i| i.with_trees(self.syntax_trees()))
         } else {
             None
         };
@@ -580,6 +584,7 @@ impl Ide {
                 providers.extend(p.relations());
             }
             relations::RelationIndexer::new(self.languages(), providers, false)
+                .map(|i| i.with_trees(self.syntax_trees()))
         } else {
             None
         };
@@ -745,7 +750,13 @@ impl Ide {
             .filter_map(|d| {
                 let grammar = self.languages().detect(&d.path).grammar?;
                 ide_languages::declarations::query_source(grammar)?;
-                Some((d.path.clone(), grammar, d.text.text().to_string()))
+                Some(declarations::Overlay {
+                    id: d.id,
+                    revision: d.text.revision().0,
+                    path: d.path.clone(),
+                    grammar,
+                    text: d.text.rope().clone(),
+                })
             })
             .collect();
         Some(declarations::DeclarationLookup {
@@ -761,6 +772,8 @@ impl Ide {
                 .map(|r| (r.id().0, r.root().to_path_buf()))
                 .collect(),
             overlays,
+            unsaved: Arc::clone(&self.indexing.unsaved),
+            trees: self.syntax_trees(),
             query: query.to_owned(),
             limit: declarations::MAX_LOOKUP_RESULTS,
             types_only,
@@ -824,7 +837,7 @@ impl Ide {
         let overlays = self
             .documents()
             .filter(|d| d.is_dirty() && !d.untitled)
-            .map(|d| (d.path.clone(), d.text.text().to_string()))
+            .map(|d| (d.path.clone(), d.text.rope().clone()))
             .collect();
         Some(IndexReader {
             store,
