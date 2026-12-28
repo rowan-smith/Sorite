@@ -1599,9 +1599,27 @@ They found two more kinds, both unlikely in practice and both corrected:
 - a folder that the way goes into only to leave it again with `..`, and that was away for a moment;
 - a file where a link with `/` at its end needs a folder.
 
-After that, 9,600 random cases of the first kind and 4,000 of the second passed. A smaller number runs in every test run.
+After that, 9,600 random cases of the first kind and 4,000 of the second passed. **The second number said less than it seemed to**: in nearly all of those cases the project itself had changed, so that everything was in doubt anyway ([R2](#ag-020-reuse-review-12)).
 
-**These corrections have not been reviewed.**
+### Twelfth review {#ag-020-reuse-review-12}
+
+2026-12-28, by a twelfth separate agent session that had not written the code, on `4d82ebb5`. **Verdict: not ready, for small reasons outside the ordinary behaviour.** It found no false *current* that an ordinary tool or habit causes, and no frequent doubt. Npm links, a home folder behind a link, `git commit` during the build and a member that names `../../data/file` stayed *current*.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| R1 | A test | A unit test had lost its mark for Unix and would have failed on Windows | The mark is back |
+| R2 | The evidence | The random test of agent builds was in doubt in 95 of 100 cases before it judged anything. It noticed no correction that was taken out | Built anew, see below |
+| R3 | Theoretical | A folder **outside** the project that the way only passes through with `..` and that was away for a moment: *current* | Such a folder is judged. `a_folder_elsewhere_only_passed_through_and_put_back_leaves_the_program_in_doubt` |
+| R4 | Theoretical | The project's folder itself exchanged and put back while a tool folder appears in it: *current*. The new folder explained the new time | It explains it only if the folder around has no new time. `a_project_that_is_put_back_leaves_the_program_in_doubt_beside_a_new_tool_folder` |
+| R5 | A sentence | A project link that leads nowhere gives a doubt when anything comes or goes in the nearest folder there | Said in ADR 0118; the message names the link |
+| R6 | The record | "Closed in the person's own builds" holds for files that are not there. A file behind a link that was switched while a build of the person ran is still *current* there, as before | Said here. An agent is never told so about such a program |
+| R7 | A message | A build is refused if `.cargo/config.toml` is itself a link, and the message said "cannot be read" | The message says that it is a link |
+
+**On Windows** the extended run on `c87fe33b` found one more: `node_modules` exchanged and put back while an output folder appears beside it was *current*, because Windows gives a moved folder neither a number that Sorite may read nor a new time. There a new time of the folder around now puts what is not compared in it in doubt.
+
+**The random test, built anew.** Changes happen mostly where nothing is compared, links pass through random folders with `..`, folders lie in one another, and it fails if too few real changes were judged. In 300 rounds with each of four seeds, about 140 real changes per seed were judged for agent builds and 430 for the person's, and none was missed; 700 rounds with each of three more seeds found none either. Taken out one at a time, these corrections make a test fail within 80 rounds: Z1, Y1, the folders passed through, the place behind a broken link and the comparison of both sides of a folder. Z2 and R4 need several hundred rounds. R3 was not hit in 2,100, so its own test has to show it.
+
+**Its limits**: it moves no folder outside the project that holds another one it uses, which stays open in ADR 0118, and it runs on Unix only.
 
 ### CI of the revised design {#ag-020-reuse-ci}
 

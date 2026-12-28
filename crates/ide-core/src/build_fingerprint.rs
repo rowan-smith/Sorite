@@ -176,6 +176,11 @@ impl Fingerprint {
                         "the files that decide what this build runs are larger than {} MiB, or changed while they were read",
                         MAX_DEFINITION_BYTES / (1024 * 1024)
                     )
+                } else if path.is_symlink() {
+                    format!(
+                        "{} decides what this build runs, and is a link, which Sorite does not follow there",
+                        path.display()
+                    )
                 } else {
                     format!("{} cannot be read", path.display())
                 });

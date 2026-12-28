@@ -2640,9 +2640,10 @@ fn meanwhile(
     prepare: impl FnOnce(&Path),
     then: impl FnOnce(&Path),
 ) -> AgentBuildReport {
-    let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
+    let beside = |root: &Path, name: &str| root.parent().unwrap().join("signs").join(name);
     let mut f = Fixture::new(|root| {
         prepare(root);
+        fs::create_dir(beside(root, "")).unwrap();
         let mut named = "build.rs";
         if by_script {
             named = file;
@@ -2654,7 +2655,7 @@ fn meanwhile(
         }
         fs::write(
             root.join("app/build.rs"),
-            format!("fn main() {{\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{{app}}/../../{{name}}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {{\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }}\n    println!(\"cargo:rerun-if-changed={named}\");\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"),
+            format!("fn main() {{\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{{app}}/../../{{name}}\");\n    std::fs::write(at(\"signs/RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"signs/GO\")).exists() {{\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }}\n    println!(\"cargo:rerun-if-changed={named}\");\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"),
         )
         .unwrap();
     });
@@ -3110,6 +3111,59 @@ fn a_folder_that_is_put_back_leaves_the_program_in_doubt() {
         fs::create_dir(root.join("target")).unwrap();
     });
     assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// The way to the file goes into it and leaves it again, so that it could
+/// have been a link into another tree. On Windows it has no new time.
+#[cfg(unix)]
+#[test]
+fn a_folder_elsewhere_only_passed_through_and_put_back_leaves_the_program_in_doubt() {
+    for (file, by_script) in [
+        ("../../../tools/gen/../data/text", false),
+        ("../../tools/gen/../data/text", true),
+    ] {
+        for moved in [false, true] {
+            let prepare = |root: &Path| {
+                let tools = root.parent().unwrap().join("tools");
+                two_files(&tools.join("data"), "old");
+                fs::create_dir(tools.join("gen")).unwrap();
+            };
+            let report = meanwhile(file, by_script, prepare, |root| {
+                let beside = root.parent().unwrap();
+                let (at, away) = (beside.join("tools/gen"), beside.join("away"));
+                if moved {
+                    fs::rename(&at, &away).unwrap();
+                    fs::rename(away, at).unwrap();
+                }
+            });
+            let current = state(&report) == ProgramState::Current;
+            assert_ne!(current, moved, "{file}: {report:?}");
+        }
+    }
+}
+
+/// The new time of the project's folder has two reasons, and one of them is
+/// no harm. On Windows a folder that a program works in cannot be moved.
+#[cfg(unix)]
+#[test]
+fn a_project_that_is_put_back_leaves_the_program_in_doubt_beside_a_new_tool_folder() {
+    for moved in [false, true] {
+        let report = meanwhile(
+            "build.rs",
+            true,
+            |_| (),
+            |root| {
+                if moved {
+                    let away = root.parent().unwrap().join("away");
+                    fs::rename(root, &away).unwrap();
+                    fs::rename(away, root).unwrap();
+                }
+                fs::create_dir(root.join("node_modules")).unwrap();
+            },
+        );
+        let current = state(&report) == ProgramState::Current;
+        assert_ne!(current, moved, "{report:?}");
+    }
 }
 
 /// Nothing changed where a file is that a script names and that is not
