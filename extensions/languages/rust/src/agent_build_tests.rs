@@ -314,7 +314,9 @@ fn the_command_builds_the_launched_program_and_nothing_else() {
     };
     // The package by its place: others can have its name.
     let folder = m.root().join("crates/app");
-    let place = folder.to_str().unwrap().replace('\\', "/");
+    // As Cargo writes it, without the long form of Windows.
+    let place = ide_language_api::uri::strip_verbatim_prefix(folder.to_str().unwrap());
+    let place = place.replace('\\', "/");
     let place = format!("file:///{}#app", place.trim_start_matches('/'));
     let args = |b: AgentBuild| {
         let args = b.plan.invocation.args.join(" ");

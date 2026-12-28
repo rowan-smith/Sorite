@@ -1078,11 +1078,21 @@ mod tests {
         let old = runs.join("sorite-other");
         fs::create_dir(&old).unwrap();
         for folder in [own, &old] {
-            let opened = fs::File::open(folder).unwrap();
-            if opened.set_modified(long_ago).is_err() {
-                // Windows opens no folder that way.
-                return;
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            // Windows opens a folder only when asked to, and to write its
+            // times only when that is asked for too.
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                options
+                    .access_mode(FILE_WRITE_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
             }
+            let opened = options.open(folder).unwrap();
+            opened.set_modified(long_ago).unwrap();
         }
         drop(crate::tool_runs::private_folder(&cache, "sorite-x-").unwrap());
         assert!(!old.exists());
