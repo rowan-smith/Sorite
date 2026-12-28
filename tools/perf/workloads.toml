@@ -68,6 +68,24 @@ kind = "window"
 name = "tabs"
 sets = ["baseline", "compare"]
 
+[tabs250]
+covers = "250 open tabs of five languages: opening, switching, memory"
+kind = "window"
+name = "tabs250"
+sets = ["baseline"]
+
+[tabs500]
+covers = "500 open tabs"
+kind = "window"
+name = "tabs500"
+sets = ["baseline"]
+
+[tabs1000]
+covers = "1,000 open tabs"
+kind = "window"
+name = "tabs1000"
+sets = ["baseline"]
+
 [scroll]
 covers = "large-document editing: scrolling a decorated 900 KB file"
 kind = "window"

@@ -87,3 +87,7 @@ session-host protocol and transports; src-tauri invoke wrapper and request limit
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Audit recommendation R-25 (generic bridge calls) is superseded by ADR 0044 and is not placed here. Whether this package is still needed is decided with the WebView workbench disposition (NF-028).
+
+## Measured (2026-12-27): waits for the owner's decision
+
+Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-005. The native workbench has no such transfer: a 50 MB file opens in 0.16 s. Recommendation: do not build it; take the requirement into the design of the connection for the IDE in the browser. Asked at the stop after P4H-008; P4H-006 to P4H-008 do not depend on it.

@@ -16,6 +16,12 @@
 //! Everything is bounded: one result slot per document, at most
 //! [`SyntaxLimits::max_pending_edits`] edits per mailbox (more means a full
 //! reparse), and a cap on window size and span count.
+//!
+//! A tree is several times the size of its text and can be made again from
+//! it, so the trees of documents nobody works in are dropped past
+//! [`SyntaxLimits::max_tree_source`] (P4H-007). Nothing else of the document
+//! goes: its last highlights stay with the caller, and its next edit, window
+//! or question parses it again here.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -43,6 +49,13 @@ pub struct SyntaxLimits {
     pub max_window_bytes: usize,
     /// Most spans returned for one window; the rest is left unstyled.
     pub max_spans: usize,
+    /// Text whose trees are kept, in bytes over all documents. Past it the
+    /// trees used longest ago go until three quarters are left, so one more
+    /// document does not drop one each time.
+    pub max_tree_source: usize,
+    /// Trees kept whatever their size: the documents a person has beside
+    /// each other or goes back and forth between.
+    pub min_trees: usize,
 }
 
 impl Default for SyntaxLimits {
@@ -51,6 +64,8 @@ impl Default for SyntaxLimits {
             max_pending_edits: 1024,
             max_window_bytes: 256 * 1024,
             max_spans: 20_000,
+            max_tree_source: 256 * 1024,
+            min_trees: 4,
         }
     }
 }
@@ -151,6 +166,18 @@ struct State {
     lexical: Arc<Vec<LexicalLanguage>>,
     shutdown: bool,
     busy: bool,
+    /// Trees the worker holds and trees it dropped to keep to the limit.
+    trees: TreeCounts,
+}
+
+/// The syntax trees in memory ([`SyntaxService::tree_counts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeCounts {
+    pub held: usize,
+    /// Bytes of text the held trees describe.
+    pub source: usize,
+    /// Dropped since the service started, although the document is open.
+    pub dropped: u64,
 }
 
 struct Shared {
@@ -375,6 +402,11 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// How many trees are in memory, and how many were dropped.
+    pub fn tree_counts(&self) -> TreeCounts {
+        lock(&self.shared).trees
+    }
+
     /// Take the latest update per document.
     pub fn take_updates(&self) -> Vec<(SyntaxDoc, SyntaxUpdate)> {
         lock(&self.shared).results.drain().collect()
@@ -447,6 +479,31 @@ struct WorkerDoc {
     /// Regions found for a revision, and the contributor and activation
     /// they were found with.
     regions: Option<(Arc<RegionSet>, String, u64)>,
+    /// Bytes of the text, and the round the tree was last used in.
+    source: usize,
+    used: u64,
+}
+
+/// Drop the trees used longest ago once they are over the limit.
+fn trim_trees(trees: &mut HashMap<SyntaxDoc, WorkerDoc>, limits: &SyntaxLimits) -> u64 {
+    let mut held: usize = trees.values().map(|t| t.source).sum();
+    if held <= limits.max_tree_source || trees.len() <= limits.min_trees {
+        return 0;
+    }
+    let mut oldest: Vec<(u64, SyntaxDoc)> = trees.iter().map(|(id, t)| (t.used, *id)).collect();
+    oldest.sort_unstable();
+    oldest.truncate(trees.len() - limits.min_trees);
+    let mut dropped = 0;
+    for (_, id) in oldest {
+        if held <= limits.max_tree_source / 4 * 3 {
+            break;
+        }
+        if let Some(tree) = trees.remove(&id) {
+            held -= tree.source;
+            dropped += 1;
+        }
+    }
+    dropped
 }
 
 fn take_job(state: &mut State) -> Option<Job> {
@@ -487,6 +544,7 @@ fn take_job(state: &mut State) -> Option<Job> {
 
 fn worker_loop(shared: &Shared) {
     let mut trees: HashMap<SyntaxDoc, WorkerDoc> = HashMap::new();
+    let mut round = 0;
     loop {
         let job = {
             let mut state = lock(shared);
@@ -522,7 +580,18 @@ fn worker_loop(shared: &Shared) {
                 folds: entry.tree.folds(&job.snapshot),
             })
         });
+        round += 1;
+        if let Some(entry) = trees.get_mut(&job.doc) {
+            entry.used = round;
+            entry.source = job.snapshot.len_bytes();
+        }
+        let dropped = trim_trees(&mut trees, &shared.limits);
         let mut state = lock(shared);
+        state.trees = TreeCounts {
+            held: trees.len(),
+            source: trees.values().map(|t| t.source).sum(),
+            dropped: state.trees.dropped + dropped,
+        };
         // A document closed (or reopened) while this job ran must not
         // receive its result.
         let current = state
@@ -594,6 +663,8 @@ fn run_job(
                 tree,
                 revision: job.revision,
                 regions: None,
+                source: 0,
+                used: 0,
             }),
             Err(err) => return Some(SyntaxUpdate::Failed(err.to_string())),
         },
@@ -670,6 +741,8 @@ fn run_job(
             .highlights_with_regions(&job.snapshot, window.clone(), embedded, &job.lexical);
     let truncated = spans.len() > shared.limits.max_spans;
     spans.truncate(shared.limits.max_spans);
+    // Kept for as long as the document is open.
+    spans.shrink_to_fit();
     Some(SyntaxUpdate::Highlights {
         highlights: Highlights {
             revision: job.revision,
@@ -776,6 +849,66 @@ mod tests {
         service.request_enclosing(1, 7, vec![Range { start: 0, end: 1 }]);
         assert!(service.wait_idle(Duration::from_secs(10)));
         assert!(service.take_enclosing().is_empty());
+    }
+
+    #[test]
+    fn trees_of_documents_left_alone_are_dropped_and_made_again() {
+        let limits = SyntaxLimits {
+            max_tree_source: 1_000,
+            min_trees: 2,
+            ..SyntaxLimits::default()
+        };
+        let service = SyntaxService::new(limits, Arc::new(|| {}));
+        let text = |i: u64| format!("// {i}\nfn a() {{ let x = (1 + 2); }}\n").repeat(8);
+        let mut docs: Vec<Document> = (0..10).map(|i| Document::from_text(&text(i))).collect();
+        let mut first = Vec::new();
+        for (i, doc) in (0..).zip(&docs) {
+            service.open(i, GrammarId::Rust, 0, doc.rope().clone(), 0..1000);
+            first.push(latest(&service, i).spans);
+            let counts = service.tree_counts();
+            assert!(counts.source <= 1_000 || counts.held <= 2, "{counts:?}");
+        }
+        let counts = service.tree_counts();
+        assert!(counts.held >= 2 && counts.dropped >= 6, "{counts:?}");
+
+        // An edit continues a tree that is no longer there.
+        let from = docs[0].revision().0;
+        let edits = type_at(&mut docs[0], 0, "/* ");
+        let to = docs[0].revision().0;
+        service.update(0, from, to, edits, docs[0].rope().clone());
+        let after = latest(&service, 0);
+        let fresh = new_service();
+        fresh.open(0, GrammarId::Rust, to, docs[0].rope().clone(), 0..1000);
+        assert_eq!(after.revision, to);
+        assert_eq!(after.spans, latest(&fresh, 0).spans);
+
+        // A window and a question parse again too, with the same answer.
+        service.request_window(1, 0..900);
+        assert!(!latest(&service, 1).spans.is_empty());
+        service.request_window(1, 0..1000);
+        assert_eq!(latest(&service, 1).spans, first[1]);
+        service.request_folds(2, 0);
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        assert_eq!(service.take_folds().len(), 1);
+
+        // Going back and forth between two drops nothing more.
+        for i in [3, 4] {
+            service.request_window(i, 0..900);
+            latest(&service, i);
+        }
+        let dropped = service.tree_counts().dropped;
+        for end in [800, 700, 600] {
+            for i in [3, 4] {
+                service.request_window(i, 0..end);
+                latest(&service, i);
+            }
+        }
+        assert_eq!(service.tree_counts().dropped, dropped);
+        for i in 0..10 {
+            service.close(i);
+        }
+        assert!(service.wait_idle(Duration::from_secs(10)));
+        assert_eq!(service.tree_counts().held, 0);
     }
 
     #[test]

@@ -1199,6 +1199,43 @@ fn a_focused_tab_opens_its_menu_from_the_keyboard() {
     );
 }
 
+/// P4H-007: more tabs than fit. A tab that is chosen scrolls into view;
+/// the others stay there for the keyboard and screen readers, undrawn.
+#[test]
+fn a_tab_out_of_sight_is_there_and_scrolls_into_view_when_chosen() {
+    let mut ws = workspace();
+    let name = |i: usize| format!("a_file_with_a_name_{i:02}.txt");
+    for i in 0..24 {
+        ws = ws.file(&format!("many/{}", name(i)), "x\n");
+    }
+    let mut h = opened(&ws);
+    let strip = |h: &Harness<'static, SoriteApp>, i: usize| {
+        let menu = h.get_by_label("Open editors").rect();
+        let tab = h.get_by_role_and_label(Role::Tab, &name(i)).rect();
+        (tab, menu)
+    };
+    for i in 0..24 {
+        open(&mut h, &ws, &format!("many/{}", name(i)));
+    }
+    frames(&mut h, 30);
+    let (first, _) = strip(&h, 0);
+    let (last, menu) = strip(&h, 23);
+    assert!(last.right() <= menu.left() + 1.0, "{last:?} {menu:?}");
+    assert!(first.right() < 0.0 || first.right() < last.left() - 1_000.0);
+    // Chosen elsewhere (here: opened again), not in the strip.
+    open(&mut h, &ws, &format!("many/{}", name(0)));
+    frames(&mut h, 30);
+    let (again, _) = strip(&h, 0);
+    assert!(again.left() >= 0.0 && again.width() > 1.0, "{again:?}");
+    assert!(
+        strip(&h, 23).0.left() > menu.right(),
+        "the last one is out of sight now"
+    );
+    // Scrolling by hand is left alone while the same tab stays chosen.
+    frames(&mut h, 3);
+    assert_eq!(strip(&h, 0).0, again);
+}
+
 /// UI-004: the left bar's foot opens the bottom dock's tools; choosing
 /// the shown tool collapses its tool window; the bar's menus take tools
 /// off and put them back, and the choice is kept for the workspace.

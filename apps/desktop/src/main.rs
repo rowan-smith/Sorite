@@ -439,6 +439,9 @@ fn main() -> std::process::ExitCode {
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_title("Sorite")
                 .with_app_id("sorite")
+                // Empty: the system's own picture for a program. Without
+                // it eframe shows egui's logo and keeps 1 MiB for it.
+                .with_icon(eframe::egui::IconData::default())
                 .with_inner_size(window_size)
                 .with_min_inner_size([480.0, 320.0]),
             renderer: backend.eframe(),

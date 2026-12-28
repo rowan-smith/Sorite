@@ -184,7 +184,9 @@ impl TestNode {
 struct ProjectTests {
     root: PathBuf,
     language: String,
-    nodes: BTreeMap<String, TestNode>,
+    /// Boxed: the map's own blocks stay small. With the nodes inside them,
+    /// half-filled blocks took as much memory again (P4H-006).
+    nodes: BTreeMap<String, Box<TestNode>>,
     /// Ids static discovery found per file.
     files: BTreeMap<String, Vec<String>>,
     /// The provider's context of each test file, for scanning it again.
@@ -250,7 +252,7 @@ impl ProjectTests {
             }
             node.flaky = flaky_of(&s.records);
             node.records = s.records;
-            self.nodes.insert(node.item.id.clone(), node);
+            self.nodes.insert(node.item.id.clone(), Box::new(node));
         }
         for (file, f) in stored.files {
             if !f.ids.is_empty() {
@@ -344,7 +346,7 @@ impl ProjectTests {
         let mut node = TestNode::new(item, &self.root);
         node.from_source = !listing;
         node.from_listing = listing;
-        self.nodes.insert(node.item.id.clone(), node);
+        self.nodes.insert(node.item.id.clone(), Box::new(node));
     }
 
     /// Static discovery of `file` found `items`.
@@ -1249,7 +1251,7 @@ impl TestExplorer {
     }
 
     pub(crate) fn node(&self, project: &str, id: &str) -> Option<&TestNode> {
-        self.projects.get(project)?.nodes.get(id)
+        self.projects.get(project)?.nodes.get(id).map(|n| &**n)
     }
 
     pub(crate) fn failing(&self, project: &str) -> Vec<String> {
@@ -1317,7 +1319,7 @@ impl TestExplorer {
             .unwrap_or_default();
         ids.iter()
             .filter_map(|id| tests.nodes.get(id))
-            .map(|n| (project, n))
+            .map(|n| (project, &**n))
             .collect()
     }
 }

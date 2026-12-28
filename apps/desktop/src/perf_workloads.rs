@@ -306,6 +306,13 @@ impl XorShift {
     }
 }
 
+/// The `i`th file of the folder `tabs`, as `workloads.py` names it. Kept
+/// for the rest of the run: a script's paths live as long as the program.
+fn scale_path(i: usize) -> &'static str {
+    let ending = ["rs", "ts", "py", "cpp", "java"][i % 5];
+    format!("d{:02}/f{i:04}.{ending}", i / 100).leak()
+}
+
 const MANY: &[&str] = MANY_100.split_at(50).0;
 
 /// Line ends that take a caret in `multiselect` (as the WebView's: ten
@@ -511,6 +518,47 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
                 ops.push_back(op(Action::TreeRow(at), Until::Drawn, Some("jump")));
             }
             ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
+        "tabs250" | "tabs500" | "tabs1000" => {
+            // P4H-007: files of five languages in as many tabs, every
+            // hundredth of them large; then tabs far apart, and two tabs
+            // beside each other.
+            let count: usize = name[4..].parse().ok()?;
+            let paths: Vec<&'static str> = (0..count).map(scale_path).collect();
+            ops.push_back(op(
+                Action::SwitchFolder("tabs"),
+                Until::Folder("tabs"),
+                None,
+            ));
+            ops.push_back(mark("start"));
+            for path in &paths {
+                ops.push_back(op(Action::Open(path), Until::Active(path), Some("open")));
+            }
+            ops.push_back(mark("opened"));
+            let mut rng = XorShift(2026);
+            let mut current = count - 1;
+            for _ in 0..100 {
+                let next = (rng.next() * count as f64) as usize;
+                current = if next == current {
+                    (next + 1) % count
+                } else {
+                    next
+                };
+                ops.push_back(op(
+                    Action::ActivateTab(current),
+                    Until::Active(paths[current]),
+                    Some("switch"),
+                ));
+            }
+            for i in 0..40 {
+                ops.push_back(op(
+                    Action::ActivateTab(i % 2),
+                    Until::Active(paths[i % 2]),
+                    Some("pair"),
+                ));
+            }
+            typing(&mut ops, 20, "type");
             ops.push_back(mark("end"));
         }
         "everywhere" => {
@@ -1428,6 +1476,9 @@ mod tests {
             "open100",
             "tabs",
             "tabsrandom",
+            "tabs250",
+            "tabs500",
+            "tabs1000",
             "cycles",
             "workspace",
             "scroll",

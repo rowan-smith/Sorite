@@ -91,3 +91,13 @@ If evaluated project models (ADR 0104) are cached across restarts, size and evic
 ## Amendment 2026-12-23: optional tooling and launched application monitor
 
 Include P4-037 managed durable tool store/download cache and P4-037A bounded run history and capture storage in the audit. Record actual paths, usage, per-owner bounds, age/quota, active/pinned version leases across windows and user cleanup/repair policy; never evict active installs or external tools, no secret environment persistence, safe migration rollback. Validate cache truncation, history eviction/gaps, final run summary and capture deletion/retention. Distinguish reclaimable archives/cache from durable installed tools.
+
+## From P4H-006 (2026-12-27)
+
+- The index's page cache holds 16 MiB for as long as a folder is open (ADR 0100), also when nobody asks the index anything. redb cannot shrink it. Measure smaller sizes for the time to index and to ask, or opening the store again after a quiet time.
+- An icon pack that was chosen and left keeps 4.9 MiB, with its tables and pictures empty.
+
+## From P4H-007
+
+- The window makes three lists again for each picture: test projects, dependency projects and run targets.
+- Memory of the agents' and skills' pages after they are closed was not measured.

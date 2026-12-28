@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use regex::Regex;
@@ -476,6 +477,13 @@ pub(crate) struct JsParser {
     eslint_file: Option<PathBuf>,
     /// An error message waiting for its first stack frame in the project.
     pending_error: Option<String>,
+    patterns: &'static Patterns,
+}
+
+/// What the tools print. Compiled once: a folder's tasks are all resolved
+/// when it opens, each with a parser of its own.
+#[derive(Debug)]
+struct Patterns {
     tsc: Regex,
     tsc_pretty: Regex,
     eslint: Regex,
@@ -483,15 +491,10 @@ pub(crate) struct JsParser {
     error_head: Regex,
 }
 
-impl JsParser {
-    pub(crate) fn new(root: PathBuf) -> Self {
-        Self {
-            cwd: root.clone(),
-            root,
-            report: None,
-            dev_server: false,
-            eslint_file: None,
-            pending_error: None,
+impl Patterns {
+    fn get() -> &'static Self {
+        static PATTERNS: OnceLock<Patterns> = OnceLock::new();
+        PATTERNS.get_or_init(|| Self {
             tsc: Regex::new(r"^(.+?)\((\d+),(\d+)\): (error|warning|message) (TS\d+): (.*)$")
                 .expect("valid"),
             tsc_pretty: Regex::new(r"^(.+?):(\d+):(\d+) - (error|warning) (TS\d+): (.*)$")
@@ -504,6 +507,20 @@ impl JsParser {
                 r"^(?:Uncaught )?((?:[A-Z]\w*)?(?:Error|Exception)(?: \[[A-Z_0-9]+\])?: .*)$",
             )
             .expect("valid"),
+        })
+    }
+}
+
+impl JsParser {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            cwd: root.clone(),
+            root,
+            report: None,
+            dev_server: false,
+            eslint_file: None,
+            pending_error: None,
+            patterns: Patterns::get(),
         }
     }
 
@@ -534,9 +551,10 @@ impl OutputParser for JsParser {
     fn line(&mut self, _stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
         let line = line.trim_end_matches('\r');
         if let Some(c) = self
+            .patterns
             .tsc
             .captures(line)
-            .or_else(|| self.tsc_pretty.captures(line))
+            .or_else(|| self.patterns.tsc_pretty.captures(line))
         {
             out.push(ParsedItem::Diagnostic(TaskDiagnostic {
                 source: None,
@@ -556,7 +574,7 @@ impl OutputParser for JsParser {
             return;
         }
         if let Some(file) = &self.eslint_file
-            && let Some(c) = self.eslint.captures(line)
+            && let Some(c) = self.patterns.eslint.captures(line)
         {
             let rule = c
                 .get(5)
@@ -576,12 +594,12 @@ impl OutputParser for JsParser {
         if trimmed.is_empty() {
             self.eslint_file = None;
         }
-        if let Some(c) = self.error_head.captures(trimmed) {
+        if let Some(c) = self.patterns.error_head.captures(trimmed) {
             self.pending_error = Some(c[1].to_owned());
             return;
         }
         if self.pending_error.is_some()
-            && let Some(c) = self.frame.captures(line)
+            && let Some(c) = self.patterns.frame.captures(line)
         {
             let path = self.path(&c[1]);
             if !self.own_frame(&path) {

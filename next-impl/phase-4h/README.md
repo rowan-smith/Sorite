@@ -23,9 +23,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 ## Order
 
-- 005: Binary transport for large documents (`005-binary-ipc-large-documents.md`; depends: P4H-001)
-- 006: Memory allocator evaluation (`006-allocator-evaluation.md`; depends: P4H-001)
-- 007: Adaptive editor view lifecycle (`007-adaptive-editor-view-lifecycle.md`; depends: P4H-001)
+- 005: Binary transport for large documents (`005-binary-ipc-large-documents.md`; measured, **waits for the owner's decision** at the stop after 008)
 - 008: Native WebView idle and rendering overhead (`008-webview-idle-overhead.md`; depends: P4H-001, P4H-003)
   - **Checkpoint: stop for owner review.** Core efficiency experiments (001–008): review of evidence, adopted and rejected changes, and regression results before the wider-system packages.
 - 009: Background work, indexing and search at scale, watcher efficiency (`009-background-work-scale.md`; depends: P4H-001)

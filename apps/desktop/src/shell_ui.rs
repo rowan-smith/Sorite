@@ -171,6 +171,22 @@ fn editor_tab(
     );
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, &a11y));
     components::mark_selected(ui, &response, tab.selected);
+    let close_rect = egui::Rect::from_center_size(
+        egui::pos2(
+            rect.right() - t.spacing.m - close_side / 2.0,
+            rect.center().y,
+        ),
+        egui::vec2(close_side, close_side),
+    );
+    let close_id = response.id.with("close");
+    let close = ui.interact(close_rect, close_id, Sense::click());
+    let name = format!("Close {}", tab.name);
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    if !ui.is_rect_visible(rect) {
+        // Scrolled out of sight: there for the keyboard and for screen
+        // readers, not drawn.
+        return (response, close.clicked());
+    }
     let painter = ui.painter();
     if tab.selected {
         painter.rect_filled(rect, 0.0, c.editor);
@@ -207,17 +223,6 @@ fn editor_tab(
         egui::pos2(x, rect.center().y - text.y / 2.0),
         &label,
     );
-    let close_rect = egui::Rect::from_center_size(
-        egui::pos2(
-            rect.right() - t.spacing.m - close_side / 2.0,
-            rect.center().y,
-        ),
-        egui::vec2(close_side, close_side),
-    );
-    let close_id = response.id.with("close");
-    let close = ui.interact(close_rect, close_id, Sense::click());
-    let name = format!("Close {}", tab.name);
-    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     let over = close.hovered() || response.hovered();
     if close.hovered() {
         ui.painter()
@@ -1388,25 +1393,6 @@ impl SoriteApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui, group: usize) -> Vec<TabAction> {
         let mut actions = Vec::new();
         let g = self.shell.groups.groups[group].clone();
-        // The tab menu (the core registry's, extensions' entries among
-        // them), judged for each tab's document.
-        let base = self.command_scene();
-        let tab_extras: Vec<Vec<Vec<wb_commands::Entry>>> = g
-            .tabs
-            .iter()
-            .map(|key| {
-                let doc = match key {
-                    TabKey::Document(doc) => self.ide.document(*doc),
-                    _ => None,
-                };
-                let scene = Scene {
-                    editor: doc.is_some(),
-                    selection: doc.is_some_and(|d| !d.selection.is_empty()),
-                    ..base
-                };
-                self.registry_entries(MenuLocation::TabContext, &scene)
-            })
-            .collect();
         let t = style::tokens(ui.ctx());
         let c = style::colors(ui.ctx());
         let height = t.sizes.editor_tabs;
@@ -1424,6 +1410,9 @@ impl SoriteApp {
         );
         let ui = &mut ui;
         ui.spacing_mut().item_spacing.x = 0.0;
+        let seen = egui::Id::unique(("tab shown", group));
+        let shown = ui.data(|d| d.get_temp::<Option<TabKey>>(seen)).flatten();
+        ui.data_mut(|d| d.insert_temp(seen, g.active));
         egui::ScrollArea::horizontal()
             .id_salt(("tabs", group))
             .max_width(ui.available_width() - t.sizes.icon_button - t.spacing.m)
@@ -1431,7 +1420,7 @@ impl SoriteApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for doc in &g.tabs {
-                        let Some((name, icon, dirty, path)) = self.tab_info(*doc) else {
+                        let Some((name, icon, dirty)) = self.tab_info(*doc) else {
                             continue;
                         };
                         let tab = EditorTab {
@@ -1442,10 +1431,20 @@ impl SoriteApp {
                             selected: g.active == Some(*doc),
                         };
                         let (response, close) = editor_tab(ui, &mut self.labels, &tab, height);
-                        let labels = &mut self.labels;
-                        let response = response.on_hover_ui(|ui| {
-                            labels.show(ui, &path, ui.visuals().text_color());
-                        });
+                        // A tab chosen elsewhere may be out of sight.
+                        if tab.selected && shown != Some(*doc) {
+                            ui.scroll_to_rect(response.rect, None);
+                        }
+                        let hover = response.hovered().then(|| self.tab_hover(*doc));
+                        let response = match hover.flatten() {
+                            Some(path) => {
+                                let labels = &mut self.labels;
+                                response.on_hover_ui(|ui| {
+                                    labels.show(ui, &path, ui.visuals().text_color());
+                                })
+                            }
+                            _ => response,
+                        };
                         if response.drag_started() {
                             response.dnd_set_drag_payload(TabDrag { group, doc: *doc });
                         }
@@ -1467,13 +1466,8 @@ impl SoriteApp {
                         }
                         let pinned = tab.pinned;
                         components::context_menu(ui, &response, |ui| {
-                            let extra = g
-                                .tabs
-                                .iter()
-                                .position(|k| k == doc)
-                                .and_then(|i| tab_extras.get(i))
-                                .map_or(&[][..], Vec::as_slice);
-                            tab_menu(ui, group, *doc, pinned, extra, &mut actions);
+                            let menu = self.tab_menu_entries(*doc);
+                            tab_menu(ui, group, *doc, pinned, &menu, &mut actions);
                         });
                     }
                 });
@@ -1503,9 +1497,25 @@ impl SoriteApp {
         actions
     }
 
-    /// A tab's name, icon, whether it has unsaved changes, and its path
-    /// for the tooltip. An artifact's tab says it is read-only.
-    fn tab_info(&self, key: TabKey) -> Option<(String, FileIcon, bool, String)> {
+    /// The menu of a tab (the core registry's, extensions' entries among
+    /// them), judged for the tab's document. Built while it is open.
+    fn tab_menu_entries(&self, key: TabKey) -> Vec<Vec<wb_commands::Entry>> {
+        let doc = match key {
+            TabKey::Document(doc) => self.ide.document(doc),
+            _ => None,
+        };
+        let scene = Scene {
+            editor: doc.is_some(),
+            selection: doc.is_some_and(|d| !d.selection.is_empty()),
+            ..self.command_scene()
+        };
+        self.registry_entries(MenuLocation::TabContext, &scene)
+    }
+
+    /// A tab's name, icon and whether it has unsaved changes. Read for
+    /// every tab of a strip in every frame.
+    fn tab_info(&self, key: TabKey) -> Option<(String, FileIcon, bool)> {
+        let plain = |name: String| Some((name, FileIcon::file(), false));
         match key {
             TabKey::Document(doc) => {
                 let d = self.ide.document(doc)?;
@@ -1514,48 +1524,43 @@ impl SoriteApp {
                 } else {
                     file_icons::of_file(&self.ide, &d.path)
                 };
-                Some((
-                    d.file_name(),
-                    icon,
-                    d.is_dirty(),
-                    d.path.display().to_string(),
-                ))
+                Some((d.file_name(), icon, d.is_dirty()))
             }
-            TabKey::Artifact(id) => {
-                let a = self.ide.artifact(id)?;
-                let path = format!("{} (read-only)", a.path.display());
-                Some((a.name.clone(), FileIcon::file(), false, path))
+            TabKey::Artifact(id) => plain(self.ide.artifact(id)?.name.clone()),
+            TabKey::Comparison(id) => plain(self.comparison_tab_info(id)?.0),
+            TabKey::History(id) => plain(self.history_tab_info(id).0),
+            TabKey::Preview(doc) => plain(self.preview_tab_info(doc)?.0),
+            TabKey::Documentation(n) => plain(self.documentation.tab(n)?.title.clone()),
+            TabKey::Contributed(tab) => {
+                let (name, icon, dirty, _) = self.contributed_tab_info(tab)?;
+                Some((name, icon, dirty))
             }
-            TabKey::Comparison(id) => {
-                let (name, hover) = self.comparison_tab_info(id)?;
-                Some((name, FileIcon::file(), false, hover))
+            TabKey::Architecture => plain("Architecture".into()),
+            TabKey::Restored(key) => {
+                let (name, icon, dirty, _) = self.restored_tab_info(key)?;
+                Some((name, icon, dirty))
             }
-            TabKey::History(id) => {
-                let (name, hover) = self.history_tab_info(id);
-                Some((name, FileIcon::file(), false, hover))
-            }
-            TabKey::Preview(doc) => {
-                let (name, hover) = self.preview_tab_info(doc)?;
-                Some((name, FileIcon::file(), false, hover))
-            }
-            TabKey::Documentation(n) => {
-                let title = self.documentation.tab(n)?.title.clone();
-                Some((
-                    title.clone(),
-                    FileIcon::file(),
-                    false,
-                    format!("Documentation: {title}"),
-                ))
-            }
-            TabKey::Contributed(tab) => self.contributed_tab_info(tab),
-            TabKey::Architecture => Some((
-                "Architecture".into(),
-                FileIcon::file(),
-                false,
-                "Architecture diagram of the projects".into(),
-            )),
-            TabKey::Restored(key) => self.restored_tab_info(key),
         }
+    }
+
+    /// What a tab's tooltip says: its path, for a file. An artifact's says
+    /// that it is read-only.
+    fn tab_hover(&self, key: TabKey) -> Option<String> {
+        Some(match key {
+            TabKey::Document(doc) => self.ide.document(doc)?.path.display().to_string(),
+            TabKey::Artifact(id) => {
+                format!("{} (read-only)", self.ide.artifact(id)?.path.display())
+            }
+            TabKey::Comparison(id) => self.comparison_tab_info(id)?.1,
+            TabKey::History(id) => self.history_tab_info(id).1,
+            TabKey::Preview(doc) => self.preview_tab_info(doc)?.1,
+            TabKey::Documentation(n) => {
+                format!("Documentation: {}", self.documentation.tab(n)?.title)
+            }
+            TabKey::Contributed(tab) => self.contributed_tab_info(tab)?.3,
+            TabKey::Architecture => "Architecture diagram of the projects".into(),
+            TabKey::Restored(key) => self.restored_tab_info(key)?.3,
+        })
     }
 
     /// The group that shows `doc`: the active one when it does, else the

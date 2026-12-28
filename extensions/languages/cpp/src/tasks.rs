@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -976,6 +977,13 @@ pub(crate) struct CppParser {
     sanitizer: Option<Sanitizer>,
     failure: Option<Failure>,
     results: usize,
+    patterns: &'static Patterns,
+}
+
+/// What the tools print. Compiled once: a folder's tasks are all resolved
+/// when it opens, each with a parser of its own.
+#[derive(Debug)]
+struct Patterns {
     gcc: Regex,
     gcc_no_column: Regex,
     ubsan: Regex,
@@ -987,17 +995,10 @@ pub(crate) struct CppParser {
     make_dir: Regex,
 }
 
-impl CppParser {
-    pub(crate) fn new(root: PathBuf) -> Self {
-        Self {
-            cwd: root.clone(),
-            root,
-            report: None,
-            artifacts: Artifacts::None,
-            tests_from_output: false,
-            sanitizer: None,
-            failure: None,
-            results: 0,
+impl Patterns {
+    fn get() -> &'static Self {
+        static PATTERNS: OnceLock<Patterns> = OnceLock::new();
+        PATTERNS.get_or_init(|| Self {
             gcc: Regex::new(r"^(.+?):(\d+):(\d+): (fatal error|error|warning|note): (.*)$")
                 .expect("valid"),
             gcc_no_column: Regex::new(r"^([^\s:][^:]*\.\w+):(\d+): (error|warning): (.*)$")
@@ -1022,6 +1023,22 @@ impl CppParser {
                 .expect("valid"),
             make_dir: Regex::new(r"^\w*make(?:\[\d+\])?: Entering directory [`'](.+)'$")
                 .expect("valid"),
+        })
+    }
+}
+
+impl CppParser {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            cwd: root.clone(),
+            root,
+            report: None,
+            artifacts: Artifacts::None,
+            tests_from_output: false,
+            sanitizer: None,
+            failure: None,
+            results: 0,
+            patterns: Patterns::get(),
         }
     }
 
@@ -1071,12 +1088,12 @@ fn severity(word: &str) -> TaskSeverity {
 impl OutputParser for CppParser {
     fn line(&mut self, _stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
         let line = line.trim_end_matches('\r');
-        if let Some(c) = self.make_dir.captures(line) {
+        if let Some(c) = self.patterns.make_dir.captures(line) {
             self.cwd = PathBuf::from(&c[1]);
             return;
         }
         // Sanitizer reports: the message, then the stack.
-        if let Some(c) = self.sanitizer_head.captures(line) {
+        if let Some(c) = self.patterns.sanitizer_head.captures(line) {
             self.sanitizer = Some(Sanitizer {
                 message: format!("{}: {}", &c[1], c[2].trim()),
                 done: false,
@@ -1089,7 +1106,7 @@ impl OutputParser for CppParser {
                 return;
             }
             if !s.done
-                && let Some(c) = self.frame.captures(line)
+                && let Some(c) = self.patterns.frame.captures(line)
             {
                 let printed = Path::new(&c[2]);
                 // Rooted counts as printed in full: on Windows a path such
@@ -1118,7 +1135,7 @@ impl OutputParser for CppParser {
                 return;
             }
         }
-        if let Some(c) = self.ubsan.captures(line) {
+        if let Some(c) = self.patterns.ubsan.captures(line) {
             out.extend(self.diagnostic(
                 &c[1],
                 &c[2],
@@ -1129,7 +1146,7 @@ impl OutputParser for CppParser {
             return;
         }
         if self.tests_from_output {
-            if let Some(c) = self.gtest_failure.captures(line) {
+            if let Some(c) = self.patterns.gtest_failure.captures(line) {
                 let (file, number) = match (c.get(1), c.get(2)) {
                     (Some(f), Some(n)) => (f.as_str(), n.as_str()),
                     _ => (&c[3], &c[4]),
@@ -1141,7 +1158,7 @@ impl OutputParser for CppParser {
                 }
                 return;
             }
-            if let Some(c) = self.gtest.captures(line) {
+            if let Some(c) = self.patterns.gtest.captures(line) {
                 let failure = self.failure.take();
                 if self.results < MAX_RESULTS {
                     self.results += 1;
@@ -1176,7 +1193,7 @@ impl OutputParser for CppParser {
                 return;
             }
         }
-        if let Some(c) = self.gcc.captures(line) {
+        if let Some(c) = self.patterns.gcc.captures(line) {
             out.extend(self.diagnostic(
                 &c[1],
                 &c[2],
@@ -1184,7 +1201,7 @@ impl OutputParser for CppParser {
                 severity(&c[4]),
                 c[5].to_owned(),
             ));
-        } else if let Some(c) = self.msvc.captures(line) {
+        } else if let Some(c) = self.patterns.msvc.captures(line) {
             out.extend(self.diagnostic(
                 &c[1],
                 &c[2],
@@ -1192,7 +1209,7 @@ impl OutputParser for CppParser {
                 severity(&c[4]),
                 format!("{} {}", &c[5], &c[6]),
             ));
-        } else if let Some(c) = self.gcc_no_column.captures(line) {
+        } else if let Some(c) = self.patterns.gcc_no_column.captures(line) {
             out.extend(self.diagnostic(&c[1], &c[2], None, severity(&c[3]), c[4].to_owned()));
         }
     }

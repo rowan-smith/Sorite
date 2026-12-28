@@ -132,7 +132,7 @@ Almost all of the keystroke cost is the incremental Tree-sitter reparse (0.19 of
 | + one 2 MB file without syntax | 62.0 MiB | 60.7 MiB |
 | after closing them | 56.2 MiB | 54.8 MiB |
 
-A syntax tree costs roughly 40 bytes per source byte, which set the 1 MiB syntax limit. Closing documents frees memory to the allocator, but glibc keeps the pages, so RSS does not fall.
+A syntax tree costs roughly 40 bytes per source byte, which set the 1 MiB syntax limit. Since [P4H-007](./roadmap/phase-4h-validation.md#p4h-007-trees) trees are kept for 256 KB of text and always for the four files used last. Closing documents frees memory to the allocator, but glibc keeps the pages, so RSS does not fall.
 
 ## Polyglot (Phase 2)
 

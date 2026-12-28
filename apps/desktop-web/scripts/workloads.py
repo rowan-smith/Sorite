@@ -72,6 +72,32 @@ def rust_file(index: int, lines: int) -> str:
     return "\n".join(out[:lines]) + "\n"
 
 
+def make_tabs(root: Path) -> None:
+    """1,000 files of five languages for `tabs250` to `tabs1000` (P4H-007):
+    4 to 7 KB, and each hundredth 200 KB."""
+    code = {
+        "ts": "export function work{0}(input: number[]): Map<number, number> {{\n  const out = new Map<number, number>();\n"
+              "  for (const v of input) {{\n    out.set(v, (out.get(v) ?? {0}) + v * 2);\n  }}\n  return out;\n}}\n\n",
+        "py": "def work{0}(values: list[int]) -> dict[int, int]:\n    out = {{}}\n    for v in values:\n"
+              "        out[v] = out.get(v, {0}) + v * 2\n    return out\n\n\n",
+        "cpp": "std::map<int, int> work{0}(const std::vector<int>& values) {{\n  std::map<int, int> out;\n"
+               "  for (int v : values) {{\n    out[v] += v * 2 + {0};\n  }}\n  return out;\n}}\n\n",
+        "java": "class Work{0} {{\n  java.util.Map<Integer, Integer> run(int[] values) {{\n"
+                "    var out = new java.util.HashMap<Integer, Integer>();\n    for (int v : values) {{\n"
+                "      out.merge(v, v * 2 + {0}, Integer::sum);\n    }}\n    return out;\n  }}\n}}\n\n",
+    }
+    for i in range(1000):
+        ending = ("rs", "ts", "py", "cpp", "java")[i % 5]
+        folder = root / f"d{i // 100:02}"
+        folder.mkdir(parents=True, exist_ok=True)
+        large = i % 100 == 0
+        if ending == "rs":
+            text = rust_file(i, 4000 if large else 150)
+        else:
+            text = "".join(code[ending].format(n) for n in range(30))
+        (folder / f"f{i:04}.{ending}").write_text(text)
+
+
 def make_folder(root: Path) -> None:
     (root / "many").mkdir(parents=True)
     for i in range(100):
@@ -93,6 +119,7 @@ def make_folder(root: Path) -> None:
         d = root.parent / "tree" / f"part{i // 100:02}"
         d.mkdir(parents=True, exist_ok=True)
         (d / f"unit{i:04}.rs").write_text(f"pub fn unit_{i}() -> u32 {{\n    {i}\n}}\n")
+    make_tabs(root.parent / "tabs")
     # A second folder next to it, for workspace switching and windows.
     second = root.parent / "ws2"
     second.mkdir()

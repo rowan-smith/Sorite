@@ -286,7 +286,7 @@ Run 52168270940 on `ab8ca648`, started by hand:
 | Linux x64 | Built; the kit ran from it and its file passed the review |
 | Windows x64 | Built; every step up to the terminal ran. The terminal step then never ended: it typed commands of a Unix shell into `cmd`. Found here, corrected in P4H-004 |
 | macOS (Apple Silicon) | GitHub gave it no machine: not verified |
-| macOS (Intel) | In progress when this was written |
+| macOS (Intel) | Built; Rust and the WebView candidate passed on macOS as well |
 
 The kit took the last five minutes of the hour the Windows build has. It is now a job of its own, after the build.
 
@@ -389,6 +389,10 @@ Session 37 on this repository, seven calls. The question: what is said while rus
 - *Open for analysis* with `wait` came back after 45 s with "still loading", while the checks of this package used every processor. Asked again later, the three places that use the new function came in 0.8 s, all correct.
 - The symbol index answered in 0.2 to 0.4 s and said itself that it was still being built.
 
+### CI {#p4h-004-ci}
+
+Extended run [52180625895](https://github.com/rowan-smith/sorite/actions/runs/52180625895) on `13499254`: every job for Linux and Windows passed, with the Windows measuring kit. On macOS the Rust tests, the preview host, the WebView development builds and the native one for Intel passed in the second attempt. **Not verified there:** the WebView candidate, which got no machine in two attempts, and the native development build for Apple processors with its measuring kit, which was still waiting on 2026-12-28.
+
 ### Not done, and where it goes {#p4h-004-limits}
 
 - **Two large databases opened within a second of each other**: the index run of the first can be taken for that of the second. A database that a configuration of the *user* names is not seen: a rename is then refused although clangd is ready.
@@ -398,3 +402,161 @@ Session 37 on this repository, seven calls. The question: what is said while rus
 - **C# and Java**: their servers are not on this VM; no figure for them.
 - Switching the folder takes 12 to 14 ms, of which the core has under 1 ms. The rest draws a window with new content, on a software renderer.
 - The WebView build was not measured: it is frozen ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+## P4H-005: large documents without JSON {#p4h-005}
+
+2026-12-27. **Not built: the main window has no such transfer any more.** Whether the package is dropped or kept for the WebView build is the owner's decision ([migration plan](./native-frontend-migration.md)); it is asked at the stop after P4H-008.
+
+| Opening the 50 MB text file | Until it is shown |
+|---|---|
+| WebView workbench, Phase 2.5H ([H06](./phase-2-5h.md)) | 1.5 s; 77 MB went across the bridge as JSON |
+| Native workbench at `13499254`, two runs | **0.16 and 0.17 s**; nothing goes across a bridge |
+
+In the same runs, jumping to its end took 8 to 9 ms and the slowest typed character 9 ms. The WebView build was not measured again.
+
+- **Why.** The native workbench and the core are one process ([ADR 0044](../adr/0044-native-workbench-and-editor.md)). The editor reads the core's own text.
+- **What still goes between processes** is limited: a preview page to 2 MiB, a file read by the experimental workspace host to 4 MiB.
+- **The WebView build** still has the transfer. It is the base of a later IDE in the browser ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)), which will not use this desktop bridge but a connection to a remote service. A faster desktop bridge would be work on the part that is to be replaced. The recommendation is therefore to take the requirement (text in pieces, no JSON, what is visible first) into the design of that connection.
+- **The 64 MiB limit** for a document stays. No measurement asks for a higher one.
+
+## P4H-006: what fills the memory, and which allocator {#p4h-006}
+
+2026-12-27, on the VM of [P4H-001](#p4h-001-conditions), Linux only. **The allocator in the builds is unchanged.** Another one is a production default and the owner's decision; the figures for it are below.
+
+### What is in use {#p4h-006-use}
+
+Every allocation of the release build was recorded with `heaptrack`, and the program was stopped while idle. What was not given back by then is in use.
+
+| Window | Heap in use | Of it |
+|---|---|---|
+| One small file, no folder | 41 MiB | **33 MiB belong to the software renderer** of this VM; about 6 to Sorite, 1 of them a picture of egui's logo |
+| The Arrow repository, indexed and idle | 92 MiB | About 47 the renderer and the window; 17 the list of tests; 16 the page cache of the index; 3 the fonts and their pictures |
+
+- **The goal of 150 MiB with a file open is missed here because of the renderer:** its heap, and most of the 52 MiB of libraries. What a machine with a graphics processor needs instead cannot be measured on this VM (FINAL-000).
+- **The index's page cache** is a limit that was chosen with figures (ADR 0100). The engine offers no way to give it back while the store is open. P4H-011 owns it.
+
+### Corrected {#p4h-006-fixed}
+
+Found in the same recording:
+
+- **The list of tests** kept each test inside the blocks of its map, and those were half empty. The map now points to the tests.
+- **C++ and JavaScript tasks** compiled their search patterns again for each task that was resolved: 2,191 times when Arrow opens, a seventh of all allocations. Now once.
+- **The window** had no picture of its own, so eframe showed egui's logo and kept 1 MiB for it. Now it has the system's own picture. Sorite has no icon yet.
+
+They take 4 MiB off with Arrow open (224 to 220 MiB, three runs each, no overlap with the runs before). That is less than what is no longer in use, because the C library keeps the free blocks.
+
+The parsing of a file **twice by the index** was suspected and is not there: the relation index asks for declarations only in generated files. The index and the editor do parse an open file separately (P4H-009).
+
+### Allocators compared {#p4h-006-compared}
+
+One build, six ways to start it: settings through `GLIBC_TUNABLES`, other allocators through `LD_PRELOAD`. Medians of four runs in turns, Arrow in a window three; `data/phase-4h-006-allocators.json`.
+
+| | Before | Corrected | 4 arenas | mimalloc 2.1 | jemalloc 5.3 | jemalloc, gives back after 1 s |
+|---|---|---|---|---|---|---|
+| Start until usable | 106 ms | 104 | **121** | 100 | 103 | 103 |
+| Small file, no folder | 141 MiB | 142 | 141 | 147 | 145 | 147 |
+| Arrow in a window, idle | 224 MiB | 220 | 211 | 213 | 216 | **195** |
+| Arrow without a window, idle | 125 MiB | 122 | 109 | 117 | 111 | **92** |
+| 50 files open | 207 MiB | 206 | 202 | 208 | 175 | **172** |
+| A 10 MB file, edited | 208 MiB | 208 | 197 | 203 | **164** | **164** |
+| After 200,000 lines in the terminal | 203 MiB | 200 | 196 | **153** | 165 | 166 |
+| The 200,000 lines themselves | 216 ms | 221 | 214 | 162 | 176 | 186 |
+| Frame while typing, p95 | 2.8 ms | 2.7 | 2.8 | 2.7 | 2.7 | 2.7 |
+| Page of a 900 KB file, p99 | 10.6 ms | 11.1 | 9.5 | 9.3 | 10.2 | 9.5 |
+| Parsing again after a key, 900 KB | 4.9 ms | 5.2 | 5.2 | 6.6 | 7.2 | 7.6 |
+| Processor time to index Arrow | 8.2 s | 8.2 | 8.4 | 7.9 | 7.9 | 7.9 |
+
+- **One arena is rejected.** In a first round with nine variants (two runs) it cost 25 ms at the start, 4.0 instead of 2.6 ms a frame and **20 s instead of 8 s of processor time** to index Arrow: every thread waits for the same lock. Two arenas cost half as much again. The 52 MiB that EM-015 saw with one arena were real, and so is this price.
+- **Four arenas** cost 17 ms at the start.
+- **Fixed limits for giving back** (`trim_threshold`, `mmap_threshold`) cost 1 ms a frame and save little in the window.
+- **jemalloc that gives back after a second** saves 25 to 44 MiB where a session has worked, and takes 5 more for one small file. Only the parsing in the background after a key in a 900 KB file is slower.
+- **30 files opened and closed again and again** end at 185 MiB, with jemalloc at 161 (two runs).
+- With jemalloc loaded, the core's unit tests and the suites for indexing, the text index and the tests view pass (411 tests).
+
+### What adopting jemalloc would mean {#p4h-006-choice}
+
+| Question | Answer |
+|---|---|
+| Unsafe code of our own | None: a crate declares the allocator. The register entries E-04 and E-05 stay unapproved |
+| Licence | The crate `tikv-jemallocator`: MIT or Apache 2.0; jemalloc: BSD 2-clause |
+| Maintenance | jemalloc's repository was archived in 2025; [Meta opened it again](https://engineering.fb.com/2026/03/02/data-infrastructure/investing-in-infrastructure-metas-renewed-commitment-to-jemalloc/) in March 2026 |
+| Platforms | Linux. The crate's own list has no Windows with MSVC, and tests of jemalloc only on Linux x64. Windows and macOS keep their own allocator: nothing here says anything about them |
+| Price | A C library in the build, and a thread of its own that gives memory back |
+
+**Recommended:** on Linux only, with a decision record, after the owner agrees. Until then the C library's allocator stays, unset.
+
+| Platform | Decision now |
+|---|---|
+| Linux | Keep the default; jemalloc proposed to the owner at the stop after P4H-008 |
+| Windows, macOS | Keep the default. Not compared: this VM cannot, and a CI machine is too noisy for differences of this size |
+
+### Not done, and where it goes {#p4h-006-limits}
+
+- **The icon pack's 4.9 MiB** after leaving it: P4H-011, with the other caches.
+- **Hours of use** with another allocator: with the decision, if it is adopted.
+
+## P4H-007: many open files {#p4h-007}
+
+2026-12-28, on the VM of [P4H-001](#p4h-001-conditions), Linux only, native workbench. The WebView's cache of four views, which gave the package its name, is frozen with that build ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+- **1,000 open files take 261 MiB instead of 586**, and a typed character 9 ms instead of 18.
+- **Up to 50 files nothing changes.**
+- **No tab is ever closed and no document leaves the memory.** Only what can be made again from the text goes.
+
+### Measured {#p4h-007-measured}
+
+Files of five languages (Rust, TypeScript, Python, C++, Java), each hundredth a large one. The same folder and the same choices of tabs in every run; medians of three runs in turns. `data/phase-4h-007-open-tabs.json`.
+
+| Open tabs | Memory at the end | Of it for the tabs | Open one more | Choose a tab | Back and forth between two | Typed character |
+|---|---|---|---|---|---|---|
+| 250 | 290 → **228 MiB** | 149 → 78 | 16 → 15 ms | 9.0 → 7.2 ms | 8.7 → 6.8 ms | 9.2 → 7.3 ms |
+| 500 | 419 → **272 MiB** | 243 → 89 | 20 → 16 ms | 12.4 → 8.3 ms | 11.3 → 7.4 ms | 12.1 → 7.9 ms |
+| 1,000 | 586 → **261 MiB** | 445 → 112 | 25 → 17 ms | 18.2 → 9.8 ms | 17.2 → 8.4 ms | 18.1 → 9.2 ms |
+
+With 50 files a first round showed 6 MiB more, and four further runs in turns none: 214 and 213 MiB.
+
+**The memory at the start differed by about 35 MiB between runs of the same build** (149 or 184 MiB), which is why 1,000 tabs seem to end below 500. The third column takes the start off each run and is the better figure: 0.45 MiB for each tab before, 0.11 now.
+
+### What was wrong {#p4h-007-causes}
+
+| Cause | Correction |
+|---|---|
+| The syntax worker kept the tree of every open file. A tree is many times the size of its text | Trees of files nobody works in are dropped, the longest unused first |
+| The tab bar made the right-click menu and the path for the tooltip of **every tab in every picture**, also of tabs out of sight | The menu is made while it is open, the tooltip while the pointer is on the tab |
+| The tab bar laid out and painted the tabs out of sight | They keep their place and their entry for screen readers, and are not painted |
+| A colour list kept the room it had grown to | It is cut to its length |
+
+### How a tree is dropped {#p4h-007-trees}
+
+- **The limit is 256 KB of text** whose trees are kept, and always the four files used last, whatever their size. Past it, trees go until three quarters are left, so that one more file does not cost a tree each time.
+- **The colours stay**, so a file that is chosen again is shown at once as it was. Its next edit or a new part in view makes the tree again, on the worker.
+- **It does not follow the machine's free memory.** With 500 tabs, limits of 64, 256 and 1,024 KB ended at 255, 270 and 276 MiB with the same times (two runs). There is nothing to gain that would pay for asking three systems how much memory is free.
+
+### Also corrected {#p4h-007-also}
+
+A tab chosen elsewhere, for example in the list of open editors, could stay out of sight in a full tab bar. It is scrolled into view when the chosen tab changes; scrolling by hand is left alone.
+
+### Requirement to evidence {#p4h-007-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Open tabs apart from what they hold | Tabs of a restored session were placeholders before ([lifecycle](../architecture/lifecycle.md)); now also the trees of opened ones |
+| Used last goes last, hysteresis, made again when needed | `syntax_service.rs`: `trees_of_documents_left_alone_are_dropped_and_made_again` |
+| Unsaved changes, undo, selections, scroll, folds, pins | Not touched: the text, its history and the view's place are never dropped. The desktop's tests for tabs, splits and recovery pass |
+| Shared documents in splits | One tree for a document, whatever the number of views |
+| Tabs out of sight stay usable | `shell_tests.rs`: `a_tab_out_of_sight_is_there_and_scrolls_into_view_when_chosen`, `a_focused_tab_opens_its_menu_from_the_keyboard` |
+| 50 to 1,000 tabs, large files, several languages | Table above; workloads `open_files`, `tabs250`, `tabs500`, `tabs1000`. 10 tabs were not measured |
+| Long conversations | One with 10,000 messages opens in 9 to 12 ms; memory from 195 to 199 MiB over the whole workload with 2,000 kept conversations (two runs) |
+| The rise of 24 MiB since 2.5H | It is the WebView build's. For the native window, what fills the memory is in [P4H-006](#p4h-006-use) |
+
+### Unified interface {#p4h-007-ui}
+
+No view was added and the look of the tab bar is unchanged.
+
+### Not done, and where it goes {#p4h-007-limits}
+
+- **Language servers** keep every open file in their own memory. That is theirs, and goes to P4H-010.
+- **What the core keeps for each open file** besides the tree is about 0.1 MiB here. It was not divided further.
+- **Three lists that are made again for each picture** (test projects, dependency projects, run targets) were seen in the recording: P4H-011.
+- **The agents' and skills' pages** were not measured on their own: P4H-011, with the other caches.
+- Windows, macOS and a machine with a graphics processor: not measured.
