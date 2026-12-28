@@ -720,6 +720,7 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - [52232030924](https://github.com/rowan-smith/Sorite/actions/runs/52232030924) on `f5d1bb11`, with the integrated allocator: Rust passed on Linux and Windows, and all real toolchains passed. Three macOS jobs, Rust among them, got no machine: **not verified**.
 - [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) on `9693dede`: **Rust passed on macOS**, all real toolchains passed. On Linux and Windows the same two tests of the agent builds (AG-020) failed, because the runner's newer Cargo sorts its results differently ([record](./agentic-operation-validation.md#ag-020-reuse-ci)). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
 - [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140) on `6df00fca`: Rust passed on Linux and Windows, all real toolchains passed. One test failed in the frozen WebView on Linux and one in Rust on macOS; both are explained below. The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
+- [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150) on `24a588e8`: both corrections hold, Rust passed on Linux, all real toolchains passed. Three tests failed in Rust on Windows and one check of the frozen WebView on Linux. **Two of the four are not explained** (below). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
 
 **"No running language server" was not said: product, and the test.** The test asks for symbols while nothing runs and expects to be told so.
 
@@ -728,6 +729,17 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - *Correction.* The note is given with the index's empty answer too. The test waits for the answer and checks the same sentence.
 
 **"The agent was told" on macOS: the test.** Turning AI off tells an external agent through a thread of its own, so that Sorite never waits for an agent. The test looked at once. *Reproduced* with that thread 50 ms late: the same line fails. The test now waits until the agent was told, as the test beside it already did, and fails after ten seconds. Sorite itself is unchanged.
+
+**Two tests on Windows: the tests.** One opened a folder in a way Windows refuses, the other compared a path in Windows' long form with the short one that Cargo gets. Both are new tests of AG-020. The first now opens folders as Windows wants it, so it checks the rule there too.
+
+**The AI workbench opened in 57.8 ms on Windows, the limit is 50: unresolved.** The test measures the first use on the main thread in a debug build. Here it takes 0.6 ms. What it does is look for kept conversations, start one thread and wake two built-in extensions; it writes nothing. The same code passed in the four extended runs before. A busy machine would explain it and nothing shows it, so it is not called that. The limit stays, and the test now says which part took how long.
+
+**The frozen WebView kept 166 MiB after 20 large files, the limit is 80: unresolved.**
+
+- *What is known.* The same commit passed the same check in its other run with 28 MiB, and the 26 runs before lay between 24 less and 27 more. All 20 editor views were destroyed; 18 had been cleaned up by the engine, as in runs that passed.
+- *Not reproduced.* 35 runs here with the same version of WebKit, nine of them with all processors busy: between 33 less and 26 more.
+- *Likely, not shown:* the engine had not cleaned up in the 30 seconds that the check waits. Here it does so about a second after the last file closes, and not again.
+- *What was done.* The limit and the time stay as they are. After its measurement the check now makes new objects until the engine has to clean up, and measures again. If it fails once more, that second figure tells whether something holds the closed files. Six runs with it: all 20 views gone, 2 to 21 MiB more.
 
 ### Requirement to evidence {#p4h-008-trace}
 

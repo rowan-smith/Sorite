@@ -114,13 +114,19 @@ def main() -> int:
         proc.wait(timeout=60)
     ok = bool(report) and report.get("ok", True)
     growth = web["idle 30s"] - web["before"] if "idle 30s" in web and "before" in web else None
+    later = web.get("after a collection")
+    after = later - web["before"] if later is not None and "before" in web else None
     if a.max_web_growth_mib is not None:
         if growth is None:
             ok = False
         elif growth > a.max_web_growth_mib:
             ok = False
             print(f"web process grew by {growth:.0f} MiB (limit {a.max_web_growth_mib:.0f})", file=sys.stderr)
+            if after is not None:
+                print(f"after the engine was made to collect: {after:.0f} MiB; if that is within the limit, "
+                      "nothing held the documents and the engine had not collected yet", file=sys.stderr)
     print(json.dumps({"label": a.label, "web_growth_mib": None if growth is None else round(growth, 1),
+                      "web_growth_after_collection_mib": None if after is None else round(after, 1),
                       **(report or {"metric": "cycles", "error": "no report"}), "ok": ok}), flush=True)
     return 0 if ok else 1
 

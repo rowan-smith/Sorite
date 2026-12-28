@@ -76,6 +76,8 @@ pub enum ActivationCause {
 pub struct Activation {
     pub cause: ActivationCause,
     pub took: Duration,
+    /// Of it to find the kept conversations; the rest wakes extensions.
+    pub conversations: Duration,
 }
 
 /// Whether the contributions are registered and the workbench active.
@@ -247,6 +249,7 @@ impl Ide {
         }
         let started = Instant::now();
         self.open_conversations();
+        let conversations = started.elapsed();
         // Sorite AI and the model provider kinds wake with it (EM-011).
         self.activate_extensions(
             &ide_extensions::ActivationEvent::View(crate::ai_providers::AI_SURFACE.to_owned()),
@@ -255,6 +258,7 @@ impl Ide {
         let activation = Activation {
             cause,
             took: started.elapsed(),
+            conversations,
         };
         self.ai_workbench.activation = Some(activation.clone());
         self.mark(Invalidation::Ai);

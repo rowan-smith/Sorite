@@ -103,8 +103,13 @@ fn the_workbench_activates_on_first_use_only_and_never_with_ai_off() {
         first.cause,
         ActivationCause::View(ai_workbench::SESSIONS_VIEW.into())
     );
-    eprintln!("AI workbench activation took {:?}", first.took);
-    assert!(first.took < std::time::Duration::from_millis(50));
+    // Both parts, so that a slow one on another machine can be told.
+    assert!(
+        first.took < std::time::Duration::from_millis(50),
+        "activation took {:?}, of it {:?} for the conversations",
+        first.took,
+        first.conversations
+    );
     // With no earlier history to move, activation writes nothing (a
     // durable write on the owner thread cost 60 ms on Windows CI).
     let store = ConfigPaths::at(dir.path()).conversations();

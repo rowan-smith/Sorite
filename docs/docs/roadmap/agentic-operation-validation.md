@@ -1481,6 +1481,7 @@ Not looked at by this review: Windows, macOS, two real Sorites at once, a real `
 
 - `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
 - `6df00fca`, extended run [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140): all agent build tests passed on Windows and Linux.
+- `24a588e8`, extended run [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150): all tests that build with Cargo passed on Windows and Linux. Two new unit tests failed on Windows, both through mistakes of their own ([record](./phase-4h-validation.md#p4h-008-ci)).
 
 ### What was built {#ag-020-built}
 

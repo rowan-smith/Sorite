@@ -126,6 +126,16 @@ export async function runPerfCycles(host: Host, total: number, mount: EditorMoun
   await pause(28000);
   await checkpoint("idle 30s");
   const lifecycle = mount?.lifecycle();
+  // The engine collects when it likes, and may not have in these seconds.
+  // New objects make it: what is still there afterwards is held by
+  // something. This only explains a failure, it does not excuse one.
+  for (let round = 0; round < 40; round++) {
+    let made: unknown[] | null = Array.from({ length: 200_000 }, (_, i) => ({ i }));
+    await pause(made.length > 0 ? 50 : 0);
+    made = null;
+  }
+  await checkpoint("after a collection", 8000);
+  const collected = mount?.lifecycle();
   await host.report({
     metric: "cycles",
     file,
@@ -135,7 +145,7 @@ export async function runPerfCycles(host: Host, total: number, mount: EditorMoun
     // created == destroyed and no .cm-editor left: every closed view was
     // torn down. collected counts views the GC has since reclaimed
     // (FinalizationRegistry; timing is up to the engine).
-    editor_views: mount ? { ...views, idle_30s: { ...lifecycle, dom_editors: editorDom() } } : null,
+    editor_views: mount ? { ...views, idle_30s: { ...lifecycle, dom_editors: editorDom() }, after_a_collection: collected } : null,
     ok: !mount || (lifecycle!.created === lifecycle!.destroyed && editorDom() === 0),
   });
 }
