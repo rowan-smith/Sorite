@@ -617,7 +617,17 @@ From run [52180625895](https://github.com/rowan-smith/sorite/actions/runs/521806
 | Windows, WebView2 | 7.2 s | 0.91 s | 110 to 121 MiB | at most 0.7 MiB more |
 | macOS, WKWebView | 4.1 s | 1.5 s | 126 to 133 MiB | less than before |
 
-What part of it is the engine's was not measured before. CI now runs `preview_host.py` in the *Preview host* job of all three systems, with the time while idle.
+What part of it is the engine's was not measured before. The *Preview host* job now runs `preview_host.py` on all three systems. Its first figures, from run [52199491353](https://github.com/rowan-smith/sorite/actions/runs/52199491353), 11 starts each after a first one, debug build of the host:
+
+| Host alone | Greeting | Page loaded | Fastest to slowest | After 6 s idle |
+|---|---|---|---|---|
+| Linux | 35 ms | 266 ms | 255 to 286 ms | 0 |
+| Windows | 10 ms | 442 ms | 352 to 977 ms | under 1 ms per second |
+| macOS | 22 ms | 1,008 ms | 509 to 2,014 ms | under 1 ms per second |
+
+- **All three rest when nothing happens.**
+- On Windows and macOS nearly all of it is the engine: the host greets after 10 and 22 ms.
+- **In the workbench it takes about half a second longer on both** (0.91 and 1.5 s). On Linux that share is 0.03 s. It was measured in other jobs, where each opening follows the end of the host before it and the window is drawn without a graphics processor. Which of these it is, was not found out; it goes to P4H-010, which owns processes that are started and ended.
 
 ### Also corrected {#p4h-008-also}
 
@@ -639,7 +649,7 @@ Run [52199491353](https://github.com/rowan-smith/sorite/actions/runs/52199491353
 
 | Requirement | Evidence |
 |---|---|
-| Each engine, idle and with figures | WebKitGTK above; the others by the new step in CI |
+| Each engine, idle and with figures | WebKitGTK [here](#p4h-008-idle), all three [on CI](#p4h-008-other) |
 | Supported settings tried | [Above](#p4h-008-rejected). Nothing was adopted |
 | Security settings unchanged | The host's code is unchanged |
 | Accessibility, input, caret after a change | No change to test |

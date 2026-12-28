@@ -161,3 +161,4 @@ From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 
 - Language servers keep every open file in their own memory, also with hundreds of tabs.
 - rust-analyzer needs more than 45 s on this repository until it answers. Two sessions through the CLI in a row waited in vain.
+- Opening a preview in the window takes about 0.5 s more than the preview host needs alone on the CI machines for Windows and macOS (0.03 s on Linux): /docs/docs/roadmap/phase-4h-validation.md#p4h-008-other.
