@@ -17,8 +17,10 @@
 //!   project, transitively, from the project model ([`Confidence::Structural`]).
 //! - **Dependent files**: files of the changed project and of its
 //!   dependents that name a removed symbol, or one whose declaration line
-//!   changed, as a whole word
-//!   ([`Confidence::NameMatch`]): names are matched, not resolved.
+//!   changed, as a whole word: names are matched, not resolved. Files that
+//!   also use the module the name is declared in ([`Confidence::ModuleMatch`])
+//!   or name something few files name ([`Confidence::RareName`]) come first;
+//!   the others ([`Confidence::NameMatch`]) are mostly chance.
 //! - **Affected tests**: the affected-tests answer of P4-024 for the same
 //!   files, asked for at the same time.
 //!
@@ -35,7 +37,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ide_languages::GrammarId;
-use ide_languages::declarations::{Declaration, DeclarationLimits, Visibility, declarations};
+use ide_languages::declarations::{
+    Declaration, DeclarationLimits, Visibility, declarations, unmarked_is_private,
+};
 use ide_languages::support::read_small_file;
 
 use crate::Ide;
@@ -53,6 +57,8 @@ pub const MAX_SEARCHED_NAMES: usize = 500;
 pub const MAX_SEARCHED_FILES: usize = 20_000;
 /// Largest file read while looking for dependents.
 pub const MAX_SEARCHED_FILE: u64 = 512 * 1024;
+/// A name in no more files than this is unlikely to be there by chance.
+pub const RARE_NAME_FILES: usize = 10;
 /// Dependent files kept.
 pub const MAX_DEPENDENT_FILES: usize = 2_000;
 /// Projects followed from a changed one, itself included.
@@ -122,6 +128,12 @@ pub enum Confidence {
     Structural,
     /// From comparing the syntax declarations of both sides.
     Syntax,
+    /// A whole-word match of a name in a file that also imports the module
+    /// declaring it, or writes the name behind that module's name.
+    ModuleMatch,
+    /// A whole-word match of a name that at most [`RARE_NAME_FILES`] files
+    /// have, and that is not private to the file declaring it.
+    RareName,
     /// A whole-word match of a name, not resolved to the declaration.
     NameMatch,
 }
@@ -131,8 +143,15 @@ impl Confidence {
         match self {
             Confidence::Structural => "project graph",
             Confidence::Syntax => "declarations compared (approximate)",
+            Confidence::ModuleMatch => "name and module match (approximate)",
+            Confidence::RareName => "name few files have (approximate)",
             Confidence::NameMatch => "name match (approximate)",
         }
+    }
+
+    /// Whether more than the name speaks for it.
+    pub fn is_likely(self) -> bool {
+        self != Confidence::NameMatch
     }
 }
 
@@ -187,6 +206,8 @@ pub struct ChangedSymbol {
     pub name: String,
     pub kind: &'static str,
     pub container: Option<String>,
+    /// Where the declaration says so.
+    pub visibility: Option<Visibility>,
     /// Zero-based line, after the change (before it, for a removal).
     pub line: u32,
     pub change: SymbolChange,
@@ -855,12 +876,7 @@ impl ImpactJob {
                 return Err("cancelled".into());
             }
             report.files.push(pair.path.clone());
-            let ext = pair
-                .path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
+            let ext = extension(&pair.path).unwrap_or_default();
             let Some(&grammar) = self.grammars.get(&ext) else {
                 report
                     .skipped
@@ -913,7 +929,9 @@ impl ImpactJob {
         // Dependent files: whole-word mentions of removed names or names whose declaration line changed
         // in the changed projects and their dependents (everywhere when no
         // project model covers the change).
-        let mut names: BTreeSet<String> = BTreeSet::new();
+        let mut names: Names = BTreeMap::new();
+        // Names that a file elsewhere can use at all.
+        let mut visible: BTreeSet<String> = BTreeSet::new();
         for s in &report.symbols {
             // Users of a removed declaration or of one whose declaration
             // line changed may break; a body change keeps its users' code
@@ -921,7 +939,18 @@ impl ImpactJob {
             if matches!(s.change, SymbolChange::Removed | SymbolChange::Signature)
                 && is_searchable(&s.name)
             {
-                names.insert(s.name.clone());
+                names
+                    .entry(s.name.clone())
+                    .or_default()
+                    .extend(module_of(&s.path));
+                let grammar = extension(&s.path).and_then(|e| self.grammars.get(&e).copied());
+                let private = match s.visibility {
+                    Some(v) => v == Visibility::Private,
+                    None => s.container.is_none() && grammar.is_some_and(unmarked_is_private),
+                };
+                if !private {
+                    visible.insert(s.name.clone());
+                }
             }
         }
         if names.len() > MAX_SEARCHED_NAMES {
@@ -957,7 +986,9 @@ impl ImpactJob {
             }
         };
         let changed: BTreeSet<&PathBuf> = report.files.iter().collect();
-        let mut dependents = Vec::new();
+        let mut dependents: Vec<DependentFile> = Vec::new();
+        let mut files_with: HashMap<String, usize> = HashMap::new();
+        let mut complete = true;
         for path in files {
             if stop.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
@@ -974,19 +1005,42 @@ impl ImpactJob {
                     report.truncated.push(format!(
                         "only the first {MAX_DEPENDENT_FILES} dependent files"
                     ));
+                    complete = false;
                     break;
                 }
                 let project = projects.holding(&path).map(|p| p.id.clone());
+                for name in &found.names {
+                    *files_with.entry(name.clone()).or_default() += 1;
+                }
                 dependents.push(DependentFile {
                     path,
                     project,
-                    names: found.0,
-                    line: found.1,
-                    preview: found.2,
-                    confidence: Confidence::NameMatch,
+                    names: found.names,
+                    line: found.line,
+                    preview: found.preview,
+                    confidence: if found.module {
+                        Confidence::ModuleMatch
+                    } else {
+                        Confidence::NameMatch
+                    },
                 });
             }
         }
+        for d in &mut dependents {
+            // Text that is no source code depends on nothing.
+            let source = extension(&d.path).is_some_and(|e| self.grammars.contains_key(&e));
+            if !source {
+                d.confidence = Confidence::NameMatch;
+            } else if complete
+                && d.confidence == Confidence::NameMatch
+                && d.names.iter().any(|n| {
+                    visible.contains(n) && files_with.get(n).is_some_and(|c| *c <= RARE_NAME_FILES)
+                })
+            {
+                d.confidence = Confidence::RareName;
+            }
+        }
+        dependents.sort_by_key(|d| !d.confidence.is_likely());
         report.dependents = dependents;
         Ok(report)
     }
@@ -1159,6 +1213,7 @@ pub(crate) fn compare(
         name: d.name.clone(),
         kind: d.kind.label(),
         container: d.container.clone(),
+        visibility: d.visibility,
         line: d.line,
         change,
         api: match change {
@@ -1262,13 +1317,68 @@ fn changed_lines(old: &[String], new: &[String]) -> Vec<usize> {
     out
 }
 
-/// The names of `names` that `text` mentions as whole words, with the
-/// first mention's line and text.
-fn mentions(text: &str, names: &BTreeSet<String>) -> Option<(Vec<String>, u32, String)> {
+/// The names searched for, each with the modules that declare it.
+type Names = BTreeMap<String, BTreeSet<String>>;
+
+/// The extension of `path`, in lower case.
+fn extension(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
+/// The name other files import `path` by: its stem, or its folder's for a
+/// file that stands for its folder.
+fn module_of(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let name = if matches!(stem, "mod" | "lib" | "main" | "index" | "__init__") {
+        let folder = path.parent()?;
+        let folder = if folder.ends_with("src") {
+            folder.parent()?
+        } else {
+            folder
+        };
+        folder.file_name()?.to_str()?
+    } else {
+        stem
+    };
+    Some(name.replace('-', "_"))
+}
+
+/// Whether a line imports something, in any of the languages whose
+/// declarations are compared.
+fn is_import(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("pub ").unwrap_or(line);
+    ["use ", "mod ", "import ", "from ", "using ", "#include"]
+        .iter()
+        .any(|p| line.starts_with(p))
+        || ["from \"", "from '", "require(", "import("]
+            .iter()
+            .any(|p| line.contains(p))
+}
+
+/// What one file says about the names.
+#[derive(Debug, PartialEq, Eq)]
+struct Mention {
+    names: Vec<String>,
+    /// The first one: zero-based line and its text (trimmed, cut).
+    line: u32,
+    preview: String,
+    /// One of the names comes with a module that declares it.
+    module: bool,
+}
+
+/// The names `text` has as whole words, if any.
+fn mentions(text: &str, names: &Names) -> Option<Mention> {
+    let modules: BTreeSet<&str> = names.values().flatten().map(String::as_str).collect();
     let mut found: BTreeSet<&str> = BTreeSet::new();
+    let mut imported: BTreeSet<&str> = BTreeSet::new();
     let mut first: Option<(u32, String)> = None;
+    let mut module = false;
     for (n, line) in text.lines().enumerate() {
+        let import = is_import(line);
         let mut start = None;
+        // The word before, and where it ends.
+        let mut before: Option<(&str, usize)> = None;
         for (i, c) in line
             .char_indices()
             .chain(std::iter::once((line.len(), ' ')))
@@ -1277,12 +1387,22 @@ fn mentions(text: &str, names: &BTreeSet<String>) -> Option<(Vec<String>, u32, S
             match (word, start) {
                 (true, None) => start = Some(i),
                 (false, Some(s)) => {
-                    if let Some(name) = names.get(&line[s..i]) {
+                    let text = &line[s..i];
+                    if let Some((name, declared_in)) = names.get_key_value(text) {
                         found.insert(name);
+                        module |= before.is_some_and(|(b, end)| {
+                            // Behind a dot it may as well be a field of a
+                            // value; a real module is imported there.
+                            &line[end..s] == "::" && declared_in.contains(b)
+                        });
                         if first.is_none() {
                             first = Some((n as u32, line.trim().chars().take(160).collect()));
                         }
                     }
+                    if import && modules.contains(text) {
+                        imported.insert(text);
+                    }
+                    before = Some((text, i));
                     start = None;
                 }
                 _ => {}
@@ -1290,11 +1410,15 @@ fn mentions(text: &str, names: &BTreeSet<String>) -> Option<(Vec<String>, u32, S
         }
     }
     let (line, preview) = first?;
-    Some((
-        found.into_iter().map(str::to_owned).collect(),
+    module |= found
+        .iter()
+        .any(|n| names[*n].iter().any(|m| imported.contains(m.as_str())));
+    Some(Mention {
+        names: found.into_iter().map(str::to_owned).collect(),
         line,
         preview,
-    ))
+        module,
+    })
 }
 
 #[cfg(test)]
@@ -1405,13 +1529,50 @@ mod tests {
 
     #[test]
     fn mentions_are_whole_words() {
-        let names: BTreeSet<String> = ["total".to_owned()].into();
+        let names: Names = [("total".to_owned(), ["core".to_owned()].into())].into();
         assert!(mentions("let totals = 1;\nsubtotal();\n", &names).is_none());
-        let (found, line, preview) = mentions("x\n  core::total(3)\n", &names).unwrap();
         assert_eq!(
-            (found, line, preview.as_str()),
-            (vec!["total".to_owned()], 1, "core::total(3)")
+            mentions("x\n  core::total(3)\n", &names).unwrap(),
+            Mention {
+                names: vec!["total".to_owned()],
+                line: 1,
+                preview: "core::total(3)".to_owned(),
+                module: true,
+            }
         );
         assert!(!is_searchable("new") && !is_searchable("id") && is_searchable("total"));
+    }
+
+    #[test]
+    fn a_name_counts_for_more_beside_the_module_that_declares_it() {
+        let names: Names = [
+            ("total".to_owned(), ["cart".to_owned()].into()),
+            ("open".to_owned(), ["shop".to_owned()].into()),
+        ]
+        .into();
+        let module = |text: &str| mentions(text, &names).unwrap().module;
+        for imported in [
+            "use crate::cart::total;\n",
+            "from .cart import total\n",
+            "import { total } from \"./cart\";\n",
+            "import {\n  total,\n} from './cart';\n",
+            "const { total } = require('./cart');\n",
+            "#include \"cart.h\"\nint x = total();\n",
+            "import cart\n\nx = cart.total()\n",
+        ] {
+            assert!(module(imported), "{imported}");
+        }
+        for chance in [
+            "let total = 1;\n",
+            "let cart = total;\n",
+            "let x = self.cart.total;\n",
+            "use crate::shop;\nlet total = 1;\n",
+        ] {
+            assert!(!module(chance), "{chance}");
+        }
+        let of = |p: &str| module_of(Path::new(p)).unwrap();
+        assert_eq!(of("/w/app/cart.rs"), "cart");
+        assert_eq!(of("/w/my-core/src/lib.rs"), "my_core");
+        assert_eq!(of("/w/app/cart/__init__.py"), "cart");
     }
 }

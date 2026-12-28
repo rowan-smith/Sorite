@@ -2526,7 +2526,7 @@ Approved by the owner on 2026-12-23 with the acceptance of stage 1 and the Verif
 
 **Faults found and fixed on the way.** Nested queries were said to run where they are written; `Take(3).ToList()` was missed; C# events were listed as properties; `TryGetNonEnumeratedCount` was said to run its query. The measurements found one more: for a file of several target frameworks the extension used the server's default, which follows load order and changed between starts. Two of three runs on Newtonsoft.Json answered for a framework where the file does not use `System.Linq`. It now uses the newest framework unless one is selected.
 
-**Request deadlines.** The 10 s limit that ends large reference searches is analysed, with a design of a deadline for each operation, in [P4H-009](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/009-background-work-scale.md). It is not implemented, and no limit was raised.
+**Request deadlines.** The 10 s limit that ends large reference searches is analysed, with a design of a deadline for each operation, in [P4H-009](./phase-4h-validation.md#p4h-009-searches). It is not implemented, and no limit was raised.
 
 **Carried.**
 

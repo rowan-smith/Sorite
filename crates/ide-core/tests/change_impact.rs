@@ -251,7 +251,7 @@ fn working_changes_list_symbols_api_changes_dependent_projects_and_files() {
     assert_eq!(main.names, ["total"]);
     assert_eq!(main.line, 2);
     assert_eq!(main.preview, "let _ = core::total(&[3]);");
-    assert_eq!(main.confidence, Confidence::NameMatch);
+    assert_eq!(main.confidence, Confidence::ModuleMatch);
     assert!(project(&main.project).contains("app"));
     assert!(
         report
@@ -261,6 +261,72 @@ fn working_changes_list_symbols_api_changes_dependent_projects_and_files() {
         "{:#?}",
         report.dependents
     );
+}
+
+#[test]
+fn files_that_likely_use_a_changed_symbol_come_first() {
+    let mut f = fixture();
+    // Eleven files have the name by chance, one uses the changed module,
+    // and one of the notes has it too.
+    for i in 0..11 {
+        fs::write(
+            f.root.join(format!("app/src/a{i}.rs")),
+            "pub fn sum() -> i32 {\n    let total = 1;\n    total\n}\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        f.root.join("app/src/z.rs"),
+        "use core::total;\n\npub fn z() -> i32 {\n    total(&[1])\n}\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("app/src/old.rs"), "// see obsolete\n").unwrap();
+    fs::write(f.root.join("app/notes.txt"), "obsolete\n").unwrap();
+    git(&f.root, &["add", "app"]);
+    git(&f.root, &["commit", "-q", "-m", "more"]);
+    f.edit_core();
+    f.ide
+        .request_change_impact(ImpactSource::WorkingChanges)
+        .unwrap();
+    let report = f.report();
+    let of = |name: &str| {
+        let at = report
+            .dependents
+            .iter()
+            .position(|d| d.path.ends_with(name))
+            .unwrap_or_else(|| panic!("{name}: {:#?}", report.dependents));
+        (at, report.dependents[at].confidence)
+    };
+    assert_eq!(of("app/src/z.rs").1, Confidence::ModuleMatch);
+    assert_eq!(of("app/src/old.rs").1, Confidence::RareName);
+    assert!(of("app/src/z.rs").0 < 2 && of("app/src/old.rs").0 < 2);
+    // Nothing is left out: the others follow.
+    assert_eq!(of("app/src/a0.rs").1, Confidence::NameMatch);
+    assert_eq!(of("app/notes.txt").1, Confidence::NameMatch);
+    assert_eq!(report.dependents.len(), 14);
+}
+
+#[test]
+fn a_name_private_to_its_file_says_nothing_about_others() {
+    let mut f = fixture();
+    fs::write(f.root.join("app/src/own.rs"), "fn helper() {}\n").unwrap();
+    git(&f.root, &["add", "app"]);
+    git(&f.root, &["commit", "-q", "-m", "a helper of its own"]);
+    f.edit_core();
+    let lib = f.root.join("core/src/lib.rs");
+    let text = fs::read_to_string(&lib).unwrap();
+    fs::write(&lib, text.replace("fn helper()", "fn helper(_: u8)")).unwrap();
+    f.ide
+        .request_change_impact(ImpactSource::WorkingChanges)
+        .unwrap();
+    let report = f.report();
+    let own = report
+        .dependents
+        .iter()
+        .find(|d| d.path.ends_with("app/src/own.rs"))
+        .unwrap_or_else(|| panic!("{:#?}", report.dependents));
+    assert_eq!(own.names, ["helper"]);
+    assert_eq!(own.confidence, Confidence::NameMatch);
 }
 
 #[test]

@@ -649,3 +649,64 @@ fn ai_changes_context_covers_git_and_the_synthetic_provider() {
     assert!(!git_part.contains("Pending") && !synthetic_part.contains("Staged"));
     assert!(!text.contains(".synthetic"), "{text}");
 }
+
+/// Measurement (P4H-009): what version control costs Sorite's main thread
+/// in a large repository when one file, and when thousands, changed.
+#[test]
+#[ignore = "measurement"]
+fn measure_a_large_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("ws");
+    let file = |i: usize| root.join(format!("d{}/e{}/f{i}.rs", i % 40, i % 400));
+    let write = |i: usize, text: &str| {
+        fs::create_dir_all(file(i).parent().unwrap()).unwrap();
+        fs::write(file(i), text).unwrap();
+    };
+    for i in 0..20_000 {
+        write(i, "fn a() {}\n");
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "all"]);
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.vcs_activate();
+    let until = |ide: &mut Ide, what: &str, changes: usize| {
+        let (began, mut turns) = (Instant::now(), Vec::new());
+        loop {
+            let turn = Instant::now();
+            ide.poll(turn);
+            turns.push(turn.elapsed());
+            let repos = ide.vcs_repositories();
+            let read = repos.first().map(|r| ide.vcs_changes("git", &r.root).len());
+            if read == Some(changes) && turns.len() > 20 {
+                break;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(60),
+                "{what}: {read:?}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        turns.sort();
+        println!(
+            "{what}: {changes} changes after {:?}, longest turns {:?}",
+            began.elapsed(),
+            &turns[turns.len() - 3..]
+        );
+    };
+    until(&mut ide, "opened", 0);
+    write(1, "fn b() {}\n");
+    ide.vcs_refresh();
+    until(&mut ide, "one file", 1);
+    for i in 0..4_000 {
+        write(i, "fn b() {}\n");
+        write(20_000 + i, "fn new() {}\n");
+    }
+    ide.vcs_refresh();
+    until(&mut ide, "8,000 files", 8_000);
+    write(5_000, "fn b() {}\n");
+    ide.vcs_refresh();
+    until(&mut ide, "one more", 8_001);
+}

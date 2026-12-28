@@ -162,3 +162,13 @@ General-purpose UML editing; diagram-driven code generation; automated architect
 - Whether to add a review stop after slice 3.
 
 **Stop for owner acceptance** at the end of this package (owner: "Stop for owner acceptance before proceeding to Phase 5"; this is folded into the P4E-900 checkpoint unless the owner wants a separate stop).
+
+## From P4H-009 (2026-12-28): the rest of change impact maturity
+
+Owner decision of 2026-12-23 (/docs/docs/roadmap/phase-4-validation.md#p4-034-owner), which keeps change impact experimental and off by default until a separate approval. P4H-009 put the likely files first (/docs/docs/roadmap/phase-4h-validation.md#p4h-009-impact-quality). Left:
+
+- Replace names with verified symbol relations and compiler-backed evidence where a server or the symbol index can give them. Distinguish confirmed dependencies, approximate relations and possible effects on behaviour.
+- Look into aliases, re-exports, overloads, dynamic dependencies and framework relations.
+- Independently reviewed test cases beside the co-change stand-in.
+- Precision, recall, latency and resource use for every supported language: so far only Python and Rust have projects with a history.
+- The prefilter of the text index for the search for names (P4-030).

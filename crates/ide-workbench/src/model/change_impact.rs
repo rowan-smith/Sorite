@@ -176,9 +176,17 @@ fn ready(
         link: None,
         warn: false,
     };
+    let (likely, others): (Vec<_>, Vec<_>) = report
+        .dependents
+        .iter()
+        .partition(|d| d.confidence.is_likely());
     sections.extend(section(
-        "Files naming changed symbols",
-        report.dependents.iter().map(file_row).collect(),
+        "Files likely using changed symbols",
+        likely.into_iter().map(file_row).collect(),
+    ));
+    sections.extend(section(
+        "Other files with the same names",
+        others.into_iter().map(file_row).collect(),
     ));
     let mut tests = 0;
     match affected {
@@ -329,6 +337,7 @@ mod tests {
                 name: "total".into(),
                 kind: "function",
                 container: None,
+                visibility: None,
                 line: 0,
                 change: SymbolChange::Removed,
                 api: Some(ApiChange::Breaking),
@@ -339,14 +348,24 @@ mod tests {
                 on: "core".into(),
                 confidence: Confidence::Structural,
             }],
-            dependents: vec![DependentFile {
-                path: "/w/app/main.rs".into(),
-                project: Some("app".into()),
-                names: vec!["total".into()],
-                line: 2,
-                preview: "core::total(&[3]);".into(),
-                confidence: Confidence::NameMatch,
-            }],
+            dependents: vec![
+                DependentFile {
+                    path: "/w/app/main.rs".into(),
+                    project: Some("app".into()),
+                    names: vec!["total".into()],
+                    line: 2,
+                    preview: "core::total(&[3]);".into(),
+                    confidence: Confidence::ModuleMatch,
+                },
+                DependentFile {
+                    path: "/w/app/sums.rs".into(),
+                    project: Some("app".into()),
+                    names: vec!["total".into()],
+                    line: 4,
+                    preview: "let total = 1;".into(),
+                    confidence: Confidence::NameMatch,
+                },
+            ],
             skipped: vec![("/w/notes.bin".into(), "no declaration grammar".into())],
             truncated: Vec::new(),
             upgrade: None,
@@ -363,7 +382,8 @@ mod tests {
                 "Public API changes",
                 "Changed declarations",
                 "Dependent projects",
-                "Files naming changed symbols",
+                "Files likely using changed symbols",
+                "Other files with the same names",
                 "Left out"
             ]
         );
@@ -376,10 +396,13 @@ mod tests {
         assert_eq!(api.basis, "declarations compared (approximate)");
         let file = &r.sections[3].rows[0];
         assert_eq!(file.place, Some(("/w/app/main.rs".into(), 2)));
-        assert_eq!(file.basis, "name match (approximate)");
+        assert_eq!(file.basis, "name and module match (approximate)");
+        let chance = &r.sections[4].rows[0];
+        assert_eq!(chance.place, Some(("/w/app/sums.rs".into(), 4)));
+        assert_eq!(chance.basis, "name match (approximate)");
         assert!(r.heading.contains("not complete"), "{}", r.heading);
         assert_eq!(
-            r.sections[4].rows[0].text,
+            r.sections[5].rows[0].text,
             "notes.bin not compared: no declaration grammar"
         );
         let computing = rows(

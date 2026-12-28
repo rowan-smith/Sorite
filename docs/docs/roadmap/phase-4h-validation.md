@@ -845,7 +845,7 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 
 ## P4H-009: background work, indexing and search at scale {#p4h-009}
 
-Started on 2026-12-28, after the first block was verified. **Not finished.** Linux VM (4 CPUs), release builds; figures are advisory.
+Done on 2026-12-28, after the first block was verified. What moved on: the comparison of native and provider answers and two agent runs at once to P4H-010, the rest of [change impact](#p4h-009-impact-quality) to Phase 4E. The text index stays off by default until the owner decides at the stop after P4H-014. Linux VM (4 CPUs), release builds; figures are advisory.
 
 ### A text is parsed once {#p4h-009-syntax}
 
@@ -1039,7 +1039,45 @@ What was left of them on Sorite's main thread, read in the code and then measure
 - With more than 300 changed files, every further one was still looked up on disk. Now it is not.
 - **Recommended extensions** are ready 13 to 136 ms after a folder opens and 9 to 71 ms after a project file changed (`polyglot-monorepo`, `dotnet-medium`, Sorite; three runs each). One reading at a time, one more when something changed meanwhile, at most 64 projects, and nothing polls. Project facts are not stored between sessions, so there is no start with stored ones to compare.
 
-How good the answers of change impact are (names or verified references, overloads, re-exports) was not worked on. It stays an experiment and off by default.
+### How good the answers of change impact are {#p4h-009-impact-quality}
+
+Change impact finds users by name, and most of what it found was chance. It now says which files have more than the name to show, and lists them first:
+
+- the file also imports the module that declares the name, or writes `module::name`, or
+- at most ten files have the name, and the declaration is not private to its own file.
+
+The other files follow under a title of their own. **Nothing is left out**, and each row says its basis.
+
+Measured with the harness of [P4-030](./phase-4-validation.md#p4-030-measurements): one changed file of a commit is given, and the other files of that commit are to be found.
+
+| Corpus | Commits | All files found: precision, recall | Likely files alone: precision, recall |
+|---|---|---|---|
+| Flask (Python) | 86 | 9.7 %, 49.0 % | **36.8 %**, 34.4 % |
+| axum (Rust) | 35 | 7.4 %, 54.3 % | **21.8 %**, 36.0 % |
+| Sorite (nearly all Rust) | 60 | 2.1 %, 19.2 % | **9.2 %**, 8.3 % |
+
+About four times as many of the files listed first were right. They hold two thirds of the right files in Flask and axum and under half in Sorite. **How far to trust this:**
+
+- The rules were chosen while looking at these three histories, so they fit them better than others. Of Flask, 26 of the 86 commits were not looked at before.
+- A file changed in the same commit is a stand-in for a file that broke, as in P4-030.
+- One in ten in Sorite is still poor. **It stays an experiment and off by default.**
+
+Not done, and carried to [the architecture package of Phase 4E](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4e/002-architecture.md): references confirmed by a compiler or a language server in place of names, with aliases, re-exports, overloads and frameworks; test cases reviewed by somebody else; and figures for C#, Java, TypeScript and C++, whose test projects here have no history.
+
+### Typing and scrolling while the index is built {#p4h-009-window}
+
+The native window, drawn in software, with a folder of 5,400 files opened for the first time. Three runs each, medians of the runs:
+
+| | Both indexes off | Both being built |
+|---|---|---|
+| One key in a 900 KB file shown twice, median and p95 | 20.0, 21.7 ms | 20.4, 22.3 ms |
+| 40 lines down, median and p95 | 19.0, 20.4 ms | 20.5, 25.8 ms |
+
+Typing stops the index, so it costs nothing. Going through a file does not stop it, and the slowest frames take 4 to 6 ms longer until the index is done. **That stays:** an index that waits for each movement would not get done while somebody reads, and it is built once.
+
+### Git in a large repository {#p4h-009-git}
+
+20,000 files, 8,000 of them changed or new (`measure_a_large_repository`, two runs). Reading the status takes 0.1 to 0.4 s on a worker. The longest turn of the main thread is 10 to 18 ms with 8,000 changes and under 0.3 ms with one. At most 10,000 changes are kept for a repository, and the view says when there are more. Nothing was changed.
 
 ### CI {#p4h-009-ci}
 

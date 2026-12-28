@@ -162,3 +162,9 @@ From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 - Language servers keep every open file in their own memory, also with hundreds of tabs.
 - rust-analyzer needs more than 45 s on this repository until it answers. Two sessions through the CLI in a row waited in vain.
 - Opening a preview in the window takes about 0.5 s more than the preview host needs alone on the CI machines for Windows and macOS (0.03 s on Linux): /docs/docs/roadmap/phase-4h-validation.md#p4h-008-other.
+
+## From P4H-009 (2026-12-28)
+
+- Two agent runs with their own test runs at once, over the whole process tree (amendment of 2026-12-12 to P4H-009).
+- The comparison of native and provider answers on matched questions (amendment of 2026-12-23 to P4H-009, verified hybrid intelligence).
+- An index with one worker while a server loads did not help rust-analyzer on four processors (/docs/docs/roadmap/phase-4h-validation.md#p4h-009-server-start). Fewer processors and other servers were not tried.

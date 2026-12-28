@@ -172,7 +172,8 @@ Before you commit, **Impact** shows what your changes may affect. It is an exper
    - **Public API changes**: public declarations removed (may break users), with a changed declaration line (the signature may have changed), or added.
    - **Changed declarations**: every declaration added, removed or edited.
    - **Dependent projects**: projects (and, in a Cargo workspace, member crates) that depend on the changed one.
-   - **Files naming changed symbols**: files in the changed project and its dependents that still name a removed declaration, or one whose declaration line changed, with the line (a body change keeps callers valid; the affected tests cover its behaviour). Click one to open it.
+   - **Files likely using changed symbols**: files in the changed project and its dependents that still name a removed declaration, or one whose declaration line changed, with the line, and that either also import the file declaring it or name something at most ten files name (a body change keeps callers valid; the affected tests cover its behaviour). Click one to open it.
+   - **Other files with the same names**: files with the same word and nothing else that speaks for a use. Most of them are there by chance.
    - **Affected tests**: the same suggestion as **Find Affected Tests**.
    - **Left out**: files not compared (binary, too large, or a language without declaration queries) and anything a limit cut short.
 3. Click **Cancel** to stop a running analysis, or **Clear** to forget it.
@@ -180,7 +181,7 @@ Before you commit, **Impact** shows what your changes may affect. It is an exper
 The **Refactoring Preview** tab has the same section with **Analyze Impact**: it compares the files as the accepted edits would leave them, before anything is applied.
 
 <ThemedImage
-  alt="The Version Control tool window with the Impact section open: discounted's declaration line changed, so it is listed as a public API change; src/main.rs line 4 names it; one affected test."
+  alt="The Version Control tool window with the Impact section open: discounted's declaration line changed, so it is listed as a public API change; src/main.rs line 4 likely uses it; one affected test."
   sources={{
     light: useBaseUrl('/img/docs/guides/version-control/change-impact-light.png'),
     dark: useBaseUrl('/img/docs/guides/version-control/change-impact-dark.png'),
@@ -188,7 +189,7 @@ The **Refactoring Preview** tab has the same section with **Analyze Impact**: it
 />
 
 :::warning Approximate, never complete
-Declarations are compared from syntax, and an edit counts for the nearest declaration above it. Users are found by matching names as whole words, not by resolving them: a different symbol with the same name is listed too, and a use through an alias or re-export is missed. Each row says its basis. No ecosystem API checker (such as `cargo-semver-checks`) runs, because those build the project and so run its code. Nothing blocks a commit.
+Declarations are compared from syntax, and an edit counts for the nearest declaration above it. Users are found by matching names as whole words, not by resolving them: a different symbol with the same name is listed too, and even among the likely files most may turn out unaffected. Also, a use through an alias or re-export is missed. Each row says its basis. No ecosystem API checker (such as `cargo-semver-checks`) runs, because those build the project and so run its code. Nothing blocks a commit.
 :::
 
 Each analysis runs once, on a worker, when you ask. It reads files and repository contents only, runs nothing from the workspace, and is bounded: 300 changed files, 2,000 changed declarations, 500 searched names, 20,000 searched files.

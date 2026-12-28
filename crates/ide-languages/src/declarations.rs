@@ -281,6 +281,16 @@ struct Found<'t> {
     kind: Option<DeclarationKind>,
 }
 
+/// Whether a declaration outside any container that carries no modifier is
+/// private to its file (its module, in Rust) in this language. Not said of
+/// JavaScript, where `module.exports` names things elsewhere in the file.
+pub fn unmarked_is_private(grammar: GrammarId) -> bool {
+    matches!(
+        grammar,
+        GrammarId::Rust | GrammarId::TypeScript | GrammarId::Tsx
+    )
+}
+
 /// The declarations of `source`, parsed as `grammar`.
 pub fn declarations(
     grammar: GrammarId,

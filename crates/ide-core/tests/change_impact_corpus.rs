@@ -73,6 +73,7 @@ fn measure() {
         .collect();
     let config = tempfile::tempdir().unwrap();
     let (mut tp, mut predicted, mut actual) = (0usize, 0usize, 0usize);
+    let (mut likely_tp, mut likely) = (0usize, 0usize);
     let (mut seeds_used, mut commits_used, mut empty) = (0usize, 0usize, 0usize);
     let mut times = Vec::new();
     for commit in commits {
@@ -170,6 +171,14 @@ fn measure() {
             }
             tp += pred.intersection(&act).count();
             predicted += pred.len();
+            for d in report
+                .dependents
+                .iter()
+                .filter(|d| d.confidence.is_likely())
+            {
+                likely += 1;
+                likely_tp += usize::from(act.contains(&d.path));
+            }
             actual += act.len();
             seeds_used += 1;
             used = true;
@@ -194,5 +203,10 @@ fn measure() {
         repo.display(),
         pct(tp, predicted),
         pct(tp, actual)
+    );
+    println!(
+        "  likely files alone: predicted {likely}, both {likely_tp}; precision {:.1}%, recall {:.1}%",
+        pct(likely_tp, likely),
+        pct(likely_tp, actual)
     );
 }
