@@ -13,7 +13,10 @@ name = "sorite"
 path = "src/main.rs"
 
 [features]
-default = ["wgpu"]
+default = ["wgpu", "jemalloc"]
+# jemalloc instead of the C library's allocator, on Linux only (ADR 0119).
+# Without it the build is as before: the way back, and what to compare with.
+jemalloc = ["dep:tikv-jemallocator"]
 # The wgpu window renderer besides glow (NF-004, ADR 0045; chosen at run
 # time). The default on Windows and macOS, the fallback on Linux.
 wgpu = ["eframe/wgpu"]
@@ -47,6 +50,11 @@ env_logger.workspace = true
 # and the Linux primary selection (select to copy, middle-click to paste).
 # Already in the tree through eframe's clipboard support; same features.
 arboard = { version = "3.7", default-features = false }
+
+# For the memory of C code in the program too (syntax trees, renderer).
+# The settings are in `.cargo/config.toml`.
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator = { version = "0.8", features = ["unprefixed_malloc_on_supported_platforms"], optional = true }
 
 # The native macOS menu bar (UI-008 owner decision, macOS only): built
 # from the shared application menu structure; the same crate and version

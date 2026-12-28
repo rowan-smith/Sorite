@@ -1412,6 +1412,7 @@ An idle connection without a view of measurements is as in [DS-008](#ds-008): on
 
 ### Limits {#ds-017-limits}
 
+- **Sorite's own CLI was not used** for this package, although the project asks for it about once a package.
 - When the engine stops answering, the measuring ends with Docker's words and does not begin again by itself.
 - Containers without a network were tried, so network totals other than 0 come from the stand-in only.
 - **Not verified:** engines on Windows and macOS, Docker Desktop, Windows containers (which count differently), a screen reader, physical machines (DS-021, FINAL-000).

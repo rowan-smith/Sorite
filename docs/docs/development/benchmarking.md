@@ -39,6 +39,17 @@ flowchart LR
 
 Linux with X11 only. On Windows, macOS and physical machines use [the kit](./native-benchmarks.md).
 
+### Hours of use: `soak.py` {#soak}
+
+`tools/perf/soak.py` drives a real window for as long as you say, in rounds of about 14 seconds: large files switched and edited, many files opened and closed, a search, 100,000 lines in a terminal, another folder and back, a pause. Each round ends as it began, so memory that grows from one to the next is kept by Sorite.
+
+```sh
+xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/perf/soak.py --app target/release/sorite --minutes 180 --out soak.jsonl
+python3 tools/perf/soak.py --summary soak.jsonl
+```
+
+The file has a line for each round: memory, its highest value, threads, processor time in all and of the allocator, how often threads waited, and how long each kind of step took.
+
 ## Against the last milestone {#milestones}
 
 ```sh

@@ -1,0 +1,8 @@
+# How jemalloc works in the Linux programs (ADR 0119), compiled into them.
+# Nothing is read from or passed on in an environment variable, so other
+# programs that Sorite starts never see it.
+[env]
+JEMALLOC_SYS_WITH_MALLOC_CONF = "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0"
+# Linux on 64-bit ARM runs with pages of 4, 16 or 64 KiB, and jemalloc ends a
+# program whose pages are larger than the ones it was built for. 2^16 fits all.
+AARCH64_UNKNOWN_LINUX_GNU_JEMALLOC_SYS_WITH_LG_PAGE = "16"

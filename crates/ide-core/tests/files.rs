@@ -596,6 +596,21 @@ fn moving_or_deleting_a_file_waits_for_its_save() {
 
 #[test]
 fn the_last_edit_is_backed_up_without_another_event() {
+    backs_up_the_last_edit(Duration::ZERO);
+}
+
+/// The time counts from the last copy, not from the edit: an edit long
+/// after it is copied at once, and then nothing has to wake the host. A
+/// slow machine did this in the test above and failed there.
+#[test]
+fn an_edit_long_after_the_last_copy_is_backed_up_at_once() {
+    backs_up_the_last_edit(DEBOUNCE + Duration::from_millis(50));
+}
+
+const DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// Edit, wait for the copy and `pause`, and edit again.
+fn backs_up_the_last_edit(pause: Duration) {
     // A host that polls only when woken (the WebView host) relies on
     // `next_wakeup` for the debounced snapshot of the last edits.
     let f = fixture();
@@ -603,25 +618,26 @@ fn the_last_edit_is_backed_up_without_another_event() {
     let mut ide = ide_with(
         &f,
         RecoveryLimits {
-            debounce: Duration::from_millis(200),
+            debounce: DEBOUNCE,
             ..RecoveryLimits::default()
         },
     );
     let a = ide.open_file(&path).unwrap();
     ide.set_selection(a, Selection::caret(0));
     ide.edit(a, EditCommand::Type("one ".into()));
+    let copied = Instant::now();
     settle(&mut ide);
-    let edited = Instant::now();
+    std::thread::sleep(pause);
     ide.edit(a, EditCommand::Type("two ".into()));
     ide.poll(Instant::now());
-    // Normally a snapshot is now due within the debounce. On a slow
-    // runner the debounce can already have passed by this poll, which then
-    // wrote it; the recovery check below covers both.
+    // The copy of this edit is due within the time that is left. When none
+    // is left, this poll began to write it; what is recovered below shows
+    // it in both cases.
     match ide.next_wakeup() {
-        Some(due) => assert!(due <= Instant::now() + Duration::from_millis(200)),
+        Some(due) => assert!(due <= Instant::now() + DEBOUNCE),
         None => assert!(
-            edited.elapsed() >= Duration::from_millis(200),
-            "no wakeup although the debounce has not passed: {:?}",
+            copied.elapsed() >= DEBOUNCE,
+            "no wakeup although a copy is due: {:?}",
             ide.wakeup_reasons()
         ),
     }

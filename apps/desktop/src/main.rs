@@ -37,6 +37,11 @@ mod workflows;
 use std::path::PathBuf;
 use std::time::Instant;
 
+/// Gives back what a session no longer uses (ADR 0119).
+#[cfg(all(target_os = "linux", feature = "jemalloc"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Parsed command line.
 #[derive(Debug, Default)]
 pub struct Args {

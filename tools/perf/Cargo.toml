@@ -8,6 +8,14 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["jemalloc"]
+# The allocator of the product build on Linux (ADR 0119).
+jemalloc = ["dep:tikv-jemallocator"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tikv-jemallocator = { version = "0.8", features = ["unprefixed_malloc_on_supported_platforms"], optional = true }
+
 [dependencies]
 ide-core.workspace = true
 tempfile.workspace = true

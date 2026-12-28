@@ -87,3 +87,16 @@ No time or memory figure is given: nothing was built, so there is nothing to mea
 4. Containers after DS-007.
 
 Each step ends with an owner review. Extensions, profiling and AI tools on a target come later.
+
+## Documents over a connection {#document-transport}
+
+Requirement of the owner of 2026-12-28, carried over from P4H-005, which was superseded with the WebView desktop workbench ([ledger](./phase-4h-validation.md#p4h-005)). It binds the design of the IDE in the browser and of every remote document transport. Nothing of it is built.
+
+- **Efficient and bounded.** Large documents travel in binary or an equally efficient form, in pieces of a stated size.
+- **What is visible first.** The region on screen comes before the rest.
+- **Only changes afterwards.** Edits are sent as edits, not as the document.
+- **Backpressure and cancellation.** A slow reader slows the sender, and closing a document ends its transfer.
+- **One revision.** The pieces of a document belong to the same revision, and a stale piece or edit is refused.
+- **No needless copies**, and never a whole document as JSON.
+
+The figure to beat is 1.5 s for a 50 MB file, with 77 MB as JSON ([H06](./phase-2-5h.md)). The native workbench needs 0.16 s without a transfer.

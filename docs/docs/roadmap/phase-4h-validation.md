@@ -405,7 +405,7 @@ Extended run [52180625895](https://github.com/rowan-smith/sorite/actions/runs/52
 
 ## P4H-005: large documents without JSON {#p4h-005}
 
-2026-12-27. **Not built: the main window has no such transfer any more.** Whether the package is dropped or kept for the WebView build is the owner's decision ([migration plan](./native-frontend-migration.md)); it is asked at the stop after P4H-008.
+2026-12-27. **Not built: the main window has no such transfer any more.** **Superseded by decision of the owner on 2026-12-28, not implemented** ([decisions](#p4h-008-owner)). The requirement lives on in the [design of the remote document transport](./remote-development-assessment.md#document-transport).
 
 | Opening the 50 MB text file | Until it is shown |
 |---|---|
@@ -421,7 +421,7 @@ In the same runs, jumping to its end took 8 to 9 ms and the slowest typed charac
 
 ## P4H-006: what fills the memory, and which allocator {#p4h-006}
 
-2026-12-27, on the VM of [P4H-001](#p4h-001-conditions), Linux only. **The allocator in the builds is unchanged.** Another one is a production default and the owner's decision; the figures for it are below.
+2026-12-27, on the VM of [P4H-001](#p4h-001-conditions), Linux only. The owner has since approved jemalloc on Linux; [the integrated build](#p4h-006-integrated) was measured again on 2026-12-28.
 
 ### What is in use {#p4h-006-use}
 
@@ -490,10 +490,49 @@ One build, six ways to start it: settings through `GLIBC_TUNABLES`, other alloca
 | Linux | Keep the default; jemalloc proposed to the owner at the stop after P4H-008 |
 | Windows, macOS | Keep the default. Not compared: this VM cannot, and a CI machine is too noisy for differences of this size |
 
+### The integrated build {#p4h-006-integrated}
+
+2026-12-28, after the owner's approval, on the same VM. The decision with licence, size, ownership and architectures is [ADR 0119](../adr/0119-jemalloc-on-linux.md). These figures replace those of the preloaded library: they are from three builds of one source, five runs each in turns (`data/phase-4h-006-jemalloc.json`).
+
+| | System allocator | jemalloc, Rust only | jemalloc, all memory (chosen) |
+|---|---|---|---|
+| Start until usable | 94 ms | 96 | 94 |
+| Small file, idle | 161 MiB | 165 | 161 |
+| Folder open, idle | 202 MiB | 200 | **164** |
+| 50 files open | 221 MiB | 193 | 192 |
+| 30 files opened and closed again and again | 209 MiB | 211 | **177** |
+| After 200,000 lines in the terminal | 217 MiB | 205 | **189** |
+| The 200,000 lines themselves | 210 ms | 173 | 157 |
+| A 10 MB file, edited | 224 MiB | 200 | 200 |
+| A 900 KB file, scrolled | 238 MiB | 243 | **211** |
+| **Large files, at the last key** | **292 MiB** | 415 | 384 |
+| The same, highest | 341 MiB | 405 | 374 |
+| Arrow without a window, idle | 131 MiB | 127 | **101** |
+| Processor time to index Arrow | 8.1 s | 7.9 | 7.7 |
+| Frame while typing, p95 | 2.6 ms | 2.5 | 2.5 |
+| Page of a 900 KB file, p99 | 10.9 ms | 9.3 | 9.9 |
+| Parsing again after a key, 900 KB, median and p95 | 3.8, 4.1 ms | 3.7, 4.1 | 4.0, 4.9 |
+
+- **Large files:** the workload ends at the last key, before the second has passed after which memory goes back. In the soak test it is given back. The highest value is 33 MiB more.
+- **Parsing in the background after a key** was 2.4 ms slower with the preloaded library. In the integrated build the median is 0.2 ms slower and the p95 0.8. P4H-009 looks for the cause.
+- **What Sorite starts:** no variable is set, so nothing is handed on. The settings are read from the built program by a test.
+- **Agent processes:** the 24 tests of containment also pass with `sorite` in the place of the small supervisor of the tests, so with jemalloc and its threads in the supervisor.
+
+**Hours of use.** `tools/perf/soak.py` runs one real window for as long as asked: large files switched and edited, dozens of files opened and closed, searches, 100,000 terminal lines, another folder and back, a pause.
+
+| Trial of three minutes, 14 rounds | System allocator | jemalloc |
+|---|---|---|
+| Memory after the first rounds, at the end | 431, **547 MiB** | 185, **186 MiB** |
+| Highest | 674 MiB | 519 |
+| Threads | 23 | 27 |
+| Processor time | 107 s | 105, of it 0.35 for giving back |
+
+Runs of three hours are in progress; their results come here. Until then the condition of long verification is **not met**.
+
 ### Not done, and where it goes {#p4h-006-limits}
 
 - **The icon pack's 4.9 MiB** after leaving it: P4H-011, with the other caches.
-- **Hours of use** with another allocator: with the decision, if it is adopted.
+- **Drivers of graphics cards** with jemalloc in the program: only Mesa's software renderer was used here. Physical machines, FINAL-000.
 
 ## P4H-007: many open files {#p4h-007}
 
@@ -645,6 +684,13 @@ Run [52199491353](https://github.com/rowan-smith/sorite/actions/runs/52199491353
 
 **"One open file" after leaving a project: the test.** All ten files open at the end belong to the one folder that is open. The count to compare with was taken before that folder had opened its own index, which a busy machine delays: 4 of 320 runs here. The test now waits for the index. 400 of 400 runs pass, and a leak made on purpose is still seen.
 
+Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52206475972) on `5eabdef2` had both corrections. Rust passed on Windows and macOS, and so did all real toolchains, the preview hosts on three systems and the native builds. One test failed on Linux. Two frozen WebView builds for macOS were cancelled and are **not verified**.
+
+**"No wakeup although the debounce has not passed": the test.** A copy of unsaved text is due a set time after the *last copy*. The test counted from the *edit*. When a busy machine takes longer than that time to get from the copy to the edit, the edit is copied at once, and there is nothing left to wake up for.
+
+- *Reproduced* with a pause of that length: the old assumption fails every time.
+- *Correction.* The test counts from the copy, and both orders are tested: `the_last_edit_is_backed_up_without_another_event` and `an_edit_long_after_the_last_copy_is_backed_up_at_once`. Both still read the copy back and compare the text. 100 of 100 runs pass. Sorite itself is unchanged.
+
 ### Requirement to evidence {#p4h-008-trace}
 
 | Requirement | Evidence |
@@ -713,6 +759,16 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 - No unsafe code, dependency, permission, network access or process was added.
 - Corrected on the way: a rename that could miss files in a second C++ project (004), a wrong rename from the Java server (008), an agent's search that called small files too large (008).
 - The exception for `RUSTSEC-2026-0724` stands until 2027-01-26 ([dependencies](../development/dependencies.md#rustsec-2026-0724)).
+
+### Decisions of the owner (2026-12-28) {#p4h-008-owner}
+
+**The block.** P4H-001 to P4H-008 are accepted **on condition that the extended CI run of these changes passes**. A cancelled job stays unverified, and a failure is looked into before anything goes on. P4H-009 to P4H-014 follow after that, with priority for: syntax reused for exactly one revision, indexing in the background, memory of language servers, the time until a cold project has semantic answers, and the governance of resources. The two regressions with a very long line stay with P4H-016.
+
+**jemalloc on Linux** is approved as the production allocator, subject to integration and long verification ([ADR 0119](../adr/0119-jemalloc-on-linux.md)). The saving that was measured with a preloaded library is not added to other results until the combined build is measured.
+
+**P4H-005** is removed: superseded, not implemented. The checks and security requirements of the frozen WebView build stay, and the choice of frontend is not opened again.
+
+**The dropping of syntax trees** ([P4H-007](#p4h-007)) is to be tested with several large documents that are switched and edited again and again, with the cost of building trees again and the churn of memory measured. It is part of P4H-009.
 
 ### Asked of the owner {#p4h-008-asked}
 

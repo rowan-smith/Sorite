@@ -162,6 +162,14 @@ Reviewed for AG-012 on 2026-12-19 ([ADR 0102](../adr/0102-agent-process-containm
 |---|---|---|---|---|---|
 | `signal-hook` 0.4.6, default features off | `ide-process` on Unix (the agent process supervisor) | MIT OR Apache-2.0 | vorner/signal-hook, widely used; 0.4.6 current at review | `signal-hook` only: `signal-hook-registry` and `libc` were already in the tree | Registers `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGCHLD` to write a byte to a socket (`low_level::pipe::register`) through a safe API, so the supervisor's single `poll` loop handles them. Registering a handler directly would need `unsafe`, which the [policy](../adr/0064-unsafe-rust-exception-policy.md) does not allow in first-party code. Its own `unsafe` (the handler) is third-party code reviewed with the crate: the handler only writes to the descriptor, which is async-signal-safe |
 
+## Allocator on Linux {#allocator}
+
+Reviewed on 2026-12-28 ([ADR 0119](../adr/0119-jemalloc-on-linux.md); approved by the owner on condition of long verification).
+
+| Crate | Used by | Licence | Maintenance | Added to the tree | Why |
+|---|---|---|---|---|---|
+| `tikv-jemallocator` 0.8, feature `unprefixed_malloc_on_supported_platforms` | `sorite` and `sorite-perf`, Linux only | MIT OR Apache-2.0; the jemalloc in it BSD-2-Clause | tikv/jemallocator, 0.8.0 of December 2026 current at review; brings jemalloc 5.4.0 | Itself and `tikv-jemalloc-sys` (`libc` and `cc` were there) | Gives freed memory back to the system. Needs a C compiler and `make` to build. No `unsafe` in our code |
+
 ## Native frontend
 
 Dependencies of the native workbench and editor view ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), reviewed in NF-001 on 2026-12-10. Sizes are of the compressed source package; maintenance is the last release on crates.io at review time.

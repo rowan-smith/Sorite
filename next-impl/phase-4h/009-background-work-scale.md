@@ -183,3 +183,10 @@ Ledger: /docs/docs/roadmap/phase-4h-validation.md#p4h-001. Workloads: tools/perf
 ## From P4H-004 (2026-12-27)
 
 - Measure when the recommendations of extensions are ready after a start and after a folder opens, with and without stored project facts, apart from the first picture and the first key (amendment of 2026-12-23, owner).
+
+## Owner decisions of 2026-12-28
+
+Binding: /docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner.
+
+- Test the dropping of syntax trees (P4H-007) with several large documents switched and edited again and again. Measure what building them again costs and how memory churns. No answer may become wrong.
+- With jemalloc, parsing a 900 KB file in the background after a key took longer: 7.6 instead of 5.2 ms (p95) with the preloaded library, 4.9 instead of 4.1 in the integrated build (P4H-006). Find the cause.

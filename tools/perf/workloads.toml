@@ -336,7 +336,7 @@ not_run = "A decompiler is an installed program that Sorite starts: the time is 
 
 [hours_of_use]
 covers = "extended active session over hours"
-not_run = "Measured by the soak test (crates/ide-core/tests/soak.rs, SORITE_SOAK_MINUTES), which asserts what is kept; it is part of P4H-014, not of a comparison of builds."
+not_run = "Measured by the soak test (crates/ide-core/tests/soak.rs, SORITE_SOAK_MINUTES), which asserts what is kept, and in a window by tools/perf/soak.py; both take hours and are not part of a comparison of builds."
 
 [webview_039]
 covers = "the two WebView builds of Phase 3 039 (4afa07d6 and 2bbe6e47)"

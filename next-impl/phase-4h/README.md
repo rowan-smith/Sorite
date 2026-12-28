@@ -23,8 +23,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 ## Order
 
-- 005: Binary transport for large documents (`005-binary-ipc-large-documents.md`; measured, **waits for the owner's decision** at the stop after 008)
-  - **Checkpoint: stop for owner review.** Core efficiency experiments (001–008): review of evidence, adopted and rejected changes, and regression results before the wider-system packages.
+- 001 to 008 were reviewed by the owner on 2026-12-28 and are accepted once their extended CI run has passed (/docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner). 005 is superseded. **009 waits for that run.**
 - 009: Background work, indexing and search at scale, watcher efficiency (`009-background-work-scale.md`; depends: P4H-001)
 - 010: Language-service, debugger and process-tree resource governance (`010-service-resource-governance.md`; depends: P4H-001)
 - 011: Cache sizing and eviction audit (`011-cache-sizing-eviction.md`; depends: P4H-001)

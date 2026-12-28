@@ -33,6 +33,11 @@ mod operations_workload;
 mod polyglot;
 mod setup_summary;
 
+/// Gives back what a session no longer uses (ADR 0119).
+#[cfg(all(target_os = "linux", feature = "jemalloc"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 struct Options {
     iterations: usize,
     json: bool,

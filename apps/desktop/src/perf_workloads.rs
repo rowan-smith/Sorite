@@ -71,6 +71,8 @@ enum Action {
     CaretToEnd,
     Type(&'static str),
     NewTerminal,
+    /// End every terminal, as its close button does.
+    CloseTerminals,
     TerminalWrite(&'static str),
     /// Select line 2 and ask for an explanation (opens the preview).
     ExplainLine2,
@@ -319,10 +321,105 @@ const MANY: &[&str] = MANY_100.split_at(50).0;
 /// carets, 100 lines apart).
 const TEN_CARETS: &[usize] = &[0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
 
+/// One round of `soak`: what a person does in a day, again and again, and
+/// then a pause in which memory can be given back (ADR 0119). Every round
+/// ends as it began, so what grows from one to the next is kept by us.
+fn soak_round() -> VecDeque<Op> {
+    let mut ops = VecDeque::new();
+    ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+    typing(&mut ops, 20, "type_small");
+    // Large documents, switched and edited in turn.
+    ops.push_back(op(
+        Action::Open("big.rs"),
+        Until::Active("big.rs"),
+        Some("open_big"),
+    ));
+    ops.push_back(op(
+        Action::Open("huge.txt"),
+        Until::Active("huge.txt"),
+        Some("open_huge"),
+    ));
+    for _ in 0..5 {
+        for file in ["big.rs", "huge.txt"] {
+            ops.push_back(op(
+                Action::Open(file),
+                Until::Active(file),
+                Some("switch_large"),
+            ));
+            typing(&mut ops, 6, "type_large");
+            ops.push_back(op(Action::CaretDown(400), Until::Drawn, Some("page")));
+        }
+    }
+    for file in ["big.rs", "huge.txt"] {
+        ops.push_back(op(Action::Open(file), Until::Active(file), None));
+        ops.push_back(op(Action::CloseActive, Until::NotActive(file), None));
+    }
+    for (file, ..) in FILES {
+        ops.push_back(op(
+            Action::Open(file),
+            Until::Active(file),
+            Some("open_file"),
+        ));
+        ops.push_back(op(Action::CaretToEnd, Until::Drawn, Some("to_end")));
+        typing(&mut ops, 3, "type_file");
+        ops.push_back(op(Action::CloseActive, Until::NotActive(file), None));
+    }
+    for path in &MANY[..30] {
+        ops.push_back(op(
+            Action::Open(path),
+            Until::Active(path),
+            Some("open_tab"),
+        ));
+    }
+    for path in MANY[..30].iter().rev() {
+        ops.push_back(op(Action::Open(path), Until::Active(path), None));
+        ops.push_back(op(Action::CloseActive, Until::NotActive(path), None));
+    }
+    for query in ["fn ", "value", "zz-no-match"] {
+        ops.push_back(op(Action::Search(query), Until::SearchDone, Some("search")));
+    }
+    ops.push_back(op(Action::NewTerminal, Until::Drawn, None));
+    ops.push_back(op(
+        Action::TerminalWrite("echo rea''dy; seq 1 100000; echo flood-$((40+2))\r"),
+        Until::TerminalShows("flood-42"),
+        Some("terminal"),
+    ));
+    ops.push_back(op(Action::CloseTerminals, Until::Drawn, None));
+    // Unsaved changes would keep the folder open.
+    ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+    ops.push_back(op(Action::CloseActive, Until::NotActive("main.rs"), None));
+    // Another folder: its index is opened, and this one's let go.
+    for (folder, file) in [("ws2", "f00.rs"), ("ws", "main.rs")] {
+        ops.push_back(op(
+            Action::SwitchFolder(folder),
+            Until::Folder(folder),
+            Some("switch_folder"),
+        ));
+        ops.push_back(op(Action::Open(file), Until::Active(file), None));
+        typing(&mut ops, 10, "type_small");
+        let wait = Until::Elapsed(Duration::from_secs(2));
+        ops.push_back(op(Action::None, wait, None));
+        ops.push_back(op(Action::CloseActive, Until::NotActive(file), None));
+    }
+    let pause = Until::Elapsed(Duration::from_secs(6));
+    ops.push_back(op(Action::None, pause, None));
+    ops.push_back(mark("round"));
+    ops
+}
+
+/// The minutes of `soak90`.
+fn soak_minutes(name: &str) -> Option<u64> {
+    let minutes = name.strip_prefix("soak")?.parse().ok()?;
+    (1..=24 * 60).contains(&minutes).then_some(minutes)
+}
+
 /// The script of a workload, or `None` if the name is unknown. `lifecycle`
 /// and `ipc` measure the WebView page and its bridge and have no native
 /// counterpart.
 fn script(name: &str) -> Option<VecDeque<Op>> {
+    if soak_minutes(name).is_some() {
+        return Some(soak_round());
+    }
     let mut ops = VecDeque::new();
     match name {
         "open50" => {
@@ -980,6 +1077,21 @@ impl SoriteApp {
         if self.perf.frames < 3 || self.ide.workspace().is_none() {
             return;
         }
+        if w.ops.is_empty()
+            && let Some(minutes) = soak_minutes(&w.name)
+        {
+            // Told and forgotten, so that the figures do not grow with it.
+            println!(
+                "{{\"metric\":\"soak\",\"seconds\":{:.0},\"steps\":{}}}",
+                w.started.elapsed().as_secs_f64(),
+                steps_json(&w.samples)
+            );
+            if w.started.elapsed() < Duration::from_secs(minutes * 60) {
+                w.samples.clear();
+                w.frame_intervals.clear();
+                w.ops = soak_round();
+            }
+        }
         let Some(op) = w.ops.pop_front() else {
             w.finished = true;
             return;
@@ -1052,6 +1164,11 @@ impl SoriteApp {
                 }
             }
             Action::NewTerminal => self.new_terminal(),
+            Action::CloseTerminals => {
+                for (id, _) in self.ide.terminals() {
+                    self.ide.close_terminal(id);
+                }
+            }
             Action::TerminalWrite(text) => {
                 match self
                     .terminal
@@ -1406,27 +1523,30 @@ impl SoriteApp {
         if self.perf.reported {
             return;
         }
-        let steps: Vec<String> = w
-            .samples
-            .iter()
-            .map(|(label, v)| format!("\"{label}\":{}", stats(v)))
-            .collect();
         let error = w
             .error
             .as_deref()
             .map_or_else(|| "null".to_owned(), json_string);
         println!(
-            "{{\"metric\":\"workload\",\"frontend\":\"egui\",\"name\":{},\"ok\":{},\"error\":{error},\"total_ms\":{:.0},\"steps\":{{{}}},\"frame_interval\":{}}}",
+            "{{\"metric\":\"workload\",\"frontend\":\"egui\",\"name\":{},\"ok\":{},\"error\":{error},\"total_ms\":{:.0},\"steps\":{},\"frame_interval\":{}}}",
             json_string(&w.name),
             w.error.is_none(),
             w.started.elapsed().as_secs_f64() * 1000.0,
-            steps.join(","),
+            steps_json(&w.samples),
             stats(&w.frame_intervals),
         );
         self.perf.reported = true;
         self.allow_close = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
+}
+
+fn steps_json(samples: &BTreeMap<&'static str, Vec<f64>>) -> String {
+    let steps: Vec<String> = samples
+        .iter()
+        .map(|(label, v)| format!("\"{label}\":{}", stats(v)))
+        .collect();
+    format!("{{{}}}", steps.join(","))
 }
 
 fn stats(values: &[f64]) -> String {
@@ -1515,7 +1635,18 @@ mod tests {
                 "{name} measures something"
             );
         }
-        assert!(Workload::new("nope").error.is_some());
+        let round = script("soak120").expect("a round of the soak");
+        for folder in ["ws2", "ws"] {
+            assert!(
+                round
+                    .iter()
+                    .any(|op| matches!(op.action, Action::SwitchFolder(f) if f == folder)),
+                "a round goes to {folder}"
+            );
+        }
+        for name in ["nope", "soak", "soak0", "soak9999"] {
+            assert!(Workload::new(name).error.is_some(), "{name}");
+        }
     }
 
     #[test]

@@ -13,6 +13,12 @@ cargo build --release --workspace --bins   # native workbench, benchmark tool an
 
 The executable is `sorite` (`sorite.exe` on Windows); dev-build archives name it `sorite-native`.
 
+On Linux the build includes the allocator jemalloc ([ADR 0119](../adr/0119-jemalloc-on-linux.md)), which needs a C compiler and `make`. To build with the system's allocator instead, for a comparison or on a system where jemalloc does not work:
+
+```sh
+cargo build --release -p sorite-desktop --no-default-features --features wgpu
+```
+
 The WebView workbench (`apps/desktop-web`) is the browser and cloud version. Today it builds as a desktop app; it has its own Cargo workspace and npm package:
 
 ```sh

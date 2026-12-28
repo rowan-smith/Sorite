@@ -176,7 +176,7 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | An external AI agent or tool protocol; a remote transport | separate approval, each with its own ADR |
 | Remote development architecture; whether to build a WSL or SSH slice (remote Kubernetes API connections were decided separately on 2026-12-19 and do not wait for it: [Phase 4E](./phase-4e.md#owner-decisions)) | P4-039 |
 | Access to physical Windows, macOS and Linux machines for validation and benchmarks | 013E onward; essential for P4H-003 and P5-017 |
-| Raise the 64 MiB document limit to benchmark up to 100 MB | P4H-005 |
+| Raise the 64 MiB document limit to benchmark up to 100 MB | None: P4H-005 is superseded, and no measurement asked for a higher limit |
 | Allocator, binary transport and view-cache adoption after the experiments | P4H checkpoints |
 | Distribution: installers, signing, notarisation, updates, channels | after P4H-015; separate approval |
 | Whether any third-party tool is bundled in Sorite's archives | Phase 3 038, P5-019 |
