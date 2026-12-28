@@ -704,6 +704,15 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 
 - [52232030924](https://github.com/rowan-smith/Sorite/actions/runs/52232030924) on `f5d1bb11`, with the integrated allocator: Rust passed on Linux and Windows, and all real toolchains passed. Three macOS jobs, Rust among them, got no machine: **not verified**.
 - [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) on `9693dede`: **Rust passed on macOS**, all real toolchains passed. On Linux and Windows the same two tests of the agent builds (AG-020) failed, because the runner's newer Cargo sorts its results differently ([record](./agentic-operation-validation.md#ag-020-reuse-ci)). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
+- [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140) on `6df00fca`: Rust passed on Linux and Windows, all real toolchains passed. One test failed in the frozen WebView on Linux and one in Rust on macOS; both are explained below. The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
+
+**"No running language server" was not said: product, and the test.** The test asks for symbols while nothing runs and expects to be told so.
+
+- *Cause.* Sorite asks its own symbol index first when that is ready. The note about the server was only given when the index was not. When the index came first and found nothing, the page was never told, so an empty list could mean that nobody who knows was asked. The test read the answer before the index had given it.
+- *Reproduced* with the index ready first: the same line fails with the same message. In the core: `an_empty_answer_of_the_index_says_that_no_server_was_asked` fails without the correction.
+- *Correction.* The note is given with the index's empty answer too. The test waits for the answer and checks the same sentence.
+
+**"The agent was told" on macOS: the test.** Turning AI off tells an external agent through a thread of its own, so that Sorite never waits for an agent. The test looked at once. *Reproduced* with that thread 50 ms late: the same line fails. The test now waits until the agent was told, as the test beside it already did, and fails after ten seconds. Sorite itself is unchanged.
 
 ### Requirement to evidence {#p4h-008-trace}
 

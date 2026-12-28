@@ -33,6 +33,10 @@ use ide_text::Utf16Position;
 use super::{Ide, IdeEvent};
 use crate::subsystem::{Cx, Subsystem};
 
+/// Why a symbol search can come back empty.
+const NO_SERVER: &str =
+    "No running language server offers workspace symbols. Open a file of the language first.";
+
 /// Most results kept for one query, over all servers.
 pub const MAX_SYMBOL_RESULTS: usize = 5_000;
 
@@ -341,9 +345,7 @@ impl Ide {
         }
         search.pending = search.servers;
         if search.servers == 0 && search.errors.is_empty() && !search.index_pending {
-            search
-                .errors
-                .push("No running language server offers workspace symbols. Open a file of the language first.".into());
+            search.errors.push(NO_SERVER.into());
         }
         self.symbols.search = Some(search);
         Ok(generation)
@@ -463,6 +465,11 @@ impl Ide {
                 merge_items(search, found);
             }
             Err(message) => search.errors.push(format!("symbol index: {message}")),
+        }
+        // Said here too: nothing found can mean that nobody who knows was
+        // asked.
+        if search.servers == 0 && search.items.is_empty() && search.errors.is_empty() {
+            search.errors.push(NO_SERVER.into());
         }
         events.push(IdeEvent::Changed);
     }

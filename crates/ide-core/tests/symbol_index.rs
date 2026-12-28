@@ -205,6 +205,25 @@ fn unsaved_buffers_and_file_changes_are_followed() {
     assert!(s.items.is_empty(), "{:?}", names(&s));
 }
 
+/// The hint does not depend on whether the index was ready first.
+#[test]
+fn an_empty_answer_of_the_index_says_that_no_server_was_asked() {
+    let f = fixture();
+    let mut ide = indexed(&f, "config-empty");
+    let s = symbols(&mut ide, "zzzabsent", SymbolScope::All);
+    assert!(
+        s.index_used && s.items.is_empty() && s.servers == 0,
+        "{s:?}"
+    );
+    assert!(
+        matches!(&s.errors[..], [why] if why.contains("No running language server")),
+        "{:?}",
+        s.errors
+    );
+    let s = symbols(&mut ide, "order", SymbolScope::All);
+    assert!(!s.items.is_empty() && s.errors.is_empty(), "{s:?}");
+}
+
 #[test]
 fn the_setting_turns_the_index_off_and_on() {
     let f = fixture();

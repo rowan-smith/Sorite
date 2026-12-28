@@ -703,14 +703,25 @@ fn workspace_symbols_stream_to_the_page_and_open_where_they_are() {
         ("src/lib.rs", "// 😀\nfn helper() {}\nfn helper_two() {}\n"),
     ]);
     let (owner, g) = (&s.owner, &s.g);
-    // Nothing is running: the page is told, nothing starts.
+    // Nothing is running: the page is told, nothing starts. If the symbol
+    // index is ready already it is asked first, and the page is told when it
+    // has answered.
     owner
-        .call_blocking(g, |o| o.symbol_search("help").map(|_| ()))
+        .call_blocking(g, |o| o.symbol_search("absent").map(|_| ()))
         .unwrap();
-    let reply = owner
-        .call_blocking(g, |o| Ok(o.symbol_results()))
-        .unwrap()
-        .unwrap();
+    let results = || {
+        owner
+            .call_blocking(g, |o| Ok(o.symbol_results()))
+            .unwrap()
+            .unwrap()
+    };
+    let mut reply = results();
+    while reply.errors.is_empty() {
+        wait_for(&s.events, "searchChanged", |e| {
+            matches!(e, Event::SearchChanged)
+        });
+        reply = results();
+    }
     assert_eq!(reply.servers, 0);
     assert!(reply.errors[0].contains("No running language server"));
 

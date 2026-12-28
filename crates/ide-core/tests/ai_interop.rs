@@ -1129,7 +1129,12 @@ fn turning_ai_off_ends_external_runs_and_none_starts_while_off() {
     f.ide.set_ai_enabled(false);
     assert!(f.ide.ai().external_runs(&f.ide).is_empty());
     assert_eq!(state(&f, run), RunState::Cancelled);
-    assert!(script.lock().unwrap().cancelled, "the agent was told");
+    // Its adapter has a thread of its own, so the owner never waits for it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !script.lock().unwrap().cancelled {
+        assert!(Instant::now() < deadline, "the agent was not told");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let refused = f
         .ide
         .with_ai(|ai, ide| ai.start_external_agent(ide, "acme.agent/main", "again"))
