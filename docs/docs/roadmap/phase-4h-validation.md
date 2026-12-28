@@ -536,7 +536,22 @@ One build, six ways to start it: settings through `GLIBC_TUNABLES`, other alloca
 
 A third one is small and stays: egui remembers the place of every control that could take the keyboard and never forgets one that is gone. It had 448 KiB after 90 rounds. There is no way to empty it from outside.
 
-The long run starts again with both corrections, for three hours and with both allocators; its results come here. Until then the condition of long verification is **not met**.
+**The run with both corrections.** Three hours, both allocators side by side, about 700 rounds each, neither with an error (`data/phase-4h-006-soak.json`).
+
+| | System allocator | jemalloc |
+|---|---|---|
+| Memory in the first, the middle and the last 20 minutes | 539, 606, 552 MiB | 154, 157, **159 MiB** |
+| Most it had between the rounds | 615 MiB | 162 |
+| Highest during a round | 783 MiB | **508** |
+| Threads, from beginning to end | 23 | 27 |
+| Processor time | 5,284 s | 5,217, of it 20 for giving back |
+| Times a thread waited or slept | 8.5 million | 8.6 |
+| 100,000 terminal lines, first and best later 20 minutes | 130, 132 ms | 98, 103 |
+| A character in a large file, the same | 8.1, 8.3 ms | 7.8, 8.4 |
+
+- **Nothing grows in steps any more.** With jemalloc 5 MiB come in three hours, most of it in the first; egui's list of controls, above, is part of it. What the rest is was not looked for.
+- **Times went up and down with the machine, not with the age of the window:** other work ran on it, and both windows slowed down in the same 20 minutes, the last ones too. After two hours and twenty minutes both were as fast as at the start.
+- **The condition of long verification is met on this VM:** Linux x64, one session of three hours. Physical machines, other architectures and days of use are not covered.
 
 ### Not done, and where it goes {#p4h-006-limits}
 

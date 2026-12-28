@@ -63,7 +63,7 @@ If jemalloc stops being maintained, or a fault in it cannot be waited for, the w
 
 | Alternative | Why not |
 |---|---|
-| The C library as it is | After three minutes of the soak test it holds 547 MiB where jemalloc holds 186 |
+| The C library as it is | Over three hours of the soak test it holds 540 to 608 MiB where jemalloc holds 154 to 159 |
 | The C library with fewer areas | One: 20 instead of 8 seconds of processor time to index Arrow. Four: 17 ms at the start, and saves less |
 | Trimming by hand (E-05) | Needs `unsafe` of ours, and a rule for when to call it |
 | mimalloc | Better with terminal output, but keeps more after large files and many files |
@@ -80,4 +80,4 @@ If jemalloc stops being maintained, or a fault in it cannot be waited for, the w
 
 - `the_allocator_has_the_settings_of_the_decision` (`apps/desktop/tests/cli.rs`) reads the settings from the built program, with nothing set for it.
 - The tests of agent process containment also pass with `sorite` itself as the supervisor.
-- `tools/perf/soak.py` runs a real window for hours; the results are in the ledger.
+- `tools/perf/soak.py` runs a real window for hours. Three hours with both allocators, without an error and without steady growth: [the ledger](../roadmap/phase-4h-validation.md#p4h-006-integrated).
