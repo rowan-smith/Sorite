@@ -390,8 +390,6 @@ pub struct ExitReport {
     pub stderr_tail: Vec<String>,
 }
 
-type Waker = Arc<dyn Fn() + Send + Sync>;
-
 #[derive(Debug)]
 struct State {
     /// The root was reaped; its id may now be reused, so no more signals.
@@ -422,7 +420,6 @@ struct Shared {
     changed: Condvar,
     tree: platform::Tree,
     stderr: Arc<Mutex<output::Tail>>,
-    waker: Option<Waker>,
     /// The supervisor of a contained tree (ADR 0102); `tree` is then the
     /// supervisor process, and the root is the supervisor's child.
     #[cfg(unix)]
@@ -1081,7 +1078,6 @@ impl Supervisor {
             changed: Condvar::new(),
             tree,
             stderr: Arc::clone(&stderr_tail),
-            waker,
             #[cfg(unix)]
             control: control.clone(),
             #[cfg(windows)]
@@ -1216,7 +1212,9 @@ impl Supervisor {
                     });
                     shared.changed.notify_all();
                 }
-                if let Some(waker) = &shared.waker {
+                // Owned by this thread and gone with it: it may hold a
+                // watcher of this very process, which then would never go.
+                if let Some(waker) = &waker {
                     waker();
                 }
             });

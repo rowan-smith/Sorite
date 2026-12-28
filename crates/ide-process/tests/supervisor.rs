@@ -537,3 +537,34 @@ fn windows_takeover_lifts_placement_and_reports_what_remains() {
     other.kill();
     handle.kill();
 }
+
+/// Who is told of the end often asks how it ended, so what it captures
+/// holds the process: a language server client did, and nothing of any
+/// server that ended was ever given back (P4H-006).
+#[test]
+fn an_ended_process_lets_go_of_who_was_told() {
+    use std::sync::{Arc, OnceLock};
+    let supervisor = Supervisor::new();
+    let told = Arc::new(());
+    let watch: Arc<OnceLock<ide_process::ExitWatcher>> = Arc::default();
+    let waker = {
+        let (told, watch) = (Arc::clone(&told), Arc::clone(&watch));
+        Arc::new(move || {
+            let _ = (&told, watch.get());
+        })
+    };
+    let handle = supervisor.spawn(spec(&["exit", "0"]), Some(waker)).unwrap();
+    let _ = watch.set(handle.watcher());
+    assert!(
+        handle
+            .watcher()
+            .wait_timeout(Duration::from_secs(20))
+            .is_some()
+    );
+    drop((handle, watch));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Arc::strong_count(&told) > 1 {
+        assert!(Instant::now() < deadline, "still held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

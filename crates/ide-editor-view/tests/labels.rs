@@ -275,3 +275,30 @@ fn an_unknown_font_changes_nothing_and_ligatures_can_be_off() {
         assert!((apart.width - as_is.width).abs() < 0.01);
     }
 }
+
+/// Text layout lets go of a font file that 128 layouts did not use, and
+/// reads it again when it is needed. Its glyphs are in the atlas already;
+/// drawn again each time, they had it grow to its bound of 16 MiB, once
+/// here and once as a texture (P4H-006).
+#[test]
+fn a_font_that_was_not_used_for_a_while_adds_no_glyphs_again() {
+    let mut sh = shared();
+    // Glyphs that the font of the plain text does not have.
+    let fallback = "日本語 שלום ملف";
+    let round = |sh: &mut Shared, round: usize| {
+        let first = sh.label(&format!("{fallback} {round:04}"), FG, f32::INFINITY);
+        for n in 0..300 {
+            sh.label(&format!("{round:04} {n:04}"), FG, f32::INFINITY);
+        }
+        (first.glyphs.len(), sh.atlas.glyphs())
+    };
+    round(&mut sh, 0);
+    // Every digit is in now.
+    sh.label("0123456789", FG, f32::INFINITY);
+    let (_, before) = round(&mut sh, 1);
+    for n in 2..8 {
+        let (drawn, now) = round(&mut sh, n);
+        assert!(drawn > 0);
+        assert_eq!(now, before, "round {n}");
+    }
+}

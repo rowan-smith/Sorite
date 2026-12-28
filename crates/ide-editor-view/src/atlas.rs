@@ -44,6 +44,11 @@ pub struct Atlas {
     /// Bumped when the atlas was cleared: every cached slot is void.
     pub epoch: u64,
     map: HashMap<GlyphKey, Option<Slot>>,
+    /// The font files the keys of `map` name. Text layout lets go of a file
+    /// that was not used for a while and gives it another number when it is
+    /// read again: the same glyphs would be drawn into the atlas again, and
+    /// it would grow to its bound.
+    fonts: HashMap<u64, parley::fontique::Blob<u8>>,
     x: u32,
     y: u32,
     row: u32,
@@ -66,6 +71,7 @@ impl Atlas {
             generation: 0,
             epoch: 0,
             map: HashMap::new(),
+            fonts: HashMap::new(),
             x: 0,
             y: 0,
             row: 0,
@@ -78,6 +84,7 @@ impl Atlas {
     fn reset(&mut self) {
         self.pixels.fill(0);
         self.map.clear();
+        self.fonts.clear();
         // A white block for solid rectangles, so a frame is one mesh.
         for y in 0..4 {
             for x in 0..4 {
@@ -142,6 +149,9 @@ impl Atlas {
         if let Some(slot) = self.map.get(&key) {
             return Ok(*slot);
         }
+        self.fonts
+            .entry(font.data.id())
+            .or_insert_with(|| font.data.clone());
         let image = FontRef::from_index(font.data.as_ref(), font.index as usize).and_then(|f| {
             let mut scaler = self
                 .scale

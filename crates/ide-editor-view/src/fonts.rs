@@ -15,13 +15,22 @@ static INSTALLED: OnceLock<FontContext> = OnceLock::new();
 /// calls this on a thread while its window opens; a view that is there
 /// first waits for it or reads them itself.
 pub fn prepare() {
-    INSTALLED.get_or_init(FontContext::new);
+    installed_fonts();
+}
+
+fn installed_fonts() -> &'static FontContext {
+    INSTALLED.get_or_init(|| {
+        let mut fonts = FontContext::new();
+        // One mapping of each file for all contexts.
+        fonts.source_cache.make_shared();
+        fonts
+    })
 }
 
 /// A context of its own over the installed fonts: what one view looks up or
 /// adds, no other sees.
 pub(crate) fn context() -> FontContext {
-    INSTALLED.get_or_init(FontContext::new).clone()
+    installed_fonts().clone()
 }
 
 /// The regular face of an installed family.

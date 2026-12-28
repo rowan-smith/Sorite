@@ -527,7 +527,16 @@ One build, six ways to start it: settings through `GLIBC_TUNABLES`, other alloca
 | Threads | 23 | 27 |
 | Processor time | 107 s | 105, of it 0.35 for giving back |
 
-Runs of three hours are in progress; their results come here. Until then the condition of long verification is **not met**.
+**What the first long run found.** Two windows ran side by side, one with each allocator. With the system allocator the memory went up and down by a hundred MiB, and nothing could be seen in it. With jemalloc it rose in steps: 84 MiB of its own at the start, 93 after 80 rounds, 102 after 160, 119 after 320. Steps that double are a list that grows. A build that records who holds memory (jemalloc's own profile, 230 looks in 25 minutes) named two causes, both in Sorite and both older than this package:
+
+| Cause | How it showed | Correction |
+|---|---|---|
+| **Letters drawn again.** The text library lets go of a font file that 128 layouts did not use, and gives it a new number when it is read again. Sorite's image of drawn letters went by that number, so every letter of that font was drawn into it once more | The image doubled until its limit: 16 MiB in the program and the same again as a texture. It would have been emptied then and filled up again | The image keeps the font files it has letters of. They are mapped, not copied, and all views share one mapping. `a_font_that_was_not_used_for_a_while_adds_no_glyphs_again`: without the correction 10 more letters in every round, with it none |
+| **Processes that ended were kept.** Who waits for the end of a language server also asks how it ended, and so held the record of the process, which held it in turn | About 5 KiB with the last error lines for every start of a language server, for ever | Who is told is dropped with the thread that tells. `an_ended_process_lets_go_of_who_was_told` fails without it |
+
+A third one is small and stays: egui remembers the place of every control that could take the keyboard and never forgets one that is gone. It had 448 KiB after 90 rounds. There is no way to empty it from outside.
+
+The long run starts again with both corrections, for three hours and with both allocators; its results come here. Until then the condition of long verification is **not met**.
 
 ### Not done, and where it goes {#p4h-006-limits}
 
