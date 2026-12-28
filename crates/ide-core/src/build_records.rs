@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::applied_changes::AppliedChange;
 use crate::build_fingerprint::{FileMark, Stamp};
-use crate::build_outputs::{Listed, ProjectFiles};
+use crate::build_outputs::{Listed, ProjectFiles, exchanged, exchanged_link, is_cache};
 
 /// Records kept; the oldest go first.
 pub(crate) const MAX_RECORDS: usize = 32;
@@ -168,6 +168,8 @@ pub(crate) struct Ended<'a> {
     pub(crate) definition: Vec<PathBuf>,
     /// Those of them that every build of the project reads.
     pub(crate) settings: Vec<PathBuf>,
+    /// Those of the packages that it said it built.
+    pub(crate) manifests: Vec<PathBuf>,
     /// Files with changes the person had not saved, by their real paths.
     pub(crate) unsaved: &'a [PathBuf],
 }
@@ -204,7 +206,13 @@ impl BuildRecord {
         let file = FileMark::read(program, MAX_PROGRAM_BYTES);
         // What a build script writes into the output folder changes during
         // the build, as it should.
-        let output = program.parent();
+        let own = ended.files.as_deref();
+        let output = program.ancestors().skip(1).find(|folder| is_cache(folder));
+        let output = output.or(program.parent());
+        let result = |path: &Path| match own {
+            Some(own) => own.wrote_to(path),
+            None => output.is_some_and(|o| path.starts_with(o)),
+        };
         let mut doubt = ended.doubt.clone().or_else(|| {
             file.stamp
                 .is_none()
@@ -237,9 +245,9 @@ impl BuildRecord {
             Some(ended.started)
         };
         let mut left = MAX_INPUT_BYTES;
-        let (inputs, definition, manifests) = match provider.build_inputs(program) {
-            Some(found) => (Some(found.files), found.definition, found.manifests),
-            None => (None, Vec::new(), Vec::new()),
+        let (inputs, definition) = match provider.build_inputs(program) {
+            Some(found) => (Some(found.files), found.definition),
+            None => (None, Vec::new()),
         };
         // A script can name a folder, for all that is in it.
         let (folders, inputs) = match inputs {
@@ -251,19 +259,25 @@ impl BuildRecord {
             None => (Vec::new(), None),
         };
         // What the build wrote itself is compared as its result.
-        let own = ended.files.as_deref();
-        let folders: Vec<_> = folders
-            .into_iter()
-            .filter(|folder| !own.is_some_and(|f| f.wrote_to(folder)))
-            .collect();
+        let folders: Vec<_> = folders.into_iter().filter(|f| !result(f)).collect();
+        // Why nothing is said about them although nothing went wrong.
+        let mut unread = None;
+        let mut links = folders.iter().filter_map(|f| exchanged_link(f, limit));
+        if let (Some(_), Some(link)) = (own, links.next()) {
+            changed = Some(name_of(&link));
+        }
         let folders = if let Some(folder) = folders.first() {
             let listed = match own {
                 Some(project) => Listed::of(folders.clone(), project),
                 // The person's builds do not wait for that.
-                None => Err(format!(
-                    "a script of the build names the folder {}, and Sorite does not compare folders for the person's builds",
-                    name_of(folder)
-                )),
+                None => {
+                    let why = format!(
+                        "a script of the build names the folder {}, and Sorite does not compare folders for the person's builds",
+                        name_of(folder)
+                    );
+                    unread = Some(why.clone());
+                    Err(why)
+                }
             };
             match listed {
                 Ok(listed) => {
@@ -286,8 +300,11 @@ impl BuildRecord {
         // A folder that a script names says when to run it again, not what
         // it read there. Of the settings only those count that were in
         // force: a tool looks in more places than it reads from.
-        let known = manifests.iter().filter(|p| ended.definition.contains(p));
-        let read = inputs.iter().flatten().chain(known).chain(&ended.settings);
+        let read = inputs
+            .iter()
+            .flatten()
+            .chain(&ended.manifests)
+            .chain(&ended.settings);
         let read = read
             .filter_map(|path| crate::workspace::canonicalize(path).ok())
             .collect();
@@ -329,6 +346,20 @@ impl BuildRecord {
                 .find(|p| ended.unsaved.contains(&real(p)))
                 .map(|p| format!("the person has unsaved changes in {}", name_of(p)));
         }
+        // By folder: many files are in the same one.
+        let mut asked = std::collections::BTreeMap::new();
+        let mut elsewhere = |path: &Path| {
+            let look = || match own {
+                Some(own) if own.compared_at(path) => None,
+                _ => exchanged(path, limit),
+            };
+            let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+            if link || !path.exists() {
+                return look();
+            }
+            let folder = path.parent().map(Path::to_path_buf);
+            asked.entry(folder).or_insert_with(look).clone()
+        };
         let inputs = inputs.map(|paths| {
             if paths.len() > MAX_INPUTS {
                 doubt.get_or_insert_with(|| {
@@ -342,22 +373,22 @@ impl BuildRecord {
                     let mark = FileMark::read(&path, left);
                     left -= mark.stamp.map_or(0, |s| s.len()).min(left);
                     let written = mark.stamp.and_then(|s| s.changed());
-                    if output.is_some_and(|o| path.starts_with(o)) {
+                    // It can name a file that need not be there.
+                    let gone = mark.stamp.is_none() && !path.exists();
+                    if result(&path) {
                         // Compared as a result.
-                    } else if mark.stamp.is_none() && !path.exists() {
-                        // It can name a file that need not be there. That
-                        // one was not removed meanwhile is known only where
-                        // its folder was compared.
-                        if !own.is_some_and(|f| f.compared_at(&path)) {
-                            doubt.get_or_insert_with(|| {
-                                format!(
-                                    "{} is not there, and Sorite cannot tell whether the build read it",
-                                    name_of(&path)
-                                )
-                            });
-                        }
-                    } else if mark.stamp.is_none() || written > limit {
+                    } else if !gone && (mark.stamp.is_none() || written > limit) {
                         changed.get_or_insert_with(|| name_of(&path));
+                    } else if (gone || own.is_some())
+                        && let Some(place) = elsewhere(&path)
+                    {
+                        doubt.get_or_insert_with(|| {
+                            format!(
+                                "{} changed while the program was built, and Sorite cannot tell whether the build read {} as it is now",
+                                name_of(&place),
+                                name_of(&path)
+                            )
+                        });
                     }
                     (path, mark)
                 })
@@ -366,8 +397,9 @@ impl BuildRecord {
         let seen = if fresh {
             seen
         } else {
-            file.content
-                .filter(|_| doubt.is_none() && changed.is_none() && touched.is_none())
+            file.content.filter(|_| {
+                (doubt.is_none() || doubt == unread) && changed.is_none() && touched.is_none()
+            })
         };
         Self {
             seen,
@@ -579,7 +611,6 @@ mod tests {
             self.names.then(|| BuildInputs {
                 files: vec![folder.join("main.src")],
                 definition: vec![folder.join("build.conf")],
-                manifests: vec![folder.join("build.conf")],
             })
         }
     }
@@ -621,6 +652,7 @@ mod tests {
                     doubt: None,
                     definition: Vec::new(),
                     settings: Vec::new(),
+                    manifests: Vec::new(),
                     unsaved: &[],
                 },
                 &self.program,
@@ -671,6 +703,26 @@ mod tests {
         assert!(found.reason.contains("while"), "{found:?}");
     }
 
+    /// Cleaning the project would not help, so nobody is told to.
+    #[test]
+    fn a_folder_that_a_script_names_stays_the_reason() {
+        let c = Case::new();
+        let folder = c.dir.path().join("main.src");
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        for fresh in [false, true] {
+            let record = c.made(later(), false);
+            let record = if fresh {
+                nothing_to_do(&c, Some(&record))
+            } else {
+                record
+            };
+            let found = c.check(Some(&record));
+            assert_eq!(found.state, ProgramState::Unverifiable);
+            assert!(found.reason.contains("names the folder"), "{found:?}");
+        }
+    }
+
     #[test]
     fn a_program_something_else_wrote_is_told_apart() {
         let c = Case::new();
@@ -699,6 +751,7 @@ mod tests {
             doubt: None,
             definition: Vec::new(),
             settings: Vec::new(),
+            manifests: Vec::new(),
             unsaved: &[],
             files: None,
         };
@@ -753,6 +806,7 @@ mod tests {
             doubt: None,
             definition: vec![helper.clone()],
             settings: Vec::new(),
+            manifests: Vec::new(),
             unsaved: &[],
             files: None,
         };

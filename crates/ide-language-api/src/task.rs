@@ -127,8 +127,12 @@ pub enum ParsedItem {
     /// executable), for debugging and running without guessing paths.
     Artifact(BuildArtifact),
     /// Files the tool says it made in this build, and did not take from an
-    /// earlier one (contract 3.51).
-    Made(Vec<PathBuf>),
+    /// earlier one (contract 3.51), with the manifest of the package they
+    /// are of, if it says so (contract 3.56).
+    Made {
+        files: Vec<PathBuf>,
+        manifest: Option<PathBuf>,
+    },
     /// Files, and folders with all in them, that the tool is done with for
     /// this build, whoever made them (contract 3.51).
     Done(Vec<PathBuf>),

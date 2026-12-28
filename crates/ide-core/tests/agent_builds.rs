@@ -2631,50 +2631,213 @@ fn settings_of_a_package_that_runs_in_the_build_are_not_in_the_program() {
     assert_eq!(report.not_named[0].proposal, idle, "{report:?}");
 }
 
+/// Build `app`, and `then` once the library is done and the script still
+/// runs. The library includes `file`, a path from its source, or the script
+/// names it.
+fn meanwhile(
+    file: &str,
+    by_script: bool,
+    prepare: impl FnOnce(&Path),
+    then: impl FnOnce(&Path),
+) -> AgentBuildReport {
+    let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
+    let mut f = Fixture::new(|root| {
+        prepare(root);
+        let mut named = "build.rs";
+        if by_script {
+            named = file;
+        } else {
+            let path = root.join("helper/src/lib.rs");
+            let text = fs::read_to_string(&path).unwrap();
+            let used = format!("pub const TEXT: &str = include_str!(\"{file}\");\n");
+            fs::write(path, format!("{text}{used}")).unwrap();
+        }
+        fs::write(
+            root.join("app/build.rs"),
+            format!("fn main() {{\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{{app}}/../../{{name}}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {{\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }}\n    println!(\"cargo:rerun-if-changed={named}\");\n    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"),
+        )
+        .unwrap();
+    });
+    let (runs, go) = (beside(&f.root, "RUNS"), beside(&f.root, "GO"));
+    f.approve();
+    let build = f.start();
+    wait(&mut f.ide, "the script", |_| runs.exists());
+    let own = f.own_output();
+    wait(&mut f.ide, "the library", |ide| {
+        files_named(&own, "libhelper-").iter().any(|p| {
+            p.extension().is_some_and(|e| e == "rlib")
+                && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
+        })
+    });
+    then(&f.root);
+    fs::write(&go, "").unwrap();
+    let report = f.end(build);
+    assert_eq!(report.state, "built", "{report:?}");
+    report
+}
+
+/// `text` and one more file in the new folder `folder`.
+fn two_files(folder: &Path, text: &str) {
+    fs::create_dir_all(folder).unwrap();
+    for name in ["text", "other"] {
+        fs::write(folder.join(name), text).unwrap();
+    }
+}
+
 /// Nobody compared the place while the build ran, and afterwards nothing
 /// is there to compare.
 #[test]
 fn a_file_elsewhere_that_goes_while_the_build_runs_leaves_the_program_in_doubt() {
-    for folder in [false, true] {
-        let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
-        let mut f = Fixture::new(|root| {
-            fs::create_dir(beside(root, "data")).unwrap();
-            fs::write(beside(root, "data/text"), "old").unwrap();
-            fs::write(beside(root, "data/other"), "old").unwrap();
-            if !folder {
-                let path = root.join("helper/src/lib.rs");
-                let text = fs::read_to_string(&path).unwrap();
-                let used = "pub const TEXT: &str = include_str!(\"../../../data/text\");\n";
-                fs::write(path, format!("{text}{used}")).unwrap();
-            }
-            let named = if folder {
-                "    println!(\"cargo:rerun-if-changed=../../data\");\n"
-            } else {
-                "    println!(\"cargo:rerun-if-changed=build.rs\");\n"
-            };
-            fs::write(
-                root.join("app/build.rs"),
-                format!("fn main() {{\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{{app}}/../../{{name}}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {{\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }}\n{named}    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"),
-            )
-            .unwrap();
-        });
-        let (runs, go) = (beside(&f.root, "RUNS"), beside(&f.root, "GO"));
-        f.approve();
-        let build = f.start();
-        wait(&mut f.ide, "the script", |_| runs.exists());
-        let own = f.own_output();
-        wait(&mut f.ide, "the library", |ide| {
-            files_named(&own, "libhelper-").iter().any(|p| {
-                p.extension().is_some_and(|e| e == "rlib")
-                    && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
-            })
-        });
-        fs::remove_file(beside(&f.root, "data/text")).unwrap();
-        fs::write(&go, "").unwrap();
-        let report = f.end(build);
-        assert_eq!(report.state, "built", "{report:?}");
+    for (file, by_script) in [("../../../data/text", false), ("../../data", true)] {
+        let report = meanwhile(
+            file,
+            by_script,
+            |root| two_files(&root.parent().unwrap().join("data"), "old"),
+            |root| fs::remove_file(root.parent().unwrap().join("data/text")).unwrap(),
+        );
         assert_ne!(state(&report), ProgramState::Current, "{report:?}");
     }
+}
+
+/// A folder of the project that is not compared goes as a whole.
+#[test]
+fn a_folder_passed_over_that_goes_while_the_build_runs_leaves_the_program_in_doubt() {
+    for folder in ["node_modules", "target"] {
+        let report = meanwhile(
+            &format!("../../{folder}/text"),
+            false,
+            |root| two_files(&root.join(folder), "old"),
+            |root| fs::remove_dir_all(root.join(folder)).unwrap(),
+        );
+        assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
+    }
+}
+
+/// The files in it are older than the build; the folder's own time, or
+/// that of the link that leads there, is not.
+#[cfg(unix)]
+#[test]
+fn a_folder_elsewhere_that_is_exchanged_leaves_the_program_in_doubt() {
+    use std::os::unix::fs::symlink;
+    for (link, by_script) in [(false, false), (true, false), (true, true)] {
+        let prepare = |root: &Path| {
+            let beside = root.parent().unwrap();
+            two_files(&beside.join("one"), "old");
+            two_files(&beside.join("two"), "new");
+            if link {
+                symlink("one", beside.join("data")).unwrap();
+            } else {
+                fs::rename(beside.join("one"), beside.join("data")).unwrap();
+            }
+        };
+        let exchange = |root: &Path| {
+            let beside = root.parent().unwrap();
+            if link {
+                fs::remove_file(beside.join("data")).unwrap();
+                symlink("two", beside.join("data")).unwrap();
+            } else {
+                fs::rename(beside.join("data"), beside.join("one")).unwrap();
+                fs::rename(beside.join("two"), beside.join("data")).unwrap();
+            }
+        };
+        let file = if by_script {
+            "../../data"
+        } else {
+            "../../../data/text"
+        };
+        let report = meanwhile(file, by_script, prepare, exchange);
+        assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    }
+}
+
+/// Nothing changed where a file is that a script names and that is not
+/// there, or where one is that lies elsewhere.
+#[test]
+fn a_file_elsewhere_that_nobody_touches_leaves_the_program_current() {
+    for (file, by_script) in [
+        ("../../../data/text", false),
+        ("../../data/none", true),
+        ("../.git/refs/heads/main", true),
+    ] {
+        let prepare = |root: &Path| {
+            two_files(&root.parent().unwrap().join("data"), "old");
+            fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        };
+        let report = meanwhile(file, by_script, prepare, |_| ());
+        assert_eq!(state(&report), ProgramState::Current, "{file}: {report:?}");
+    }
+}
+
+/// A file of a package can be used without the package.
+#[test]
+fn the_manifest_of_a_package_that_was_not_built_is_not_in_the_program() {
+    let mut f = Fixture::new(|root| {
+        fs::create_dir_all(root.join("tool/src")).unwrap();
+        fs::write(
+            root.join("tool/Cargo.toml"),
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("tool/src/lib.rs"), "").unwrap();
+        fs::write(root.join("tool/notes.txt"), "notes").unwrap();
+        let change = |rel: &str, from: &str, to: &str| {
+            let text = fs::read_to_string(root.join(rel)).unwrap();
+            assert!(text.contains(from), "{text}");
+            fs::write(root.join(rel), text.replace(from, to)).unwrap();
+        };
+        change("Cargo.toml", "\"shape\"]", "\"shape\", \"tool\"]");
+        let entry = "\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n";
+        fs::write(root.join("Cargo.lock"), format!("{LOCK}{entry}")).unwrap();
+        let path = root.join("helper/src/lib.rs");
+        let text = fs::read_to_string(&path).unwrap();
+        let used = "pub const NOTES: &str = include_str!(\"../../tool/notes.txt\");\n";
+        fs::write(path, format!("{text}{used}")).unwrap();
+    });
+    let idle = propose(&mut f, "tool/Cargo.toml", "# changed\n");
+    let used = propose(&mut f, "helper/Cargo.toml", "# changed\n");
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(report.includes, [used], "{report:?}");
+    assert_eq!(report.not_named[0].proposal, idle, "{report:?}");
+}
+
+/// The program of an example lies beside what the script wrote for it, not
+/// above.
+#[test]
+fn an_example_with_generated_code_is_known() {
+    let example = |project: &str| {
+        let mut c = RunConfiguration::new("show", "show", RunKind::Launch);
+        c.project = Some(project.to_owned());
+        c.program = Some(format!(
+            "target/debug/examples/show{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        vec![c]
+    };
+    let prepare = |root: &Path| {
+        generating(root);
+        fs::create_dir_all(root.join("app/examples")).unwrap();
+        fs::copy(
+            root.join("app/src/main.rs"),
+            root.join("app/examples/show.rs"),
+        )
+        .unwrap();
+    };
+    let mut f = Fixture::chartered(RUN, prepare, example);
+    let start = |f: &mut Fixture| f.ide.agent_build_run(&f.cx, "show").unwrap();
+    let id = match start(&mut f) {
+        AgentBuildStart::Reading { approval } | AgentBuildStart::Waiting { approval } => approval,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(f.read(id).state, BuildApprovalState::Waiting);
+    let session = f.session();
+    assert!(f.ide.approve_agent_build(session, id, 5, 10));
+    let AgentBuildStart::Started { build } = start(&mut f) else {
+        panic!("not started")
+    };
+    let report = f.end(build);
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
 }
 
 /// What a script names below its own output folder is a result.

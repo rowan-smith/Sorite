@@ -88,11 +88,7 @@ impl FolderMark {
     /// When something was last put into it or taken out.
     fn changed(&self) -> Option<std::time::SystemTime> {
         #[cfg(unix)]
-        {
-            let seconds = std::time::Duration::from_secs(self.unix.2.try_into().ok()?);
-            let rest = std::time::Duration::from_nanos(self.unix.3.try_into().ok()?);
-            std::time::UNIX_EPOCH.checked_add(seconds + rest)
-        }
+        return unix_time(self.unix.2, self.unix.3);
         #[cfg(not(unix))]
         self.times.1
     }
@@ -202,7 +198,7 @@ const TOOL_FOLDERS: [&str; 6] = [
 /// Whether `folder` has the mark of a cache, whose text is agreed
 /// (<https://bford.info/cachedir/>). The name of the file alone says
 /// nothing.
-fn is_cache(folder: &Path) -> bool {
+pub(crate) fn is_cache(folder: &Path) -> bool {
     const MARK: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
     let mut begin = [0; MARK.len()];
     let path = folder.join("CACHEDIR.TAG");
@@ -363,6 +359,51 @@ impl Inputs {
     }
 }
 
+/// What changed after `when` on the way to `path`, which nobody compared
+/// then: the folder it is in, or would be in, or a link that leads there.
+/// What was exchanged as a whole has new times itself, whatever the files
+/// in it say. One that was exchanged further up does not show.
+pub(crate) fn exchanged(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+    if let Some(link) = exchanged_link(path, when) {
+        return Some(link);
+    }
+    let real = crate::workspace::canonicalize(path).ok();
+    let places = [Some(path), real.as_deref()];
+    places.into_iter().flatten().find_map(|path| {
+        let folder = path.ancestors().skip(1).find(|p| p.is_dir())?;
+        let changed = FolderMark::of(folder).and_then(|mark| mark.changed());
+        changed
+            .is_none_or(|t| Some(t) > when)
+            .then(|| folder.to_owned())
+    })
+}
+
+/// A link on the way to `path` that was made after `when`.
+pub(crate) fn exchanged_link(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+    let new = |path: &&Path| {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_symlink() && link_changed(&m).is_none_or(|t| Some(t) > when))
+    };
+    path.ancestors().find(new).map(Path::to_path_buf)
+}
+
+fn link_changed(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        unix_time(meta.ctime(), meta.ctime_nsec())
+    }
+    #[cfg(not(unix))]
+    meta.modified().ok()
+}
+
+#[cfg(unix)]
+fn unix_time(seconds: i64, rest: i64) -> Option<std::time::SystemTime> {
+    let seconds = std::time::Duration::from_secs(seconds.try_into().ok()?);
+    let rest = std::time::Duration::from_nanos(rest.try_into().ok()?);
+    std::time::UNIX_EPOCH.checked_add(seconds + rest)
+}
+
 /// Folders that a build tool named among what it read, with their files.
 #[derive(Debug, Clone)]
 pub(crate) struct Listed {
@@ -425,6 +466,10 @@ impl Listed {
 pub(crate) struct ProjectFiles {
     folders: Folders,
     inputs: Inputs,
+    /// The real places of its folders.
+    compared: BTreeSet<PathBuf>,
+    /// What was passed over before the build or after it.
+    passed_over: BTreeSet<PathBuf>,
     /// Where the build wrote, and what it ended with there.
     output: PathBuf,
     results: Seal,
@@ -439,13 +484,20 @@ impl ProjectFiles {
     /// Whether the folder that `path` is or would be in was compared while
     /// the build ran, so that a file that came or went there was seen.
     pub(crate) fn compared_at(&self, path: &Path) -> bool {
-        let folder = path.ancestors().find(|p| p.is_dir());
-        let real = folder.and_then(|f| crate::workspace::canonicalize(f).ok());
-        real.is_some_and(|real| {
-            let mut all = self.inputs.folders.keys();
-            self.inputs.folders.contains_key(&real)
-                || all.any(|f| crate::workspace::canonicalize(f).is_ok_and(|f| f == real))
-        })
+        let Some(folder) = path.ancestors().find(|p| p.is_dir()) else {
+            return false;
+        };
+        let Ok(real) = crate::workspace::canonicalize(folder) else {
+            return false;
+        };
+        // A folder that was passed over can go without a word about it.
+        let below = path.strip_prefix(folder).ok();
+        let first = below.and_then(|rest| rest.components().next());
+        self.compared.contains(&real)
+            && !first.is_some_and(|name| {
+                let (here, there) = (folder.join(name), real.join(name));
+                self.passed_over.contains(&here) || self.passed_over.contains(&there)
+            })
     }
 
     /// Whether `path` is the file the build left, going by `stamp`.
@@ -760,7 +812,11 @@ impl AgentOutput {
                 in_project(&path, folders)
             ));
         }
+        let real = |folder: &PathBuf| crate::workspace::canonicalize(folder).ok();
+        let both = inputs.folders.values().chain(is.folders.values());
         Ok(ProjectFiles {
+            compared: is.folders.keys().filter_map(real).collect(),
+            passed_over: both.flat_map(|f| f.passed_over.keys().cloned()).collect(),
             folders: folders.clone(),
             inputs: is,
             output: self.path.clone(),

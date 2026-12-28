@@ -49,12 +49,12 @@ Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
 
 ## Design (tried on 2026-12-28)
 
-[ADR 0118, every build starts from nothing](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.55, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
+[ADR 0118, every build starts from nothing](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.56, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
 
 The independent review of 2026-12-28 found 14 points, five of them serious; the corrected design is in the same places ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review)).
 
 Left:
 
 1. The new tests on Windows (extended run).
-2. A sixth independent review, of what changed after the fifth: that one found the design sound and seven points in what a result says ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-5)).
+2. A seventh independent review, of what changed after the sixth: that one found the design sound and seven points left ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-6)).
 3. The card: turn it on or not; whether agent **test runs**, which product builds have, are built from nothing too, at the price of a full build for each run.

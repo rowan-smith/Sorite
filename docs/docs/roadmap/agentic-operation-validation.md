@@ -1510,7 +1510,23 @@ These corrections were reviewed next, and R1 and R2 were not fully closed by the
 | N6 | P3 | False doubt with the linkers `gold` and `bfd` and with a script that names its own output folder; a wrong reason for a missing file | `only_known_linkers_outside_the_project_are_linkers`, `a_script_that_names_its_own_output_leaves_the_program_current` |
 | N7 | P3 | From reading: a script can choose a linker itself; `LINK.EXE` was not recognised | The first is a [stated limit](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open), the second is corrected |
 
-It also named statements in ADR 0118 and in the architecture page that said more than is true; they are corrected. The four new tests in `agent_builds.rs` and the corrected one for a named folder fail on `432c3d10`. After the corrections, 68 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. **These corrections have not been reviewed.**
+It also named statements in ADR 0118 and in the architecture page that said more than is true; they are corrected. The four new tests in `agent_builds.rs` and the corrected one for a named folder fail on `432c3d10`. After the corrections, 68 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. These corrections were reviewed next.
+
+### Sixth review of the revised design {#ag-020-reuse-review-6}
+
+2026-12-28, by a sixth separate agent session that had not written the code, on `f9ec1a24`. **Verdict: not ready to be turned on; the remaining work is small.** The empty folder, the comparison of results and of the project, and the four separate statements held. N1, N4, N5 and N7 of the fifth review are closed, N2, N3 and N6 were open in part. All seven points were shown with real Cargo workspaces. Those marked * have a test that failed on `f9ec1a24`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| S1* | P1, needs a race | A file in a folder that is not compared (`node_modules`, `target`): when the whole folder went while the build ran, the program was *current* | *Not known*. `a_folder_passed_over_that_goes_while_the_build_runs_leaves_the_program_in_doubt` |
+| S2* | P1, needs a race | A folder outside the project, or a link to it, exchanged while the build ran: *current*, because the new files are old | The time of the folder and of the links on the way counts. `a_folder_elsewhere_that_is_exchanged_leaves_the_program_in_doubt` |
+| S3* | P1, limited effect | The manifest of a package that is not in the build counted as contained when one of its files is used | Only manifests of packages that Cargo says it built. `the_manifest_of_a_package_that_was_not_built_is_not_in_the_program` |
+| S4* | P2 | An example with generated code was always *out of date* | What the build wrote is found by the build's folder, not by the program's; in the person's builds by the folder's cache mark. `an_example_with_generated_code_is_known` |
+| S5* | P3 | A file that a script names and that is never there left the program *not known* | It does so only when something changed where it would be. `a_file_elsewhere_that_nobody_touches_leaves_the_program_current` |
+| S6 | P3 | Comparing folders outside the project took 7 s for 2,000 folders on each side | The project's folders are worked out once |
+| S7 | P3 | A person was told to clean the project when a script names a folder, which does not help | The first reason stays. `a_folder_that_a_script_names_stays_the_reason` |
+
+The statements it found untrue in ADR 0118 and in the architecture page are corrected. After the corrections, 73 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. S6 was not measured again. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1531,7 +1547,7 @@ It also named statements in ADR 0118 and in the architecture page that said more
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 70 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 75 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

@@ -1560,10 +1560,6 @@ pub(crate) fn inputs(program: &Path) -> Option<BuildInputs> {
     }
     (!found.is_empty()).then(|| BuildInputs {
         definition: definition_of(&found),
-        manifests: packages_of(&found)
-            .into_iter()
-            .map(|package| package.join("Cargo.toml"))
-            .collect(),
         files: found,
     })
 }

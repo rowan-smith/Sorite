@@ -1227,13 +1227,15 @@ fn made(value: &Value) -> Option<ParsedItem> {
         return None;
     }
     let files = value.get("filenames")?.as_array()?;
-    Some(ParsedItem::Made(
-        files
+    let manifest = value.get("manifest_path").and_then(Value::as_str);
+    Some(ParsedItem::Made {
+        files: files
             .iter()
             .filter_map(Value::as_str)
             .map(PathBuf::from)
             .collect(),
-    ))
+        manifest: manifest.map(PathBuf::from),
+    })
 }
 
 /// What a build script wrote; Cargo does not say whether it ran just now.
@@ -1986,7 +1988,7 @@ log = { version = "0.4", optional = true }
             matches!(&items[3], ParsedItem::Artifact(a) if a.executable == Path::new("/w/target/debug/demo") && !a.test)
         );
         assert!(
-            matches!(&items[2], ParsedItem::Made(files) if files.iter().any(|f| f.ends_with("demo")))
+            matches!(&items[2], ParsedItem::Made { files, manifest: Some(m) } if files.iter().any(|f| f.ends_with("demo")) && m == Path::new("/w/Cargo.toml"))
         );
         assert!(matches!(&items[4], ParsedItem::Malformed(_)));
         let tests: Vec<_> = items[5..]
@@ -2033,7 +2035,13 @@ log = { version = "0.4", optional = true }
             made(&line)
         };
         let files = vec![PathBuf::from("/w/liba.rlib")];
-        assert_eq!(library(false), Some(ParsedItem::Made(files)));
+        assert_eq!(
+            library(false),
+            Some(ParsedItem::Made {
+                files,
+                manifest: None
+            })
+        );
         assert_eq!(library(true), None);
         let script = serde_json::json!({"reason": "build-script-executed", "out_dir": "/w/out"});
         assert_eq!(made(&script), None);

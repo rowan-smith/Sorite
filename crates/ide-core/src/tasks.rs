@@ -233,6 +233,8 @@ struct RunInner {
     agent: Option<AgentStart>,
     /// Files its build tool said it made.
     made: Vec<PathBuf>,
+    /// The manifests of the packages it said it built.
+    manifests: BTreeSet<PathBuf>,
     /// A message of the tool was too long to be read.
     cut: bool,
     /// The same and more, as they were when it said that they were done.
@@ -884,6 +886,7 @@ impl Ide {
                 launch: None,
                 agent: None,
                 made: Vec::new(),
+                manifests: BTreeSet::new(),
                 cut: false,
                 done: Done::default(),
                 in_place: Vec::new(),
@@ -2802,6 +2805,7 @@ fn record_programs(
             .flat_map(|d| &d.settings)
             .cloned()
             .collect(),
+        manifests: lock(&run.inner).manifests.iter().cloned().collect(),
     };
     let known = lock(records).clone();
     let made = artifacts
@@ -3490,7 +3494,10 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
         }
         return;
     }
-    if let ParsedItem::Made(files) = item {
+    if let ParsedItem::Made { files, manifest } = item {
+        if inner.manifests.len() < MAX_MADE {
+            inner.manifests.extend(manifest);
+        }
         if agent {
             inner.done.note(&files);
         }
@@ -3549,7 +3556,7 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
         }
         ParsedItem::Artifact(_)
         | ParsedItem::Discovered(_)
-        | ParsedItem::Made(_)
+        | ParsedItem::Made { .. }
         | ParsedItem::Done(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;

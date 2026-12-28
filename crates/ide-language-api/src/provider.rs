@@ -138,9 +138,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// vouch for its program ([`crate::build_definition::BuildResults::doubt`]).
 /// 3.54 has it name the settings that the tool reads for every build
 /// ([`crate::build_definition::BuildDefinition::settings`]).
-/// 3.55 has it name the manifests that a program was built with, apart from
-/// those that could count
-/// ([`crate::build_definition::BuildInputs::manifests`]).
+/// 3.55 had it name the manifests that a program was built with; since 3.56
+/// the parser does, from the tool's own words
+/// ([`crate::task::ParsedItem::Made`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -149,7 +149,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 55);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 56);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
