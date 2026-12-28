@@ -147,7 +147,7 @@ python3 tools/perf/bench.py summary docs/docs/roadmap/data/phase-4h-001-baseline
 | At least ten rounds in turns for a comparison | `compare`, `memory` and both older pairs |
 | Regressions of EM-016 as workloads | [The pair `1f90c9d7` and `ef92b1c5`](#p4h-001-memory) |
 | The 6 MiB between AG-001 and P4-022 | [The pair `aa3c4b68` and `ab353cfe`](#p4h-001-memory) |
-| The two builds of Phase 3 039 | Entry `webview_039`, taken by P4H-008 |
+| The two builds of Phase 3 039 | Entry `webview_039`; not measured again, see [P4H-008](#p4h-008-limits) |
 
 ### Unified interface {#p4h-001-ui}
 
@@ -560,3 +560,94 @@ No view was added and the look of the tab bar is unchanged.
 - **Three lists that are made again for each picture** (test projects, dependency projects, run targets) were seen in the recording: P4H-011.
 - **The agents' and skills' pages** were not measured on their own: P4H-011, with the other caches.
 - Windows, macOS and a machine with a graphics processor: not measured.
+
+## P4H-008: the browser engine of previews {#p4h-008}
+
+2026-12-28, on the VM of [P4H-001](#p4h-001-conditions), WebKitGTK 2.52.6. The main window has no browser engine any more ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), so this package looked at the one that is left: the host of a Markdown preview or an extension's panel.
+
+- **Nothing in the engine is changed.** The one setting that helps was tried and rejected.
+- **A preview that stays open costs nothing** once its scroll bar has faded.
+- **Opening one takes 0.21 s here**, of which Sorite has 0.03 s and the engine the rest.
+
+### Where the start goes {#p4h-008-start}
+
+Medians of 40 starts of the release build, with a session bus. The times are from marks in a build made for this and not kept.
+
+| Until | After | What happens |
+|---|---|---|
+| The greeting | 24 ms | Loading the program and its libraries; trying the sandbox |
+| The engine's view exists | 102 ms | The connection to the display; 50 ms are the graphics library, which is loaded although the host draws without a graphics processor |
+| The page is asked for | 177 ms | The engine starts the page's process in its sandbox |
+| **The page is loaded** | **187 ms** | |
+| Shown in the workbench | 213 ms | 99 openings in a window; the first took 231 ms |
+
+The 0.3 s of P4H-004 were measured without a session bus: GTK then starts one itself. A desktop always has one.
+
+### The setting that was rejected {#p4h-008-rejected}
+
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` keeps the graphics library out of the host.
+
+| | Without | With |
+|---|---|---|
+| Page loaded, median of 40 starts | 187 ms | **137 ms** |
+| Starts over 0.6 s | 0 of 40 | **5 of 40** |
+| Memory of the host's own process | 83 MiB | 60 MiB |
+| A page that animates a change of itself | works | **the host crashes** ([WebKit 324730](https://bugs.webkit.org/show_bug.cgi?id=324730), seen here with a panel) |
+
+One start in eight that waits half a second longer is worse than 50 ms, and an extension's panel could end its own host. The mild form of the setting (`WEBKIT_DMABUF_RENDERER_FORCE_SHM`) does not crash and saves nothing. Turning compositing off by its variable took 654 ms.
+
+### While a preview is open {#p4h-008-idle}
+
+`tools/perf/preview_host.py`, the host and its engine's processes together:
+
+| After the page was loaded | Processor time |
+|---|---|
+| Up to 2 s | 5 ms per second |
+| 2 to 6 s | 40 ms per second: the scroll bar, which GTK shows and fades once |
+| After 6 s | **0** (under half a millisecond per second) |
+
+No caret blinks, because nothing in the page can be edited. The workbench adds one question every two seconds while a preview is shown, and ends a host that was hidden for a minute.
+
+### Windows and macOS {#p4h-008-other}
+
+From run [52180625895](https://github.com/rowan-smith/sorite/actions/runs/52180625895), on hosted virtual machines, 100 openings in the window each:
+
+| | First | Later, median | Added memory while open | 30 s after closing |
+|---|---|---|---|---|
+| Windows, WebView2 | 7.2 s | 0.91 s | 110 to 121 MiB | at most 0.7 MiB more |
+| macOS, WKWebView | 4.1 s | 1.5 s | 126 to 133 MiB | less than before |
+
+What part of it is the engine's was not measured before. CI now runs `preview_host.py` in the *Preview host* job of all three systems, with the time while idle.
+
+### Also corrected {#p4h-008-also}
+
+**A text search by an agent** read up to 32 MiB of files. Near that limit it passed over each file that did not fit in what was left, and said that these were "larger than 256 KiB". On this repository that were 717 files, of which most are small. It now stops at the limit and says so.
+
+### Requirement to evidence {#p4h-008-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Each engine, idle and with figures | WebKitGTK above; the others by the new step in CI |
+| Supported settings tried | [Above](#p4h-008-rejected). Nothing was adopted |
+| Security settings unchanged | The host's code is unchanged |
+| Accessibility, input, caret after a change | No change to test |
+| No preview process kept warm | Unchanged ([ADR 0044](../adr/0044-native-workbench-and-editor.md) rule 5) |
+| The search of agents | `agent_scans.rs`: `a_search_that_reaches_its_limit_stops_and_blames_no_file` |
+
+### Unified interface {#p4h-008-ui}
+
+No view was added or changed.
+
+### Sorite through its own CLI {#p4h-008-cli}
+
+Session 38 on this repository, five calls, 56 s of waiting, 2 KiB of answers. The question: who starts a preview host, and what ends it?
+
+- The symbol index named the type in 0.1 s; two text searches named both places that start a host and the one that sets the hidden limit, in 0.3 s each.
+- **The same searches showed the wrong count of large files**, which led to the correction above.
+- *Open for analysis* with `wait` came back after 45 s with "still loading", and *References* was refused for the same reason. The text search had answered by then. This is the second session in a row; the time a large Rust project needs is P4H-010's.
+
+### Not done, and where it goes {#p4h-008-limits}
+
+- **The two WebView builds of Phase 3 039** were not measured again. That build is frozen ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)); their earlier comparison stays the record.
+- **Typing with the engine's caret**: only in the frozen build.
+- **A machine with a graphics processor, and physical Windows and macOS machines**: not measured.

@@ -340,7 +340,7 @@ not_run = "Measured by the soak test (crates/ide-core/tests/soak.rs, SORITE_SOAK
 
 [webview_039]
 covers = "the two WebView builds of Phase 3 039 (4afa07d6 and 2bbe6e47)"
-not_run = "Named baselines for P4H-008: the driver of the WebView app is apps/desktop-web/scripts/compare.py, and their figures are in docs/docs/roadmap/data/phase-3-039-ab.json."
+not_run = "That build is frozen (ADR 0098) and P4H-008 did not measure it again: the driver of the WebView app is apps/desktop-web/scripts/compare.py, and their figures are in docs/docs/roadmap/data/phase-3-039-ab.json."
 
 [physical]
 covers = "physical hardware, Windows and macOS"

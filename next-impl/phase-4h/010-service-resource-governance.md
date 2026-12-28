@@ -156,3 +156,8 @@ From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 - Unload language services when memory is short, not only when idle (P4-010).
 - csharp-ls misses references of other target frameworks on Windows; compare a second server for more languages than C# (P4-042).
 - Memory of language servers and the time until they answer after a cold start are a priority of the owner.
+
+## From P4H-007 and P4H-008
+
+- Language servers keep every open file in their own memory, also with hundreds of tabs.
+- rust-analyzer needs more than 45 s on this repository until it answers. Two sessions through the CLI in a row waited in vain.

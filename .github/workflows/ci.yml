@@ -1833,6 +1833,21 @@ jobs:
         # the host and ended with it. Both: no page script, the hostile
         # panel page reaches nothing, nothing kept between hosts.
         run: cargo test --locked -- --ignored --nocapture
+      - name: Start and idle cost of the host by itself (engineering evidence, not hardware)
+        # P4H-008: the debug build, as the time is the engine's.
+        working-directory: .
+        run: |
+          py="$(command -v python3 || command -v python)"
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          with=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            with=(xvfb-run -a dbus-run-session --)
+          else
+            "$py" -m venv "$RUNNER_TEMP/venv"
+            if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+            "$py" -m pip install --quiet psutil
+          fi
+          "${with[@]}" "$py" tools/perf/preview_host.py "apps/preview-host/target/debug/sorite-preview-host$exe"
       - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
         # A manual run with dev builds takes this measurement in the native
         # dev build jobs instead, on the release build they make anyway:

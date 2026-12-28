@@ -140,6 +140,31 @@ fn a_search_says_that_it_left_large_files_out() {
     }
 }
 
+/// P4H-008, seen through the development adapter: near the limit for all
+/// files, each file that no longer fitted was passed over and called
+/// larger than 256 KiB.
+#[test]
+fn a_search_that_reaches_its_limit_stops_and_blames_no_file() {
+    let mut f = fixture(|root| {
+        fs::create_dir(root.join("many")).unwrap();
+        let text = "x\n".repeat(100_000);
+        for n in 0..180 {
+            fs::write(root.join(format!("many/f{n:03}.txt")), &text).unwrap();
+        }
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let found = run(&mut s, 1, SEARCH, json!({"query": "absent"})).unwrap();
+    assert!(
+        found.content.contains("byte limit") && !found.content.contains("larger than"),
+        "{}",
+        found.content
+    );
+}
+
 #[test]
 fn search_reads_open_documents_as_edited() {
     let mut f = fixture(|_| {});

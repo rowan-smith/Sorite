@@ -1489,15 +1489,14 @@ impl ScanJob {
                                         max_items,
                                     ),
                                     None => {
-                                        let left =
-                                            MAX_SEARCH_TOTAL_BYTES.saturating_sub(bytes_read);
-                                        if left == 0 {
+                                        if bytes_read >= MAX_SEARCH_TOTAL_BYTES {
                                             limited = Some("stopped after reading the byte limit");
                                             return Visit::Stop;
                                         }
-                                        let limit =
-                                            usize::try_from(MAX_SEARCH_FILE_BYTES.min(left))
-                                                .unwrap_or(usize::MAX);
+                                        // The file's own limit, not what is left
+                                        // of the total: a refusal then always
+                                        // means that the file is too large.
+                                        let limit = MAX_SEARCH_FILE_BYTES as usize;
                                         match files.read(rel, limit, &stopped) {
                                             Ok(bytes) => {
                                                 bytes_read += bytes.len() as u64;
