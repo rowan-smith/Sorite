@@ -732,6 +732,12 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 
 **Two tests on Windows: the tests.** One opened a folder in a way Windows refuses, the other compared a path in Windows' long form with the short one that Cargo gets. Both are new tests of AG-020. The first now opens folders as Windows wants it, so it checks the rule there too.
 
+**An icon could end Sorite: product.** Extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116) on `432c3d10` ran out of stack while it tried random changes to pack icons.
+
+- *Cause.* A path that is closed some thousands of times in a row (`zzzz…`). `svgtypes` 0.16.2, which reads paths for the renderer, calls itself once more for each close that changes nothing. Sorite's own check allowed up to 32,768 commands. An icon pack of an extension could therefore end the whole program, not only its own icon.
+- *Reproduced* with the run's seed at the same place, and with that one icon alone.
+- *Correction.* An icon that closes a path more than 64 times in a row is refused (`counts_are_bounded` in `ide-svg`, with 9,000 of them). The run's two million inputs pass with the same seed.
+
 **The AI workbench opened in 57.8 ms on Windows, the limit is 50: unresolved.** The test measures the first use on the main thread in a debug build. Here it takes 0.6 ms. What it does is look for kept conversations, start one thread and wake two built-in extensions; it writes nothing. The same code passed in the four extended runs before. A busy machine would explain it and nothing shows it, so it is not called that. The limit stays, and the test now says which part took how long.
 
 **The frozen WebView kept 166 MiB after 20 large files, the limit is 80: unresolved.**

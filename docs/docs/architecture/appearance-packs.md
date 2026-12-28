@@ -323,7 +323,7 @@ All third-party manifests, mapping files and assets are untrusted.
 
 - **Paths**: relative, normalised, inside the package root, no `..`, no absolute paths, no symlinks (refused at install and checked again when opened), at most 256 bytes, `.svg` only.
 - **Package limits** (refused, never truncated): mapping file 1 MiB; 8 192 entries across all tables; 2 048 assets; appearance data 16 MiB per package.
-- **Document limits**: file 64 KiB; `viewBox` and declared size at most 1 024 units; 4 096 elements; nesting depth 16; 32 768 path commands; 65 536 segments after flattening curves; attribute value 16 KiB; 32 gradient stops.
+- **Document limits**: file 64 KiB; `viewBox` and declared size at most 1 024 units; 4 096 elements; nesting depth 16; 32 768 path commands; a path closed at most 64 times in a row; 65 536 segments after flattening curves; attribute value 16 KiB; 32 gradient stops.
 - **Reference expansion**: `href` only to a local `#id` from a gradient (inheriting stops or attributes) or a `clip-path`; chains at most 4 deep, at most 64 references per document, no cycles. `use` and `symbol` are refused, so no element is ever instantiated more than once.
 - **Transformed geometry**: transforms must be finite and invertible, with scale factors between 1/1 000 and 1 000; the transformed bounding box of every element must stay within four times the `viewBox`; stroke widths at most the `viewBox` size. Anything outside is refused.
 - **Decoded memory**: a raster is at most 128 × 128 pixels (64 KiB RGBA); a parsed tree is accounted for by node and segment counts against the parse cache.

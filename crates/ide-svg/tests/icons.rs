@@ -223,6 +223,14 @@ fn counts_are_bounded() {
         r#"<path d="M0 0{}"/>"#,
         "a1 1 0 0 0 1 1".repeat(900)
     )));
+    // Each took a piece of the stack.
+    let closed = |times: usize| svg(&format!(r#"<path d="M0 0h9v9{}"/>"#, "z".repeat(times)));
+    assert_eq!(
+        refused(&closed(9000)),
+        "closes a path more than 64 times in a row"
+    );
+    refused(&closed(65));
+    Icon::parse(closed(64).as_bytes()).unwrap();
     let stops = r#"<stop offset="0"/>"#.repeat(33);
     refused(&svg(&format!(
         r#"<linearGradient id="a">{stops}</linearGradient>"#

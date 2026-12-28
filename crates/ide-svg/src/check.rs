@@ -7,8 +7,8 @@ use resvg::usvg::roxmltree::{Document, Node, NodeType};
 use svgtypes::{PathParser, PathSegment, Transform};
 
 use crate::{
-    Load, MAX_CHAIN, MAX_COMMANDS, MAX_DEPTH, MAX_ELEMENTS, MAX_REFERENCES, MAX_SEGMENTS,
-    MAX_STOPS, MAX_VALUE, MAX_VIEW, Refusal,
+    Load, MAX_CHAIN, MAX_CLOSES, MAX_COMMANDS, MAX_DEPTH, MAX_ELEMENTS, MAX_REFERENCES,
+    MAX_SEGMENTS, MAX_STOPS, MAX_VALUE, MAX_VIEW, Refusal,
 };
 
 const SVG: &str = "http://www.w3.org/2000/svg";
@@ -406,9 +406,19 @@ impl Checker {
     /// The segments of path data.
     fn path(&mut self, data: &str) -> Result<u64, Refusal> {
         let mut segments = 0;
+        let mut closes = 0;
         for segment in PathParser::from(data) {
             self.command()?;
             let segment = segment.map_err(|_| Refusal::new("has path data that cannot be read"))?;
+            closes = match segment {
+                PathSegment::ClosePath { .. } => closes + 1,
+                _ => 0,
+            };
+            if closes > MAX_CLOSES {
+                return Err(Refusal::new(format!(
+                    "closes a path more than {MAX_CLOSES} times in a row"
+                )));
+            }
             let (numbers, count): ([f64; 6], u64) = match segment {
                 PathSegment::MoveTo { x, y, .. } | PathSegment::LineTo { x, y, .. } => {
                     ([x, y, 0.0, 0.0, 0.0, 0.0], 1)

@@ -27,6 +27,10 @@ pub const MAX_ELEMENTS: usize = 4096;
 pub const MAX_DEPTH: usize = 16;
 /// Path commands over the document.
 pub const MAX_COMMANDS: usize = 32_768;
+/// Times in a row that a path may be closed. The renderer's reader goes one
+/// level deeper for each that changes nothing, and has no bound of its own:
+/// some thousands of them would end the program.
+pub const MAX_CLOSES: usize = 64;
 /// Line segments after curves are flattened, over the document.
 pub const MAX_SEGMENTS: usize = 65_536;
 /// Longest attribute value.
