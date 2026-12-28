@@ -6565,10 +6565,11 @@ fn an_agents_build_is_approved_from_the_agents_window() {
             "Cargo.lock",
             "version = 4\n\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n",
         ),
-        // The build lasts until the test has seen it run.
+        // The build lasts until the test has seen it run. A file that the
+        // script named in one piece would be compared as part of it.
         (
             "build.rs",
-            "fn main() {\n    while !std::path::Path::new(\"go\").exists() {\n        std::thread::sleep(std::time::Duration::from_millis(10));\n    }\n}\n",
+            "fn main() {\n    while !std::path::Path::new(&format!(\"../{}\", \"go\")).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(10));\n    }\n}\n",
         ),
         ("src/main.rs", "fn main() {}\n"),
     ] {
@@ -6672,9 +6673,10 @@ fn an_agents_build_is_approved_from_the_agents_window() {
     };
     wait_for_label_containing(&mut h, "Build of Shop: running");
     h.get_by_label("Stop Build");
-    // A folder: a file that the script names would be a part of the build
-    // that changed.
-    fs::create_dir(f.root.join("go")).unwrap();
+    // Beside the project: anything new in it while it is built leaves the
+    // program in doubt. A run is shown as running before the project is
+    // compared, so inside it this went well only when it came first.
+    fs::write(f.root.parent().unwrap().join("go"), "").unwrap();
     wait_until(&mut h, "the build", |app| {
         app.ide.agent_build_settled(session, build)
     });

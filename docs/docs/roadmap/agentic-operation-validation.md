@@ -1526,13 +1526,30 @@ It also named statements in ADR 0118 and in the architecture page that said more
 | S6 | P3 | Comparing folders outside the project took 7 s for 2,000 folders on each side | The project's folders are worked out once |
 | S7 | P3 | A person was told to clean the project when a script names a folder, which does not help | The first reason stays. `a_folder_that_a_script_names_stays_the_reason` |
 
-The statements it found untrue in ADR 0118 and in the architecture page are corrected. After the corrections, 73 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. S6 was not measured again. **These corrections have not been reviewed.**
+The statements it found untrue in ADR 0118 and in the architecture page are corrected. After the corrections, 73 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. These corrections were reviewed next, which found S1 and S2 open in part.
+
+### Seventh review of the revised design {#ag-020-reuse-review-7}
+
+2026-12-28, by a seventh separate agent session that had not written the code, on `8358da40`. **Verdict: not ready to be turned on, but close; none of it needs a redesign.** S3 to S7 of the sixth review are closed. It measured S6 again: 4,000 folders on each side take 0.74 s for the whole build. V1 to V5 were shown with real Cargo workspaces. Those marked * have a test that failed on `8358da40`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| V1* | P1, narrow race | A link that leads through another link, which is switched while the build runs: *current* | Every link on the way counts. `a_link_behind_a_link_that_is_exchanged_leaves_the_program_in_doubt` |
+| V2* | P1, narrow race | `node_modules` exchanged as a whole while the build ran: *current* | *Not known* when it is another folder afterwards, or when one between it and the file changed. `a_folder_passed_over_that_is_exchanged_leaves_the_program_in_doubt` |
+| V3* | P2, new since the sixth review | A script that names `.git/HEAD` and runs `git status` left the program *not known* at every build | The file's own time is enough there on Linux. `a_lock_that_git_makes_for_a_moment_leaves_the_program_current` |
+| V4* | P3 | A folder with the mark of a cache went while `target/` appeared: *current* | *Not known*. `a_cache_that_goes_while_the_build_runs_leaves_the_program_in_doubt` |
+| V5 | P3 | ADR 0118 was wrong about the manifests of vendored packages | Corrected |
+| V6 | P3 | From reading, the person's builds only: a project inside a folder with the mark of a cache had its sources taken for results | A cache that holds the project is not the output. `sources_in_a_cache_are_no_results` |
+
+After the corrections, 77 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
 - `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
 - `6df00fca`, extended run [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140): all agent build tests passed on Windows and Linux.
 - `24a588e8`, extended run [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150): all tests that build with Cargo passed on Windows and Linux. Two new unit tests failed on Windows, both through mistakes of their own ([record](./phase-4h-validation.md#p4h-008-ci)).
+
+- `432c3d10`, extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116): all tests that build with Cargo passed on Windows and Linux. One window test failed on macOS through a mistake of its own ([record](./phase-4h-validation.md#p4h-008-ci)).
 
 ### What was built {#ag-020-built}
 
@@ -1547,7 +1564,7 @@ The statements it found untrue in ADR 0118 and in the architecture page are corr
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 75 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 79 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

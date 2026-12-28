@@ -270,9 +270,7 @@ impl Inputs {
         while let Some(folder) = waiting.pop() {
             // By its real place, so that a link to a folder ends.
             let real = crate::workspace::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-            // A project or package is never a cache.
-            let package = folders.compared.contains(&folder);
-            if !seen.insert(real) || !package && is_cache(&folder) {
+            if !seen.insert(real) {
                 continue;
             }
             let unreadable = |path: &Path| format!("{} cannot be read", path.display());
@@ -290,7 +288,10 @@ impl Inputs {
                 // Through a link too: what it leads to can be read.
                 if path.is_dir() {
                     let tools = TOOL_FOLDERS.iter().any(|t| entry.file_name() == *t);
-                    if tools || folders.passed_over.contains(&path) {
+                    // A project or package is never a cache.
+                    let package = folders.compared.contains(&path);
+                    let cache = !package && is_cache(&path);
+                    if tools || cache || folders.passed_over.contains(&path) {
                         let which = identity(&path);
                         passed_over.insert(path, which);
                     } else {
@@ -371,20 +372,57 @@ pub(crate) fn exchanged(path: &Path, when: Option<std::time::SystemTime>) -> Opt
     let places = [Some(path), real.as_deref()];
     places.into_iter().flatten().find_map(|path| {
         let folder = path.ancestors().skip(1).find(|p| p.is_dir())?;
-        let changed = FolderMark::of(folder).and_then(|mark| mark.changed());
-        changed
-            .is_none_or(|t| Some(t) > when)
-            .then(|| folder.to_owned())
+        folder_changed(folder, when).then(|| folder.to_owned())
     })
 }
 
-/// A link on the way to `path` that was made after `when`.
-pub(crate) fn exchanged_link(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
-    let new = |path: &&Path| {
-        std::fs::symlink_metadata(path)
-            .is_ok_and(|m| m.is_symlink() && link_changed(&m).is_none_or(|t| Some(t) > when))
-    };
-    path.ancestors().find(new).map(Path::to_path_buf)
+/// The real place of `path`, also when it is not there: build tools name
+/// files by paths with `..` in them.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|above| {
+        let real = crate::workspace::canonicalize(above).ok()?;
+        let rest = path.strip_prefix(above).ok()?;
+        // Not `join` alone, which would leave a separator at the end.
+        Some(if rest.as_os_str().is_empty() {
+            real
+        } else {
+            real.join(rest)
+        })
+    })
+}
+
+/// Whether something was put into `folder` or taken out after `when`, or it
+/// was moved itself.
+fn folder_changed(folder: &Path, when: Option<std::time::SystemTime>) -> bool {
+    let changed = FolderMark::of(folder).and_then(|mark| mark.changed());
+    changed.is_none_or(|t| Some(t) > when)
+}
+
+/// Links followed on the way to one file; the system gives up earlier.
+const MAX_LINKS: usize = 64;
+
+/// A link on the way to `path` that was made after `when`, also one that
+/// another link leads through.
+fn exchanged_link(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+    let mut waiting = vec![path.to_owned()];
+    let mut seen = BTreeSet::new();
+    while let Some(path) = waiting.pop() {
+        for place in path.ancestors() {
+            let Ok(meta) = std::fs::symlink_metadata(place) else {
+                continue;
+            };
+            if !meta.is_symlink() || !seen.insert(place.to_owned()) {
+                continue;
+            }
+            if seen.len() > MAX_LINKS || link_changed(&meta).is_none_or(|t| Some(t) > when) {
+                return Some(place.to_owned());
+            }
+            if let (Ok(to), Some(from)) = (std::fs::read_link(place), place.parent()) {
+                waiting.push(from.join(to));
+            }
+        }
+    }
+    None
 }
 
 fn link_changed(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
@@ -468,8 +506,9 @@ pub(crate) struct ProjectFiles {
     inputs: Inputs,
     /// The real places of its folders.
     compared: BTreeSet<PathBuf>,
-    /// What was passed over before the build or after it.
-    passed_over: BTreeSet<PathBuf>,
+    /// What was passed over before the build or after it, and whether it is
+    /// the same folder still.
+    passed_over: BTreeMap<PathBuf, bool>,
     /// Where the build wrote, and what it ended with there.
     output: PathBuf,
     results: Seal,
@@ -483,21 +522,49 @@ impl ProjectFiles {
 
     /// Whether the folder that `path` is or would be in was compared while
     /// the build ran, so that a file that came or went there was seen.
-    pub(crate) fn compared_at(&self, path: &Path) -> bool {
-        let Some(folder) = path.ancestors().find(|p| p.is_dir()) else {
-            return false;
+    fn compared_at(&self, path: &Path) -> bool {
+        let folder = path.ancestors().find(|p| p.is_dir());
+        let real = folder.and_then(|f| crate::workspace::canonicalize(f).ok());
+        real.is_some_and(|real| self.compared.contains(&real))
+    }
+
+    /// What was exchanged after `when`, so that the build may have read
+    /// something else at `path` than what is there now. A file with a time
+    /// of its own that is newer is not looked for.
+    pub(crate) fn exchanged(
+        &self,
+        path: &Path,
+        when: Option<std::time::SystemTime>,
+    ) -> Option<PathBuf> {
+        if let Some(link) = exchanged_link(path, when) {
+            return Some(link);
+        }
+        let real = resolved(path);
+        let mut places = [Some(path), real.as_deref()].into_iter().flatten();
+        let below = places.find_map(|place| {
+            let mut above = place.ancestors().skip(1);
+            above.find_map(|f| Some((place, f, *self.passed_over.get(f)?)))
+        });
+        let Some((place, folder, stayed)) = below else {
+            // A folder is compared itself, with its own time.
+            return (!path.is_dir() && !self.compared_at(path))
+                .then(|| exchanged(path, when))
+                .flatten();
         };
-        let Ok(real) = crate::workspace::canonicalize(folder) else {
-            return false;
-        };
-        // A folder that was passed over can go without a word about it.
-        let below = path.strip_prefix(folder).ok();
-        let first = below.and_then(|rest| rest.components().next());
-        self.compared.contains(&real)
-            && !first.is_some_and(|name| {
-                let (here, there) = (folder.join(name), real.join(name));
-                self.passed_over.contains(&here) || self.passed_over.contains(&there)
-            })
+        if !stayed {
+            return Some(folder.to_owned());
+        }
+        // The same folder still. What is directly in it has a time of its
+        // own: another program that makes a file there for a moment, as Git
+        // does for a lock, changes nothing else.
+        let there = place.exists();
+        let mut between = place.ancestors().skip(1).filter(|p| p.is_dir());
+        let known = |f: &Path| cfg!(unix) && there && f == folder;
+        between
+            .by_ref()
+            .take_while(|f| f.starts_with(folder))
+            .find(|f| !known(f) && folder_changed(f, when))
+            .map(Path::to_path_buf)
     }
 
     /// Whether `path` is the file the build left, going by `stamp`.
@@ -813,10 +880,17 @@ impl AgentOutput {
             ));
         }
         let real = |folder: &PathBuf| crate::workspace::canonicalize(folder).ok();
-        let both = inputs.folders.values().chain(is.folders.values());
+        let all = |of: &Inputs| -> BTreeMap<PathBuf, Option<(u64, u64)>> {
+            let found = of.folders.values().flat_map(|f| f.passed_over.clone());
+            found.collect()
+        };
+        let (before, after) = (all(&inputs), all(&is));
+        let both: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
+        let stayed = |path: &&PathBuf| before.get(*path) == after.get(*path);
+        let passed_over = both.iter().map(|p| ((*p).clone(), stayed(p))).collect();
         Ok(ProjectFiles {
             compared: is.folders.keys().filter_map(real).collect(),
-            passed_over: both.flat_map(|f| f.passed_over.keys().cloned()).collect(),
+            passed_over,
             folders: folders.clone(),
             inputs: is,
             output: self.path.clone(),

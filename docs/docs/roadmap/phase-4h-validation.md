@@ -722,6 +722,8 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - [52248575140](https://github.com/rowan-smith/Sorite/actions/runs/52248575140) on `6df00fca`: Rust passed on Linux and Windows, all real toolchains passed. One test failed in the frozen WebView on Linux and one in Rust on macOS; both are explained below. The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
 - [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150) on `24a588e8`: both corrections hold, Rust passed on Linux and macOS, all real toolchains passed. Three tests failed in Rust on Windows and one check of the frozen WebView on Linux. **Two of the four are not explained** (below). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
 
+- [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116) on `432c3d10`: Rust passed on Linux and Windows, the frozen WebView passed on Linux, Windows and macOS, and all real toolchains passed. Neither of the two unexplained failures came back. The random test of icons and one window test on macOS failed; both are explained below. The macOS job for the preview host got no machine: **not verified** in this run. It passed in run [52271686814](https://github.com/rowan-smith/Sorite/actions/runs/52271686814) on `189c5588`.
+
 **"No running language server" was not said: product, and the test.** The test asks for symbols while nothing runs and expects to be told so.
 
 - *Cause.* Sorite asks its own symbol index first when that is ready. The note about the server was only given when the index was not. When the index came first and found nothing, the page was never told, so an empty list could mean that nobody who knows was asked. The test read the answer before the index had given it.
@@ -731,6 +733,8 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 **"The agent was told" on macOS: the test.** Turning AI off tells an external agent through a thread of its own, so that Sorite never waits for an agent. The test looked at once. *Reproduced* with that thread 50 ms late: the same line fails. The test now waits until the agent was told, as the test beside it already did, and fails after ten seconds. Sorite itself is unchanged.
 
 **Two tests on Windows: the tests.** One opened a folder in a way Windows refuses, the other compared a path in Windows' long form with the short one that Cargo gets. Both are new tests of AG-020. The first now opens folders as Windows wants it, so it checks the rule there too.
+
+**"The program is up to date" on macOS: the test.** The window test of an agent's build made a folder in the project while it was built, to let the build script go on. Sorite says that such a program is *not known* to be up to date, and did. The test passed elsewhere only because the folder came before Sorite had compared the project: a run is shown as running a moment earlier. *Shown* here by printing both comparisons. The folder is now beside the project, and the same sentence is checked. Sorite itself is unchanged.
 
 **An icon could end Sorite: product.** Extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116) on `432c3d10` ran out of stack while it tried random changes to pack icons.
 

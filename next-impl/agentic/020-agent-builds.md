@@ -56,5 +56,5 @@ The independent review of 2026-12-28 found 14 points, five of them serious; the 
 Left:
 
 1. The new tests on Windows (extended run).
-2. A seventh independent review, of what changed after the sixth: that one found the design sound and seven points left ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-6)).
+2. A short independent check of what changed after the seventh review, which found six points and said that nothing else stands in the way ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-7)).
 3. The card: turn it on or not; whether agent **test runs**, which product builds have, are built from nothing too, at the price of a full build for each run.

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::applied_changes::AppliedChange;
 use crate::build_fingerprint::{FileMark, Stamp};
-use crate::build_outputs::{Listed, ProjectFiles, exchanged, exchanged_link, is_cache};
+use crate::build_outputs::{Listed, ProjectFiles, exchanged, is_cache};
 
 /// Records kept; the oldest go first.
 pub(crate) const MAX_RECORDS: usize = 32;
@@ -207,12 +207,6 @@ impl BuildRecord {
         // What a build script writes into the output folder changes during
         // the build, as it should.
         let own = ended.files.as_deref();
-        let output = program.ancestors().skip(1).find(|folder| is_cache(folder));
-        let output = output.or(program.parent());
-        let result = |path: &Path| match own {
-            Some(own) => own.wrote_to(path),
-            None => output.is_some_and(|o| path.starts_with(o)),
-        };
         let mut doubt = ended.doubt.clone().or_else(|| {
             file.stamp
                 .is_none()
@@ -249,6 +243,15 @@ impl BuildRecord {
             Some(found) => (Some(found.files), found.definition),
             None => (None, Vec::new()),
         };
+        // The whole output folder has the mark of a cache; the project can
+        // lie in another one that has it too.
+        let holds_project = |f: &Path| definition.iter().any(|d| d.starts_with(f) && d.exists());
+        let output = program.ancestors().skip(1).find(|folder| is_cache(folder));
+        let output = output.filter(|f| !holds_project(f)).or(program.parent());
+        let result = |path: &Path| match own {
+            Some(own) => own.wrote_to(path),
+            None => output.is_some_and(|o| path.starts_with(o)),
+        };
         // A script can name a folder, for all that is in it.
         let (folders, inputs) = match inputs {
             Some(paths) => {
@@ -262,9 +265,10 @@ impl BuildRecord {
         let folders: Vec<_> = folders.into_iter().filter(|f| !result(f)).collect();
         // Why nothing is said about them although nothing went wrong.
         let mut unread = None;
-        let mut links = folders.iter().filter_map(|f| exchanged_link(f, limit));
-        if let (Some(_), Some(link)) = (own, links.next()) {
-            changed = Some(name_of(&link));
+        if let Some(own) = own
+            && let Some(place) = folders.iter().find_map(|f| own.exchanged(f, limit))
+        {
+            changed = Some(name_of(&place));
         }
         let folders = if let Some(folder) = folders.first() {
             let listed = match own {
@@ -350,8 +354,8 @@ impl BuildRecord {
         let mut asked = std::collections::BTreeMap::new();
         let mut elsewhere = |path: &Path| {
             let look = || match own {
-                Some(own) if own.compared_at(path) => None,
-                _ => exchanged(path, limit),
+                Some(own) => own.exchanged(path, limit),
+                None => exchanged(path, limit),
             };
             let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
             if link || !path.exists() {
@@ -701,6 +705,19 @@ mod tests {
         let found = c.check(Some(&record));
         assert_eq!(found.state, ProgramState::Outdated);
         assert!(found.reason.contains("while"), "{found:?}");
+    }
+
+    /// A project can lie in a folder that calls itself a cache.
+    #[test]
+    fn sources_in_a_cache_are_no_results() {
+        let c = Case::new();
+        let mark = "Signature: 8a477f597d28d172789f06886806bc55";
+        fs::write(c.dir.path().join("CACHEDIR.TAG"), mark).unwrap();
+        fs::write(c.dir.path().join("build.conf"), "x").unwrap();
+        let record = c.made(SystemTime::UNIX_EPOCH, false);
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated, "{found:?}");
+        assert!(found.reason.contains("main.src"), "{found:?}");
     }
 
     /// Cleaning the project would not help, so nobody is told to.

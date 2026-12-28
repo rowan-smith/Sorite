@@ -2750,6 +2750,99 @@ fn a_folder_elsewhere_that_is_exchanged_leaves_the_program_in_doubt() {
     }
 }
 
+/// A link that leads through another one, which is the usual way to switch
+/// a release.
+#[cfg(unix)]
+#[test]
+fn a_link_behind_a_link_that_is_exchanged_leaves_the_program_in_doubt() {
+    use std::os::unix::fs::symlink;
+    for (file, by_script) in [("../../../data/text", false), ("../../data", true)] {
+        let prepare = |root: &Path| {
+            let beside = root.parent().unwrap();
+            two_files(&beside.join("s/one"), "old");
+            two_files(&beside.join("s/two"), "new");
+            symlink("one", beside.join("s/current")).unwrap();
+            symlink("s/current", beside.join("data")).unwrap();
+        };
+        let switch = |root: &Path| {
+            let link = root.parent().unwrap().join("s/current");
+            fs::remove_file(&link).unwrap();
+            symlink("two", link).unwrap();
+        };
+        let report = meanwhile(file, by_script, prepare, switch);
+        assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    }
+}
+
+/// The files and the folder they are in are old. The one further up, which
+/// is not compared, is another.
+#[cfg(unix)]
+#[test]
+fn a_folder_passed_over_that_is_exchanged_leaves_the_program_in_doubt() {
+    for (moved, by_script) in [
+        ("node_modules", false),
+        ("node_modules/scope", false),
+        ("node_modules", true),
+    ] {
+        let prepare = |root: &Path| {
+            two_files(&root.join("node_modules/scope/pkg"), "old");
+            let rest = Path::new("node_modules/scope/pkg").strip_prefix(moved);
+            let beside = root.parent().unwrap();
+            two_files(&beside.join("other").join(rest.unwrap()), "new");
+        };
+        let exchange = |root: &Path| {
+            let beside = root.parent().unwrap();
+            fs::rename(root.join(moved), beside.join("away")).unwrap();
+            fs::rename(beside.join("other"), root.join(moved)).unwrap();
+        };
+        let file = if by_script {
+            "../node_modules/scope/pkg"
+        } else {
+            "../../node_modules/scope/pkg/text"
+        };
+        let report = meanwhile(file, by_script, prepare, exchange);
+        assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    }
+}
+
+/// A cache of the project goes while the person's output folder appears.
+#[test]
+fn a_cache_that_goes_while_the_build_runs_leaves_the_program_in_doubt() {
+    let prepare = |root: &Path| {
+        two_files(&root.join("made"), "old");
+        let mark = "Signature: 8a477f597d28d172789f06886806bc55\n";
+        fs::write(root.join("made/CACHEDIR.TAG"), mark).unwrap();
+    };
+    let report = meanwhile("../../made/text", false, prepare, |root| {
+        fs::remove_dir_all(root.join("made")).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+    });
+    assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
+}
+
+/// Scripts that put the commit into the program name `.git/HEAD`, and Git
+/// makes a lock beside it for a moment.
+#[cfg(unix)]
+#[test]
+fn a_lock_that_git_makes_for_a_moment_leaves_the_program_current() {
+    let prepare = |root: &Path| {
+        fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    };
+    let lock = |root: &Path| {
+        let lock = root.join(".git/index.lock");
+        fs::write(&lock, "").unwrap();
+        fs::remove_file(lock).unwrap();
+    };
+    let report = meanwhile("../.git/HEAD", true, prepare, lock);
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    // Another commit is another program.
+    let report = meanwhile("../.git/HEAD", true, prepare, |root| {
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/two\n").unwrap();
+    });
+    assert_eq!(state(&report), ProgramState::Outdated, "{report:?}");
+}
+
 /// Nothing changed where a file is that a script names and that is not
 /// there, or where one is that lies elsewhere.
 #[test]
