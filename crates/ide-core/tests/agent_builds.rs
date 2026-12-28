@@ -2985,6 +2985,88 @@ fn what_is_behind_the_links_of_a_named_folder_is_not_taken_for_what_was_read() {
     assert_ne!(state(&report), ProgramState::Current, "{report:?}");
 }
 
+/// Afterwards the way ends at the link, and says nothing about the folder
+/// it led to.
+#[cfg(unix)]
+#[test]
+fn what_a_link_leads_to_that_goes_while_the_build_runs_leaves_the_program_in_doubt() {
+    let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+    let elsewhere = |to: &'static str, name: &'static str| {
+        move |root: &Path| {
+            let beside = root.parent().unwrap();
+            two_files(&beside.join("deep/store/pkg"), "old");
+            fs::create_dir(beside.join("data")).unwrap();
+            link(to, beside.join("data").join(name));
+        }
+    };
+    let remove = |place: &'static str| {
+        move |root: &Path| {
+            let place = root.parent().unwrap().join(place);
+            if place.is_dir() {
+                fs::remove_dir_all(place).unwrap();
+            } else {
+                fs::remove_file(place).unwrap();
+            }
+        }
+    };
+    let file = ("../deep/store/pkg/text", "text", "deep/store/pkg/text");
+    let folder = ("../deep/store/pkg", "pkg", "deep/store/pkg");
+    for (named, by_script, (to, name, gone)) in [
+        ("../../data/text", true, file),
+        ("../../../data/text", false, file),
+        ("../../data/pkg/text", true, folder),
+        ("../../../data/pkg/text", false, folder),
+        ("../../data", true, folder),
+    ] {
+        let report = meanwhile(named, by_script, elsewhere(to, name), remove(gone));
+        assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
+    }
+    let package = |root: &Path| {
+        let modules = root.join("app/node_modules");
+        two_files(&modules.join(".pnpm/ui@1/node_modules/ui"), "old");
+        link(".pnpm/ui@1/node_modules/ui", modules.join("ui"));
+    };
+    for named in ["node_modules/ui/text", "node_modules/ui"] {
+        let report = meanwhile(named, true, package, |root| {
+            fs::remove_dir_all(root.join("app/node_modules/.pnpm/ui@1")).unwrap();
+        });
+        assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
+    }
+    // Never there before or after, and there for a moment.
+    let shared = |root: &Path| {
+        fs::create_dir_all(root.parent().unwrap().join("deep/shared")).unwrap();
+        link("../deep/shared/.env", root.join(".env"));
+    };
+    let report = meanwhile("../.env", true, shared, |root| {
+        let place = root.parent().unwrap().join("deep/shared/.env");
+        fs::write(&place, "A=1").unwrap();
+        fs::remove_file(place).unwrap();
+    });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    let report = meanwhile("../.env", true, shared, |_| ());
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// Nobody named it, and what is in it is not compared.
+#[cfg(unix)]
+#[test]
+fn an_environment_that_a_link_leads_to_is_no_reason_for_a_doubt() {
+    let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+    let prepare = |root: &Path| {
+        let envs = root.parent().unwrap().join("envs");
+        two_files(&envs.join("v1"), "old");
+        two_files(&envs.join("v2"), "new");
+        link("v1", envs.join("current"));
+        link("../envs/current", root.join(".venv"));
+    };
+    let report = meanwhile("build.rs", true, prepare, |root| {
+        let current = root.parent().unwrap().join("envs/current");
+        fs::remove_file(&current).unwrap();
+        link("v2", current);
+    });
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+}
+
 /// The new time of the folder is that of the output folder, too.
 #[test]
 fn a_file_that_was_there_for_a_moment_leaves_the_program_in_doubt() {

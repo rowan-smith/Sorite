@@ -231,6 +231,15 @@ impl BuildRecord {
         {
             doubt = Some("the program is reached through a link".into());
         }
+        // Its files were compared, and not that they are the same ones.
+        if doubt.is_none()
+            && let Some(link) = own.and_then(|own| own.led_elsewhere(Some(ended.started)))
+        {
+            doubt = Some(format!(
+                "{} led somewhere else while the program was built, or was made then",
+                name_of(&link)
+            ));
+        }
         let mut changed = None;
         // Changed after this, a file was not surely read as it is now.
         let limit = if fresh {
@@ -266,9 +275,7 @@ impl BuildRecord {
         // Why nothing is said about them although nothing went wrong.
         let mut unread = None;
         if let Some(own) = own
-            && let Some(place) = own
-                .led_elsewhere(limit)
-                .or_else(|| folders.iter().find_map(|f| own.exchanged(f, limit)))
+            && let Some(place) = folders.iter().find_map(|f| own.exchanged(f, limit))
         {
             changed = Some(name_of(&place));
         }

@@ -1568,7 +1568,20 @@ The two rules that existed before are one now: what was moved has a new time, an
 
 - **What the correction changes in the rule.** Before, a way was judged by its text and by its end. Now it is judged by every real place the system comes by. X1, X2, W1 and W2 were all cases of that difference.
 - **Said now in the ADR:** a file that nobody names, and that appears for a moment while an output folder appears in the same folder, does not show.
-- After the corrections, 82 tests pass with Cargo 1.97 and with 1.101 on Linux. **These corrections have not been reviewed.**
+- After the corrections, 82 tests pass with Cargo 1.97 and with 1.101 on Linux. The tenth review looked at these corrections.
+
+### Tenth review, of those corrections {#ag-020-reuse-review-10}
+
+2026-12-28, by a tenth separate agent session that had not written the code, on `1b7c7656`, with 24 cases in real Cargo workspaces. **Verdict: not ready**, for one reason. X1 to X3 are closed on Linux. No frequent doubt was found, and no cost: with 20,000 links in a project, or 15,000 linked packages in a named folder, the time stays within the noise.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| Y1 | P1, something must be removed during the build | What a link leads to is removed while the build runs, by a package manager for example. Afterwards the way ended at the link, and the folder it had led to was not looked at: *current*. Older than X1 | The place where a link leads is on the way, also when nothing is there. `what_a_link_leads_to_that_goes_while_the_build_runs_leaves_the_program_in_doubt`, eight cases. **The gap was also in the person's own builds**, which product builds have, and is closed there with the same function |
+| Y2 | P3, new with X2 | A package reached through a link is in doubt when something changed beside that link and in the folder around, although its files were compared | Kept, and said in the ADR. On Windows one new entry beside the link is enough |
+| Y3 | P3, new with X1 | The project's `.venv` is a link whose end is switched: *outdated*, although nobody used it | What is not compared is left out: `an_environment_that_a_link_leads_to_is_no_reason_for_a_doubt`. For other links of the project the answer is now *not known* |
+| Y4 | A sentence | A named `node_modules` does not cover a `node_modules` further down in it | Said in the ADR |
+
+The review also saw Sorite refuse a build with 40,000 links in the project's root, with "no package of the project makes `app`". That is a refusal and no false answer; the cause was not looked into. After the corrections, 84 tests pass on Linux. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1578,6 +1591,7 @@ The two rules that existed before are one now: what was moved has a new time, an
 
 - `432c3d10`, extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116): all tests that build with Cargo passed on Windows and Linux. One window test failed on macOS through a mistake of its own ([record](./phase-4h-validation.md#p4h-008-ci)).
 - `8358da40`, extended run [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859): all agent build tests passed on Windows and Linux. The macOS Rust job got no machine: **not verified**.
+- `ce8b4621`, extended run [52299599761](https://github.com/rowan-smith/Sorite/actions/runs/52299599761): all agent build tests passed on Windows and Linux; Rust passed on macOS too.
 
 ### What was built {#ag-020-built}
 
@@ -1592,7 +1606,7 @@ The two rules that existed before are one now: what was moved has a new time, an
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 84 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 86 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

@@ -235,7 +235,7 @@ pub(crate) struct Folders {
 struct Inputs {
     files: BTreeMap<PathBuf, FileMark>,
     folders: BTreeMap<PathBuf, ProjectFolder>,
-    /// Those in its folders, but for what leads into what is passed over.
+    /// Those in its folders, but for those to what is passed over.
     links: Vec<PathBuf>,
 }
 
@@ -284,15 +284,12 @@ impl Inputs {
                 let entry = entry.map_err(|_| unreadable(&folder))?;
                 let path = entry.path();
                 // A link into what is passed over is no other place.
-                if let Some(to) = leads_to(&path) {
-                    if output.iter().any(|o| to.starts_with(o)) {
-                        passed_over.insert(path, None);
-                        continue;
-                    }
-                    links.push(path.clone());
-                    if links.len() > MAX_INPUTS {
-                        return Err("the project has more links than Sorite compares".into());
-                    }
+                let to = leads_to(&path);
+                if let Some(to) = &to
+                    && output.iter().any(|o| to.starts_with(o))
+                {
+                    passed_over.insert(path, None);
+                    continue;
                 }
                 // Through a link too: what it leads to can be read.
                 if path.is_dir() {
@@ -303,9 +300,17 @@ impl Inputs {
                     if tools || cache || folders.passed_over.contains(&path) {
                         let which = identity(&path);
                         passed_over.insert(path, which);
-                    } else {
-                        waiting.push(path);
+                        continue;
                     }
+                    waiting.push(path.clone());
+                }
+                if to.is_some() {
+                    links.push(path.clone());
+                    if links.len() > MAX_INPUTS {
+                        return Err("the project has more links than Sorite compares".into());
+                    }
+                }
+                if path.is_dir() {
                     continue;
                 }
                 let known = before
@@ -469,7 +474,13 @@ fn way(path: &Path, when: Option<std::time::SystemTime>) -> Result<Vec<PathBuf>,
             if let (Some(from), Some(name)) = (place.parent(), place.file_name()) {
                 places.extend(resolved(from).map(|from| from.join(name)));
                 if let Ok(to) = std::fs::read_link(place) {
-                    waiting.push(from.join(to));
+                    let to = from.join(to);
+                    // The end of the way is not known from `path` when
+                    // nothing is there any more.
+                    if !is_there(&to) {
+                        places.extend(resolved(&to));
+                    }
+                    waiting.push(to);
                 }
             }
         }
