@@ -26,12 +26,13 @@ pub(crate) struct Found {
 /// Whether `program` is a linker by its name, and none of the project's.
 /// Any other program in its place can hand back what it linked before.
 pub(crate) fn is_linker(root: &Path, program: &Path) -> bool {
-    const NAMES: [&str; 15] = [
-        "cc", "c++", "gcc", "g++", "clang", "clang++", "clang-cl", "ld", "ld.lld", "ld.mold",
-        "ld64.lld", "lld", "lld-link", "mold", "wild",
+    const NAMES: [&str; 19] = [
+        "cc", "c++", "gcc", "g++", "clang", "clang++", "clang-cl", "ld", "ld.bfd", "ld.gold",
+        "ld.lld", "ld.mold", "ld64.lld", "lld", "lld-link", "bfd", "gold", "mold", "wild",
     ];
     let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let name = name.strip_suffix(".exe").unwrap_or(name).to_lowercase();
+    let name = name.to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
     // `aarch64-linux-gnu-gcc`, `clang-18`, `rust-lld`.
     let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
     let last = |n: &str| {

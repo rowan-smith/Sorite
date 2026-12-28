@@ -167,6 +167,9 @@ pub struct BuildInputs {
     /// itself: manifests, lock files, settings. Also the ones that do not
     /// exist and would count if they did.
     pub definition: Vec<PathBuf>,
+    /// Those of them that the build surely read: the manifest nearest to
+    /// each file (contract 3.55).
+    pub manifests: Vec<PathBuf>,
 }
 
 /// Folders that hold a tool's own data or fetched packages, whatever the

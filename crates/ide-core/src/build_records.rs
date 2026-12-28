@@ -237,9 +237,9 @@ impl BuildRecord {
             Some(ended.started)
         };
         let mut left = MAX_INPUT_BYTES;
-        let (inputs, definition) = match provider.build_inputs(program) {
-            Some(found) => (Some(found.files), found.definition),
-            None => (None, Vec::new()),
+        let (inputs, definition, manifests) = match provider.build_inputs(program) {
+            Some(found) => (Some(found.files), found.definition, found.manifests),
+            None => (None, Vec::new(), Vec::new()),
         };
         // A script can name a folder, for all that is in it.
         let (folders, inputs) = match inputs {
@@ -250,10 +250,22 @@ impl BuildRecord {
             }
             None => (Vec::new(), None),
         };
-        let folders = if folders.is_empty() {
-            None
-        } else {
-            match Listed::of(folders, ended.files.as_deref()) {
+        // What the build wrote itself is compared as its result.
+        let own = ended.files.as_deref();
+        let folders: Vec<_> = folders
+            .into_iter()
+            .filter(|folder| !own.is_some_and(|f| f.wrote_to(folder)))
+            .collect();
+        let folders = if let Some(folder) = folders.first() {
+            let listed = match own {
+                Some(project) => Listed::of(folders.clone(), project),
+                // The person's builds do not wait for that.
+                None => Err(format!(
+                    "a script of the build names the folder {}, and Sorite does not compare folders for the person's builds",
+                    name_of(folder)
+                )),
+            };
+            match listed {
                 Ok(listed) => {
                     if let (None, Some(path)) = (&changed, listed.newer_than(limit)) {
                         changed = Some(name_of(path));
@@ -265,19 +277,17 @@ impl BuildRecord {
                     None
                 }
             }
+        } else {
+            None
         };
         let listed = || folders.iter().flat_map(Listed::files);
         // A change that lies in the project and not in what was read is not
         // in the program: a text about it, a file no module names.
-        // Of the settings only those count that were in force: a tool looks
-        // in more places than it reads from.
-        let known = definition.iter().filter(|p| ended.definition.contains(p));
-        let read = inputs
-            .iter()
-            .flatten()
-            .chain(listed())
-            .chain(known)
-            .chain(&ended.settings);
+        // A folder that a script names says when to run it again, not what
+        // it read there. Of the settings only those count that were in
+        // force: a tool looks in more places than it reads from.
+        let known = manifests.iter().filter(|p| ended.definition.contains(p));
+        let read = inputs.iter().flatten().chain(known).chain(&ended.settings);
         let read = read
             .filter_map(|path| crate::workspace::canonicalize(path).ok())
             .collect();
@@ -319,9 +329,6 @@ impl BuildRecord {
                 .find(|p| ended.unsaved.contains(&real(p)))
                 .map(|p| format!("the person has unsaved changes in {}", name_of(p)));
         }
-        // It can name a file that need not be there. Whether one was
-        // removed meanwhile is known when the whole project was compared.
-        let may_be_missing = ended.files.is_some();
         let inputs = inputs.map(|paths| {
             if paths.len() > MAX_INPUTS {
                 doubt.get_or_insert_with(|| {
@@ -335,10 +342,21 @@ impl BuildRecord {
                     let mark = FileMark::read(&path, left);
                     left -= mark.stamp.map_or(0, |s| s.len()).min(left);
                     let written = mark.stamp.and_then(|s| s.changed());
-                    if output.is_none_or(|o| !path.starts_with(o))
-                        && (written > limit
-                            || mark.stamp.is_none() && !(may_be_missing && !path.exists()))
-                    {
+                    if output.is_some_and(|o| path.starts_with(o)) {
+                        // Compared as a result.
+                    } else if mark.stamp.is_none() && !path.exists() {
+                        // It can name a file that need not be there. That
+                        // one was not removed meanwhile is known only where
+                        // its folder was compared.
+                        if !own.is_some_and(|f| f.compared_at(&path)) {
+                            doubt.get_or_insert_with(|| {
+                                format!(
+                                    "{} is not there, and Sorite cannot tell whether the build read it",
+                                    name_of(&path)
+                                )
+                            });
+                        }
+                    } else if mark.stamp.is_none() || written > limit {
                         changed.get_or_insert_with(|| name_of(&path));
                     }
                     (path, mark)
@@ -561,6 +579,7 @@ mod tests {
             self.names.then(|| BuildInputs {
                 files: vec![folder.join("main.src")],
                 definition: vec![folder.join("build.conf")],
+                manifests: vec![folder.join("build.conf")],
             })
         }
     }

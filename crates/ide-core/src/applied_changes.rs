@@ -134,7 +134,13 @@ impl AppliedChange {
             Some(_) => !f.path.is_dir() && !was_read(f),
             None => !moved(f),
         });
-        missing.map(|f| f.path.clone()).collect()
+        let missing: Vec<PathBuf> = missing.map(|f| f.path.clone()).collect();
+        // Folders are nothing a build reads. Alone, they are all there is
+        // to say.
+        if missing.is_empty() && self.files.iter().all(|f| f.path.is_dir()) {
+            return self.files.iter().map(|f| f.path.clone()).collect();
+        }
+        missing
     }
 
     /// Work out which lines are its own and which of `applied` (oldest
@@ -343,6 +349,12 @@ mod tests {
         assert_eq!(removed.not_read(&read), [at("gone")]);
         let moved = change(&[("gone", "new")], &[("read", "new")]);
         assert!(moved.not_read(&read).is_empty());
+        // No build reads a folder. It is not worth a word beside a file.
+        fs::create_dir(at("folder")).unwrap();
+        let folder = change(&[], &[("folder", "")]);
+        assert_eq!(folder.not_read(&read), [at("folder")]);
+        let both = change(&[], &[("folder", ""), ("read", "new")]);
+        assert!(both.not_read(&read).is_empty());
     }
 
     /// Proposals that made each of `texts` from the one before.

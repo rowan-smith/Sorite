@@ -2481,10 +2481,12 @@ fn a_script_that_names_a_folder_does_not_make_the_program_outdated() {
         .unwrap();
     });
     f.approve();
+    // It names the folder and not what it reads there.
     let fix = propose(&mut f, "app/data/more/one.txt", "two");
     let report = f.build();
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
-    assert_eq!(report.includes, [fix], "{report:?}");
+    assert!(report.includes.is_empty(), "{report:?}");
+    assert_eq!(report.not_named[0].proposal, fix, "{report:?}");
     let session = f.session();
     for (rel, text) in [
         ("app/data/more/one.txt", "three"),
@@ -2580,5 +2582,112 @@ fn what_the_project_switches_off_is_off() {
     f.approve();
     let report = f.build();
     assert_eq!(report.state, "built", "{report:?}");
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+// ---- what the fifth review of 2026-12-28 found -------------------------------
+
+/// A script says when it wants to run again, for the whole package here.
+/// That does not mean that anything there is in the program.
+#[test]
+fn what_lies_in_a_folder_a_script_names_is_not_in_the_program_for_that() {
+    let mut f = Fixture::new(|root| {
+        fs::write(root.join("app/README.md"), "# App\n").unwrap();
+        fs::write(root.join("app/src/unused.rs"), "fn no() {}\n").unwrap();
+        let path = root.join("app/build.rs");
+        let script = fs::read_to_string(&path).unwrap();
+        let named = "fn main() {\n    println!(\"cargo:rerun-if-changed=.\");";
+        fs::write(path, script.replacen("fn main() {", named, 1)).unwrap();
+    });
+    f.approve();
+    let idle = [
+        propose(&mut f, "app/README.md", "changed\n"),
+        propose(&mut f, "app/src/unused.rs", "// changed\n"),
+    ];
+    let fix = propose(&mut f, "app/src/main.rs", "// fixed\n");
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(report.includes, [fix], "{report:?}");
+    let named: Vec<_> = report.not_named.iter().map(|u| u.proposal).collect();
+    assert_eq!(named, idle, "{report:?}");
+}
+
+/// All files of a package that runs in the build are compared, so a change
+/// to its settings asks again. Cargo does not read them all the same.
+#[test]
+fn settings_of_a_package_that_runs_in_the_build_are_not_in_the_program() {
+    let mut f = Fixture::new(|root| configure(&root.join("shape"), "# mine\n"));
+    f.approve();
+    let idle = propose(&mut f, "shape/.cargo/config.toml", "[env]\nMINE = \"1\"\n");
+    let used = propose(&mut f, "shape/Cargo.toml", "# changed\n");
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    let session = f.session();
+    let approval = f.read(report.approval.unwrap());
+    assert!(f.ide.approve_agent_build(session, approval.id, 5, 10));
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(report.includes, [used], "{report:?}");
+    assert_eq!(report.not_named[0].proposal, idle, "{report:?}");
+}
+
+/// Nobody compared the place while the build ran, and afterwards nothing
+/// is there to compare.
+#[test]
+fn a_file_elsewhere_that_goes_while_the_build_runs_leaves_the_program_in_doubt() {
+    for folder in [false, true] {
+        let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
+        let mut f = Fixture::new(|root| {
+            fs::create_dir(beside(root, "data")).unwrap();
+            fs::write(beside(root, "data/text"), "old").unwrap();
+            fs::write(beside(root, "data/other"), "old").unwrap();
+            if !folder {
+                let path = root.join("helper/src/lib.rs");
+                let text = fs::read_to_string(&path).unwrap();
+                let used = "pub const TEXT: &str = include_str!(\"../../../data/text\");\n";
+                fs::write(path, format!("{text}{used}")).unwrap();
+            }
+            let named = if folder {
+                "    println!(\"cargo:rerun-if-changed=../../data\");\n"
+            } else {
+                "    println!(\"cargo:rerun-if-changed=build.rs\");\n"
+            };
+            fs::write(
+                root.join("app/build.rs"),
+                format!("fn main() {{\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{{app}}/../../{{name}}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {{\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }}\n{named}    println!(\"cargo:rustc-env=MADE=x\");\n}}\n"),
+            )
+            .unwrap();
+        });
+        let (runs, go) = (beside(&f.root, "RUNS"), beside(&f.root, "GO"));
+        f.approve();
+        let build = f.start();
+        wait(&mut f.ide, "the script", |_| runs.exists());
+        let own = f.own_output();
+        wait(&mut f.ide, "the library", |ide| {
+            files_named(&own, "libhelper-").iter().any(|p| {
+                p.extension().is_some_and(|e| e == "rlib")
+                    && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
+            })
+        });
+        fs::remove_file(beside(&f.root, "data/text")).unwrap();
+        fs::write(&go, "").unwrap();
+        let report = f.end(build);
+        assert_eq!(report.state, "built", "{report:?}");
+        assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    }
+}
+
+/// What a script names below its own output folder is a result.
+#[test]
+fn a_script_that_names_its_own_output_leaves_the_program_current() {
+    let mut f = Fixture::new(|root| {
+        fs::write(
+            root.join("app/build.rs"),
+            "fn main() {\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    std::fs::write(format!(\"{out}/x\"), \"x\").unwrap();\n    println!(\"cargo:rerun-if-changed={out}\");\n    println!(\"cargo:rustc-env=MADE=x\");\n}\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    let report = f.build();
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
 }

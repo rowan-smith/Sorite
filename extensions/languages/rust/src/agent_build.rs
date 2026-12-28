@@ -1560,23 +1560,28 @@ pub(crate) fn inputs(program: &Path) -> Option<BuildInputs> {
     }
     (!found.is_empty()).then(|| BuildInputs {
         definition: definition_of(&found),
+        manifests: packages_of(&found)
+            .into_iter()
+            .map(|package| package.join("Cargo.toml"))
+            .collect(),
         files: found,
     })
+}
+
+/// The folders of the packages that `sources` are in.
+fn packages_of(sources: &[PathBuf]) -> BTreeSet<&Path> {
+    let manifest = |dir: &&Path| dir.join("Cargo.toml").is_file();
+    sources
+        .iter()
+        .filter_map(|file| file.ancestors().skip(1).find(manifest))
+        .collect()
 }
 
 /// Where Cargo looks for the manifests, the lock file and the settings of
 /// the packages `sources` belong to.
 fn definition_of(sources: &[PathBuf]) -> Vec<PathBuf> {
-    let packages: BTreeSet<&Path> = sources
-        .iter()
-        .filter_map(|file| {
-            file.ancestors()
-                .skip(1)
-                .find(|dir| dir.join("Cargo.toml").is_file())
-        })
-        .collect();
     let mut found = BTreeSet::new();
-    for package in packages {
+    for package in packages_of(sources) {
         found.insert(package.join("build.rs"));
         for dir in package.ancestors() {
             for name in [

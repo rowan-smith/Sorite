@@ -85,6 +85,18 @@ impl FolderMark {
         })
     }
 
+    /// When something was last put into it or taken out.
+    fn changed(&self) -> Option<std::time::SystemTime> {
+        #[cfg(unix)]
+        {
+            let seconds = std::time::Duration::from_secs(self.unix.2.try_into().ok()?);
+            let rest = std::time::Duration::from_nanos(self.unix.3.try_into().ok()?);
+            std::time::UNIX_EPOCH.checked_add(seconds + rest)
+        }
+        #[cfg(not(unix))]
+        self.times.1
+    }
+
     fn same_folder(&self, other: &Self) -> bool {
         #[cfg(unix)]
         return (self.unix.0, self.unix.1) == (other.unix.0, other.unix.1);
@@ -356,31 +368,45 @@ impl Inputs {
 pub(crate) struct Listed {
     folders: Folders,
     inputs: Inputs,
+    /// Those that nobody compared while the build ran.
+    elsewhere: Vec<PathBuf>,
 }
 
 impl Listed {
     /// Of `named`; what the build of `project` passed over is passed over
     /// here too.
-    pub(crate) fn of(named: Vec<PathBuf>, project: Option<&ProjectFiles>) -> Result<Self, String> {
+    pub(crate) fn of(named: Vec<PathBuf>, project: &ProjectFiles) -> Result<Self, String> {
         let folders = Folders {
             compared: named.into_iter().collect(),
-            passed_over: project
-                .map(|p| p.folders.passed_over.clone())
-                .unwrap_or_default(),
+            passed_over: project.folders.passed_over.clone(),
         };
-        let inputs = Inputs::of(&folders, project.map(|p| &p.inputs))?;
-        Ok(Self { folders, inputs })
+        let inputs = Inputs::of(&folders, Some(&project.inputs))?;
+        let known = |folder: &&PathBuf| !project.compared_at(folder);
+        let elsewhere = inputs.folders.keys().filter(known).cloned().collect();
+        Ok(Self {
+            folders,
+            inputs,
+            elsewhere,
+        })
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &PathBuf> {
         self.inputs.files.keys()
     }
 
-    /// A file that was written after `when`.
+    /// A file that was written after `when`, or a folder that lost or got
+    /// one since.
     pub(crate) fn newer_than(&self, when: Option<std::time::SystemTime>) -> Option<&PathBuf> {
         let mut files = self.inputs.files.iter();
         let written = |mark: &FileMark| mark.stamp.and_then(|s| s.changed());
-        files.find(|(_, m)| written(m) > when).map(|(p, _)| p)
+        let file = files.find(|(_, m)| written(m) > when).map(|(p, _)| p);
+        file.or_else(|| {
+            let changed = |f: &&PathBuf| {
+                let folder = self.inputs.folders.get(*f);
+                folder.is_none_or(|f| f.mark.changed() > when)
+            };
+            self.elsewhere.iter().find(changed)
+        })
     }
 
     /// The first file that is another now, is gone or is new.
@@ -405,6 +431,23 @@ pub(crate) struct ProjectFiles {
 }
 
 impl ProjectFiles {
+    /// Whether `path` is among what the build made.
+    pub(crate) fn wrote_to(&self, path: &Path) -> bool {
+        path.starts_with(&self.output)
+    }
+
+    /// Whether the folder that `path` is or would be in was compared while
+    /// the build ran, so that a file that came or went there was seen.
+    pub(crate) fn compared_at(&self, path: &Path) -> bool {
+        let folder = path.ancestors().find(|p| p.is_dir());
+        let real = folder.and_then(|f| crate::workspace::canonicalize(f).ok());
+        real.is_some_and(|real| {
+            let mut all = self.inputs.folders.keys();
+            self.inputs.folders.contains_key(&real)
+                || all.any(|f| crate::workspace::canonicalize(f).is_ok_and(|f| f == real))
+        })
+    }
+
     /// Whether `path` is the file the build left, going by `stamp`.
     pub(crate) fn left(&self, path: &Path, stamp: Option<Stamp>) -> bool {
         stamp.is_some() && self.results.stamp(path) == stamp

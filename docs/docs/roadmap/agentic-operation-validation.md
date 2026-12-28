@@ -1483,8 +1483,8 @@ Not looked at by this review: Windows, macOS, two real Sorites at once, a real `
 
 | # | Weight | Finding | Correction and test |
 |---|---|---|---|
-| R1* | P1 | A `.cargo/config.toml`, lock file or toolchain file of a member, which Cargo never reads from there, counted as read. A proposal for it was listed as contained | Only the settings that were in force count. `settings_the_build_never_reads_are_not_in_the_program` |
-| R2* | P2 | A script that names a folder, or a file that is not there, made the program *out of date* at once and always | The folder's files are compared; a missing file counts once it appears. `a_script_that_names_a_folder_does_not_make_the_program_outdated` |
+| R1* | P1 | A `.cargo/config.toml`, lock file or toolchain file of a member, which Cargo never reads from there, counted as read. A proposal for it was listed as contained | Only the settings that were in force count; complete since the [fifth review](#ag-020-reuse-review-5). `settings_the_build_never_reads_are_not_in_the_program` |
+| R2* | P2 | A script that names a folder, or a file that is not there, made the program *out of date* at once and always | In an agent's build the folder's files are compared; a missing file counts once it appears. `a_script_that_names_a_folder_does_not_make_the_program_outdated` |
 | R3 | P2 | `unread` said that a change is not in the program, though a script can have read the file without saying so | Called `not_named` and described as that. The tests above check the lists |
 | R4* | P2 | A linker of the project's own that hands back an earlier program left it *current* | *Not known* with a linker that Sorite does not know. `what_can_answer_with_an_earlier_result_leaves_the_program_in_doubt`, `only_known_linkers_outside_the_project_are_linkers` |
 | R5* | P3 | `-Cincremental` with a folder elsewhere brought earlier results back | *Not known*. The first test of R4 |
@@ -1494,7 +1494,23 @@ Not looked at by this review: Windows, macOS, two real Sorites at once, a real `
 
 It also found statements in ADR 0118 and in the architecture page that said more than is true; they are corrected. After the corrections, 64 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. One older test failed once with 1.97 because it listed a folder that Cargo was just removing; the test now passes over a folder that is gone.
 
-**These corrections have not been reviewed.**
+These corrections were reviewed next, and R1 and R2 were not fully closed by them.
+
+### Fifth review of the revised design {#ag-020-reuse-review-5}
+
+2026-12-28, by a fifth separate agent session that had not written the code, on `432c3d10`. **Verdict: not ready to be turned on, but close.** The empty folder, the comparison of its files and of the project held. R3 to R8 of the fourth review are closed; R1 and R2 were open in part. All but N7 were shown with real Cargo workspaces.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| N1 | P1 | A script that names a folder made every change in that folder count as contained, the `README.md` too | A folder counts for *out of date* only. `what_lies_in_a_folder_a_script_names_is_not_in_the_program_for_that` |
+| N2 | P2 | A file outside the project that was removed while the build ran left the program *current* | *Not known*; for a named folder elsewhere, its own change time counts too. `a_file_elsewhere_that_goes_while_the_build_runs_leaves_the_program_in_doubt` |
+| N3 | P2 | The settings of a package that runs in the build, and the manifest of a package around the one that is used, counted as contained | Of manifests only the one nearest to each source. `settings_of_a_package_that_runs_in_the_build_are_not_in_the_program`, `only_the_nearest_manifest_of_a_source_is_one_the_build_read` |
+| N4 | P3 | A proposal that only makes a folder was listed as contained | Listed as not named. `a_file_that_nobody_read_is_named_and_a_moved_one_is_not` |
+| N5 | P2 | **The person's builds** became slower while an agent session was open: 3.3 s instead of 0.06 s for six programs and a named folder of 800 MiB. Only in `432c3d10`, never in a release | Folders are not read for the person's builds; such a program is *not known*, where it was wrongly *out of date* before |
+| N6 | P3 | False doubt with the linkers `gold` and `bfd` and with a script that names its own output folder; a wrong reason for a missing file | `only_known_linkers_outside_the_project_are_linkers`, `a_script_that_names_its_own_output_leaves_the_program_current` |
+| N7 | P3 | From reading: a script can choose a linker itself; `LINK.EXE` was not recognised | The first is a [stated limit](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open), the second is corrected |
+
+It also named statements in ADR 0118 and in the architecture page that said more than is true; they are corrected. The four new tests in `agent_builds.rs` and the corrected one for a named folder fail on `432c3d10`. After the corrections, 68 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1515,7 +1531,7 @@ It also found statements in ADR 0118 and in the architecture page that said more
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 66 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 70 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

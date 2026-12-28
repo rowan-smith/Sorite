@@ -604,6 +604,10 @@ fn only_known_linkers_outside_the_project_are_linkers() {
         "x86_64-linux-gnu-gcc-13",
         "ld.lld",
         "ld.mold",
+        "ld.gold",
+        "gold",
+        "bfd",
+        "LINK.EXE",
         "rust-lld",
         "clang++",
     ] {
@@ -635,4 +639,21 @@ fn a_toolchain_that_is_asked_for_by_folder_or_day_has_to_be_that_one() {
     );
     assert!(as_asked(root, &stable).is_ok());
     assert!(as_asked(root, &nightly).is_err());
+}
+
+/// A package inside another one is built without the outer one's manifest.
+#[test]
+fn only_the_nearest_manifest_of_a_source_is_one_the_build_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "outer/Cargo.toml", "[package]\n");
+    write(root, "outer/inner/Cargo.toml", "[package]\n");
+    write(root, "outer/inner/src/lib.rs", "");
+    let sources = [root.join("outer/inner/src/lib.rs")];
+    assert_eq!(
+        packages_of(&sources),
+        BTreeSet::from([root.join("outer/inner").as_path()])
+    );
+    // One that comes or goes further out can still count.
+    assert!(definition_of(&sources).contains(&root.join("outer/Cargo.toml")));
 }
