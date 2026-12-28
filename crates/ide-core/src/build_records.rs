@@ -266,7 +266,9 @@ impl BuildRecord {
         // Why nothing is said about them although nothing went wrong.
         let mut unread = None;
         if let Some(own) = own
-            && let Some(place) = folders.iter().find_map(|f| own.exchanged(f, limit))
+            && let Some(place) = own
+                .led_elsewhere(limit)
+                .or_else(|| folders.iter().find_map(|f| own.exchanged(f, limit)))
         {
             changed = Some(name_of(&place));
         }
@@ -285,8 +287,10 @@ impl BuildRecord {
             };
             match listed {
                 Ok(listed) => {
-                    if let (None, Some(path)) = (&changed, listed.newer_than(limit)) {
-                        changed = Some(name_of(path));
+                    let newer = || listed.newer_than(limit).cloned();
+                    let led = || listed.links().find_map(|l| own?.exchanged(l, limit));
+                    if changed.is_none() {
+                        changed = newer().or_else(led).map(|p| name_of(&p));
                     }
                     Some(listed)
                 }

@@ -1554,7 +1554,21 @@ After the corrections, 77 tests pass with Cargo 1.97 and with 1.101 on Linux, an
 | W3 | P1, very narrow, new with V3 | `node_modules` exchanged and put back while `target/` appeared: *current* | A new time is excused only if the folder around it has none. `a_folder_that_is_put_back_leaves_the_program_in_doubt` |
 | W4 | P2 | A script that names `.git/HEAD` of a repository around the project, or of a further working tree, and runs `git status`: *not known* at every build | The same rule holds outside the project. `a_repository_outside_the_project_leaves_the_program_current` |
 
-The two rules that existed before are one now: what was moved has a new time, and so has the folder it was moved in. That is true on Unix only, so Windows has no exception. A script that names a file in `.git` that is not there still leaves the program *not known* when Git makes a lock; the ADR says so. After the corrections, 80 tests pass with Cargo 1.97 and with 1.101 on Linux. **These corrections have not been reviewed.**
+The two rules that existed before are one now: what was moved has a new time, and so has the folder it was moved in. That is true on Unix only, so Windows has no exception. A script that names a file in `.git` that is not there still leaves the program *not known* when Git makes a lock; the ADR says so. After the corrections, 80 tests pass with Cargo 1.97 and with 1.101 on Linux. The ninth review looked at these corrections.
+
+### Ninth review, of those corrections {#ag-020-reuse-review-9}
+
+2026-12-28, by a ninth separate agent session that had not written the code, on `1257c2bd`, with about 30 cases in real Cargo workspaces. **Verdict: not ready.** W1, W3 and W4 are closed on Linux, W2 only in part. No doubt was found in ordinary use, with real Git among the cases. Each of the three has a test that fails on `1257c2bd`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| X1 | P1, a link must be switched during the build | A script names a folder with a link in it, which leads through another link (`current`) or into a store. That one is switched or exchanged: *current* | Each link in a folder that nobody compared is judged like a named file, and each link of the project is followed to its end. `what_is_behind_the_links_of_a_named_folder_is_not_taken_for_what_was_read` |
+| X2 | P1, the rest of W2 | The same exchange behind `node_modules` was seen or not, depending on whether the script wrote the way with `..` | Only real places are compared, for each link on the way and for the end. How the way is written has no part in it. `a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt`, now one folder deeper and with three ways of writing it |
+| X3 | Very narrow | A named file that is not there appears for a moment while `target/` appears beside it: *current* | A new time of the folder counts for a file that is not there, whatever explains it. `a_file_that_was_there_for_a_moment_leaves_the_program_in_doubt` |
+
+- **What the correction changes in the rule.** Before, a way was judged by its text and by its end. Now it is judged by every real place the system comes by. X1, X2, W1 and W2 were all cases of that difference.
+- **Said now in the ADR:** a file that nobody names, and that appears for a moment while an output folder appears in the same folder, does not show.
+- After the corrections, 82 tests pass with Cargo 1.97 and with 1.101 on Linux. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1578,7 +1592,7 @@ The two rules that existed before are one now: what was moved has a new time, an
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 82 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 84 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

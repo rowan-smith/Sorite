@@ -2873,8 +2873,7 @@ fn a_repository_outside_the_project_leaves_the_program_current() {
 }
 
 /// Package managers fill `node_modules` with links into a store in it, or
-/// make it a link itself. Named without `..`, as a script in the same
-/// folder does.
+/// make it a link itself. However a script writes the way to it.
 #[cfg(unix)]
 #[test]
 fn a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt() {
@@ -2893,8 +2892,8 @@ fn a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt() {
     };
     let outside = |root: &Path| {
         let beside = root.parent().unwrap();
-        two_files(&beside.join("store"), "old");
-        two_files(&beside.join("other"), "new");
+        two_files(&beside.join("store/pkg"), "old");
+        two_files(&beside.join("other/pkg"), "new");
         link("../../store", root.join("app/node_modules"));
     };
     let exchange = |at: PathBuf, root: &Path| {
@@ -2908,9 +2907,97 @@ fn a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt() {
         });
         assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
     }
-    let report = meanwhile("node_modules/text", true, outside, |root| {
-        exchange(root.parent().unwrap().join("store"), root);
+    for (named, by_script) in [
+        ("node_modules/pkg/text", true),
+        ("../app/node_modules/pkg/text", true),
+        ("../../app/node_modules/pkg/text", false),
+    ] {
+        let report = meanwhile(named, by_script, outside, |root| {
+            exchange(root.parent().unwrap().join("store"), root);
+        });
+        assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
+    }
+}
+
+/// A script names a folder, and what it reads there lies behind a link in
+/// it. What is listed afterwards is only where the link leads now.
+#[cfg(unix)]
+#[test]
+fn what_is_behind_the_links_of_a_named_folder_is_not_taken_for_what_was_read() {
+    let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+    // `data` leads through `current` to one of two versions.
+    let versions = |to: &'static str, name: &'static str| {
+        move |root: &Path| {
+            let beside = root.parent().unwrap();
+            two_files(&beside.join("releases/versions/v1"), "old");
+            two_files(&beside.join("releases/versions/v2"), "new");
+            link("v1", beside.join("releases/versions/current"));
+            fs::create_dir(beside.join("data")).unwrap();
+            link(to, beside.join("data").join(name));
+        }
+    };
+    let switch = |root: &Path| {
+        let current = root.parent().unwrap().join("releases/versions/current");
+        fs::remove_file(&current).unwrap();
+        link("v2", current);
+    };
+    for (to, name) in [
+        ("../releases/versions/current", "folder"),
+        ("../releases/versions/current/text", "file"),
+    ] {
+        let report = meanwhile("../../data", true, versions(to, name), switch);
+        assert_ne!(state(&report), ProgramState::Current, "{name}: {report:?}");
+        // Something else beside the versions is no reason for a doubt.
+        let report = meanwhile("../../data", true, versions(to, name), |root| {
+            two_files(&root.parent().unwrap().join("releases/versions/v3"), "more");
+        });
+        assert_eq!(state(&report), ProgramState::Current, "{name}: {report:?}");
+    }
+    let package = |root: &Path| {
+        let store = root.join("app/node_modules/.pnpm/ui@1/node_modules/@acme/ui");
+        two_files(&store, "old");
+        let other = root.parent().unwrap().join("other");
+        two_files(&other.join("node_modules/@acme/ui"), "new");
+        fs::create_dir(root.join("app/node_modules/@acme")).unwrap();
+        link(
+            "../.pnpm/ui@1/node_modules/@acme/ui",
+            root.join("app/node_modules/@acme/ui"),
+        );
+    };
+    let report = meanwhile("node_modules/@acme", true, package, |root| {
+        let beside = root.parent().unwrap();
+        let at = root.join("app/node_modules/.pnpm/ui@1");
+        fs::rename(&at, beside.join("away")).unwrap();
+        fs::rename(beside.join("other"), at).unwrap();
     });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    // The project's own link, which leads through one that is not its own.
+    let own = |root: &Path| {
+        versions("../releases/versions/current", "folder")(root);
+        link("../../releases/versions/current", root.join("app/data"));
+    };
+    let report = meanwhile("build.rs", true, own, |root| {
+        switch(root);
+        let current = root.parent().unwrap().join("releases/versions/current");
+        fs::remove_file(&current).unwrap();
+        link("v1", current);
+    });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// The new time of the folder is that of the output folder, too.
+#[test]
+fn a_file_that_was_there_for_a_moment_leaves_the_program_in_doubt() {
+    let report = meanwhile(
+        "../.env",
+        true,
+        |_| (),
+        |root| {
+            fs::write(root.join(".env"), "A=1").unwrap();
+            fs::remove_file(root.join(".env")).unwrap();
+            fs::create_dir(root.join("target")).unwrap();
+        },
+    );
     assert_ne!(state(&report), ProgramState::Current, "{report:?}");
 }
 

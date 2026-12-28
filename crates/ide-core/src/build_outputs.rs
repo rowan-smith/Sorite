@@ -235,6 +235,8 @@ pub(crate) struct Folders {
 struct Inputs {
     files: BTreeMap<PathBuf, FileMark>,
     folders: BTreeMap<PathBuf, ProjectFolder>,
+    /// Those in its folders, but for what leads into what is passed over.
+    links: Vec<PathBuf>,
 }
 
 /// A folder of the project, with those in it that are passed over. A
@@ -259,6 +261,7 @@ impl Inputs {
     fn of(folders: &Folders, before: Option<&Self>) -> Result<Self, String> {
         let mut found = BTreeMap::new();
         let mut marks = BTreeMap::new();
+        let mut links = Vec::new();
         let mut left = MAX_INPUT_BYTES;
         let mut waiting: Vec<PathBuf> = folders.compared.iter().cloned().collect();
         let mut seen = BTreeSet::new();
@@ -281,9 +284,15 @@ impl Inputs {
                 let entry = entry.map_err(|_| unreadable(&folder))?;
                 let path = entry.path();
                 // A link into what is passed over is no other place.
-                if leads_to(&path).is_some_and(|to| output.iter().any(|o| to.starts_with(o))) {
-                    passed_over.insert(path, None);
-                    continue;
+                if let Some(to) = leads_to(&path) {
+                    if output.iter().any(|o| to.starts_with(o)) {
+                        passed_over.insert(path, None);
+                        continue;
+                    }
+                    links.push(path.clone());
+                    if links.len() > MAX_INPUTS {
+                        return Err("the project has more links than Sorite compares".into());
+                    }
                 }
                 // Through a link too: what it leads to can be read.
                 if path.is_dir() {
@@ -321,6 +330,7 @@ impl Inputs {
         Ok(Self {
             files: found,
             folders: marks,
+            links,
         })
     }
 
@@ -361,11 +371,17 @@ impl Inputs {
 }
 
 /// What changed after `when` on the way to `path`, which nobody compared
-/// then: the folder it is in, or would be in, or a link that leads there.
-/// What was exchanged as a whole has new times itself, whatever the files
-/// in it say. One that was exchanged further up does not show.
+/// then: a link that leads there, or the folder that one of them or the
+/// file is in, or would be in. What was exchanged as a whole has new times
+/// itself, whatever the files in it say. One that was exchanged further up
+/// does not show.
 pub(crate) fn exchanged(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
-    exchanged_link(path, when).or_else(|| exchanged_folder(&resolved(path)?, None, when))
+    match way(path, when) {
+        Err(link) => Some(link),
+        Ok(places) => places
+            .iter()
+            .find_map(|place| exchanged_folder(place, None, when)),
+    }
 }
 
 /// The folder on the way to `real`, a place without links, that may have
@@ -381,7 +397,7 @@ fn exchanged_folder(
     top: Option<&Path>,
     when: Option<std::time::SystemTime>,
 ) -> Option<PathBuf> {
-    let mut inner_stood = real.exists();
+    let mut inner_stood = is_there(real);
     for folder in real.ancestors().skip(1).filter(|p| p.is_dir()) {
         let stood = !folder_changed(folder, when);
         let same = || {
@@ -427,9 +443,16 @@ fn folder_changed(folder: &Path, when: Option<std::time::SystemTime>) -> bool {
 /// Links followed on the way to one file; the system gives up earlier.
 const MAX_LINKS: usize = 64;
 
-/// A link on the way to `path` that was made after `when`, also one that
-/// another link leads through.
-fn exchanged_link(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+/// Whether something is at `place`, also a link that leads nowhere.
+fn is_there(place: &Path) -> bool {
+    std::fs::symlink_metadata(place).is_ok()
+}
+
+/// The real places the system comes by on the way to `path`: each link, and
+/// what is at the end. However `path` is written, with `..` or through other
+/// links, these are the same. An error is a link that was made after `when`.
+fn way(path: &Path, when: Option<std::time::SystemTime>) -> Result<Vec<PathBuf>, PathBuf> {
+    let mut places: Vec<PathBuf> = resolved(path).into_iter().collect();
     let mut waiting = vec![path.to_owned()];
     let mut seen = BTreeSet::new();
     while let Some(path) = waiting.pop() {
@@ -441,14 +464,17 @@ fn exchanged_link(path: &Path, when: Option<std::time::SystemTime>) -> Option<Pa
                 continue;
             }
             if seen.len() > MAX_LINKS || link_changed(&meta).is_none_or(|t| Some(t) > when) {
-                return Some(place.to_owned());
+                return Err(place.to_owned());
             }
-            if let (Ok(to), Some(from)) = (std::fs::read_link(place), place.parent()) {
-                waiting.push(from.join(to));
+            if let (Some(from), Some(name)) = (place.parent(), place.file_name()) {
+                places.extend(resolved(from).map(|from| from.join(name)));
+                if let Ok(to) = std::fs::read_link(place) {
+                    waiting.push(from.join(to));
+                }
             }
         }
     }
-    None
+    Ok(places)
 }
 
 fn link_changed(meta: &std::fs::Metadata) -> Option<std::time::SystemTime> {
@@ -474,7 +500,7 @@ pub(crate) struct Listed {
     folders: Folders,
     inputs: Inputs,
     /// Those that nobody compared while the build ran.
-    elsewhere: Vec<PathBuf>,
+    elsewhere: BTreeSet<PathBuf>,
 }
 
 impl Listed {
@@ -497,6 +523,13 @@ impl Listed {
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &PathBuf> {
         self.inputs.files.keys()
+    }
+
+    /// Links in folders that nobody compared. What they lead to is listed,
+    /// and does not show that it was something else before.
+    pub(crate) fn links(&self) -> impl Iterator<Item = &PathBuf> {
+        let links = self.inputs.links.iter();
+        links.filter(|link| link.parent().is_some_and(|f| self.elsewhere.contains(f)))
     }
 
     /// A file that was written after `when`, or a folder that lost or got
@@ -532,8 +565,8 @@ pub(crate) struct ProjectFiles {
     inputs: Inputs,
     /// The real places of its folders.
     compared: BTreeSet<PathBuf>,
-    /// What was passed over before the build or after it, and whether it is
-    /// the same folder still.
+    /// The real places of what was passed over before the build or after it,
+    /// and whether it is the same folder still.
     passed_over: BTreeMap<PathBuf, bool>,
     /// Where the build wrote, and what it ended with there.
     output: PathBuf,
@@ -562,27 +595,45 @@ impl ProjectFiles {
         path: &Path,
         when: Option<std::time::SystemTime>,
     ) -> Option<PathBuf> {
-        if let Some(link) = exchanged_link(path, when) {
-            return Some(link);
+        match way(path, when) {
+            Err(link) => Some(link),
+            Ok(places) => places
+                .iter()
+                .find_map(|place| self.exchanged_at(place, when)),
         }
-        let real = resolved(path)?;
-        let over = |place: &Path| {
-            let mut above = place.ancestors().skip(1);
-            above.find_map(|f| Some((f.to_owned(), *self.passed_over.get(f)?)))
-        };
-        // Through a link it can be below one as it is named, below another
-        // where it is, or only one of the two.
-        let below: Vec<_> = [over(path), over(&real)].into_iter().flatten().collect();
+    }
+
+    /// The same for one place without links on the way.
+    fn exchanged_at(&self, place: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+        let above = place.ancestors().skip(1);
+        let below: Vec<_> = above
+            .filter_map(|f| Some((f, *self.passed_over.get(f)?)))
+            .collect();
         if let Some((folder, _)) = below.iter().find(|(_, stayed)| !stayed) {
-            return Some(folder.clone());
+            return Some((*folder).to_owned());
         }
-        // A folder is compared itself, with its own time.
-        if below.is_empty() && (path.is_dir() || self.compared_at(path)) {
-            return None;
+        if below.is_empty() {
+            let folder = place.ancestors().skip(1).find(|f| f.is_dir())?;
+            if self.compared.contains(folder) {
+                // A file that is not there can have been there meanwhile.
+                // The comparison takes a new time of the folder for that of
+                // an output folder that came beside it.
+                return (!is_there(place) && folder_changed(folder, when))
+                    .then(|| folder.to_owned());
+            }
+            // A folder is listed itself, with its own time.
+            if place.is_dir() && !place.is_symlink() {
+                return None;
+            }
         }
-        let tops = below.iter().filter_map(|(f, _)| resolved(f));
-        let top = tops.filter(|top| real.starts_with(top)).min();
-        exchanged_folder(&real, top.as_deref(), when)
+        exchanged_folder(place, below.last().map(|(top, _)| *top), when)
+    }
+
+    /// A link of the project that led somewhere else after `when`, through
+    /// another link that is not in the project.
+    pub(crate) fn led_elsewhere(&self, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
+        let mut links = self.inputs.links.iter();
+        links.find_map(|link| way(link, when).err())
     }
 
     /// Whether `path` is the file the build left, going by `stamp`.
@@ -905,7 +956,11 @@ impl AgentOutput {
         let (before, after) = (all(&inputs), all(&is));
         let both: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
         let stayed = |path: &&PathBuf| before.get(*path) == after.get(*path);
-        let passed_over = both.iter().map(|p| ((*p).clone(), stayed(p))).collect();
+        let mut passed_over = BTreeMap::new();
+        for path in &both {
+            let place = resolved(path).unwrap_or_else(|| (*path).clone());
+            *passed_over.entry(place).or_insert(true) &= stayed(path);
+        }
         Ok(ProjectFiles {
             compared: is.folders.keys().filter_map(real).collect(),
             passed_over,
