@@ -80,10 +80,20 @@ pub struct Unit {
     /// The model project it belongs to.
     pub project: Option<String>,
     pub root: Option<PathBuf>,
-    /// The file that declares its references.
-    pub manifest: Option<PathBuf>,
     /// The group the rules put it in.
     pub group: Option<String>,
+}
+
+impl Unit {
+    /// The file that declares its references. Looks for it on disk, so a
+    /// graph is built without one of these for each unit.
+    pub fn manifest(&self) -> Option<PathBuf> {
+        let root = self.root.as_deref()?;
+        match (self.kind, &self.project) {
+            (UnitKind::Project, Some(id)) => manifest_of(id, root),
+            _ => manifest_in(root),
+        }
+    }
 }
 
 /// The graph of units.
@@ -340,7 +350,6 @@ impl Ide {
                 kind: UnitKind::Project,
                 project: Some(project.id().to_owned()),
                 root: Some(project.root().to_path_buf()),
-                manifest: manifest_of(project.id(), project.root()),
                 group: None,
             });
             for target in project
@@ -370,7 +379,6 @@ impl Ide {
                     name: target.name.clone(),
                     kind: UnitKind::Member,
                     project: Some(project.id().to_owned()),
-                    manifest: manifest_in(&root),
                     root: Some(root),
                     group: None,
                 });
@@ -431,7 +439,6 @@ impl Ide {
                                         kind: UnitKind::Package,
                                         project: None,
                                         root: None,
-                                        manifest: None,
                                         group: None,
                                     });
                                     package_unit.insert(id, graph.units.len() - 1);
@@ -610,7 +617,7 @@ impl Ide {
         from: usize,
         to: usize,
     ) -> Option<(PathBuf, u32)> {
-        let manifest = graph.units.get(from)?.manifest.clone()?;
+        let manifest = graph.units.get(from)?.manifest()?;
         let name = &graph.units.get(to)?.name;
         Some((manifest.clone(), line_naming(&manifest, name).unwrap_or(0)))
     }
@@ -668,7 +675,7 @@ fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> (BoundaryReport, Vec<Bounda
                     "{} ({fg}) depends on {} ({tg}), which the rules do not allow{why}",
                     from.name, to.name
                 );
-                let (path, line) = match &from.manifest {
+                let (path, line) = match &from.manifest() {
                     Some(m) => {
                         let line = *lines
                             .entry((m.clone(), to.name.clone()))

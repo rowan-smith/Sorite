@@ -426,6 +426,10 @@ impl Ide {
             return;
         };
         let probes = super::tool_discovery::all_probes();
+        let mut tasks_of: HashMap<&str, Vec<_>> = HashMap::new();
+        for t in &report.tasks {
+            tasks_of.entry(t.project.as_str()).or_default().push(t);
+        }
         let jobs: Vec<_> = report
             .projects
             .iter()
@@ -441,12 +445,12 @@ impl Ide {
                 let provider = self.language_provider(&p.language, ProviderRole::Tasks);
                 let projects = self.language_provider(&p.language, ProviderRole::Project);
                 let tasks = provider.map(|provider| {
-                    let own = report.tasks.iter().filter(|t| t.project == p.id);
+                    let own = tasks_of.get(p.id.as_str()).into_iter().flatten();
                     (
                         provider,
                         projects,
                         p.clone(),
-                        own.cloned().collect::<Vec<_>>(),
+                        own.map(|t| (*t).clone()).collect::<Vec<_>>(),
                     )
                 });
                 // What its targets call their packages, each once: the

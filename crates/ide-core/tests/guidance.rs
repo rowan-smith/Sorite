@@ -2,6 +2,7 @@
 //! and explained without running anything, and reach a model only as the
 //! text the person reviewed.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -557,21 +558,29 @@ fn hostile_text_changes_no_tool_permission_or_setting() {
 #[test]
 fn an_open_page_costs_no_work_and_opening_again_leaves_nothing() {
     let mut f = Fixture::new(&[(".skills/testing/SKILL.md", SKILL)]);
-    let opened = f.open().scan;
+    // A scan's number counts the scans of the whole process, those of tests
+    // running beside this one too: only this page's own are counted here.
+    let mut own = BTreeSet::from([f.open().scan]);
     // The system may still report the files this test just wrote (Windows
     // does so late), and such a report is rightly read once. An open page
     // that keeps reading never gets through a quiet round.
     let quiet = (0..4).find_map(|_| {
         let (first, version) = (f.settled().scan, f.ide.ai().version());
+        own.insert(first);
         for _ in 0..50 {
             f.ide.poll(Instant::now());
+            if let GuidanceView::Ready { catalogue, .. } = f.ide.guidance() {
+                own.insert(catalogue.scan);
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let same = f.settled().scan == first && f.ide.ai().version() == version;
+        let last = f.settled().scan;
+        own.insert(last);
+        let same = last == first && f.ide.ai().version() == version;
         same.then_some(first)
     });
     let first = quiet.expect("an open page nobody changes reads nothing again");
-    assert!(first <= opened + 2, "{first} after {opened}");
+    assert!(own.len() <= 3, "opened once and read as {own:?}");
     let catalogue = f.settled();
     let weak = Arc::downgrade(&catalogue);
     drop(catalogue);

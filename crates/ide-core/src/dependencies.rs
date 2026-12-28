@@ -266,6 +266,21 @@ impl DependencyState {
         }
     }
 
+    /// Whether these are exactly `projects`, described as they are now.
+    fn has(&self, projects: &[(&ProjectDescriptor, Arc<dyn LanguageProvider>)]) -> bool {
+        self.projects.len() == projects.len()
+            && projects.iter().all(|(p, with)| {
+                (self.projects.get(&p.id))
+                    .is_some_and(|d| d.descriptor == **p && Arc::ptr_eq(&d.provider, with))
+            })
+    }
+
+    /// The projects whose dependencies somebody asked for.
+    fn wanted(&self) -> Vec<String> {
+        let wanted = self.projects.iter().filter(|(_, p)| p.wanted);
+        wanted.map(|(id, _)| id.clone()).collect()
+    }
+
     /// Projects were discovered again: keep the state of those that
     /// remain, re-read the ones that were read.
     fn projects_changed(
@@ -1044,15 +1059,21 @@ impl Ide {
         let crate::ProjectsState::Ready(report) = self.projects() else {
             return;
         };
-        let projects: Vec<(ProjectDescriptor, Arc<dyn LanguageProvider>)> = report
+        let projects: Vec<(&ProjectDescriptor, Arc<dyn LanguageProvider>)> = report
             .projects
-            .clone()
-            .into_iter()
-            .filter_map(|p| {
-                let provider = self.dependencies_provider_of(&p)?;
-                Some((p, provider))
-            })
+            .iter()
+            .filter_map(|p| Some((p, self.dependencies_provider_of(p)?)))
             .collect();
+        // The same projects as before: only what was read is read again,
+        // since a manifest may say something else now.
+        if self.dependencies.has(&projects) {
+            for project in self.dependencies.wanted() {
+                self.read_dependencies(&project);
+            }
+            return;
+        }
+        let projects = projects.into_iter().map(|(p, with)| (p.clone(), with));
+        let projects = projects.collect();
         let crate::session::Parts {
             mut cx,
             dependencies,

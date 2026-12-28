@@ -355,6 +355,12 @@ fn root_key(root: &Path, rel: &str) -> Vec<u8> {
 }
 
 impl Ide {
+    /// Other limits, for the folders opened from now on.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_index_limits_for_test(&mut self, limits: IndexLimits) {
+        self.indexing.limits = limits;
+    }
+
     /// What the indexing coordinator is doing; `None` when it is not
     /// running (no indexer, no folder) or has reported nothing yet.
     pub fn indexing_status(&self) -> Option<&IndexingStatus> {
@@ -897,8 +903,9 @@ impl Ide {
             });
             self.indexing.start(roots, store, filter);
         }
-        // Builds, tests and debug sessions Sorite runs (language servers'
-        // own indexing is not observable yet).
+        // Builds, tests and debug sessions Sorite runs. Not a language
+        // server that loads its project: with one worker the index took a
+        // quarter longer and the server not a moment less (P4H-009).
         let competing = (self.running_task_count()
             + self
                 .debug_sessions()

@@ -138,6 +138,18 @@ impl TaskConfig {
         !matches!(self.command, TaskCommand::Provider { .. })
     }
 
+    /// Whether this is `task` as its provider describes it now, whatever
+    /// the user adjusted. Its id follows from its command.
+    pub(crate) fn is_of(&self, task: &TaskDescriptor) -> bool {
+        matches!(
+            &self.command,
+            TaskCommand::Provider { provider, project, task: id }
+                if *provider == task.provider && *project == task.project && *id == task.id
+        ) && self.label == task.label
+            && self.action == task.action
+            && self.target == task.target
+    }
+
     pub(crate) fn from_descriptor(task: &TaskDescriptor) -> Self {
         Self {
             id: TaskId(format!("{}#{}#{}", task.provider, task.project, task.id)),

@@ -85,7 +85,7 @@ Keystrokes reach the governor as a counter, not a message. Memory and battery ar
 | Limit | Value | When reached |
 |---|---|---|
 | Queue | 100,000 items | Files are folded into a reconciliation of their folder. |
-| Files per root | 500,000 | Further files are not indexed; the index is marked incomplete. |
+| Files per root | 500,000 | Further files are not indexed; the index is marked incomplete. Files it holds are still brought up to date. |
 | Folder depth | 64 | Deeper folders are skipped; incomplete. |
 | Entries per folder | 20,000 | The rest are skipped; incomplete. |
 | Entries per file | 50,000 | The rest are dropped; incomplete. |

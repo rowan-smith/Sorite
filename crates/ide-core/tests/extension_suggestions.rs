@@ -479,3 +479,48 @@ fn a_projects_frameworks_give_it_an_icon() {
     }
     assert_eq!(badge(&ide, &id), None);
 }
+
+/// Measurement (P4H-009): when the suggestions of a folder are ready after
+/// it opens, and again after a project file changed. Set
+/// `SORITE_INDEX_CORPUS` to the folder.
+#[test]
+#[ignore = "measurement on a corpus entry"]
+fn measure_when_suggestions_are_ready() {
+    let corpus = std::env::var_os("SORITE_INDEX_CORPUS").expect("SORITE_INDEX_CORPUS");
+    let root = ide_core::workspace::canonicalize(Path::new(&corpus)).unwrap();
+    for _ in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
+        let began = Instant::now();
+        ide.open_workspace(&root).unwrap();
+        ide.request_projects().unwrap();
+        let mut longest = Duration::ZERO;
+        for step in ["opened", "changed"] {
+            let began = if step == "opened" {
+                began
+            } else {
+                Instant::now()
+            };
+            let mut projects = None;
+            let done = loop {
+                let turn = Instant::now();
+                ide.poll(turn);
+                longest = longest.max(turn.elapsed());
+                if matches!(ide.projects(), ide_core::ProjectsState::Ready(_)) {
+                    projects.get_or_insert_with(|| began.elapsed());
+                }
+                let now = ide.extension_suggestions();
+                if projects.is_some() && now.ready && !now.reading {
+                    break began.elapsed();
+                }
+                assert!(began.elapsed() < Duration::from_secs(60));
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            println!(
+                "{step}: projects after {projects:?}, suggestions after {done:?}, longest turn {longest:?}"
+            );
+            ide.drop_project_discovery_for_test();
+            ide.request_projects().unwrap();
+        }
+    }
+}

@@ -1310,7 +1310,10 @@ impl Ide {
         self.discovery = Some((id, cancel));
         self.projects = ProjectsState::Discovering;
         self.mark(crate::invalidations::Invalidation::Tasks);
-        self.project_model_rebuild();
+        match self.stale_projects {
+            Some(_) => self.project_model_is(crate::project_model::Freshness::Stale),
+            None => self.project_model_rebuild(),
+        }
         Ok(())
     }
 
@@ -1378,12 +1381,18 @@ impl Ide {
     /// report for choosing projects until the new one arrives.
     pub(crate) fn rediscover_projects(&mut self) {
         let previous = std::mem::take(&mut self.projects);
+        let stale = self.stale_projects.take();
         self.stop_discovery();
         self.stale_projects = match previous {
             ProjectsState::Ready(report) => Some(report),
-            _ => None,
+            // A manifest changed again before the last search was over: the
+            // report from before both is still the best there is.
+            _ => stale,
         };
-        self.project_model_rebuild();
+        match self.stale_projects {
+            Some(_) => self.project_model_is(crate::project_model::Freshness::Stale),
+            None => self.project_model_rebuild(),
+        }
     }
 
     /// What a watcher notice about a project file does.
@@ -3748,7 +3757,7 @@ impl Ide {
                         continue;
                     }
                     self.discovery = None;
-                    self.stale_projects = None;
+                    let before = self.stale_projects.take();
                     self.mark(crate::invalidations::Invalidation::Tasks);
                     self.projects = match result {
                         Ok(report) => {
@@ -3782,7 +3791,14 @@ impl Ide {
                     };
                     self.apply_toolchain_selections();
                     self.migrate_toolchain_selections();
-                    self.project_model_rebuild();
+                    // Most changes of a project file change nothing the
+                    // report says: the model from before holds.
+                    match (&self.projects, &before) {
+                        (ProjectsState::Ready(now), Some(before)) if now == before => {
+                            self.project_model_is(crate::project_model::Freshness::Ready);
+                        }
+                        _ => self.project_model_rebuild(),
+                    }
                     self.sync_provider_tasks();
                     self.attach_unattached();
                     self.extensions_projects_found(&kinds);

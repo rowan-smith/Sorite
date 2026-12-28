@@ -330,6 +330,17 @@ struct PlannedChange {
     change: usize,
 }
 
+/// The whole text of one file of a proposal, without the change and with
+/// it.
+pub(crate) struct ProposedText {
+    /// Index of the change in the proposal.
+    pub change: usize,
+    pub path: PathBuf,
+    /// `None`: the change makes the file.
+    pub before: Option<String>,
+    pub after: String,
+}
+
 /// What one file of a proposal would look like, for review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePreview {
@@ -819,19 +830,36 @@ impl Ide {
             .iter()
             .find(|p| p.change == change)
             .ok_or_else(|| vec![Conflict::Stale(format!("change {change}"))])?;
-        let (path, text) = match &planned.resolved {
+        let text = self.planned_text(planned)?;
+        Ok((text.path, text.after))
+    }
+
+    /// The same for every change of a proposal. The files are read once
+    /// for all of them.
+    pub(crate) fn proposed_texts(
+        &self,
+        proposal: &EditProposal,
+        accepted: Accepted<'_>,
+    ) -> Result<Vec<ProposedText>, Vec<Conflict>> {
+        let plan = self.plan(proposal, accepted)?;
+        plan.iter().map(|p| self.planned_text(p)).collect()
+    }
+
+    fn planned_text(&self, planned: &PlannedChange) -> Result<ProposedText, Vec<Conflict>> {
+        let (path, before) = match &planned.resolved {
             Resolved::Open(id) => {
                 let doc = self
                     .documents
                     .get(id)
                     .ok_or_else(|| vec![Conflict::Closed(format!("document {}", id.0))])?;
-                (doc.path.clone(), doc.text.text())
+                (doc.path.clone(), Some(doc.text.text()))
             }
-            Resolved::Load { path, text, .. } => (path.clone(), text.text()),
-            Resolved::New(path) => (path.clone(), String::new()),
+            Resolved::Load { path, text, .. } => (path.clone(), Some(text.text())),
+            Resolved::New(path) => (path.clone(), None),
         };
+        let text = before.as_deref().unwrap_or_default();
         // One pass: the edits are sorted and do not overlap.
-        let mut out = String::with_capacity(text.len());
+        let mut after = String::with_capacity(text.len());
         let mut edits = planned.edits.iter().peekable();
         let mut skip_to = 0usize;
         for (index, ch) in text.chars().enumerate() {
@@ -839,19 +867,23 @@ impl Ide {
                 if range.start != index {
                     break;
                 }
-                out.push_str(new);
+                after.push_str(new);
                 skip_to = skip_to.max(range.end);
                 edits.next();
             }
             if index >= skip_to {
-                out.push(ch);
+                after.push(ch);
             }
         }
         for (_, new) in edits {
-            out.push_str(new);
+            after.push_str(new);
         }
-        let text = out;
-        Ok((path, text))
+        Ok(ProposedText {
+            change: planned.change,
+            path,
+            before,
+            after,
+        })
     }
 
     /// The text each accepted edit replaces and its replacement, in

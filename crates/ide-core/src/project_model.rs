@@ -189,10 +189,27 @@ impl std::fmt::Display for Stale {
 
 /// The workspace's logical project model. Immutable once built; consumers
 /// hold an `Arc` and compare [`ProjectModel::generation`].
+///
+/// A model that is only labelled anew, stale while discovery runs again,
+/// shares its contents with the one before it.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectModel {
     pub generation: u64,
     pub freshness: Freshness,
+    contents: Arc<ModelContents>,
+}
+
+impl std::ops::Deref for ProjectModel {
+    type Target = ModelContents;
+
+    fn deref(&self) -> &ModelContents {
+        &self.contents
+    }
+}
+
+/// What a [`ProjectModel`] says about the workspace.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ModelContents {
     pub groups: Vec<ModelGroup>,
     pub projects: Vec<ModelProject>,
     pub edges: Vec<ModelEdge>,
@@ -210,14 +227,10 @@ pub struct ProjectModel {
     by_id: HashMap<String, usize>,
 }
 
+/// Two models are the same when they say the same, whatever their label.
 impl PartialEq for ProjectModel {
     fn eq(&self, other: &Self) -> bool {
-        self.groups == other.groups
-            && self.projects == other.projects
-            && self.edges == other.edges
-            && self.unresolved_references == other.unresolved_references
-            && self.notes == other.notes
-            && self.truncated == other.truncated
+        Arc::ptr_eq(&self.contents, &other.contents) || self.contents == other.contents
     }
 }
 
@@ -235,9 +248,23 @@ impl ProjectModel {
         roots: &[(RootId, PathBuf)],
         overlay: &dyn Fn(&ProjectDescriptor) -> Option<ProjectFacts>,
     ) -> ProjectModel {
-        let mut model = ProjectModel {
+        ProjectModel {
+            generation: 0,
+            freshness: Freshness::Ready,
+            contents: Arc::new(ModelContents::build(report, roots, overlay)),
+        }
+    }
+}
+
+impl ModelContents {
+    fn build(
+        report: &DiscoveryReport,
+        roots: &[(RootId, PathBuf)],
+        overlay: &dyn Fn(&ProjectDescriptor) -> Option<ProjectFacts>,
+    ) -> ModelContents {
+        let mut model = ModelContents {
             truncated: report.truncated,
-            ..ProjectModel::default()
+            ..ModelContents::default()
         };
         let mut descriptors: Vec<&ProjectDescriptor> = report.projects.iter().collect();
         if descriptors.len() > MAX_MODEL_PROJECTS {
@@ -357,8 +384,11 @@ impl ProjectModel {
         }
         // Shared source: a source set at or inside another project's
         // explicit source set (default layouts overlap by nesting, which
-        // membership resolves, so they never count).
-        for (i, p) in model.projects.iter().enumerate() {
+        // membership resolves, so they never count). A folder that every
+        // project lists makes an edge for each pair: past the bound, none
+        // is added, and the references stay.
+        let mut left_out = false;
+        'shared: for (i, p) in model.projects.iter().enumerate() {
             if p.default_layout {
                 continue;
             }
@@ -366,29 +396,34 @@ impl ProjectModel {
                 let mut dir = Some(set.path.as_path());
                 while let Some(d) = dir {
                     for &(j, _) in model.by_folder.get(d).into_iter().flatten() {
-                        if j != i && !model.projects[j].default_layout {
-                            edges.insert(ModelEdge {
-                                from: i.min(j),
-                                to: i.max(j),
-                                kind: EdgeKind::SharedSource,
-                            });
+                        if j == i || model.projects[j].default_layout {
+                            continue;
                         }
+                        let edge = ModelEdge {
+                            from: i.min(j),
+                            to: i.max(j),
+                            kind: EdgeKind::SharedSource,
+                        };
+                        if edges.contains(&edge) {
+                            continue;
+                        }
+                        if edges.len() >= MAX_MODEL_EDGES {
+                            left_out = true;
+                            break 'shared;
+                        }
+                        edges.insert(edge);
                     }
                     dir = d.parent();
                 }
             }
         }
-        if edges.len() > MAX_MODEL_EDGES {
-            model.note(format!(
-                "{} edges beyond {MAX_MODEL_EDGES} were left out",
-                edges.len() - MAX_MODEL_EDGES
-            ));
+        if left_out || edges.len() > MAX_MODEL_EDGES {
+            model.note(format!("edges beyond {MAX_MODEL_EDGES} were left out"));
             model.truncated = true;
         }
         model.edges = edges.into_iter().take(MAX_MODEL_EDGES).collect();
         unresolved.truncate(MAX_MODEL_EDGES);
         model.unresolved_references = unresolved;
-        model.freshness = Freshness::Ready;
         model
     }
 
@@ -468,7 +503,9 @@ impl ProjectModel {
         let claimed: Vec<usize> = found.iter().map(|m| m.project).collect();
         found.retain(|m| {
             let p = &self.projects[m.project];
-            !(p.default_layout && p.nested.iter().any(|n| claimed.contains(n)))
+            // `nested` is in ascending order.
+            let nested = |c: &usize| p.nested.binary_search(c).is_ok();
+            !(p.default_layout && claimed.iter().any(nested))
         });
         found.sort_by(|a, b| b.depth.cmp(&a.depth).then(a.project.cmp(&b.project)));
         found
@@ -1019,7 +1056,21 @@ impl crate::Ide {
         graph
     }
 
+    /// Label the model and leave it as it is: discovery runs again, or it
+    /// ended with the report the model was built from.
+    pub(crate) fn project_model_is(&mut self, freshness: Freshness) {
+        let crate::session::Parts {
+            mut cx,
+            project_model,
+            ..
+        } = self.parts(std::time::Instant::now());
+        project_model.set_freshness(&mut cx, freshness);
+    }
+
     /// Rebuild the model from the current (or stale) discovery report.
+    ///
+    /// The cost grows with the number of projects, so what only labels the
+    /// model anew calls [`Ide::project_model_is`].
     pub(crate) fn project_model_rebuild(&mut self) {
         let roots: Vec<(RootId, PathBuf)> = self
             .roots

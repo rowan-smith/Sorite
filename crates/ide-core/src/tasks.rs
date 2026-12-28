@@ -654,21 +654,35 @@ impl Ide {
     /// Bring provider tasks in line with the latest discovery, keeping the
     /// user's adjustments to tasks that still exist.
     pub(crate) fn sync_provider_tasks(&mut self) {
-        let discovered: Vec<TaskConfig> = match &self.projects {
-            ProjectsState::Ready(report) => report
-                .tasks
-                .iter()
-                .map(TaskConfig::from_descriptor)
-                .collect(),
-            _ => return,
+        let ProjectsState::Ready(report) = &self.projects else {
+            return;
         };
+        // Most discoveries find the tasks there are already.
+        let (configs, tasks) = (&self.tasks.configs, &report.tasks);
+        let same = configs.len() >= tasks.len()
+            && configs.iter().zip(tasks).all(|(c, t)| c.is_of(t))
+            && configs[tasks.len()..].iter().all(TaskConfig::is_custom);
+        if !same {
+            let discovered = tasks.iter().map(TaskConfig::from_descriptor).collect();
+            self.replace_provider_tasks(discovered);
+        }
+        self.tests_projects_changed();
+        self.dependencies_projects_changed();
+    }
+
+    fn replace_provider_tasks(&mut self, discovered: Vec<TaskConfig>) {
         let old = std::mem::take(&mut self.tasks.configs);
+        // The first of an id counts, as in a search from the front.
+        let mut known: HashMap<&TaskId, &TaskConfig> = HashMap::with_capacity(old.len());
+        for c in &old {
+            known.entry(&c.id).or_insert(c);
+        }
         let mut configs: Vec<TaskConfig> = discovered
             .into_iter()
             .map(|fresh| {
-                old.iter()
-                    .find(|c| c.id == fresh.id)
-                    .map(|c| TaskConfig {
+                known
+                    .get(&fresh.id)
+                    .map(|&c| TaskConfig {
                         label: fresh.label.clone(),
                         action: fresh.action,
                         target: fresh.target.clone(),
@@ -681,8 +695,6 @@ impl Ide {
         configs.extend(old.into_iter().filter(TaskConfig::is_custom));
         self.tasks.configs = configs;
         self.mark(Invalidation::Tasks);
-        self.tests_projects_changed();
-        self.dependencies_projects_changed();
     }
 
     // ---- running ----------------------------------------------------------
@@ -793,7 +805,14 @@ impl Ide {
 
     /// The tests provider of `project`'s language, if it has the role.
     pub(crate) fn tests_provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
-        let project = self.project(project)?;
+        self.tests_provider_for(self.project(project)?)
+    }
+
+    /// The same, for a project at hand: nothing is looked up by its id.
+    pub(crate) fn tests_provider_for(
+        &self,
+        project: &ProjectDescriptor,
+    ) -> Option<Arc<dyn LanguageProvider>> {
         self.languages
             .get(&project.language)
             .and_then(|l| l.providers.get(ProviderRole::Tests))

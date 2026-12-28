@@ -395,7 +395,7 @@ impl SoriteApp {
             return;
         };
         match go {
-            Go::OpenUnit(u) => match cache.graph.units.get(u).and_then(|u| u.manifest.clone()) {
+            Go::OpenUnit(u) => match cache.graph.units.get(u).and_then(|u| u.manifest()) {
                 Some(path) => self.open_at(&path, None),
                 None => self.notify(ide_core::Notice::Info(
                     "This unit has no manifest in the workspace".into(),

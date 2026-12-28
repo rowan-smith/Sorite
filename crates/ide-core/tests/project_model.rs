@@ -608,3 +608,83 @@ fn generated_dependency_and_test_sources_are_told_apart() {
         f.ide.wait_for_background(Duration::from_millis(20));
     }
 }
+
+/// While discovery runs again the model is the one from before, itself and
+/// not a copy, also when a manifest changes again before that search ends.
+#[test]
+fn the_model_stays_while_projects_are_found_again() {
+    let mut f = fixture();
+    let before = f.ide.project_model().clone();
+    for _ in 0..2 {
+        f.ide.drop_project_discovery_for_test();
+        f.ide.request_projects().unwrap();
+        let model = f.ide.project_model();
+        assert_eq!(model.freshness, Freshness::Stale);
+        assert_eq!(model.generation, before.generation);
+        assert!(std::ptr::eq(&model.projects, &before.projects));
+    }
+    wait(&mut f.ide, "discovery", |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let model = f.ide.project_model();
+    assert_eq!(model.freshness, Freshness::Ready);
+    assert_eq!(model.generation, before.generation, "nothing changed");
+    assert!(std::ptr::eq(&model.projects, &before.projects));
+}
+
+/// Measurement: the longest turns of the owner thread while a very large
+/// workspace is discovered, and discovered again after a change.
+#[test]
+#[ignore = "measurement"]
+fn measure_the_owner_thread_in_a_very_large_workspace() {
+    let count: usize = std::env::var("SORITE_PROJECTS").map_or(3000, |v| v.parse().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
+    fs::create_dir_all(&root).unwrap();
+    for i in 0..count {
+        let folder = root.join(format!("g{}/p{i}", i % 64));
+        let next = (i + 1) % count;
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(format!("p{i}.csproj")),
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>\
+                 <TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup>\
+                 <ProjectReference Include=\"../../g{}/p{next}/p{next}.csproj\" />\
+                 </ItemGroup></Project>\n",
+                next % 64,
+            ),
+        )
+        .unwrap();
+        fs::write(folder.join("C.cs"), "class C { }\n").unwrap();
+    }
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.request_projects().unwrap();
+    for what in ["first", "again", "again"] {
+        let started = Instant::now();
+        let mut turns = Vec::new();
+        while !matches!(ide.projects(), ProjectsState::Ready(_)) || turns.len() < 20 {
+            let turn = Instant::now();
+            ide.poll(turn);
+            turns.push(turn.elapsed());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        turns.sort();
+        println!(
+            "{what}: {} projects after {:?}, longest turns {:?}",
+            ide.project_model().projects.len(),
+            started.elapsed(),
+            &turns[turns.len() - 3..]
+        );
+        let turn = Instant::now();
+        ide.drop_project_discovery_for_test();
+        let _ = ide.request_projects();
+        println!("  asking again: {:?}", turn.elapsed());
+        let turn = Instant::now();
+        let units = ide.architecture_graph(false).units.len();
+        println!("  a graph of {units} units: {:?}", turn.elapsed());
+    }
+}

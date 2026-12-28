@@ -55,6 +55,8 @@ pub const MAX_SEARCHED_FILES: usize = 20_000;
 pub const MAX_SEARCHED_FILE: u64 = 512 * 1024;
 /// Dependent files kept.
 pub const MAX_DEPENDENT_FILES: usize = 2_000;
+/// Projects followed from a changed one, itself included.
+const MAX_DEPENDENT_PROJECTS: usize = 512;
 /// Names too common to tell anything by a whole-word match.
 const COMMON: &[&str] = &[
     "new",
@@ -336,13 +338,22 @@ pub(crate) struct FilePair {
     pub after: Option<String>,
 }
 
-/// A project as the worker sees it.
-#[derive(Debug, Clone)]
-pub(crate) struct ProjectInfo {
-    pub id: String,
-    pub root: PathBuf,
-    /// Projects depending on it, transitively.
-    pub dependents: Vec<String>,
+/// A unit of the project model: a project, or a package its targets name
+/// (a Cargo workspace member, say).
+struct ImpactUnit {
+    id: String,
+    root: PathBuf,
+    /// Its project, as an index into the model.
+    project: usize,
+    /// Packages of the same project that it references.
+    references: Vec<String>,
+}
+
+/// The units of the project model and who depends on them.
+struct ImpactUnits {
+    units: Vec<ImpactUnit>,
+    /// The projects that reference each project, directly.
+    referenced_by: Vec<Vec<usize>>,
 }
 
 /// How the worker gets the two sides of each changed file.
@@ -368,7 +379,7 @@ pub(crate) enum Sides {
 /// Everything the worker needs.
 pub(crate) struct ImpactJob {
     pub sides: Sides,
-    pub projects: Vec<ProjectInfo>,
+    pub model: Arc<crate::project_model::ProjectModel>,
     pub grammars: HashMap<String, GrammarId>,
     pub listing: Option<crate::search::SearchJob>,
 }
@@ -396,7 +407,7 @@ impl Ide {
                 let mut paths = Vec::new();
                 for repo in self.vcs_repositories() {
                     for (path, _) in self.vcs_changes(&repo.provider, &repo.root) {
-                        if !path.is_dir() && paths.len() < MAX_IMPACT_FILES + 1 {
+                        if paths.len() < MAX_IMPACT_FILES + 1 && !path.is_dir() {
                             paths.push(path);
                         }
                     }
@@ -441,27 +452,21 @@ impl Ide {
             ImpactSource::Refactoring => {
                 let session = self.refactoring().ok_or("no refactoring preview is open")?;
                 let proposal = session.proposal.clone();
+                let accepted = |c: usize, e: usize| session.is_included(c, e);
                 let mut pairs = Vec::new();
-                for (index, change) in proposal.changes.iter().enumerate() {
-                    if !session.file_included(index) {
+                for text in self
+                    .proposed_texts(&proposal, &accepted)
+                    .unwrap_or_default()
+                {
+                    if !session.file_included(text.change) {
                         continue;
                     }
-                    let before = self.target_path(&change.target).and_then(|p| {
-                        self.documents
-                            .values()
-                            .find(|d| d.path == p)
-                            .map(|d| d.text.text())
-                            .or_else(|| read_changed(&p))
+                    changed_paths.push(text.path.clone());
+                    pairs.push(FilePair {
+                        path: text.path,
+                        before: text.before,
+                        after: Some(text.after),
                     });
-                    let accepted = |c: usize, e: usize| session.is_included(c, e);
-                    if let Ok((path, after)) = self.proposed_text(&proposal, &accepted, index) {
-                        changed_paths.push(path.clone());
-                        pairs.push(FilePair {
-                            path,
-                            before,
-                            after: Some(after),
-                        });
-                    }
                 }
                 if pairs.is_empty() {
                     return Err("the refactoring preview changes no file".into());
@@ -469,7 +474,6 @@ impl Ide {
                 Sides::Ready(pairs)
             }
         };
-        let projects = self.impact_projects();
         let grammars = crate::indexing::declarations::grammar_extensions(self.languages())
             .into_iter()
             .collect();
@@ -485,7 +489,7 @@ impl Ide {
             .ok();
         let job = ImpactJob {
             sides,
-            projects,
+            model: self.project_model(),
             grammars,
             listing,
         };
@@ -562,27 +566,21 @@ impl Ide {
         }
         self.mark(Invalidation::Diagnostics { doc: None });
     }
+}
 
-    /// The units of the model, each with its transitive dependents: each
-    /// project, and inside a project the packages its targets name (a
-    /// Cargo workspace member, say), linked by their target references.
-    fn impact_projects(&self) -> Vec<ProjectInfo> {
+impl ImpactUnits {
+    fn of(model: &crate::project_model::ProjectModel) -> Self {
         use ide_languages::provider::TargetKind;
-        let model = self.project_model();
-        // Units of each project: (label, root, packages it references).
-        let mut units: Vec<Vec<(String, PathBuf, Vec<String>)>> = Vec::new();
-        for project in &model.projects {
-            let mut list = vec![(
-                project.id().to_owned(),
-                project.root().to_path_buf(),
-                Vec::new(),
-            )];
-            for target in project
-                .descriptor
-                .targets
-                .iter()
-                .filter(|t| t.kind == TargetKind::Package)
-            {
+        let mut units = Vec::new();
+        for (index, project) in model.projects.iter().enumerate() {
+            units.push(ImpactUnit {
+                id: project.id().to_owned(),
+                root: project.root().to_path_buf(),
+                project: index,
+                references: Vec::new(),
+            });
+            let targets = project.descriptor.targets.iter();
+            for target in targets.filter(|t| t.kind == TargetKind::Package) {
                 let root = project
                     .source_sets
                     .iter()
@@ -590,52 +588,69 @@ impl Ide {
                     .and_then(|s| s.path.parent())
                     .filter(|r| r.starts_with(project.root()) && *r != project.root());
                 if let Some(root) = root {
-                    list.push((
-                        target.name.clone(),
-                        root.to_path_buf(),
-                        target.references.clone(),
-                    ));
+                    units.push(ImpactUnit {
+                        id: target.name.clone(),
+                        root: root.to_path_buf(),
+                        project: index,
+                        references: target.references.clone(),
+                    });
                 }
             }
-            units.push(list);
         }
+        let mut referenced_by = vec![Vec::new(); model.projects.len()];
+        for e in &model.edges {
+            if matches!(e.kind, crate::project_model::EdgeKind::Reference(_)) {
+                referenced_by[e.to].push(e.from);
+            }
+        }
+        Self {
+            units,
+            referenced_by,
+        }
+    }
+
+    /// The unit whose folder holds `path` most closely.
+    fn holding(&self, path: &Path) -> Option<&ImpactUnit> {
+        self.units
+            .iter()
+            .filter(|p| path.starts_with(&p.root))
+            .max_by_key(|p| p.root.components().count())
+    }
+
+    fn named(&self, id: &str) -> Option<&ImpactUnit> {
+        self.units.iter().find(|p| p.id == id)
+    }
+
+    /// What depends on `unit`, transitively: the packages of its project,
+    /// then the projects that reference that project, with their packages.
+    fn dependents(&self, unit: &ImpactUnit) -> Vec<&str> {
         let mut out = Vec::new();
-        for (index, list) in units.iter().enumerate() {
-            // Projects depending on this one, transitively: all their units.
-            let mut outside = Vec::new();
-            let mut seen = BTreeSet::from([index]);
-            let mut queue = std::collections::VecDeque::from([index]);
-            while let Some(p) = queue.pop_front() {
-                for d in model.dependents(p) {
-                    if seen.insert(d) && seen.len() < 512 {
-                        outside.extend(units[d].iter().map(|u| u.0.clone()));
-                        queue.push_back(d);
-                    }
+        let packages: Vec<&ImpactUnit> = (self.units.iter())
+            .filter(|u| u.project == unit.project)
+            .skip(1)
+            .collect();
+        let mut queue = std::collections::VecDeque::from([unit.id.as_str()]);
+        let mut seen = BTreeSet::from([unit.id.as_str()]);
+        while let Some(name) = queue.pop_front() {
+            for other in &packages {
+                if other.references.iter().any(|r| r == name) && seen.insert(&other.id) {
+                    out.push(other.id.as_str());
+                    queue.push_back(&other.id);
                 }
-            }
-            for (position, (label, root, _)) in list.iter().enumerate() {
-                let mut dependents = Vec::new();
-                if position > 0 {
-                    // Packages of the same project referencing it.
-                    let mut queue = std::collections::VecDeque::from([label.clone()]);
-                    let mut seen = BTreeSet::from([label.clone()]);
-                    while let Some(name) = queue.pop_front() {
-                        for (other, _, refs) in &list[1..] {
-                            if refs.contains(&name) && seen.insert(other.clone()) {
-                                dependents.push(other.clone());
-                                queue.push_back(other.clone());
-                            }
-                        }
-                    }
-                }
-                dependents.extend(outside.iter().cloned());
-                out.push(ProjectInfo {
-                    id: label.clone(),
-                    root: root.clone(),
-                    dependents,
-                });
             }
         }
+        let mut queue = std::collections::VecDeque::from([unit.project]);
+        let mut seen = BTreeSet::from([unit.project]);
+        while let Some(p) = queue.pop_front() {
+            for &d in &self.referenced_by[p] {
+                if seen.len() < MAX_DEPENDENT_PROJECTS && seen.insert(d) {
+                    queue.push_back(d);
+                }
+            }
+        }
+        seen.remove(&unit.project);
+        let others = self.units.iter().filter(|u| seen.contains(&u.project));
+        out.extend(others.map(|u| u.id.as_str()));
         out
     }
 }
@@ -832,12 +847,7 @@ impl ImpactJob {
         }
         let mut report = ImpactReport::default();
         let pairs = self.read_sides(&mut report, stop)?;
-        let project_of = |path: &Path| -> Option<&ProjectInfo> {
-            self.projects
-                .iter()
-                .filter(|p| path.starts_with(&p.root))
-                .max_by_key(|p| p.root.components().count())
-        };
+        let projects = ImpactUnits::of(&self.model);
         // Changed symbols.
         let limits = DeclarationLimits::default();
         for pair in &pairs {
@@ -863,7 +873,7 @@ impl ImpactJob {
                     .map(|d| d.items)
                     .unwrap_or_default()
             };
-            let project = project_of(&pair.path).map(|p| p.id.clone());
+            let project = projects.holding(&pair.path).map(|p| p.id.clone());
             for mut symbol in compare(&decls(&pair.before), &decls(&pair.after), pair) {
                 if report.symbols.len() >= MAX_IMPACT_SYMBOLS {
                     report.truncated.push(format!(
@@ -882,17 +892,17 @@ impl ImpactJob {
         // widen the search to the whole workspace).
         let mut changed_projects: BTreeSet<String> = BTreeSet::new();
         for symbol in &report.symbols {
-            if let Some(p) = project_of(&symbol.path) {
+            if let Some(p) = projects.holding(&symbol.path) {
                 changed_projects.insert(p.id.clone());
             }
         }
         let mut listed: BTreeSet<String> = BTreeSet::new();
         for id in &changed_projects {
-            if let Some(p) = self.projects.iter().find(|p| &p.id == id) {
-                for d in &p.dependents {
-                    if !changed_projects.contains(d) && listed.insert(d.clone()) {
+            if let Some(p) = projects.named(id) {
+                for d in projects.dependents(p) {
+                    if !changed_projects.contains(d) && listed.insert(d.to_owned()) {
                         report.projects.push(DependentProject {
-                            project: d.clone(),
+                            project: d.to_owned(),
                             on: id.clone(),
                             confidence: Confidence::Structural,
                         });
@@ -925,7 +935,7 @@ impl ImpactJob {
         }
         let mut scope: Vec<&Path> = Vec::new();
         for id in changed_projects.iter().chain(listed.iter()) {
-            if let Some(p) = self.projects.iter().find(|p| &p.id == id) {
+            if let Some(p) = projects.named(id) {
                 scope.push(&p.root);
             }
         }
@@ -966,7 +976,7 @@ impl ImpactJob {
                     ));
                     break;
                 }
-                let project = project_of(&path).map(|p| p.id.clone());
+                let project = projects.holding(&path).map(|p| p.id.clone());
                 dependents.push(DependentFile {
                     path,
                     project,
@@ -989,6 +999,7 @@ impl ImpactJob {
         scope: &[PathBuf],
         stop: &AtomicBool,
     ) -> Answer {
+        let projects = ImpactUnits::of(&self.model);
         let mut report = ImpactReport::default();
         let mut preview = preview.clone();
         let files = match self.listing.as_ref().map(|l| l.run()) {
@@ -1021,12 +1032,7 @@ impl ImpactJob {
                 ));
                 break;
             }
-            let project = self
-                .projects
-                .iter()
-                .filter(|p| path.starts_with(&p.root))
-                .max_by_key(|p| p.root.components().count())
-                .map(|p| p.id.clone());
+            let project = projects.holding(&path).map(|p| p.id.clone());
             preview.usages.push(DependentFile {
                 path,
                 project,
@@ -1307,6 +1313,41 @@ mod tests {
             before: Some(before.into()),
             after: Some(after.into()),
         }
+    }
+
+    /// A chain of projects, each referencing the next: who depends on one
+    /// is followed from it, and only so far.
+    #[test]
+    fn dependents_are_followed_within_a_bound() {
+        use ide_languages::LanguageId;
+        use ide_languages::project_model::{ProjectFacts, ReferenceKind};
+        use ide_languages::provider::{DiscoveryReport, ProjectDescriptor, ProviderId};
+        let root = std::env::temp_dir();
+        let folder = |i: usize| root.join(format!("p{i}"));
+        let projects = (0..3000)
+            .map(|i| {
+                let mut model = ProjectFacts::default();
+                model.add_reference(ReferenceKind::Project, folder(i + 1));
+                ProjectDescriptor {
+                    id: format!("t#{i}"),
+                    provider: ProviderId::parse("test.t/p").unwrap(),
+                    root: folder(i),
+                    language: LanguageId::new("t"),
+                    targets: Vec::new(),
+                    toolchain: None,
+                    model,
+                }
+            })
+            .collect();
+        let report = DiscoveryReport {
+            projects,
+            ..DiscoveryReport::default()
+        };
+        let units = ImpactUnits::of(&crate::project_model::ProjectModel::build(&report, &[]));
+        let of = |i: usize| units.dependents(units.holding(&folder(i).join("a.t")).unwrap());
+        assert_eq!(of(0), [""; 0]);
+        assert_eq!(of(3), ["t#0", "t#1", "t#2"]);
+        assert_eq!(of(2999).len(), MAX_DEPENDENT_PROJECTS - 1);
     }
 
     #[test]

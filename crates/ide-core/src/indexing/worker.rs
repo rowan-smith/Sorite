@@ -18,7 +18,7 @@
 //! channel. While work waits behind typing or a pause it wakes on commands
 //! or a short timer only; nothing is polled while idle.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -403,6 +403,18 @@ fn outputs_prefix(file_key: &[u8]) -> Vec<u8> {
     p
 }
 
+/// How many files of `root` the index holds.
+fn files_held(store: &IndexStore, root: &Root) -> usize {
+    let mut count = 0;
+    let _ = store.read(&FILES_FAMILY).and_then(|s| {
+        s.visit_prefix(&file_key(root, ""), &mut |_, _| {
+            count += 1;
+            true
+        })
+    });
+    count
+}
+
 /// A file's state at its checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileState {
@@ -599,6 +611,8 @@ struct Item {
     root: usize,
     rel: String,
     stamp: (u64, (i64, u32)),
+    /// The index holds the file already, from an earlier reading.
+    known: bool,
 }
 
 enum Outcome {
@@ -661,6 +675,8 @@ pub(crate) struct Coordinator {
     sampled: Option<Instant>,
     status: IndexingStatus,
     limit_hits: BTreeMap<LimitHit, (u64, Vec<String>)>,
+    /// Files the index holds, by root; a root is counted when its first
+    /// new file comes.
     files_per_root: HashMap<usize, usize>,
     last_publish: Option<Instant>,
     published: Option<(Phase, Mode)>,
@@ -1298,6 +1314,7 @@ impl Coordinator {
                 root: ri,
                 rel: file_rel,
                 stamp,
+                known: old.is_some(),
             });
         }
         let seq = self.shared.input_seq.load(Ordering::Relaxed);
@@ -1483,6 +1500,7 @@ impl Coordinator {
                 root: ri,
                 rel,
                 stamp,
+                known: old.is_some(),
             });
         }
         let seq = self.shared.input_seq.load(Ordering::Relaxed);
@@ -1506,10 +1524,19 @@ impl Coordinator {
         if items.is_empty() {
             return items;
         }
-        // Files per root.
+        // Files per root: a file that is read again is no further one.
         let mut kept = Vec::with_capacity(items.len());
         for item in items.drain(..) {
-            let count = self.files_per_root.entry(item.root).or_insert(0);
+            if item.known {
+                kept.push(item);
+                continue;
+            }
+            let count = match self.files_per_root.entry(item.root) {
+                hash_map::Entry::Occupied(e) => e.into_mut(),
+                hash_map::Entry::Vacant(e) => {
+                    e.insert(files_held(&self.store, &self.roots[item.root]))
+                }
+            };
             if *count >= self.limits.max_files_per_root {
                 let rel = item.rel.clone();
                 self.hit(LimitHit::TooManyFiles, &rel);
@@ -1582,7 +1609,7 @@ impl Coordinator {
                 left.push(item);
             }
         }
-        for item in &left {
+        for item in left.iter().filter(|i| !i.known) {
             if let Some(c) = self.files_per_root.get_mut(&item.root) {
                 *c = c.saturating_sub(1);
             }
@@ -2056,6 +2083,7 @@ mod tests {
             root: 0,
             rel: "a.txt".into(),
             stamp: (1, (0, 0)),
+            known: false,
         };
         let one = || index_one(&roots, &indexers, &IndexLimits::default(), &shared, &item);
         assert!(matches!(one(), Some((Outcome::Indexed { .. }, _))));

@@ -452,3 +452,41 @@ fn a_question_that_runs_out_of_time_while_the_server_loads_says_so() {
     let why = ask(&mut f);
     assert_eq!(why.message, "the call ran past its time limit");
 }
+
+/// Measurement (P4H-009): how long a real server takes to load a project
+/// while Sorite builds its indexes from nothing, and how long they take.
+/// Set `SORITE_INDEX_CORPUS` to the folder and `SORITE_INDEX_FILE` to the
+/// file in it that is opened.
+#[test]
+#[ignore = "requires a language server and a corpus entry"]
+fn measure_a_server_that_starts_while_the_index_is_built() {
+    let corpus = std::env::var_os("SORITE_INDEX_CORPUS").expect("SORITE_INDEX_CORPUS");
+    let file = std::env::var("SORITE_INDEX_FILE").expect("SORITE_INDEX_FILE");
+    let root = ide_core::workspace::canonicalize(std::path::Path::new(&corpus)).unwrap();
+    for indexed in [false, true, false, true, false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
+        ide.set_symbol_index(indexed).unwrap();
+        ide.set_text_index(indexed).unwrap();
+        let began = Instant::now();
+        ide.open_workspace(&root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        let doc = ide.open_file(&root.join(&file)).unwrap();
+        let (mut ready, mut index) = (None, None);
+        while ready.is_none() || (indexed && index.is_none()) {
+            assert!(began.elapsed() < Duration::from_secs(300));
+            ide.poll(Instant::now());
+            ide.wait_for_background(Duration::from_millis(5));
+            let state = ide.document_readiness(doc);
+            if ready.is_none() && state.is_some_and(|s| s.state.is_ready()) {
+                ready = Some(began.elapsed());
+            }
+            let some = ide.indexing_status().is_some_and(|s| s.indexed > 100);
+            if index.is_none() && some && ide.indexing_idle() {
+                index = Some(began.elapsed());
+            }
+        }
+        println!("indexed {indexed}: server ready {ready:?}, index built {index:?}");
+        ide.shutdown();
+    }
+}

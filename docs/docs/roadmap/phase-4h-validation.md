@@ -993,6 +993,59 @@ It is off by default. With it on, a search was **slower** than one that reads ev
 
 The indexer slows down when memory runs short or a laptop runs on battery. It knows that on Linux only, from files. Windows and macOS tell it through system calls (`GlobalMemoryStatusEx`, `GetSystemPowerStatus`, `host_statistics64`, IOKit), and Sorite has no approved `unsafe` code for them ([ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)). Starting a system program to ask would cost more than it saves. **Not built, and nothing is guessed**: the reading is shown as unknown. An exception would need the owner's approval.
 
+### The project model in a very large solution {#p4h-009-projects}
+
+3,000 .NET projects, each with one reference, release build. A project file is saved (`measure_the_owner_thread_in_a_very_large_workspace`), three runs in turns, medians in brackets:
+
+| Sorite's main thread | Before | After |
+|---|---|---|
+| Asking for the projects again | 61 to 118 ms (65) | under 1 ms |
+| Taking the answer when it says the same | 181 to 329 ms (214) | 46 to 77 ms (51) |
+| Taking the first answer | 109 to 148 ms (124) | 96 to 113 ms (100) |
+
+- **The model was built three times for each change**, twice of them from the old report. A model that is only labelled "stale" now shares its contents, and a report that says the same keeps it.
+- Tasks were matched each with every other, and so were the tasks of a project with all tasks. Test and package lists copied every project. All are now looked up once.
+- **A fault:** when a project file changed again before the search was over, the model was empty until the next answer. The report from before both changes now stays (`the_model_stays_while_projects_are_found_again`).
+- **A bound that was missing:** projects that all list one shared folder made an edge for each pair, 8 million for 4,096 projects, before the list was cut, and the references between projects could be what was cut. Shared folders now stop at the bound of 65,536 and references come first (`a_folder_shared_by_all_projects_stays_within_the_bound`).
+- **Evaluated models are not kept across restarts.** One is made only when the person asks, takes 0.5 to 2 s, and would need a proof that no imported file and no tool changed since. After a restart the static facts show, and evaluating again is one command.
+
+### The limit on files {#p4h-009-file-limit}
+
+A folder may have 500,000 files in the index. Each reading counted, so a file that changed often counted often. At the limit, changed files that the index already held were no longer updated. Now a file counts once, also across sessions, and a held file is always read again. `a_file_that_changes_often_counts_once_towards_the_limit` fails on the old code.
+
+### Memory after a folder is closed {#p4h-009-memory}
+
+5,384 files (`polyglot-monorepo`) opened, indexed from nothing with both indexes, and closed, six times in one process (`measure_memory_after_indexing_and_closing`, without a window). PSS after closing: **49 to 50 MiB with jemalloc**, 93 to 98 MiB with the system's allocator. Neither grows. Threads and open files are the same after each round.
+
+### A language server that starts beside the index {#p4h-009-server-start}
+
+Sorite's own source, 4 processors, rust-analyzer until it says it is ready, six runs each with the index built from nothing:
+
+| | Server ready | Index built |
+|---|---|---|
+| No index | 12.1 to 12.7 s | |
+| Index as it is | 14.3 to 14.9 s | 11.1 to 11.4 s |
+| Index with one worker while a server loads | 14.3 to 15.2 s | 13.5 to 14.7 s |
+
+**Not adopted:** the index took a quarter longer and the server was no sooner ready. What contention costs in a build with fewer processors was not measured. Whether the index should give way to a search or to a terminal was not measured either.
+
+### Change impact, architecture and recommendations {#p4h-009-impact}
+
+What was left of them on Sorite's main thread, read in the code and then measured with the 3,000 projects above:
+
+- **The architecture graph looked for each project's manifest on disk**, up to nine files a project, although its description said that it reads none. A manifest is now looked for when it is opened or when a broken rule names it. The graph: 22 to 23 ms before, 32 to 73 ms the first times; **2 to 3 ms now**.
+- **Change impact followed the dependents of every project** and went through all references at each step, up to 512 steps for each of the 3,000. It now follows only the projects that changed, on its worker (`dependents_are_followed_within_a_bound`). What the old way cost was not measured.
+- **For a refactoring preview, each file's text planned the whole refactoring again**, and that reads every closed file: 300 files, 90,000 readings. All texts now come from one plan. That one plan still runs on the main thread, as for the preview itself.
+- With more than 300 changed files, every further one was still looked up on disk. Now it is not.
+- **Recommended extensions** are ready 13 to 136 ms after a folder opens and 9 to 71 ms after a project file changed (`polyglot-monorepo`, `dotnet-medium`, Sorite; three runs each). One reading at a time, one more when something changed meanwhile, at most 64 projects, and nothing polls. Project facts are not stored between sessions, so there is no start with stored ones to compare.
+
+How good the answers of change impact are (names or verified references, overloads, re-exports) was not worked on. It stays an experiment and off by default.
+
+### CI {#p4h-009-ci}
+
+- `6b342cde`, extended run [52368899092](https://github.com/rowan-smith/Sorite/actions/runs/52368899092): Linux passed. **One test failed on Windows**, `an_open_page_costs_no_work_and_opening_again_leaves_nothing`: "19 after 16". A fault of the test: it took the difference of two numbers that count the readings of the whole process, tests beside it included (they began anywhere from 8 to 25 in 25 local runs). It now counts its own page's readings; the limit is the same. macOS had no machine: **not verified**.
+- `d81527dd`, extended run [52380225844](https://github.com/rowan-smith/Sorite/actions/runs/52380225844): Linux and Windows passed. The Rust tests on macOS were cancelled for want of a machine: **not verified**.
+
 ### With Sorite itself {#p4h-009-cli}
 
 Session 39 through the persistent CLI asked where source text is parsed: 8 calls, none refused, 1.5 s of waiting, 4 KiB of answers. The definitions and their callers led to the two places above.

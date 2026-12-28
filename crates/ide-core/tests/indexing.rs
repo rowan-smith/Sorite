@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::indexing::{
-    Indexer, IndexerSpec, IndexingStatus, LimitHit, Mode, Phase, Priority, Reason,
+    IndexLimits, Indexer, IndexerSpec, IndexingStatus, LimitHit, Mode, Phase, Priority, Reason,
 };
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
@@ -444,6 +444,53 @@ fn limits_that_are_hit_are_reported() {
     until(&mut ide, "indexing", idle);
     assert_eq!(indexer.count(), 0);
     assert!(status(&ide).unwrap().incomplete());
+}
+
+/// The limit is one on files, not on readings: a session that goes on for
+/// days reads the same files again and again.
+#[test]
+fn a_file_that_changes_often_counts_once_towards_the_limit() {
+    let limits = || IndexLimits {
+        // The three, a note that no indexer reads, and one more.
+        max_files_per_root: 5,
+        ..IndexLimits::default()
+    };
+    let too_many = |ide: &Ide| {
+        let s = status(ide).unwrap();
+        (s.limits.iter()).any(|l| l.hit == LimitHit::TooManyFiles)
+    };
+    let mut f = fixture(3);
+    f.ide.set_index_limits_for_test(limits());
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "indexing", idle);
+    let file = f.root.join("d0/f0.txt");
+    let changed = |ide: &mut Ide, n: usize| {
+        write(&f.root, "d0/f0.txt", &lines(n));
+        ide.prioritise_indexing(file.parent().unwrap(), Priority::Interactive);
+        until(ide, "the change", |ide| {
+            idle(ide) && lines_of(ide, &file) == Some(n.to_string())
+        });
+    };
+    for n in 10..16 {
+        changed(&mut f.ide, n);
+    }
+    assert!(!too_many(&f.ide));
+    // The next session knows how many there are: one more fits, and what
+    // changes is read when there is no more room.
+    let base = f.root.parent().unwrap().to_path_buf();
+    f.ide.shutdown();
+    let mut ide = ide_with(&base, &LineCounter::new());
+    ide.set_index_limits_for_test(limits());
+    write(&f.root, "d9/a.txt", &lines(1));
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "indexing", idle);
+    assert!(!too_many(&ide));
+    write(&f.root, "d9/b.txt", &lines(1));
+    ide.prioritise_indexing(&f.root.join("d9"), Priority::Interactive);
+    until(&mut ide, "the limit", |ide| idle(ide) && too_many(ide));
+    assert!(lines_of(&ide, &f.root.join("d9/a.txt")).is_some());
+    assert!(lines_of(&ide, &f.root.join("d9/b.txt")).is_none());
+    changed(&mut ide, 20);
 }
 
 #[test]

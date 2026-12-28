@@ -1957,7 +1957,7 @@ impl crate::Ide {
             .clone()
             .into_iter()
             .filter_map(|p| {
-                let provider = self.tests_provider_of(&p.id)?;
+                let provider = self.tests_provider_for(&p)?;
                 Some((p, provider))
             })
             .collect();

@@ -309,6 +309,35 @@ fn duplicate_ids_keep_the_first() {
     assert!(model.notes[0].contains("twice"));
 }
 
+/// A folder that every project lists makes an edge for each pair of them.
+#[test]
+fn a_folder_shared_by_all_projects_stays_within_the_bound() {
+    let projects: Vec<_> = (0..1000)
+        .map(|i| {
+            project(
+                &format!("p{i}"),
+                ProjectFacts {
+                    source_sets: vec![
+                        set(SourceSetKind::Main, &format!("p{i}/src")),
+                        set(SourceSetKind::Main, "shared"),
+                    ],
+                    references: vec![reference(&format!("p{}", (i + 1) % 1000))],
+                    ..ProjectFacts::default()
+                },
+            )
+        })
+        .collect();
+    let model = build(projects);
+    assert_eq!(model.edges.len(), MAX_MODEL_EDGES);
+    assert!(model.truncated);
+    // What the projects say of each other is not lost to it.
+    let references = (model.edges.iter())
+        .filter(|e| matches!(e.kind, EdgeKind::Reference(_)))
+        .count();
+    assert_eq!(references, 1000);
+    assert_eq!(model.membership(&root().join("shared/a.t")).len(), 1000);
+}
+
 /// Advisory cost of a rebuild and of lookups at the model's bound
 /// (`cargo test -p ide-core --features testing --release --lib
 /// measure_model -- --ignored --nocapture`).

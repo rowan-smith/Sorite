@@ -166,3 +166,13 @@ Binding: /docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner.
 
 - A file that is indexed again counts anew towards `max_files_per_root` (500,000), so a very long session with many changes could reach it. Count files, not readings.
 - Whether the text index is on by default is a question for the owner at the stop after P4H-014, with the figures of #p4h-009-text-index. So are the readings of memory and battery on Windows and macOS (#p4h-009-signals).
+
+## Where it stands (2026-12-28)
+
+Done and recorded in the ledger under #p4h-009-*: everything above except this:
+
+- Precision and recall of change impact for each language, and verified references in place of names (amendment of 2026-12-23, P4-034). It stays off by default.
+- A comparison of native and provider answers (amendment of 2026-12-23, verified hybrid intelligence).
+- How typing in the native window feels while the index is built on a large folder, compared with the index off (P4-006).
+- Two agent runs with their own test runs at once, over the whole process tree (amendment of 2026-12-12).
+- Git costs in a large mixed workspace (amendment of 2026-12-17, MV-7).

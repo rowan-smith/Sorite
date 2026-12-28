@@ -496,7 +496,6 @@ mod tests {
             kind: UnitKind::Member,
             project: Some("p".into()),
             root: None,
-            manifest: None,
             group: group.map(str::to_owned),
         }
     }

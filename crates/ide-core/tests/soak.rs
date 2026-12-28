@@ -239,3 +239,48 @@ fn hours_of_work_hold_no_more_than_minutes() {
         "the language server was given up"
     );
 }
+
+/// Measurement (P4H-009): what the process holds after a folder was
+/// opened, indexed from nothing and closed, again and again. Set
+/// `SORITE_INDEX_CORPUS` to the folder; run it with the allocator to
+/// compare in `LD_PRELOAD`.
+#[test]
+#[ignore = "measurement on a corpus entry"]
+fn measure_memory_after_indexing_and_closing() {
+    let corpus = std::env::var_os("SORITE_INDEX_CORPUS").expect("SORITE_INDEX_CORPUS");
+    let corpus = ide_core::workspace::canonicalize(Path::new(&corpus)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let paths = ConfigPaths::at(dir.path().join("config"));
+    let cache = paths.cache_base().join("index");
+    let mut ide = Ide::new(IdeOptions::new(paths));
+    ide.set_text_index(true).unwrap();
+    let settled = |ide: &mut Ide, what: &str| {
+        let row = held();
+        println!(
+            "{what}: PSS {} MiB, private {} MiB, {} threads, {} files",
+            row.pss_kib / 1024,
+            row.anon_kib / 1024,
+            row.threads,
+            row.files
+        );
+        ide.poll(Instant::now());
+    };
+    for round in 1..=6 {
+        ide.open_workspace(&corpus).unwrap();
+        wait(&mut ide, "indexing", |ide| {
+            ide.indexing_idle() && ide.indexing_status().is_some_and(|s| s.indexed > 100)
+        });
+        settled(&mut ide, &format!("{round} indexed"));
+        ide.open_workspace(&empty).unwrap();
+        wait(&mut ide, "the empty folder", |ide| ide.indexing_idle());
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        settled(&mut ide, &format!("{round} closed"));
+        let _ = fs::remove_dir_all(&cache);
+    }
+}

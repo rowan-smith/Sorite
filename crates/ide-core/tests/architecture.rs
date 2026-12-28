@@ -134,7 +134,7 @@ fn members_form_the_graph_and_a_forbidden_reference_is_reported_until_allowed() 
     );
     fs::write(f.root.join(".sorite/architecture.toml"), rules).unwrap();
     assert_eq!(
-        web.manifest.as_deref(),
+        web.manifest().as_deref(),
         Some(f.root.join("web/Cargo.toml").as_path())
     );
     // Only web -> dbstore breaks the rule; core -> dbstore is allowed.
