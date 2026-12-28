@@ -107,7 +107,7 @@ const SAMPLES: [(GrammarId, &str); 6] = [
 ];
 
 /// Reading the tree the editor has gives what a parse from the start gives,
-/// also after many edits and in text that is broken for a while.
+/// also after many edits. It is not taken while the text is broken.
 #[test]
 fn the_tree_of_an_open_document_declares_the_same() {
     let service = SyntaxService::new(SyntaxLimits::default(), Arc::new(|| {}));
@@ -156,30 +156,25 @@ fn the_tree_of_an_open_document_declares_the_same() {
                 (Selection::caret(at), EditCommand::Insert(piece.into()))
             };
             let (mut selection, command) = command;
-            let edits: Vec<SyntaxEdit> = doc
-                .execute(&mut selection, command)
-                .unwrap()
-                .iter()
-                .map(SyntaxEdit::from)
-                .collect();
+            // Mostly undone again: the tree is taken only where the text has
+            // no syntax error.
+            let undone = if steps.below(5) < 3 { doc.undo() } else { None };
+            let changes = undone.map_or_else(
+                || doc.execute(&mut selection, command).unwrap(),
+                |(changes, _)| changes,
+            );
+            let edits: Vec<SyntaxEdit> = changes.iter().map(SyntaxEdit::from).collect();
             service.update(n, from, doc.revision().0, edits, doc.rope().clone());
             assert!(service.wait_idle(Duration::from_secs(20)));
             let text = doc.text();
-            assert!(trees.of(grammar, &text).is_some(), "the tree is current");
-            read += 1;
+            read += usize::from(trees.of(grammar, &text).is_some());
             let here = declarations_with(&trees, grammar, &text, &limits).unwrap();
             let fresh = declarations(grammar, &text, &limits).unwrap();
             if here.items != fresh.items {
-                differing.push((
-                    grammar,
-                    trees.of(grammar, &text).unwrap().root_node().has_error(),
-                ));
+                differing.push(grammar);
             }
         }
     }
-    assert!(
-        differing.is_empty(),
-        "{} of {read}: {differing:?}",
-        differing.len()
-    );
+    assert!(read > 200, "{read} times with the tree of the document");
+    assert!(differing.is_empty(), "{differing:?}");
 }

@@ -865,8 +865,47 @@ The editor's syntax worker already has a tree of each open document. Two places 
 
 The 46 ms are the first letter after an edit, which reads the tree. Measured with `measure_lookups_with_a_large_unsaved_file` in `tests/symbol_index.rs`, three runs of each version. A first version of that measurement said that saving takes three seconds of processor time; that was the measurement itself waiting in a busy loop.
 
-**The answers are the same.** `the_tree_of_an_open_document_declares_the_same` makes random edits in six languages, broken text included, and compares each time with a parse from the start: 900 edits in every run, 18,000 once. `unsaved_buffers_and_file_changes_are_followed` checks that nothing of an older revision is answered.
+**The answers are the same.** `the_tree_of_an_open_document_declares_the_same` makes random edits in six languages and compares with a parse from the start wherever the text has no syntax error; before that rule 18,000 edits, broken text included, gave the same declarations. **Text with a syntax error is parsed anew**, see [below](#p4h-009-trees). So the figures above hold for text without one; the first letter after an edit that broke the text costs a parse, as before. `unsaved_buffers_and_file_changes_are_followed` checks that nothing of an older revision is answered.
 
 ### Threads of the index {#p4h-009-threads}
 
 The index made new threads for every batch, even for one file. The coordinator now takes part itself, so one changed file starts none. Large batches still use up to six, and none stays when a batch ends.
+
+### Dropped trees with several large files {#p4h-009-trees}
+
+The owner asked for this test of [P4H-007's limit](#p4h-007-trees). `documents_that_lose_their_trees_answer_like_a_fresh_parse` works at random in seven files of four languages: edits, undo, looking at other places, closing and opening again, often before the worker has caught up. The limits are small there, so that trees go all the time. Each comparison takes colours, folds, the enclosing places and the whole tree against a parse from the start.
+
+- **2,400 comparisons with 25,000 dropped trees: no difference** (twenty seeds, once). A shorter run is in the normal suite.
+- **Text with a syntax error can differ, with or without dropping.** Tree-sitter goes on after an error in a way that can depend on the edits that led there. Without the service and with nothing dropped, 2,400 random edits each in badly broken text gave another tree 139 times in TypeScript, 8 times in Rust and in Python, never in C++, and never where the text had no error. For colours that is as it always was. The symbol index and the symbol search must not depend on it, so they now take the editor's tree only where the text has no error.
+
+**What it costs**, files of 900 KB edited in turns, one key in each, 100 rounds, release build, `measure_large_documents_in_turns`:
+
+| | New colours after a key, median and p95 | Memory at the end |
+|---|---|---|
+| Four files: no tree is dropped | 25, 69 ms | 240 MiB |
+| Eight files, a tree is made again at each change of file | 169, 191 ms | **244 MiB**, the same after every 20 rounds |
+| Eight files, nothing dropped | 28, 76 ms | 423 MiB |
+
+The wait is on the worker: typing does not wait, and the old colours stay until the new ones are there. Only the first key in a file that was left for four other large ones pays it. **The limits stay.**
+
+### Parsing in the background with jemalloc {#p4h-009-jemalloc}
+
+[P4H-006](#p4h-006-integrated) had measured parsing after a key in a 900 KB file 0.2 to 0.8 ms slower with jemalloc. Repeated with `sorite-perf`, ten runs of each in turns:
+
+| | System allocator | jemalloc |
+|---|---|---|
+| That workload, median of the medians and of the p95 | 5.3, 6.6 ms | 6.9, 8.5 ms |
+| A flat file of the same size, one key every 0 to 1,500 ms | 46 to 60, 59 to 73 ms | **43 to 50, 49 to 87 ms** |
+
+- **It is not the giving back of memory:** never giving any back changes nothing. Nor does one arena, no cache for each thread, a larger one, huge pages, none, or no thread of its own.
+- The same build varies between 4 and 8 ms from one start to the next, with either allocator. That points to where in memory the tree happens to lie. **That is a guess**: this VM has no hardware counters to show it.
+- It happens on the worker, never in a frame. **No setting is changed**, as the owner asked for no tuning without a demonstrated need.
+
+### While nothing happens {#p4h-009-idle}
+
+- **The core with 5,389 files open:** 0 to 0.02 s of processor time in five seconds, four runs. The 0.47 s that [P4H-003](#p4h-003-seen) had seen in three seconds did not come back; the likely reason is that the index still worked then. **Not reproduced, so not explained.**
+- **The window with one file:** nothing at all in 24 of 28 seconds, by threads of the program. The rest are single pictures, drawn in software. The caret stops blinking some seconds after the last input. No loop and no polling was found, and nothing was changed.
+
+### With Sorite itself {#p4h-009-cli}
+
+Session 39 through the persistent CLI asked where source text is parsed: 8 calls, none refused, 1.5 s of waiting, 4 KiB of answers. The definitions and their callers led to the two places above.

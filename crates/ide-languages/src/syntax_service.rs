@@ -195,7 +195,10 @@ impl std::fmt::Debug for SyntaxTrees {
 }
 
 impl SyntaxTrees {
-    /// The tree of `text` read as `grammar`, if a document has it now.
+    /// The tree of `text` read as `grammar`, if a document has it now. None
+    /// where the text has a syntax error: how a parser goes on after one can
+    /// depend on the edits that led there, and what is read here has to be
+    /// what the text alone says.
     pub(crate) fn of(&self, grammar: GrammarId, text: &str) -> Option<Tree> {
         let shared = self.0.upgrade()?;
         // Compared outside the lock, which the owner of the documents needs.
@@ -203,6 +206,7 @@ impl SyntaxTrees {
             .parsed
             .values()
             .filter(|p| p.grammar == grammar && p.text.len_bytes() == text.len())
+            .filter(|p| !p.tree.root_node().has_error())
             .map(|p| (p.text.clone(), p.tree.clone()))
             .collect();
         same_length
@@ -973,6 +977,269 @@ mod tests {
         }
         assert!(service.wait_idle(Duration::from_secs(10)));
         assert_eq!(service.tree_counts().held, 0);
+    }
+
+    const LANGUAGES: [(GrammarId, &str); 4] = [
+        (
+            GrammarId::Rust,
+            "/// é\npub fn f(a: u32) -> u32 {\n    let s = \"x\";\n    a + 1\n}\n",
+        ),
+        (
+            GrammarId::Python,
+            "# é\nclass C:\n    def f(self, a):\n        return [a, \"x\"]\n",
+        ),
+        (
+            GrammarId::TypeScript,
+            "/* é */\nexport class C {\n  f(a: number) {\n    return `x${a}`;\n  }\n}\n",
+        ),
+        (
+            GrammarId::Cpp,
+            "// é\nnamespace n {\nint f(int a) {\n  return a + 1;\n}\n}\n",
+        ),
+    ];
+
+    /// Open documents, and what a person does with them.
+    struct Desk {
+        service: SyntaxService,
+        docs: Vec<(SyntaxDoc, GrammarId, Document)>,
+        next: SyntaxDoc,
+        random: u64,
+    }
+
+    impl Desk {
+        fn new(limits: SyntaxLimits, documents: usize, bytes: usize, seed: u64) -> Self {
+            let mut desk = Self {
+                service: SyntaxService::new(limits, Arc::new(|| {})),
+                docs: Vec::new(),
+                next: 0,
+                random: seed,
+            };
+            for n in 0..documents {
+                let (grammar, text) = LANGUAGES[n % LANGUAGES.len()];
+                let doc = Document::from_text(&text.repeat(bytes / text.len()));
+                desk.docs.push((0, grammar, doc));
+                desk.open(n);
+            }
+            desk
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            self.random ^= self.random << 13;
+            self.random ^= self.random >> 7;
+            self.random ^= self.random << 17;
+            (self.random % n.max(1) as u64) as usize
+        }
+
+        fn open(&mut self, n: usize) {
+            let (id, grammar, doc) = &mut self.docs[n];
+            *id = self.next;
+            self.next += 1;
+            let revision = doc.revision().0;
+            self.service
+                .open(*id, *grammar, revision, doc.rope().clone(), 0..4000);
+        }
+
+        /// Type over a few characters, sometimes so that much of the file
+        /// reads differently.
+        fn edit(&mut self, n: usize) {
+            let texts = [
+                "", "x", " y", "é", "\n", "{", "}", "\"", "/*", "*/", "'''", "f(1);",
+            ];
+            let text = texts[self.below(texts.len())];
+            let len = self.docs[n].2.rope().len_chars();
+            let anchor = self.below(len);
+            let head = (anchor + self.below(6)).min(len);
+            let undo = self.below(5) < 3;
+            let (id, _, doc) = &mut self.docs[n];
+            let from = doc.revision().0;
+            let mut selection = Selection::caret(anchor);
+            selection.head = head;
+            let undone = if undo { doc.undo() } else { None };
+            let changes = undone.map_or_else(
+                || {
+                    let insert = EditCommand::Insert(text.into());
+                    doc.execute(&mut selection, insert).unwrap()
+                },
+                |(changes, _)| changes,
+            );
+            let edits: Vec<_> = changes.iter().map(SyntaxEdit::from).collect();
+            let to = doc.revision().0;
+            self.service
+                .update(*id, from, to, edits, doc.rope().clone());
+        }
+
+        fn wait(&self) {
+            assert!(self.service.wait_idle(Duration::from_secs(10)));
+        }
+
+        /// Everything the service says about a document has to be what a
+        /// parse from the start says. With a syntax error the two can
+        /// differ, also when no tree was ever dropped: false then, and no
+        /// tree is handed out.
+        fn check(&mut self, n: usize) -> bool {
+            self.wait();
+            let start = self.below(self.docs[n].2.rope().len_bytes());
+            let (id, grammar, doc) = &self.docs[n];
+            let rope = doc.rope();
+            let revision = doc.revision().0;
+            let here = start..start;
+            let window = start..(start + 4000).min(rope.len_bytes());
+            self.service.take_updates();
+            self.service.take_folds();
+            self.service.request_window(*id, window.clone());
+            self.service.request_folds(*id, revision);
+            self.service
+                .request_enclosing(*id, revision, vec![here.clone()]);
+            let highlights = latest(&self.service, *id);
+            let mut fresh = SyntaxTree::new(*grammar).unwrap();
+            assert!(fresh.parse(rope));
+            assert_eq!(highlights.revision, revision);
+            assert_eq!(highlights.window, window);
+            let tree = self.service.trees().of(*grammar, &rope.to_string());
+            let alone = fresh.current().unwrap();
+            if alone.root_node().has_error() {
+                assert!(tree.is_none());
+                return false;
+            }
+            assert_eq!(*highlights.spans, fresh.highlights(rope, window));
+            let folds = self.service.take_folds();
+            let of = |(d, a): &(SyntaxDoc, FoldsAnswer)| *d == *id && a.revision == revision;
+            assert_eq!(
+                folds.into_iter().find(of).map(|(_, a)| a.folds),
+                Some(fresh.folds(rope))
+            );
+            let chains = self.service.take_enclosing();
+            let chains = chains
+                .into_iter()
+                .find(|(d, _)| d == id)
+                .map(|(_, a)| a.chains);
+            let expected = fresh.enclosing_ranges(here, MAX_ENCLOSING);
+            assert_eq!(chains, Some(vec![expected]));
+            let nodes = |tree: Tree| tree.root_node().to_sexp();
+            assert_eq!(tree.map(nodes), Some(nodes(alone)));
+            true
+        }
+    }
+
+    /// Trees go and are made again all the time here, also between an edit
+    /// and the next one, and while the worker is behind.
+    fn work_at_random(rounds: usize, seed: u64) -> (TreeCounts, u64) {
+        let limits = SyntaxLimits {
+            max_tree_source: 30_000,
+            min_trees: 2,
+            ..SyntaxLimits::default()
+        };
+        let mut desk = Desk::new(limits, 7, 9_000, seed);
+        let mut checked = 0;
+        for _ in 0..rounds {
+            let n = desk.below(desk.docs.len());
+            match desk.below(8) {
+                0 => {
+                    desk.service.close(desk.docs[n].0);
+                    desk.open(n);
+                }
+                1 | 2 => checked += u64::from(desk.check(n)),
+                // Look at another place and leave again.
+                3 => {
+                    let at = desk.below(9_000);
+                    let id = desk.docs[n].0;
+                    desk.service.request_window(id, at..at + 2_000);
+                }
+                _ => (0..=desk.below(3)).for_each(|_| desk.edit(n)),
+            }
+            if desk.below(3) == 0 {
+                desk.wait();
+                let counts = desk.service.tree_counts();
+                assert!(
+                    counts.source <= limits.max_tree_source || counts.held <= limits.min_trees,
+                    "{counts:?}"
+                );
+            }
+        }
+        for n in 0..desk.docs.len() {
+            desk.check(n);
+        }
+        (desk.service.tree_counts(), checked)
+    }
+
+    #[test]
+    fn documents_that_lose_their_trees_answer_like_a_fresh_parse() {
+        let (counts, checked) = work_at_random(400, 0x2545_f491_4f6c_dd1d);
+        assert!(counts.dropped > 50 && checked > 20, "{counts:?} {checked}");
+    }
+
+    #[test]
+    #[ignore = "twenty seeds of the test above"]
+    fn documents_that_lose_their_trees_answer_like_a_fresh_parse_for_longer() {
+        for seed in 1..=20 {
+            let (counts, checked) = work_at_random(2_000, seed * 0x9e37_79b9);
+            println!("seed {seed}: {counts:?}, {checked} checked");
+        }
+    }
+
+    /// Resident memory of this process in MiB.
+    #[cfg(target_os = "linux")]
+    fn resident() -> usize {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmRSS")).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            / 1024
+    }
+
+    /// One key in each of several files of 900 KB in turns: the time until
+    /// its colours, and the memory after each fifth of the rounds.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "measurement; run in release"]
+    fn measure_large_documents_in_turns() {
+        let unlimited = SyntaxLimits {
+            min_trees: 100,
+            ..SyntaxLimits::default()
+        };
+        let only: Option<usize> = std::env::var("CASE").ok().map(|c| c.parse().unwrap());
+        let cases = [
+            ("4 files", SyntaxLimits::default(), 4),
+            ("8 files", SyntaxLimits::default(), 8),
+            ("8 files, no tree dropped", unlimited, 8),
+        ];
+        for (n, (what, limits, documents)) in cases.into_iter().enumerate() {
+            if only.is_some_and(|only| only != n) {
+                continue;
+            }
+            let before = resident();
+            let mut desk = Desk::new(limits, documents, 900 * 1024, 7);
+            assert!(desk.service.wait_idle(Duration::from_secs(60)));
+            let mut times = Vec::new();
+            let mut memory = vec![resident() - before];
+            for round in 0..100 {
+                for n in 0..documents {
+                    let (id, _, doc) = &mut desk.docs[n];
+                    let from = doc.revision().0;
+                    let edits = type_at(doc, 5 + round, "x");
+                    let to = doc.revision().0;
+                    let start = std::time::Instant::now();
+                    desk.service
+                        .update(*id, from, to, edits, doc.rope().clone());
+                    desk.wait();
+                    times.push(start.elapsed());
+                }
+                if round % 20 == 19 {
+                    memory.push(resident() - before);
+                }
+            }
+            times.sort();
+            println!(
+                "{what}: median {:.1?}, p95 {:.1?}, most {:.1?}; {memory:?} MiB; {:?}",
+                times[times.len() / 2],
+                times[times.len() * 95 / 100],
+                times[times.len() - 1],
+                desk.service.tree_counts()
+            );
+        }
     }
 
     #[test]
