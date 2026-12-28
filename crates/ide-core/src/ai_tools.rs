@@ -582,7 +582,15 @@ impl ToolSession<'_> {
                 .collect(),
             ScanMode::List | ScanMode::Lines(_) => BTreeMap::new(),
         };
+        let index = match &mode {
+            ScanMode::Search { query } => self.ide.text_query(&crate::search_job::SearchQuery {
+                case_sensitive: true,
+                ..crate::search_job::SearchQuery::literal(query)
+            }),
+            ScanMode::List | ScanMode::Lines(_) => None,
+        };
         Ok(ScanJob {
+            index,
             real_root,
             personal,
             root,
@@ -1333,6 +1341,9 @@ pub struct ScanJob {
     real_root: PathBuf,
     /// Open documents by workspace-relative path, searched as edited.
     open: BTreeMap<String, ide_text::Rope>,
+    /// Tells which unchanged files cannot hold the text, while the text
+    /// index is on. The answer is the same without it.
+    index: Option<crate::indexing::text::TextQuery>,
     mode: ScanMode,
     limits: ToolLimits,
     deadline: Instant,
@@ -1425,7 +1436,10 @@ impl ScanJob {
         let mut files_seen = 0usize;
         let mut bytes_read = 0u64;
         let mut too_large = 0usize;
-        let mut limited: Option<&'static str> = None;
+        let mut limited: Option<std::borrow::Cow<'static, str>> = None;
+        let prefilter = self.index.as_ref().and_then(|q| {
+            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
+        });
         let stopped = || self.stopped();
         let stop = files
             .walk(&self.start, &budget, &stopped, &mut |rel, kind| {
@@ -1461,14 +1475,14 @@ impl ScanJob {
                         }
                         files_seen += 1;
                         if files_seen > MAX_WALK_FILES {
-                            limited = Some("more files not searched");
+                            limited = Some("more files not searched".into());
                             return Visit::Stop;
                         }
                         match &self.mode {
                             ScanMode::Lines(_) => return Visit::Stop,
                             ScanMode::List => {
                                 if items >= max_items {
-                                    limited = Some("more files not listed");
+                                    limited = Some("more files not listed".into());
                                     return Visit::Stop;
                                 }
                                 if !text.is_empty() {
@@ -1489,8 +1503,21 @@ impl ScanJob {
                                         max_items,
                                     ),
                                     None => {
+                                        let path = files.join(rel);
+                                        if let Some(filter) = &prefilter
+                                            && path.to_str().is_some()
+                                            && filter.skips(&self.root, &shown, &path)
+                                        {
+                                            return Visit::Continue;
+                                        }
                                         if bytes_read >= MAX_SEARCH_TOTAL_BYTES {
-                                            limited = Some("stopped after reading the byte limit");
+                                            limited = Some(
+                                                format!(
+                                                    "stopped at the byte limit of {} MiB, before {shown}; search the rest by `folder`",
+                                                    MAX_SEARCH_TOTAL_BYTES >> 20
+                                                )
+                                                .into(),
+                                            );
                                             return Visit::Stop;
                                         }
                                         // The file's own limit, not what is left
@@ -1523,7 +1550,7 @@ impl ScanJob {
                                     }
                                 };
                                 if matches!(flow, Visit::Stop) && !self.stopped() {
-                                    limited = Some("more matches not shown");
+                                    limited = Some("more matches not shown".into());
                                 }
                                 return flow;
                             }
@@ -1563,7 +1590,9 @@ impl ScanJob {
             let why = if timed_out {
                 "stopped at the time limit"
             } else {
-                limited.unwrap_or("stopped at the listing limits")
+                limited
+                    .as_deref()
+                    .unwrap_or("stopped at the listing limits")
             };
             text.push_str(&format!("\n({why})"));
         }
@@ -1646,7 +1675,12 @@ pub(crate) fn start_search_text(
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
     let q: SearchText = input.typed()?;
-    s.start_scan(call, None, ScanMode::Search { query: q.query }, limits)
+    s.start_scan(
+        call,
+        q.folder.as_deref(),
+        ScanMode::Search { query: q.query },
+        limits,
+    )
 }
 
 pub(crate) fn start_definitions(

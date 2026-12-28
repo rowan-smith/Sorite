@@ -906,6 +906,55 @@ The wait is on the worker: typing does not wait, and the old colours stay until 
 - **The core with 5,389 files open:** 0 to 0.02 s of processor time in five seconds, four runs. The 0.47 s that [P4H-003](#p4h-003-seen) had seen in three seconds did not come back; the likely reason is that the index still worked then. **Not reproduced, so not explained.**
 - **The window with one file:** nothing at all in 24 of 28 seconds, by threads of the program. The rest are single pictures, drawn in software. The caret stops blinking some seconds after the last input. No loop and no polling was found, and nothing was changed.
 
+### Searches of the whole solution {#p4h-009-searches}
+
+Sorite gave every request ten seconds. The first search for the references of a widely used type needs longer, so it was cut off, and the person had to ask again. Now such a search has no deadline, and the same question asked again waits for the answer that is on its way.
+
+Newtonsoft.Json, 951 C# files, the type `JsonConvert` with 2,290 references, first search after the start. "Before" asks again every ten seconds. Two or three runs of each, debug builds of Sorite, release builds of the servers:
+
+| | Before | Now |
+|---|---|---|
+| Roslyn: until the list is there | 19.6 to 25.9 s, 2 or 3 searches | **14.4 to 15.7 s, one search** |
+| Roslyn: processor time of the server | 57 and 75 s | **42 and 45 s** |
+| csharp-ls: until the list is there | 16.9 to 18.9 s, 2 searches | 16.1 to 17.8 s, one search |
+| csharp-ls: processor time of the server | 43 and 46 s | 42 and 43 s |
+
+- **csharp-ls gains little time**, because it keeps what a cut-off search has read. What the person gains there is that nothing has to be asked twice.
+- **Hovers while a search runs**, one every 100 ms after the last answer, one run each: median 7 ms and p95 145 ms with Roslyn, 66 and 876 ms with csharp-ls. The slowest took 6.7 and 1.6 s. They compete inside the server; Sorite holds none back.
+- The figures of 2026-12-23 (28 to 59 s) were taken on a slower day of the VM, so compare within this table only.
+
+| From the design (ADR 0108) | State |
+|---|---|
+| No deadline for searches; after 10 s a notification with **Cancel** | Built |
+| The same question joins the search that runs | Built for references and implementations. An agent's search is refused while the person's own runs, and says so |
+| At most two searches in one server, the rest wait | Built, in the queue that was there |
+| An answer for older text is shown as such | Built for references: the list stays and says that places may have moved. Other searches are dropped by an edit, as before |
+| A server that does not answer | Another request that runs into its deadline meanwhile says that the server is still searching. Sorite never restarts a server by itself. **No button for a restart** in that message; the command is where it was |
+| Partial results | **Not built.** No server that Sorite knows declares them, so nothing could be tested |
+| At most two background requests in one server | **Not built.** Nothing measured asks for it |
+
+Tests: `searches_have_no_deadline_and_two_run_at_a_time`, `a_long_reference_search_is_kept_shown_and_can_be_cancelled`. The measurement is `tests/dotnet_baseline.rs`.
+
+### Text search of agents {#p4h-009-agent-search}
+
+`sorite.search_text` reads at most 32 MiB of files and then stops. In a larger folder the rest was out of reach, which [this repository showed](./phase-4-validation.md#persistent-cli) more than once.
+
+- **It takes a `folder`**, with the same checks as the list of files.
+- **Where it stopped is said**, with the hint to search the rest by folder.
+- **With the text index on, files that cannot hold the text are not read.** It is the filter that the search window uses: a file counts as ruled out only if it is unchanged since it was indexed. What may be shared is decided before that, for each file, as before.
+- No limit was raised. The text index is off by default, so without it only the folder helps.
+
+`a_large_workspace_is_searched_by_folder_or_with_the_text_index` has 36 MiB of text and the word in the last file. It also changes a file after indexing.
+
+### An index that never got done {#p4h-009-reindex}
+
+The test of the agents' search turned the text index on in a folder of 36 MiB, and the index did not end. Two faults, both older than this package:
+
+- **A folder with more text than one batch takes was begun anew each time.** It happened when an index was turned on, or had to be built again, while the folder was open, and a single folder held more than 32 MiB directly (1 to 16 MiB while the person types or the machine is busy). A processor stayed busy, and files further back were never indexed.
+- **What was left when Sorite closed was never made up.** The stamps of the files still said that the index had read them.
+
+Now the order to read a file again is kept in its stamp, so it survives a full batch, typing and a restart. `reindexing_a_folder_larger_than_a_batch_gets_to_the_end` and `a_reindex_that_a_shutdown_cuts_off_goes_on_in_the_next_session` failed before: 154,700 readings of 706 files without an end, and 41 of 300 files done. No search gave a wrong answer through it: the text search reads every file that the index does not cover. The symbol search could lack names.
+
 ### With Sorite itself {#p4h-009-cli}
 
 Session 39 through the persistent CLI asked where source text is parsed: 8 calls, none refused, 1.5 s of waiting, 4 KiB of answers. The definitions and their callers led to the two places above.

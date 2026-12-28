@@ -159,7 +159,7 @@ What the figures say:
 - **Workstation garbage collection** (`DOTNET_gcServer=0`, two runs per solution; a separate check confirmed that the server honours it) did not lower memory clearly: 351 to 354 MiB and 790 to 805 MiB after loading. It is not used.
 - **The csharp-ls figures are higher than the 2026-12-22 baseline above** (first hover 11.3 s against 6.0 s). The machine is a different one and the hovered symbol may differ, so compare the two servers within this table only.
 
-**A limit that affects both servers.** The first search for a widely used type on the medium solution takes longer than Sorite's 10 s request timeout, so it fails and has to be repeated. The table gives the whole wait, with 3 or 4 searches for csharp-ls and 5 or 6 for the Roslyn server. Asked directly and left to finish, one search took 36 s with csharp-ls and 28 s with the Roslyn server, so the Roslyn server loses more work when a search is cancelled. This was already so before stage 1 and is not changed here.
+**A limit that affects both servers.** The first search for a widely used type on the medium solution takes longer than Sorite's 10 s request timeout, so it fails and has to be repeated. The table gives the whole wait, with 3 or 4 searches for csharp-ls and 5 or 6 for the Roslyn server. Asked directly and left to finish, one search took 36 s with csharp-ls and 28 s with the Roslyn server, so the Roslyn server loses more work when a search is cancelled. This was already so before stage 1 and is not changed here. *Since 2026-12-28 searches have no deadline and are not repeated ([P4H-009](../roadmap/phase-4h-validation.md#p4h-009-searches)).*
 
 ### Capabilities {#stage-1-capabilities}
 

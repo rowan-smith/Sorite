@@ -84,9 +84,11 @@ pub struct ResourcePolicy {
 }
 
 impl ResourcePolicy {
-    /// How long a request of `kind` may wait for its answer.
-    pub fn timeout_for(&self, kind: &PendingKind) -> Duration {
-        match kind {
+    /// How long a request of `kind` may wait for its answer; `None` for
+    /// one that only the person ends.
+    pub fn timeout_for(&self, kind: &PendingKind) -> Option<Duration> {
+        Some(match kind {
+            PendingKind::Semantic { op, .. } if op.is_search() => return None,
             // The starting service's own deadline ends it, with the
             // server's last output; an answer before that still counts.
             PendingKind::Initialize => self.init_timeout.max(self.request_timeout),
@@ -99,7 +101,7 @@ impl ResourcePolicy {
                 ..
             } => self.command_timeout.max(self.request_timeout),
             _ => self.request_timeout,
-        }
+        })
     }
 
     /// The shared supervised-service policy with this policy's restart
@@ -640,6 +642,9 @@ pub struct LanguageServiceManager {
 
 /// The most requests held for starting servers, across all services.
 pub const MAX_QUEUED_REQUESTS: usize = 32;
+/// Searches of the whole solution one server works on at a time; more wait
+/// in the queue, so that they never hold up what the person types.
+pub const MAX_SEARCHES: usize = 2;
 
 #[derive(Debug)]
 struct QueuedRequest {
@@ -900,6 +905,11 @@ impl LanguageServiceManager {
                         .get(&q.uri)
                         .is_none_or(|d| d.opened_on_server);
                     if !open {
+                        self.queued.push(q);
+                        continue;
+                    }
+                    let searches = service.client.as_ref().map_or(0, LspClient::searches);
+                    if q.op.is_search() && searches >= MAX_SEARCHES {
                         self.queued.push(q);
                         continue;
                     }
@@ -1281,6 +1291,20 @@ impl LanguageServiceManager {
             return Ok(service.generation);
         }
         let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
+        if op.is_search() && client.searches() >= MAX_SEARCHES {
+            if self.queued.len() >= MAX_QUEUED_REQUESTS {
+                return Err(ServiceError::NotReady);
+            }
+            self.queued.push(QueuedRequest {
+                key: key.clone(),
+                generation: service.generation,
+                uri: uri.as_str().to_owned(),
+                op,
+                params,
+                tag,
+            });
+            return Ok(service.generation);
+        }
         client.request(op.method(), params, PendingKind::Semantic { tag, op })?;
         Ok(service.generation)
     }
@@ -2323,13 +2347,14 @@ impl LanguageServiceManager {
                 _ => {}
             }
             if let Some(client) = &service.client {
-                for (_, kind) in client.take_expired(now, |kind| policy.timeout_for(kind)) {
-                    events.extend(unanswered(
-                        key,
-                        kind,
-                        service.generation,
-                        "the language server did not answer in time",
-                    ));
+                let expired = client.take_expired(now, |kind| policy.timeout_for(kind));
+                let why = if !expired.is_empty() && client.searches() > 0 {
+                    "the language server did not answer in time; it is still searching, and restarting it ends that"
+                } else {
+                    "the language server did not answer in time"
+                };
+                for (_, kind) in expired {
+                    events.extend(unanswered(key, kind, service.generation, why));
                 }
             }
         }

@@ -201,6 +201,8 @@ The breadcrumbs under the tabs end with the symbols around the caret, such as *i
 
 **Find References** (Shift+F12) and **Go to Implementations** look further than the file's own project. When other projects depend on it, their language servers are asked too, as long as they are already running. A server is never started just to answer the question. The **References** tool window lists the results grouped by project and by file, as they arrive. The summary line says how many projects are still being searched. Results stay put while more arrive, so you can start reading straight away.
 
+The first search for a widely used name in a large project can take half a minute, because the language server has to read the whole project. Sorite waits for it. After ten seconds a notification says that it still runs, with **Cancel**. Asking again does not start it over. You can go on typing: if you edit the file meanwhile, the list still comes, with a note that places in it may have moved.
+
 Beside the results, the window tells you what the list does not cover:
 
 - a project that was not searched because its language server is not running (open one of its files to start it);

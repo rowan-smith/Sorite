@@ -147,6 +147,9 @@ pub struct ListFiles {
 #[serde(deny_unknown_fields)]
 pub struct SearchText {
     pub query: String,
+    /// Folder relative to the workspace; all of it when absent.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -307,7 +310,11 @@ pub mod validate {
         if !(2..=200).contains(&len) {
             return Err(invalid("query must be 2 to 200 characters"));
         }
-        Ok(input(def, args, format!("\"{}\"", s.query), Vec::new()))
+        let summary = match &s.folder {
+            Some(folder) => format!("\"{}\" in {folder}", s.query),
+            None => format!("\"{}\"", s.query),
+        };
+        Ok(input(def, args, summary, s.folder.into_iter().collect()))
     }
 
     pub fn position(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {

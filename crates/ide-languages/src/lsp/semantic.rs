@@ -155,6 +155,24 @@ pub const MAX_SELECTION_DEPTH: usize = 64;
 pub const TYPE_HIERARCHY_KEY: &str = "sorite.typeHierarchyProvider";
 
 impl SemanticOp {
+    /// Reads the whole solution, which can take half a minute in a large
+    /// one. The person asked for it and can stop it, so it has no deadline
+    /// (P4H-009): one that is cut off has to start from nothing.
+    pub fn is_search(self) -> bool {
+        matches!(
+            self,
+            SemanticOp::References
+                | SemanticOp::Implementation
+                | SemanticOp::IncomingCalls
+                | SemanticOp::OutgoingCalls
+                | SemanticOp::Supertypes
+                | SemanticOp::Subtypes
+                | SemanticOp::WorkspaceSymbols
+                | SemanticOp::PrepareRename
+                | SemanticOp::Rename
+        )
+    }
+
     pub fn method(self) -> &'static str {
         match self {
             SemanticOp::Completion => "textDocument/completion",
@@ -432,7 +450,7 @@ pub enum CompletionTrigger {
 }
 
 /// A semantic request with its payload.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SemanticRequest {
     Completion {
         position: Position,

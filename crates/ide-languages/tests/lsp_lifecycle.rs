@@ -1838,3 +1838,55 @@ fn diagnostics_are_asked_again_when_the_server_restarts_before_answering() {
     });
     manager.shutdown_all(Duration::from_secs(2));
 }
+
+/// Reading a whole solution takes longer than any other question may. More
+/// than two at a time wait, so that the server has room for the rest.
+#[test]
+fn searches_have_no_deadline_and_two_run_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let mut policy = policy(60_000);
+    policy.request_timeout = Duration::from_millis(100);
+    let doc = Document::from_text("fn a() {}\n");
+    let (mut manager, k, u) = ready_service(
+        dir.path(),
+        &[
+            "--semantic",
+            "--delay",
+            "textDocument/references=400",
+            "--record",
+            record.to_str().unwrap(),
+        ],
+        policy,
+        &doc,
+    );
+    let request = SemanticRequest::References {
+        position: lsp_types::Position::new(0, 3),
+        include_declaration: true,
+    };
+    let (start, mut most) = (Instant::now(), 0);
+    for tag in 1..=4 {
+        manager.request(&k, &u, &request, tag).unwrap();
+    }
+    // One that waits is given up without the server hearing of it.
+    manager.cancel(&k, 4);
+    let mut answers = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answers.len() < 4 && Instant::now() < deadline {
+        for event in manager.poll(Instant::now()) {
+            if let ManagerEvent::Semantic { tag, result, .. } = event {
+                answers.push((tag, result.is_ok()));
+            }
+        }
+        // Until the first answer the server has heard of two.
+        let sent = std::fs::read_to_string(&record).unwrap();
+        most = most.max(sent.matches("textDocument/references").count());
+        if start.elapsed() < Duration::from_millis(350) {
+            assert!(most <= 2, "{sent}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(answers, [(4, false), (1, true), (2, true), (3, true)]);
+    assert_eq!(most, 3);
+    manager.shutdown_all(Duration::from_secs(2));
+}

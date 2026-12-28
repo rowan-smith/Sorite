@@ -49,6 +49,8 @@ const RACY: Duration = Duration::from_secs(2);
 const MAX_RACY_FILES: usize = 10_000;
 /// Unreadable files tried again per session.
 const MAX_RETRIED: usize = 10_000;
+/// Stamps rewritten in one write when an indexer's outputs are discarded.
+const OUTDATE_BATCH: usize = 4096;
 
 /// What an indexer reads and writes. Invalidation is derived from it:
 /// a file is indexed when its stamp or an indexer's schema changed, or
@@ -750,9 +752,9 @@ impl Coordinator {
         for previous in std::mem::take(&mut self.previous) {
             let _ = previous.join();
         }
-        // Forward entries first: a file is covered only with both. The
-        // indexers whose families were discarded read every file again
-        // (their stamps still name them).
+        // The indexers whose families are discarded read every file again.
+        // The stamps lose their names first, so a session that ends in
+        // between leaves nothing that looks done.
         let reset = std::mem::take(&mut self.reset);
         let force: BTreeSet<String> = self
             .indexers
@@ -765,6 +767,10 @@ impl Coordinator {
             })
             .map(|i| i.spec().id.to_owned())
             .collect();
+        for ri in 0..self.roots.len() {
+            self.outdate(ri, "", &force);
+        }
+        // Forward entries first: a file is covered only with both.
         for family in &reset {
             if let Err(e) = self.store.reset(family) {
                 self.status.error = Some(e.to_string());
@@ -774,7 +780,7 @@ impl Coordinator {
             self.sched.push(
                 Work::Reconcile {
                     folder: root.path.clone(),
-                    force: force.clone(),
+                    force: BTreeSet::new(),
                 },
                 Priority::Background,
             );
@@ -1172,6 +1178,9 @@ impl Coordinator {
             self.forget_tree(ri, &rel);
             return;
         }
+        if !force.is_empty() {
+            self.outdate(ri, &rel, force);
+        }
         self.status.folders += 1;
         let root = &self.roots[ri];
         let fs = Arc::clone(&root.fs);
@@ -1265,7 +1274,7 @@ impl Coordinator {
             self.sched.push(
                 Work::Reconcile {
                     folder: abs_of(&self.roots[ri], &join_rel(&rel, dir)),
-                    force: force.clone(),
+                    force: BTreeSet::new(),
                 },
                 priority,
             );
@@ -1282,7 +1291,7 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|s| s.get(&file_key(&self.roots[ri], &file_rel)).ok().flatten())
                 .and_then(|v| Stamp::decode(&v));
-            if force.is_empty() && self.unchanged(old.as_ref(), stamp, ri, &file_rel) {
+            if self.unchanged(old.as_ref(), stamp, ri, &file_rel) {
                 continue;
             }
             changed.push(Item {
@@ -1303,13 +1312,72 @@ impl Coordinator {
                 self.sched.push(
                     Work::Reconcile {
                         folder: folder.to_path_buf(),
-                        force: force.clone(),
+                        force: BTreeSet::new(),
                     },
                     priority,
                 );
                 return;
             }
             self.publish(Phase::Working, false);
+        }
+    }
+
+    /// What the indexers `ids` wrote for the files below `rel` no longer
+    /// counts: their names leave the stamps, and the reconciliation that
+    /// follows finds the files by that. It holds however often the work
+    /// is interrupted, by the person's input, a full batch or the end of
+    /// the session; an order to read everything would begin anew each time.
+    /// Not cut off by a shutdown itself: that would lose the rest.
+    fn outdate(&mut self, ri: usize, rel: &str, ids: &BTreeSet<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let snap = match self.store.read(&FILES_FAMILY) {
+            Ok(snap) => snap,
+            Err(StoreError::Missing) => return,
+            Err(e) => {
+                self.status.error = Some(e.to_string());
+                return;
+            }
+        };
+        let mut prefix = file_key(&self.roots[ri], rel);
+        if !rel.is_empty() {
+            prefix.push(b'/');
+        }
+        let mut batch = Batch::new();
+        let mut failed = None;
+        let visited = snap.visit_prefix(&prefix, &mut |key, value| {
+            let Some(mut stamp) = Stamp::decode(value) else {
+                return true;
+            };
+            let named = stamp.indexers.len();
+            stamp.indexers.retain(|(id, _)| !ids.contains(id));
+            if stamp.indexers.len() == named {
+                return true;
+            }
+            // A file that could not be indexed is tried again.
+            let changed = if stamp.state == FileState::Indexed {
+                batch.put(key, &stamp.encode())
+            } else {
+                batch.delete(key)
+            };
+            let written = changed.and_then(|()| {
+                if batch.len() < OUTDATE_BATCH {
+                    return Ok(());
+                }
+                self.store
+                    .write(&FILES_FAMILY, &std::mem::replace(&mut batch, Batch::new()))
+            });
+            failed = written.err();
+            failed.is_none()
+        });
+        let last = if batch.is_empty() {
+            Ok(())
+        } else {
+            self.store.write(&FILES_FAMILY, &batch)
+        };
+        if let Some(e) = failed.or(visited.err()).or(last.err()) {
+            self.status.error = Some(e.to_string());
         }
     }
 

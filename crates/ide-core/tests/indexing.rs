@@ -584,6 +584,62 @@ fn a_manifest_change_reindexes_what_its_indexer_reads_below_it() {
     });
 }
 
+/// P4H-009: a folder with more text than one batch takes was begun anew
+/// each time, so an indexer that was turned on never got to the end.
+#[test]
+fn reindexing_a_folder_larger_than_a_batch_gets_to_the_end() {
+    let mut f = fixture(6);
+    let text = "a line of text\n".repeat(4000);
+    for n in 0..700 {
+        write(&f.root, &format!("large/f{n:03}.txt"), &text);
+    }
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "indexing", idle);
+    let before = f.indexer.count();
+    f.ide.invalidate_indexer("test.lines");
+    until(&mut f.ide, "the forced reindex", |ide| {
+        idle(ide) && f.indexer.count() >= before + 706
+    });
+    // Once each; files in flight when a batch ends may come again.
+    let again = f.indexer.count() - before;
+    assert!(again <= 706 + 64, "{again}");
+    assert_eq!(indexed_files(&f), expected(&f.root));
+}
+
+/// What a forced reindex had not reached when the session ended is still
+/// to do in the next one.
+#[test]
+fn a_reindex_that_a_shutdown_cuts_off_goes_on_in_the_next_session() {
+    let mut f = fixture(300);
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "indexing", idle);
+    let before = f.indexer.count();
+    *f.indexer.delay.lock().unwrap() = Duration::from_millis(20);
+    f.ide.invalidate_indexer("test.lines");
+    until(&mut f.ide, "some progress", |_| {
+        f.indexer.count() >= before + 40
+    });
+    f.ide.shutdown();
+    let first = f.indexer.clone();
+    drop(std::mem::replace(
+        &mut f.ide,
+        Ide::new(IdeOptions::new(ConfigPaths::at(
+            f.dir.path().join("unused"),
+        ))),
+    ));
+    let base = f.root.parent().unwrap().to_path_buf();
+    let second = LineCounter::new();
+    let mut ide = ide_with(&base, &second);
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "the rest", idle);
+    let done: std::collections::BTreeSet<String> = first.calls()[before..]
+        .iter()
+        .cloned()
+        .chain(second.calls())
+        .collect();
+    assert_eq!(done.len(), 300, "files were left with stale outputs");
+}
+
 /// Bounded stress: files change from another thread while the
 /// coordinator runs with several workers; once the writer stops and a
 /// rescan finishes, the index equals the disk. The seed is fixed.

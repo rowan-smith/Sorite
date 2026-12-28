@@ -419,7 +419,9 @@ impl Ide {
         let (document, revision, epoch, op) =
             (fanout.document, fanout.revision, fanout.epoch, fanout.op);
         let current = self.documents.get(&document).map(|d| d.revision());
-        if current != Some(revision) || self.permission_epoch != epoch {
+        // References from before an edit are kept; the list says so.
+        let kept = op == SemanticOp::References && current.is_some();
+        if (current != Some(revision) && !kept) || self.permission_epoch != epoch {
             // The document changed or permissions moved: the whole query
             // is stale, and a list it showed goes with it.
             let primary = self.semantic.fanout.as_ref().map(|f| f.primary);

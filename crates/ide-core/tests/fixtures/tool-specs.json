@@ -52,10 +52,14 @@
   },
   {
     "access": "read",
-    "description": "Search workspace files for literal text. Returns: matching lines as path:line: text.",
+    "description": "Search workspace files for literal text, in all of the workspace or below `folder`. Returns: matching lines as path:line: text.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
+        "folder": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        },
         "query": {
           "maxLength": 200,
           "minLength": 2,

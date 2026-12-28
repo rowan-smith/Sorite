@@ -253,7 +253,14 @@ struct Pending {
     /// The ready epoch when it was asked, whatever it was asked for;
     /// `None` while the server was loading.
     asked: Option<u64>,
+    request: SemanticRequest,
+    since: Instant,
+    /// The notification that says it is still running.
+    notified: Option<crate::notifications::NotificationId>,
 }
+
+/// After this a search that still runs is shown, with a way to stop it.
+const SHOW_SEARCH_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Where the completion list was asked for, to keep using it while the
 /// user types more of the same word.
@@ -918,6 +925,17 @@ impl Ide {
         let op = request.op();
         let (key, uri) = self.semantic_target(id, op)?;
         let readiness = self.plan_readiness(&key, op, purpose)?;
+        if op.is_search()
+            && let Some(running) = self.semantic.pending.get(&op)
+        {
+            let persons = !matches!(running.purpose, Purpose::Tool(_));
+            if persons && matches!(purpose, Purpose::Tool(_)) {
+                return Err(format!(
+                    "{} is running for the person; ask again when it has ended",
+                    op.label()
+                ));
+            }
+        }
         self.cancel_semantic(op);
         let doc = &self.documents[&id];
         let (revision, caret) = (doc.revision(), doc.selection.head);
@@ -945,9 +963,71 @@ impl Ide {
                 purpose,
                 readiness,
                 asked,
+                request,
+                since: Instant::now(),
+                notified: None,
             },
         );
         Ok(())
+    }
+
+    /// Whether exactly this search already runs for the person. Asking for
+    /// it again waits for the same answer: cancelling it would throw away
+    /// what the server has done so far.
+    fn search_runs(&self, id: DocumentId, request: &SemanticRequest) -> bool {
+        let (Some(doc), Some(p)) = (
+            self.documents.get(&id),
+            self.semantic.pending.get(&request.op()),
+        ) else {
+            return false;
+        };
+        request.op().is_search()
+            && p.purpose == Purpose::Plain
+            && p.request == *request
+            && p.ticket.document == id
+            && p.ticket.revision == doc.revision()
+            && p.ticket.epoch == self.permission_epoch
+            && doc.service.as_ref() == Some(&p.key)
+    }
+
+    /// Say that a search still runs, once it has taken a while.
+    fn show_long_searches(&mut self, now: Instant) {
+        use crate::notifications as n;
+        let long: Vec<SemanticOp> = (self.semantic.pending.iter())
+            .filter(|(op, p)| {
+                op.is_search()
+                    && !matches!(p.purpose, Purpose::Tool(_))
+                    && p.notified.is_none()
+                    && now.duration_since(p.since) >= SHOW_SEARCH_AFTER
+            })
+            .map(|(op, _)| *op)
+            .collect();
+        for op in long {
+            let server = self.semantic.pending[&op].key.server_id.clone();
+            let mut spec = n::NotificationSpec::new(
+                n::NotificationLevel::Info,
+                n::NotificationSource::Subsystem("language"),
+                format!("Still running: {}", op.label()),
+                format!("{server} is reading the whole project. The first search is the slowest."),
+            );
+            spec.progress = Some(n::NotificationProgress {
+                cancellable: true,
+                ..Default::default()
+            });
+            spec.awaited = true;
+            let id = self.notify_operation(spec, Some(n::Operation::Search(op)));
+            if let Some(p) = self.semantic.pending.get_mut(&op) {
+                p.notified = Some(id);
+            }
+        }
+    }
+
+    /// The notification of a search ends with the search.
+    fn search_ended(&mut self, pending: &Pending) {
+        if let Some(id) = pending.notified {
+            let level = crate::notifications::NotificationLevel::Info;
+            self.finish_notification(id, level, "Ended");
+        }
     }
 
     pub(crate) fn semantic_pending(&self, op: SemanticOp) -> bool {
@@ -958,10 +1038,11 @@ impl Ide {
         self.cancel_semantic(SemanticOp::QueryFacts);
     }
 
-    fn cancel_semantic(&mut self, op: SemanticOp) {
+    pub(crate) fn cancel_semantic(&mut self, op: SemanticOp) {
         self.semantic.touched = true;
         self.cancel_fanout(op);
         if let Some(pending) = self.semantic.pending.remove(&op) {
+            self.search_ended(&pending);
             self.services.cancel(&pending.key, pending.ticket.id);
             if let Purpose::Tool(call) = pending.purpose {
                 self.semantic.tool_locations.insert(
@@ -1187,7 +1268,11 @@ impl Ide {
             .pending
             .iter()
             .filter(|(op, p)| {
+                // A list of references is still of use after an edit, and
+                // says that it is from before.
+                let kept = !closed && **op == SemanticOp::References && p.purpose == Purpose::Plain;
                 p.ticket.document == id
+                    && !kept
                     && !matches!(op, SemanticOp::Completion | SemanticOp::CompletionResolve)
             })
             .map(|(op, _)| *op)
@@ -1271,10 +1356,13 @@ impl Ide {
         let parked = self
             .relations_waiting()
             .then(|| Instant::now() + std::time::Duration::from_millis(50));
-        match (completion, parked) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let search = (self.semantic.pending.iter())
+            .filter(|(op, p)| {
+                op.is_search() && p.notified.is_none() && !matches!(p.purpose, Purpose::Tool(_))
+            })
+            .map(|(_, p)| p.since + SHOW_SEARCH_AFTER)
+            .min();
+        [completion, parked, search].into_iter().flatten().min()
     }
 
     pub(crate) fn semantics_tick(&mut self, now: Instant, events: &mut Vec<IdeEvent>) {
@@ -1282,6 +1370,7 @@ impl Ide {
         self.relations_tick(events);
         self.refactor_tick(now);
         self.file_move_relations_tick(events);
+        self.show_long_searches(now);
         if let Some((id, at, _)) = &self.semantic.completion_due
             && now >= *at
         {
@@ -2574,6 +2663,9 @@ impl Ide {
         let request = SemanticRequest::Implementation {
             position: lsp_types::Position::new(p.line, p.character),
         };
+        if self.search_runs(id, &request) {
+            return Ok(());
+        }
         self.send_semantic(id, request.clone(), Purpose::Plain)?;
         self.start_fanout(id, &request, self.next_tag);
         Ok(())
@@ -2665,6 +2757,9 @@ impl Ide {
             position: lsp_types::Position::new(p.line, p.character),
             include_declaration: true,
         };
+        if self.search_runs(id, &request) {
+            return Ok(());
+        }
         self.send_semantic(id, request.clone(), Purpose::Plain)?;
         self.start_fanout(id, &request, self.next_tag);
         self.start_usage_relations(id, self.next_tag);
@@ -3941,6 +4036,7 @@ impl Ide {
             return;
         }
         let pending = self.semantic.pending.remove(&op).expect("checked");
+        self.search_ended(&pending);
         if let Some(epoch) = pending.readiness
             && result.is_ok()
             && let Some(why) = self.readiness_lost(&pending.key, epoch)
@@ -3984,6 +4080,21 @@ impl Ide {
             }
             _ => pending.ticket.stale_reason(&current),
         };
+        let edited = current
+            .revision
+            .is_some_and(|r| r != pending.ticket.revision);
+        // Only the edit: everything else would make the answer another.
+        let kept = op == SemanticOp::References
+            && pending.purpose == Purpose::Plain
+            && edited
+            && pending
+                .ticket
+                .stale_reason(&Current {
+                    revision: Some(pending.ticket.revision),
+                    ..current
+                })
+                .is_none();
+        let stale = stale.filter(|_| !kept);
         if op == SemanticOp::QueryFacts {
             let ticket = pending.ticket;
             self.finish_queries(
@@ -4232,7 +4343,14 @@ impl Ide {
                     SemanticOp::Subtypes => ("No subtypes found", "subtypes"),
                     _ => ("No references found", "references"),
                 };
-                let loading = self.loading_note(&pending.key, pending.asked);
+                let mut loading = self.loading_note(&pending.key, pending.asked);
+                if kept {
+                    let edited = "The file was edited while the search ran: places in it may have moved, so search again to be sure";
+                    loading = Some(match loading {
+                        Some(why) => format!("{why}. {edited}"),
+                        None => edited.into(),
+                    });
+                }
                 if self.fanout_primary(tag, items.clone(), loading.clone()) {
                     // Merged with the answers of dependent projects; one
                     // implementation still navigates once all have come.

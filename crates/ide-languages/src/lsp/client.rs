@@ -568,6 +568,14 @@ impl LspClient {
             .collect()
     }
 
+    /// How many searches ([`SemanticOp::is_search`]) the server works on.
+    pub fn searches(&self) -> usize {
+        lock(&self.pending)
+            .values()
+            .filter(|(kind, _)| matches!(kind, PendingKind::Semantic { op, .. } if op.is_search()))
+            .count()
+    }
+
     /// Remove every outstanding request (the connection is being retired),
     /// so each can be completed exactly once by the caller.
     pub fn take_all_pending(&self) -> Vec<PendingKind> {
@@ -583,10 +591,13 @@ impl LspClient {
     }
 
     /// When the next pending request expires, given each kind's timeout.
-    pub fn next_expiry(&self, timeout: impl Fn(&PendingKind) -> Duration) -> Option<Instant> {
+    pub fn next_expiry(
+        &self,
+        timeout: impl Fn(&PendingKind) -> Option<Duration>,
+    ) -> Option<Instant> {
         lock(&self.pending)
             .values()
-            .map(|(kind, sent)| *sent + timeout(kind))
+            .filter_map(|(kind, sent)| Some(*sent + timeout(kind)?))
             .min()
     }
 
@@ -596,13 +607,15 @@ impl LspClient {
     pub fn take_expired(
         &self,
         now: Instant,
-        timeout: impl Fn(&PendingKind) -> Duration,
+        timeout: impl Fn(&PendingKind) -> Option<Duration>,
     ) -> Vec<(RequestId, PendingKind)> {
         let expired: Vec<_> = {
             let mut pending = lock(&self.pending);
             let expired: Vec<_> = pending
                 .iter()
-                .filter(|(_, (kind, sent))| now.duration_since(*sent) >= timeout(kind))
+                .filter(|(_, (kind, sent))| {
+                    timeout(kind).is_some_and(|t| now.duration_since(*sent) >= t)
+                })
                 .map(|(id, (kind, _))| (id.clone(), *kind))
                 .collect();
             for (id, _) in &expired {

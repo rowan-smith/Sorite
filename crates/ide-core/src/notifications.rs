@@ -226,6 +226,8 @@ pub(crate) enum Operation {
     Profile(crate::profiling::ProfileId),
     /// An operation on a service (DS-002).
     Service(u64),
+    /// A search of a language server through the whole project (P4H-009).
+    Search(ide_languages::lsp::semantic::SemanticOp),
 }
 
 #[derive(Debug)]
@@ -570,6 +572,7 @@ impl Ide {
             Operation::Package(run) => self.cancel_package_operation(run),
             Operation::Profile(profile) => self.cancel_profile(profile)?,
             Operation::Service(operation) => self.service_cancel_operation(operation),
+            Operation::Search(op) => self.cancel_semantic(op),
         }
         Ok(())
     }
@@ -631,6 +634,8 @@ impl Ide {
                 Operation::Package(run) => self.sync_package_notification(id, run),
                 Operation::Profile(profile) => self.sync_profile_notification(id, profile),
                 Operation::Service(operation) => self.sync_service_notification(id, operation),
+                // Ended by the search itself.
+                Operation::Search(_) => {}
             }
         }
     }

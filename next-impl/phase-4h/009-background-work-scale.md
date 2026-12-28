@@ -122,26 +122,7 @@ Include P4-035 recommendations in large/multi-root dependency churn workloads. M
 
 Correct the Stage 1 discovered 10 s whole-solution reference timeout in shared LSP scheduling: operation-specific budgets, cancellable progress, partial results when supported, safe equivalent-request coalescing, bounded queues/backpressure, revision/context/generation protection. Test slow queries, cancellation/retries and supersession; avoid repeating expensive work, never globally raise all deadlines. Compare native/provider paths on matched correctness coverage, latency, cancellation waste and activation; retain authoritative fallback. See /docs/docs/architecture/adaptive-hybrid-intelligence.md.
 
-### Reference search deadline: finding and design (ADR 0108 stages 1 and 2)
-
-**Finding.** `TimeoutPolicy::timeout_for` gives every request 10 s except starting, commands and extension queries (60 s). The first whole-solution reference search for a widely used type needs 28 to 36 s on Newtonsoft.Json with either C# server. Sorite cancels it at 10 s, the person asks again, and the server starts over: three to six searches and up to 59 s for one answer.
-
-**Design to implement and measure here.** Extend `TimeoutPolicy` and the LSP manager; add no second scheduler.
-
-| Request | Class | Deadline | When it passes |
-|---|---|---|---|
-| Hover, completion, signature help, inlay hints, selection ranges | Interactive | 10 s, as today | Cancel; the answer has lost its use |
-| Definition, outline, highlights, diagnostics | Navigation | 10 s once the project has loaded | Cancel and say so |
-| References, implementations, hierarchies, workspace symbols, rename preparation | Search | None by itself; the person cancels | After 10 s show that it is still running, with Cancel |
-| Background readers (exports, index facts) | Background | 60 s | Cancel; asked again only when the project's generation changes |
-
-- **No repeated work:** an equal request (same operation, document revision, position, context and server generation) joins the one in flight. A repeat never cancels and restarts it.
-- **Priority:** a search never blocks the interactive class. At most two searches and two background requests run in one server at a time; the rest wait in a bounded queue, and the oldest background request is dropped first.
-- **Progress:** ask for `partialResultToken` where the server declares it, and show partial results as incomplete until the last one arrives.
-- **Protection:** a late answer still passes the revision, generation, context and permission checks. An edit cancels only requests that depend on the edited text; a search that finishes for older text is shown as stale, not as current.
-- **Unresponsive server:** without a deadline, liveness comes from an interactive request that passes its own deadline while a search runs. Then the person is offered a restart; Sorite does not restart by itself.
-
-**Evidence to collect.** Time to the first and complete reference list, server CPU spent on cancelled searches (before and after), interactive p95 while a search runs, and queue bounds under repeated requests, on the medium corpus with both C# servers.
+**Reference searches are done** (2026-12-28), with what was not built: /docs/docs/roadmap/phase-4h-validation.md#p4h-009-searches. The comparison of native and provider paths is open.
 
 ## Amendment 2026-12-23: change impact maturity and differentiation work off the owner thread (owner decision at the P4-034 checkpoint)
 
@@ -157,10 +138,6 @@ Source: ledger extension-management-validation.md#em-016-owner and #em-015-memor
 ## Amendment 2026-12-25: parse ownership and performance safeguards
 
 For the EM-015 duplicate parse (900 KB Rust file, about 35 MiB editor tree, core peak live heap rising 42 to 65 MiB), prefer reuse of immutable exact-revision syntax or derived symbol facts under existing document/syntax ownership and incremental index contracts, including P4-034B. Match canonical identity, content/snapshot revision, grammar/provider/version and context; never persist unsaved overlay content as disk index facts. No mutable tree shared across workers, stale/cancelled publication or editor blocking. If reuse is unsafe or too costly, evaluate bounded long-lived workers, incremental parsing and allocation lifetime; do not retain full trees merely to avoid parsing. Differential fresh-parse correctness, concurrent edits/close/reopen, generation, cancellation and reclamation tests; measure actual parse counts, heap peak, retained PSS, worker churn, indexing throughput and interaction latency. Profile workspace switch/first VCS owner-thread costs using existing invalidations. Coordinate allocator comparison with 006.
-
-## Amendment 2026-12-25: agent text search on a large folder
-
-Found by using Sorite on its own repository ([ledger](/docs/docs/roadmap/phase-4-validation.md#persistent-cli)): `sorite.search_text` walks files and stops after 32 MiB, before it reached the end of this repository, although the text index knows which files can match. Answer from the index where it is current, keep the bounds, and let the caller limit the search to a folder.
 
 ## Amendment 2026-12-26: carried from AG-019 and AW-014 (owner)
 
@@ -197,3 +174,7 @@ Binding: /docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner.
 - **A saved file is parsed again by the index** (`declarations()` in `ide-languages`), which is the duplicate parse of EM-015.
 - `declarations()` always begins with a parse. A second entry point that takes a tree would serve both. A tree may be used only for the grammar and the revision it was made from, and for the index only if the text on disk is that revision.
 - `relations.rs` has an overlay of its own with the same pattern. `index_batch` starts new threads for each batch.
+
+## Seen on 2026-12-28
+
+- A file that is indexed again counts anew towards `max_files_per_root` (500,000), so a very long session with many changes could reach it. Count files, not readings.

@@ -2123,3 +2123,85 @@ fn templates_show_at_once_and_the_selection_survives_the_servers_answer() {
     assert!(!view.loading);
     assert_eq!(view.entries.len(), 2);
 }
+
+/// A search through a whole project can take half a minute the first time.
+/// Asking again, an agent's question or an edit must not start it over.
+#[test]
+fn a_long_reference_search_is_kept_shown_and_can_be_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let mut f = fixture(
+        &[
+            "--semantic",
+            "--delay",
+            "textDocument/references=700",
+            "--record",
+            record.to_str().unwrap(),
+        ],
+        &[(
+            "src/main.rs",
+            "fn helper() {}\nfn main() {\n    helper();\n}\n",
+        )],
+    );
+    let main = open(&mut f, "src/main.rs");
+    let running = |f: &Fixture| -> Vec<_> {
+        let page = f.ide.notifications_since(0);
+        let found = page.changed.into_iter().filter(|n| !n.finished);
+        found.filter(|n| n.title.contains("references")).collect()
+    };
+    let position = Utf16Position {
+        line: 2,
+        character: 5,
+    };
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    let ticket = f
+        .ide
+        .pending_request(ide_languages::lsp::semantic::SemanticOp::References)
+        .unwrap()
+        .id;
+
+    // Nothing is said while it is quick, and a way to stop it later on.
+    f.ide.poll(Instant::now());
+    assert_eq!(running(&f), []);
+    f.ide.poll(Instant::now() + Duration::from_secs(11));
+    let shown = running(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].progress.as_ref().unwrap().cancellable);
+
+    f.ide.find_references(main).unwrap();
+    let refused = f.ide.request_tool_locations(main, position, true, 1);
+    assert!(refused.unwrap_err().contains("running for the person"));
+    f.ide.edit(main, EditCommand::Type("e".into()));
+    let still = f
+        .ide
+        .pending_request(ide_languages::lsp::semantic::SemanticOp::References)
+        .unwrap()
+        .id;
+    assert_eq!(still, ticket);
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+    let list = f.ide.locations().unwrap();
+    assert!(
+        list.partial.iter().any(|p| p.contains("edited")),
+        "{list:?}"
+    );
+    assert_eq!(running(&f), []);
+    let sent = std::fs::read_to_string(&record).unwrap();
+    assert_eq!(sent.matches("textDocument/references").count(), 1);
+    assert_eq!(sent.matches("$/cancelRequest").count(), 0, "{sent}");
+
+    // Another place is another search, and the person can stop it.
+    f.ide.close_locations();
+    caret_after(&mut f.ide, main, "fn mai");
+    f.ide.find_references(main).unwrap();
+    f.ide.poll(Instant::now() + Duration::from_secs(11));
+    let id = running(&f)[0].id;
+    f.ide.cancel_notification(id).unwrap();
+    f.ide.poll(Instant::now());
+    assert!(
+        f.ide
+            .pending_request(ide_languages::lsp::semantic::SemanticOp::References)
+            .is_none()
+    );
+    assert_eq!(running(&f), []);
+}

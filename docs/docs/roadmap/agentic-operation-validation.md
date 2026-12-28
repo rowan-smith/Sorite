@@ -1644,6 +1644,7 @@ It did not run anything on Windows or macOS. The Windows result is in the [CI re
 - `8358da40`, extended run [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859): all agent build tests passed on Windows and Linux. The macOS Rust job got no machine: **not verified**.
 - `ce8b4621`, extended run [52299599761](https://github.com/rowan-smith/Sorite/actions/runs/52299599761): all agent build tests passed on Windows and Linux; Rust passed on macOS too.
 - `c87fe33b`, extended run [52316938744](https://github.com/rowan-smith/Sorite/actions/runs/52316938744): all agent build tests passed on Linux and 65 of 66 on Windows. The one that failed was a real gap there ([twelfth review](#ag-020-reuse-review-12)). Rust passed on macOS.
+- `efec9a5b`, extended run [52345180452](https://github.com/rowan-smith/Sorite/actions/runs/52345180452): **all agent build tests passed on Windows and Linux**, the corrected case and its new variant among them. Rust passed on macOS.
 
 ### What was built {#ag-020-built}
 

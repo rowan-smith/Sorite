@@ -866,6 +866,8 @@ impl Ide {
                         for p in previous {
                             let _ = p.join();
                         }
+                        // Stamps first: they say what the others hold.
+                        let _ = store.reset(&worker::FILES_FAMILY);
                         for family in reset {
                             let _ = store.reset(&family);
                         }

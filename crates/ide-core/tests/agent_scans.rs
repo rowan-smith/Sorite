@@ -165,6 +165,72 @@ fn a_search_that_reaches_its_limit_stops_and_blames_no_file() {
     );
 }
 
+/// P4H-009: more text than one search may read, and the word in the file
+/// that comes last.
+#[test]
+fn a_large_workspace_is_searched_by_folder_or_with_the_text_index() {
+    let mut f = fixture(|root| {
+        fs::create_dir(root.join("many")).unwrap();
+        fs::create_dir(root.join("zz")).unwrap();
+        let text = "x\n".repeat(100_000);
+        for n in 0..180 {
+            fs::write(root.join(format!("many/f{n:03}.txt")), &text).unwrap();
+        }
+        fs::write(root.join("zz/last.txt"), "the_last_word\n").unwrap();
+        // The index trusts only files that were not written just now.
+        let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+        for folder in ["many", "zz"] {
+            for entry in fs::read_dir(root.join(folder)).unwrap() {
+                let file = fs::OpenOptions::new()
+                    .write(true)
+                    .open(entry.unwrap().path())
+                    .unwrap();
+                file.set_modified(past).unwrap();
+            }
+        }
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let word = json!({"query": "the_last_word"});
+    let all = run(&mut s, 1, SEARCH, word.clone()).unwrap();
+    assert!(all.truncated, "{}", all.content);
+    assert!(all.content.contains("before many/"), "{}", all.content);
+    assert!(all.content.contains("`folder`"), "{}", all.content);
+
+    let part = json!({"query": "the_last_word", "folder": "zz"});
+    let below = run(&mut s, 2, SEARCH, part).unwrap();
+    assert_eq!(below.content.trim_end(), "zz/last.txt:1: the_last_word");
+    assert!(!below.truncated);
+    for folder in ["..", "../elsewhere", "/etc"] {
+        let bad = json!({"query": "root", "folder": folder});
+        assert!(run(&mut s, 3, SEARCH, bad).is_err(), "{folder}");
+    }
+
+    s.ide.set_text_index(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !s.ide.indexing_idle() {
+        assert!(
+            Instant::now() < deadline,
+            "never indexed: {:?}",
+            s.ide.indexing_status()
+        );
+        s.ide.wait_for_background(Duration::from_millis(20));
+        s.ide.poll(Instant::now());
+    }
+    let all = run(&mut s, 4, SEARCH, word.clone()).unwrap();
+    assert_eq!(all.content.trim_end(), "zz/last.txt:1: the_last_word");
+    assert!(!all.truncated);
+
+    // A file changed since it was indexed is read.
+    fs::write(f.root.join("many/f000.txt"), "the_last_word again\n").unwrap();
+    let all = run(&mut s, 5, SEARCH, word).unwrap();
+    assert!(all.content.contains("many/f000.txt:1:"), "{}", all.content);
+    assert!(all.content.contains("zz/last.txt:1:"), "{}", all.content);
+}
+
 #[test]
 fn search_reads_open_documents_as_edited() {
     let mut f = fixture(|_| {});

@@ -365,6 +365,10 @@ impl Ide {
             self.semantic.relations.parked = Some((query, items, job.epoch, Instant::now()));
         }
         if let Some((query, items, epoch, since)) = self.semantic.relations.parked.take() {
+            // A search of the whole project can take longer than the limit.
+            let searching =
+                self.semantic_pending(ide_languages::lsp::semantic::SemanticOp::References);
+            let since = if searching { Instant::now() } else { since };
             if epoch != self.permission_epoch || since.elapsed() > PARK_LIMIT {
                 return;
             }

@@ -9,7 +9,8 @@
 //! restored solution named by `SORITE_DOTNET_BASELINE` (a folder),
 //! `SORITE_DOTNET_FILE` (a file in it) and `SORITE_DOTNET_SYMBOL` (a name
 //! in that file to hover). `SORITE_DOTNET_SERVER=roslyn` measures the
-//! Roslyn server. Prints one line of results; asserts only that each step
+//! Roslyn server, and `SORITE_DOTNET_HOVERS=1` also hovers while the first
+//! search runs. Prints one line of results; asserts only that each step
 //! answered. Run one at a time on an otherwise idle machine.
 
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
-use ide_core::languages::lsp::semantic::CompletionTrigger;
+use ide_core::languages::lsp::semantic::{CompletionTrigger, SemanticOp};
 use ide_core::text::{EditCommand, Selection};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 
@@ -160,19 +161,41 @@ fn first_answer(
 }
 
 /// Search for references until the answer comes: how long, and how many
-/// searches it took (more than one when a search timed out).
-fn search_references(ide: &mut Ide, doc: DocumentId) -> (Duration, usize) {
+/// searches the server got. The person asks again every ten seconds. With
+/// `hovers`, hovers are asked for at that place meanwhile, one every 100 ms.
+fn search_references(
+    ide: &mut Ide,
+    doc: DocumentId,
+    mut hovers: Option<(usize, &mut Vec<Duration>)>,
+) -> (Duration, usize) {
+    let mut asked: Option<Instant> = None;
+    let mut next = Instant::now();
     let started = Instant::now();
-    for searches in 1..=12 {
+    let mut sent = std::collections::BTreeSet::new();
+    for _ in 1..=12 {
         ide.close_locations();
         ide.find_references(doc).unwrap();
-        // A little longer than the request timeout.
+        sent.extend(ide.pending_request(SemanticOp::References).map(|t| t.id));
         let answered = timed(ide, Duration::from_millis(10_500), |ide| {
+            if let Some((at, times)) = &mut hovers {
+                match asked {
+                    Some(since) if ide.hover().is_some() => {
+                        times.push(since.elapsed());
+                        asked = None;
+                        next = Instant::now() + Duration::from_millis(100);
+                    }
+                    None if Instant::now() >= next => {
+                        ide.clear_hover();
+                        asked = ide.request_hover(doc, *at).is_ok().then(Instant::now);
+                    }
+                    _ => {}
+                }
+            }
             ide.locations()
                 .is_some_and(|l| l.searching == 0 && !l.items.is_empty())
         });
         if answered.is_some() {
-            return (started.elapsed(), searches);
+            return (started.elapsed(), sent.len());
         }
     }
     panic!("no references after {:?}", started.elapsed());
@@ -267,10 +290,26 @@ fn csharp_server_measurements() {
     // outlast Sorite's request timeout, so a search is repeated until it
     // is answered and the whole wait counts.
     ide.set_selection(doc, Selection::caret(at));
-    let (first_references, searches) = search_references(&mut ide, doc);
+    tree.sample(&ide);
+    let before = tree.cpu_ns;
+    let mut meanwhile = Vec::new();
+    let hovers = std::env::var_os("SORITE_DOTNET_HOVERS").map(|_| (at, &mut meanwhile));
+    let (first_references, searches) = search_references(&mut ide, doc, hovers);
+    tree.sample(&ide);
+    let searched_ns = tree.cpu_ns - before;
+    if !meanwhile.is_empty() {
+        eprintln!(
+            "hovers_while_searching={} ms={}/{}/{}",
+            meanwhile.len(),
+            percentile(&mut meanwhile, 50),
+            percentile(&mut meanwhile, 95),
+            percentile(&mut meanwhile, 100)
+        );
+    }
+    eprintln!("first_references_cpu_s={:.1}", searched_ns as f64 / 1e9);
     let mut references = Vec::new();
     for _ in 0..SEARCHES {
-        references.push(search_references(&mut ide, doc).0);
+        references.push(search_references(&mut ide, doc, None).0);
     }
     let found = ide.locations().map_or(0, |l| l.items.len());
     ide.close_locations();

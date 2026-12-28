@@ -184,10 +184,13 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.search_text",
-            description: "Search workspace files for literal text.",
+            description: "Search workspace files for literal text, in all of the workspace or below `folder`.",
             input_schema: json!({
                 "type": "object",
-                "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 200}},
+                "properties": {
+                    "query": {"type": "string", "minLength": 2, "maxLength": 200},
+                    "folder": path_schema()
+                },
                 "required": ["query"],
                 "additionalProperties": false
             }),
