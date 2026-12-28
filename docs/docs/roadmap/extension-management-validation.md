@@ -1084,7 +1084,7 @@ The hostile suite passed on Linux and Windows in run [51984312701](https://githu
 | Clippy for Linux, Windows and macOS targets of the program | Clean |
 | Licences and advisories of its lockfile | `cargo deny` passes, no exception added |
 | `unsafe` in Sorite's own code | None (`forbid`) |
-| Windows and macOS | **Not verified yet.** The new CI job runs the suite there |
+| Windows and macOS | The suite passed on both, and on Linux, in extended run [52316938744](https://github.com/rowan-smith/Sorite/actions/runs/52316938744) on `c87fe33b` |
 
 ### What it costs {#em-016b-cost}
 

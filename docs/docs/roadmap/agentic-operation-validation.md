@@ -1581,7 +1581,27 @@ The two rules that existed before are one now: what was moved has a new time, an
 | Y3 | P3, new with X1 | The project's `.venv` is a link whose end is switched: *outdated*, although nobody used it | What is not compared is left out: `an_environment_that_a_link_leads_to_is_no_reason_for_a_doubt`. For other links of the project the answer is now *not known* |
 | Y4 | A sentence | A named `node_modules` does not cover a `node_modules` further down in it | Said in the ADR |
 
-The review also saw Sorite refuse a build with 40,000 links in the project's root, with "no package of the project makes `app`". That is a refusal and no false answer; the cause was not looked into. After the corrections, 84 tests pass on Linux. **These corrections have not been reviewed.**
+The review also saw Sorite refuse a build with 40,000 links in the project's root, with "no package of the project makes `app`". That is a refusal and no false answer; the cause was not looked into. After the corrections, 84 tests pass on Linux. The eleventh review looked at these corrections.
+
+### Eleventh review, of those corrections {#ag-020-reuse-review-11}
+
+2026-12-28, by an eleventh separate agent session that had not written the code, on `c87fe33b`, with 32 cases in real Cargo workspaces. **Verdict: not ready**, for one line. Ten ways of removing something on the way, broken links in the middle and chains of three links among them, all gave a doubt. No frequent doubt was found.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| Z1 | P1, a link must be switched or its end removed during the build | A link that is written with `/` or `/.` at its end hid the next link, because the system then answers for what is behind it: *current*. Older than all of these corrections, and also in the person's own builds | Such an ending is taken off before each step. More forms in `what_is_behind_the_links_of_a_named_folder_is_not_taken_for_what_was_read` and `what_a_link_leads_to_that_goes_while_the_build_runs_leaves_the_program_in_doubt`; `where_a_link_led_shows_however_the_link_is_written` for the person's builds |
+| Z2 | Very rare | For links of the project itself only the links on the way were judged, not the folders. A change that was undone within the build did not show, and the ADR said it would | The folders are judged too. The case of a link that no script names, in the second of those tests |
+
+**A test that looks for such cases itself.** Reviews five to eleven each found another way to write or change the same thing. Two tests now make random folders, files and links to each other, written in every way, and random changes, some of them undone. Whenever something else was at a place for a while, Sorite has to notice: `whatever_else_was_at_a_place_for_a_while_shows` for the function that the person's builds use, and `whatever_else_a_build_of_the_project_could_read_shows` for a project with `node_modules`, with what lies beside it and with folders that a script names. With the correction of Y1 or Z1 taken out, the first one fails at once.
+
+They found two more kinds, both unlikely in practice and both corrected:
+
+- a folder that the way goes into only to leave it again with `..`, and that was away for a moment;
+- a file where a link with `/` at its end needs a folder.
+
+After that, 9,600 random cases of the first kind and 4,000 of the second passed. A smaller number runs in every test run.
+
+**These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 

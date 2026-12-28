@@ -724,7 +724,7 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 
 - [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116) on `432c3d10`: Rust passed on Linux and Windows, the frozen WebView passed on Linux, Windows and macOS, and all real toolchains passed. Neither of the two unexplained failures came back. The random test of icons and one window test on macOS failed; both are explained below. The macOS job for the preview host got no machine: **not verified** in this run. It passed in run [52271686814](https://github.com/rowan-smith/Sorite/actions/runs/52271686814) on `189c5588`.
 - [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859) on `8358da40`: Rust passed on Linux and Windows, the random test of icons passed, and so did everything else that ran. The macOS jobs for Rust and the preview host got no machine: **not verified**.
-- **[52299599761](https://github.com/rowan-smith/Sorite/actions/runs/52299599761) on `ce8b4621`: everything that ran passed.** Rust, with its window tests, and the frozen WebView on Linux, Windows and macOS; the preview host on Windows; all real toolchains and the random tests. The macOS preview host got no machine in the first attempt: **not verified** there. A second attempt was started. The last run in which it passed is [52271686814](https://github.com/rowan-smith/Sorite/actions/runs/52271686814).
+- **[52299599761](https://github.com/rowan-smith/Sorite/actions/runs/52299599761) on `ce8b4621`: everything that ran passed.** Rust, with its window tests, and the frozen WebView on Linux, Windows and macOS; the preview host on Windows; all real toolchains and the random tests. The macOS preview host got no machine in the first attempt and passed in the second, so every job of this run has passed.
 
 **"No running language server" was not said: product, and the test.** The test asks for symbols while nothing runs and expects to be told so.
 
@@ -834,7 +834,6 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 
 **The condition is met** (2026-12-28): extended run [52299599761](#p4h-008-ci) on `ce8b4621`. P4H-001 to P4H-004 and P4H-006 to P4H-008 are accepted; P4H-005 is superseded. What it does not cover:
 
-- the macOS preview host, a cancelled job, which stays *not verified* on this commit;
 - two failures of an earlier run that did not come back in the three runs since, and that nobody could explain: the memory of the frozen WebView on Linux, and the first opening of the AI workbench on Windows. They stay **unresolved**, with their limits as they were;
 - the two regressions with a very long line, which stay with P4H-016.
 

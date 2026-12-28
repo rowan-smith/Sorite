@@ -2943,6 +2943,8 @@ fn what_is_behind_the_links_of_a_named_folder_is_not_taken_for_what_was_read() {
     };
     for (to, name) in [
         ("../releases/versions/current", "folder"),
+        ("../releases/versions/current/", "folder"),
+        ("../releases/versions/current/.", "folder"),
         ("../releases/versions/current/text", "file"),
     ] {
         let report = meanwhile("../../data", true, versions(to, name), switch);
@@ -3011,12 +3013,16 @@ fn what_a_link_leads_to_that_goes_while_the_build_runs_leaves_the_program_in_dou
     };
     let file = ("../deep/store/pkg/text", "text", "deep/store/pkg/text");
     let folder = ("../deep/store/pkg", "pkg", "deep/store/pkg");
+    let slash = ("../deep/store/pkg/", "pkg", "deep/store/pkg");
     for (named, by_script, (to, name, gone)) in [
         ("../../data/text", true, file),
         ("../../../data/text", false, file),
         ("../../data/pkg/text", true, folder),
         ("../../../data/pkg/text", false, folder),
         ("../../data", true, folder),
+        ("../../data/pkg/text", true, slash),
+        ("../../data/pkg/", true, folder),
+        ("../../data", true, slash),
     ] {
         let report = meanwhile(named, by_script, elsewhere(to, name), remove(gone));
         assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
@@ -3037,12 +3043,15 @@ fn what_a_link_leads_to_that_goes_while_the_build_runs_leaves_the_program_in_dou
         fs::create_dir_all(root.parent().unwrap().join("deep/shared")).unwrap();
         link("../deep/shared/.env", root.join(".env"));
     };
-    let report = meanwhile("../.env", true, shared, |root| {
-        let place = root.parent().unwrap().join("deep/shared/.env");
-        fs::write(&place, "A=1").unwrap();
-        fs::remove_file(place).unwrap();
-    });
-    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    // Also when no script names the project's link.
+    for named in ["../.env", "build.rs"] {
+        let report = meanwhile(named, true, shared, |root| {
+            let place = root.parent().unwrap().join("deep/shared/.env");
+            fs::write(&place, "A=1").unwrap();
+            fs::remove_file(place).unwrap();
+        });
+        assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
+    }
     let report = meanwhile("../.env", true, shared, |_| ());
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
 }

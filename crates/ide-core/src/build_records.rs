@@ -233,11 +233,11 @@ impl BuildRecord {
         }
         // Its files were compared, and not that they are the same ones.
         if doubt.is_none()
-            && let Some(link) = own.and_then(|own| own.led_elsewhere(Some(ended.started)))
+            && let Some(place) = own.and_then(|own| own.led_elsewhere(Some(ended.started)))
         {
             doubt = Some(format!(
-                "{} led somewhere else while the program was built, or was made then",
-                name_of(&link)
+                "{} changed while the program was built, and a link of the project leads there",
+                name_of(&place)
             ));
         }
         let mut changed = None;

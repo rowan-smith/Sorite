@@ -461,7 +461,17 @@ fn way(path: &Path, when: Option<std::time::SystemTime>) -> Result<Vec<PathBuf>,
     let mut waiting = vec![path.to_owned()];
     let mut seen = BTreeSet::new();
     while let Some(path) = waiting.pop() {
+        // Without a separator or a dot at the end: with one, the system
+        // answers for what the link leads to.
+        let path: PathBuf = path.components().collect();
         for place in path.ancestors() {
+            // The way goes into this folder, only to leave it again.
+            if let (Some(std::path::Component::ParentDir), Some(folder)) =
+                (place.components().next_back(), place.parent())
+            {
+                places.extend(resolved(folder).map(|folder| folder.join("..")));
+                continue;
+            }
             let Ok(meta) = std::fs::symlink_metadata(place) else {
                 continue;
             };
@@ -476,9 +486,10 @@ fn way(path: &Path, when: Option<std::time::SystemTime>) -> Result<Vec<PathBuf>,
                 if let Ok(to) = std::fs::read_link(place) {
                     let to = from.join(to);
                     // The end of the way is not known from `path` when
-                    // nothing is there any more.
+                    // nothing is there any more, or a file where a folder
+                    // has to be: that is what the dot asks for.
                     if !is_there(&to) {
-                        places.extend(resolved(&to));
+                        places.extend(resolved(&to).map(|to| to.join(".")));
                     }
                     waiting.push(to);
                 }
@@ -640,11 +651,11 @@ impl ProjectFiles {
         exchanged_folder(place, below.last().map(|(top, _)| *top), when)
     }
 
-    /// A link of the project that led somewhere else after `when`, through
-    /// another link that is not in the project.
+    /// What changed after `when` where a link of the project leads: another
+    /// link, or a folder that nobody compared.
     pub(crate) fn led_elsewhere(&self, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
         let mut links = self.inputs.links.iter();
-        links.find_map(|link| way(link, when).err())
+        links.find_map(|link| self.exchanged(link, when))
     }
 
     /// Whether `path` is the file the build left, going by `stamp`.
@@ -1093,6 +1104,215 @@ mod tests {
     /// Content alone would say that nothing happened, and the build may
     /// have read the other one meanwhile.
     #[cfg(unix)]
+    /// The person's own builds ask this of files that are not there.
+    #[cfg(unix)]
+    #[test]
+    fn where_a_link_led_shows_however_the_link_is_written() {
+        let dir = folder();
+        let base = crate::workspace::canonicalize(dir.path()).unwrap();
+        for (n, to) in ["../deep/v1", "../deep/v1/", "../deep/v1/."]
+            .into_iter()
+            .enumerate()
+        {
+            let base = base.join(n.to_string());
+            std::fs::create_dir_all(base.join("deep/v1")).unwrap();
+            std::fs::create_dir(base.join("data")).unwrap();
+            std::os::unix::fs::symlink(to, base.join("data/current")).unwrap();
+            settle();
+            let when = Some(std::time::SystemTime::now());
+            settle();
+            let named = base.join("data/current/text");
+            assert_eq!(exchanged(&named, when), None, "{to}");
+            std::fs::remove_dir(base.join("deep/v1")).unwrap();
+            assert_eq!(exchanged(&named, when), Some(base.join("deep")), "{to}");
+        }
+    }
+
+    #[cfg(unix)]
+    struct Steps(u64);
+
+    #[cfg(unix)]
+    impl Steps {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+
+        fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[self.below(of.len())]
+        }
+    }
+
+    /// Which file is at `path`, and for a folder what is in it, also through
+    /// links.
+    #[cfg(unix)]
+    fn what_is_at(path: &Path, depth: usize) -> Vec<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = fs::metadata(path) else {
+            return vec![(0, 0)];
+        };
+        let mut found = vec![(meta.dev(), meta.ino())];
+        if depth > 0 && meta.is_dir() {
+            for name in PLACES {
+                found.extend(what_is_at(&path.join(name), depth - 1));
+            }
+        }
+        found
+    }
+
+    #[cfg(unix)]
+    const PLACES: [&str; 3] = ["x", "y", "f"];
+
+    /// Random folders with files and links to each other, written in every
+    /// way, and random changes, some of them undone. Whenever at any time
+    /// something else was at a place than at the end, `shows` has to say so.
+    /// It gets the time before the changes and what `begin` returned.
+    #[cfg(unix)]
+    fn change_at_random<T>(
+        rounds: usize,
+        folders: &[&str],
+        begin: impl Fn(&Path) -> T,
+        shows: impl Fn(&mut T, &Path, Option<std::time::SystemTime>) -> bool,
+    ) {
+        use std::os::unix::fs::symlink;
+        let mut steps = Steps(0x2545_f491_4f6c_dd1d);
+        let dir = folder();
+        let base = crate::workspace::canonicalize(dir.path()).unwrap();
+        let (mut shown, mut quiet) = (0, 0);
+        for round in 0..rounds {
+            let base = base.join(round.to_string());
+            let spare = base.join("spare");
+            fs::create_dir_all(&spare).unwrap();
+            let put = |folder: &str, name: &str, steps: &mut Steps| {
+                let at = base.join(folder).join(name);
+                let _ = fs::remove_file(&at);
+                let up = "../".repeat(Path::new(folder).components().count());
+                let mut to = match steps.below(3) {
+                    0 => format!("{up}{}", steps.one(folders)),
+                    1 => format!("{up}{}/../{}", folders[0], folders[folders.len() - 1]),
+                    _ => base.join(steps.one(folders)).display().to_string(),
+                };
+                if steps.below(2) == 0 {
+                    to = format!("{to}/{}", steps.one(&PLACES));
+                }
+                match steps.below(3) {
+                    0 => {}
+                    1 => symlink(to + steps.one(&["", "/", "/."]), at).unwrap(),
+                    _ => fs::write(at, "x").unwrap(),
+                }
+            };
+            for folder in folders {
+                fs::create_dir_all(base.join(folder)).unwrap();
+                for name in PLACES {
+                    put(folder, name, &mut steps);
+                }
+            }
+            let mut ways = Vec::new();
+            for _ in 0..12 {
+                let mut way = base.join(steps.one(folders)).join(steps.one(&["x", "y"]));
+                if steps.below(3) > 0 {
+                    way = way.join(steps.one(&PLACES));
+                }
+                if steps.below(3) == 0 {
+                    way = way.join("..").join(steps.one(&PLACES));
+                }
+                ways.push(way);
+            }
+            let see = || -> Vec<_> { ways.iter().map(|way| what_is_at(way, 2)).collect() };
+            settle();
+            let mut began = begin(&base);
+            let when = Some(std::time::SystemTime::now());
+            settle();
+            let mut seen = vec![see()];
+            for _ in 0..1 + steps.below(3) {
+                let (name, place) = (steps.one(folders), steps.one(&PLACES));
+                let folder = base.join(name);
+                let entry = folder.join(place);
+                if !folder.is_dir() {
+                    continue;
+                }
+                let away = |what: &Path, seen: &mut Vec<_>| {
+                    fs::rename(what, spare.join("away")).unwrap();
+                    seen.push(see());
+                    fs::rename(spare.join("away"), what).unwrap();
+                };
+                match steps.below(5) {
+                    0 => put(name, place, &mut steps),
+                    // Something else beside it, which is no change.
+                    1 => fs::write(folder.join("beside"), "").unwrap(),
+                    2 if is_there(&entry) => away(&entry, &mut seen),
+                    3 => away(&folder, &mut seen),
+                    4 => fs::remove_dir_all(&folder).unwrap(),
+                    _ => {}
+                }
+                seen.push(see());
+            }
+            let last = see();
+            for (n, way) in ways.iter().enumerate() {
+                let another = seen.iter().any(|s| s[n] != last[n]);
+                let shows = shows(&mut began, way, when);
+                assert!(shows || !another, "round {round}: {}", way.display());
+                shown += usize::from(another);
+                quiet += usize::from(!shows);
+            }
+        }
+        // Both happen, or the test shows nothing.
+        assert!(shown.min(quiet) > rounds / 2, "{shown} {quiet}");
+    }
+
+    /// The time of a file itself is looked at elsewhere.
+    #[cfg(unix)]
+    fn is_newer(file: &Path, when: Option<std::time::SystemTime>) -> bool {
+        fs::metadata(file).is_ok_and(|m| m.is_file() && Stamp::of(file).unwrap().changed() > when)
+    }
+
+    /// For the person's builds, which say nothing about folders.
+    #[cfg(unix)]
+    #[test]
+    fn whatever_else_was_at_a_place_for_a_while_shows() {
+        let begin = |_: &Path| ();
+        change_at_random(80, &["a", "b", "c", "d"], begin, |(), way, when| {
+            way.is_dir() || is_newer(way, when) || exchanged(way, when).is_some()
+        });
+    }
+
+    /// For the builds of an agent: a project, packages in it that are not
+    /// compared, and what lies beside it.
+    #[cfg(unix)]
+    #[test]
+    fn whatever_else_a_build_of_the_project_could_read_shows() {
+        type Began = (AgentOutput, Folders, Option<Finished>);
+        let begin = |base: &Path| -> Began {
+            let out = AgentOutput::new(&base.join("cache")).unwrap();
+            let folders = Folders {
+                passed_over: BTreeSet::from([base.join("p/target")]),
+                compared: BTreeSet::from([base.join("p")]),
+            };
+            out.begin(&folders).unwrap();
+            (out, folders, None)
+        };
+        let places = ["p", "p/s", "p/node_modules", "d"];
+        change_at_random(60, &places, begin, |(out, folders, end), way, when| {
+            let end = end.get_or_insert_with(|| out.finish(folders, &Tool, &[], &Done::default()));
+            let Some(files) = &end.files else {
+                return true;
+            };
+            if files.led_elsewhere(when).is_some() || files.exchanged(way, when).is_some() {
+                return true;
+            }
+            if !way.is_dir() {
+                return is_newer(way, when);
+            }
+            Listed::of(vec![way.to_owned()], files).map_or(true, |listed| {
+                let mut links = listed.links();
+                listed.newer_than(when).is_some()
+                    || links.any(|link| files.exchanged(link, when).is_some())
+            })
+        });
+    }
+
     #[test]
     fn a_file_that_was_exchanged_and_put_back_shows() {
         let dir = folder();
