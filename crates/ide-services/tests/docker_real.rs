@@ -589,6 +589,7 @@ fn ticks_of(name: &str) -> u64 {
 
 /// DS-017: what a real container uses, one program for all that is on
 /// screen, and none a moment after it is hidden.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs a Docker engine"]
 fn a_busy_container_is_measured_only_while_it_is_shown() {

@@ -1410,6 +1410,10 @@ An idle connection without a view of measurements is as in [DS-008](#ds-008): on
 | Sums of a service, and `--` | `a_round_is_told_once_a_second_with_the_sum_of_a_service` |
 | Why nothing is measured | `what_cannot_be_measured_says_why` |
 
+### CI {#ds-017-ci}
+
+Extended run [52225063926](https://github.com/rowan-smith/sorite/actions/runs/52225063926) on `9185f26b`: the tests **did not compile on macOS**. `a_busy_container_is_measured_only_while_it_is_shown` counts programs through `/proc` and was not kept to Linux; Windows would have failed alike. Only the test was concerned. It is now compiled on Linux alone, and the suite is checked for Windows before a push. The run was stopped and started again on the corrected commit.
+
 ### Limits {#ds-017-limits}
 
 - **Sorite's own CLI was not used** for this package, although the project asks for it about once a package.

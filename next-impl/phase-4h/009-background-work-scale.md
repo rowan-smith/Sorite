@@ -190,3 +190,10 @@ Binding: /docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner.
 
 - Test the dropping of syntax trees (P4H-007) with several large documents switched and edited again and again. Measure what building them again costs and how memory churns. No answer may become wrong.
 - With jemalloc, parsing a 900 KB file in the background after a key took longer: 7.6 instead of 5.2 ms (p95) with the preloaded library, 4.9 instead of 4.1 in the integrated build (P4H-006). Find the cause.
+
+## Read before the start (2026-12-28)
+
+- **Every symbol lookup parses every unsaved file again.** `declaration_lookup` (`indexing/mod.rs`) copies the text of each on the owner thread, and `DeclarationLookup::run` parses it, for each letter typed into the search. The editor has a tree of the same revision.
+- **A saved file is parsed again by the index** (`declarations()` in `ide-languages`), which is the duplicate parse of EM-015.
+- `declarations()` always begins with a parse. A second entry point that takes a tree would serve both. A tree may be used only for the grammar and the revision it was made from, and for the index only if the text on disk is that revision.
+- `relations.rs` has an overlay of its own with the same pattern. `index_batch` starts new threads for each batch.
