@@ -12,6 +12,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 
 ## Dependencies and prerequisites
 
+- What EM-016B left for this package: the manifest names no module yet; the core is told the file and its digest (`Ide::set_extension_module`). Ledger #em-016b.
 - The plan /docs/docs/roadmap/extension-runtime-plan.md (EM-016A). The owner chose the direction on 2026-12-26 (ADR 0116). The interpreter was chosen on 2026-12-27; this follows EM-016B and EM-016C.
 
 ## Existing implementation to inspect or reuse

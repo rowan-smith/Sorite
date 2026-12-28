@@ -47,6 +47,11 @@ WEB_SHARED_DATA = ("crates/ide-workbench/tests/data/",)
 # on the patched Wry of the WebView candidate and the preview channel.
 PREVIEW_HOST_PREFIXES = ("apps/preview-host/", "apps/desktop-web/vendor/wry/")
 PREVIEW_CHANNEL = "ide-preview-channel"
+# The program that runs extensions (EM-016B): its own Cargo package, so that
+# no interpreter is linked into Sorite. Its hostile tests run on all three
+# systems whenever something they rely on changes.
+EXTENSION_HOST_PREFIX = "apps/extension-host/"
+EXTENSION_WORKER = "ide-extension-worker"
 
 TIERS = ("none", "fast", "main", "deep", "extended")
 
@@ -264,6 +269,7 @@ def classify(paths: list[str], packages: dict, read=None) -> dict:
     dependencies = False
     web = False
     preview_host = False
+    extension_host = False
     for path in paths:
         if path.startswith(("docs/", "tools/docs/")):
             docs = True
@@ -274,6 +280,10 @@ def classify(paths: list[str], packages: dict, read=None) -> dict:
             web = True
         if path.startswith(WEB_PREFIX):
             web = True
+            continue
+        if path.startswith(EXTENSION_HOST_PREFIX):
+            extension_host = True
+            dependencies = dependencies or path.endswith(("/Cargo.toml", "/Cargo.lock"))
             continue
         if path.startswith(PREVIEW_HOST_PREFIXES):
             continue
@@ -300,12 +310,14 @@ def classify(paths: list[str], packages: dict, read=None) -> dict:
     affected = set(packages) if everything else dependants(packages, changed)
     web = web or everything or WEB_CORE_DEPENDENCY in affected
     preview_host = preview_host or everything or PREVIEW_CHANNEL in affected
+    extension_host = extension_host or everything or EXTENSION_WORKER in affected
     return {
         "packages": affected,
         "docs": docs or everything,
         "dependencies": dependencies or everything,
         "web": web,
         "preview_host": preview_host,
+        "extension_host": extension_host,
     }
 
 
@@ -347,7 +359,7 @@ def plan(
     whole = tier == "extended" or (event == "workflow_dispatch") or changed is None
     if whole:
         scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True,
-                 "preview_host": True}
+                 "preview_host": True, "extension_host": True}
         if changed is None and not reason.endswith("run"):
             reason += "; changed files unknown, testing everything"
     else:
@@ -377,6 +389,7 @@ def plan(
         "docs": tier in ("fast", "extended") and scope["docs"],
         "web": tier != "none" and scope["web"],
         "preview_host": tier != "none" and scope["preview_host"],
+        "extension_host": tier != "none" and scope["extension_host"],
         # Kernel enforcement of agent tree limits in a real systemd user
         # session (ADR 0102, AG-012): whenever process containment may
         # have changed.
@@ -419,6 +432,8 @@ def required_jobs(flags: dict) -> list[str]:
             jobs += [f"WebView candidate ({os})" for os in OTHER_OS]
     if flags.get("preview_host"):
         jobs.append("Preview host (Linux)")
+    if flags.get("extension_host"):
+        jobs += [f"Extension host ({os})" for os in ("ubuntu-24.04", *OTHER_OS)]
     if flags.get("kernel_cgroup"):
         jobs.append("Kernel cgroup limits (Linux, systemd)")
     return jobs

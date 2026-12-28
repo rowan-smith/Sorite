@@ -723,6 +723,7 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150) on `24a588e8`: both corrections hold, Rust passed on Linux and macOS, all real toolchains passed. Three tests failed in Rust on Windows and one check of the frozen WebView on Linux. **Two of the four are not explained** (below). The macOS jobs for the frozen WebView and the preview host got no machine: **not verified**.
 
 - [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116) on `432c3d10`: Rust passed on Linux and Windows, the frozen WebView passed on Linux, Windows and macOS, and all real toolchains passed. Neither of the two unexplained failures came back. The random test of icons and one window test on macOS failed; both are explained below. The macOS job for the preview host got no machine: **not verified** in this run. It passed in run [52271686814](https://github.com/rowan-smith/Sorite/actions/runs/52271686814) on `189c5588`.
+- [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859) on `8358da40`: Rust passed on Linux and Windows, the random test of icons passed, and so did everything else that ran. The macOS jobs for Rust and the preview host got no machine: **not verified**.
 
 **"No running language server" was not said: product, and the test.** The test asks for symbols while nothing runs and expects to be told so.
 

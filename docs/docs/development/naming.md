@@ -18,6 +18,7 @@ New names say **Sorite** (`sorite`, `sorite-*`, `sorite.*`, `SORITE_*`). Third-p
 |---|---|
 | Native application package and executable | `sorite-desktop`, `sorite` (`sorite.exe`); dev-build archives call it `sorite-native` |
 | Preview host package and executable | `sorite-preview-host` |
+| Extension host package and executable (in no product build) | `sorite-extension-host` |
 | Benchmark tool | `sorite-perf` |
 | WebView application | `sorite-desktop-web`, executable `sorite-web` |
 | Linux application id (window class, desktop files) | `sorite` |

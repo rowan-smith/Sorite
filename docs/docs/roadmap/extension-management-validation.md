@@ -1056,3 +1056,60 @@ The hostile suite passed on Linux and Windows in run [51984312701](https://githu
 ### Owner decision (2026-12-27) {#em-016a-owner}
 
 **The interpreter first**, in a supervised process of its own ([ADR 0116, amended](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)). The first bounded set of capabilities goes through the existing registry. No exception for `unsafe` or licences is granted, and each platform needs its own approval before product builds run such code. Work: EM-016B (host program, limits, hostile suite), EM-016C (containment by the system, representative extensions, independent review), EM-017 (manager) and EM-018 (checkpoint).
+
+## EM-016B: host program for modules {#em-016b}
+
+2026-12-28. **Experimental, in no product build.** `ide-core` has it behind the feature `extension-modules`. `release_features.py` refuses that feature, the two crates, the program and `wasmi` in every product build.
+
+| Part | Where | What it does |
+|---|---|---|
+| Messages | `crates/ide-extension-channel` | Framed messages with a version, and the author's side. Names no runtime |
+| Worker | `crates/ide-extension-worker` | Starts the program at the first call, checks the module's digest, enforces the limits, ends it |
+| Program | `apps/extension-host` | Runs one module in Wasmi. Opens no file. Own workspace and lockfile |
+| Core | `extension_modules.rs` | Turns each request into a registered capability, with the extension as the caller |
+
+**What an extension can ask for:** a file or open document, the list of projects and files, outline and symbols, a proposal, and a line in its record. All go through the existing registry.
+
+- The content of a file also needs the folder's sharing permission and obeys the ignore rules, as for other callers.
+- An outline comes from the language server, so it needs one that offers it.
+- A proposal waits for the person. The refactoring here gave extensions and agents one path, which checks the permission for every file the proposal touches.
+- Withdrawing a permission, losing trust or turning the extension off ends it and drops late answers.
+
+### Checks {#em-016b-checks}
+
+| Check | Result |
+|---|---|
+| Hostile suite against the real program, Linux VM | 18 of 18 passed: loops, memory, floods, a partner that does not read, a wrong version, an exchanged file |
+| Core: permissions, sharing rules, proposals, late answers | 7 of 7 passed |
+| Clippy for Linux, Windows and macOS targets of the program | Clean |
+| Licences and advisories of its lockfile | `cargo deny` passes, no exception added |
+| `unsafe` in Sorite's own code | None (`forbid`) |
+| Windows and macOS | **Not verified yet.** The new CI job runs the suite there |
+
+### What it costs {#em-016b-cost}
+
+Linux VM (4 CPUs), release build, `what_it_costs` in `tests/hostile.rs`. Advisory. Two builds of the same test extension:
+
+| | 297 KB, stripped | 3.2 MB, with debug information |
+|---|---|---|
+| First call with the start, median and p95 of 30 | 5.3 and 5.5 ms | 12.5 and 14.3 ms |
+| Small call, median and p95 of 200 | 0.10 and 0.12 ms | 0.10 and 0.12 ms |
+| 64 KiB there and back | 1.3 and 1.3 ms | 1.3 and 1.3 ms |
+| One active, proportional memory | 2.9 MiB | 6.8 MiB |
+| Eight active | 11.4 MiB | 42.4 MiB |
+
+The program is 2.0 MB stripped. The eight were copies of the same extension with little state. Real and different ones are measured in EM-016C.
+
+### What is still missing {#em-016b-open}
+
+- **The second layer.** Only the interpreter holds the code today. It is not called a sandbox.
+- **The manifest names no module.** The core is told the file and its digest; EM-017 connects them with the manager.
+- **The independent security review** and the approval for each platform (EM-016C, EM-018).
+
+### Sorite used on itself {#em-016b-dogfood}
+
+Session 40 through the command line client, on a copy of this checkout: does every proposal pass the check of permissions? 6 calls, 2 refused, 0.8 s of waiting, 3 KiB of answers. No tokens are visible to this session, so none are given.
+
+- *Helped.* Two text searches showed that the check has two callers only, the public entry point and the extensions, and who uses the entry point.
+- *Did not help.* The search says that it stopped at its byte limit and left out six large files. A narrower search was refused, because it takes no folder. So "only two callers" was confirmed with `grep`, not by Sorite.
+- *Refused.* References need the file to be opened for analysis first. The answer says so.

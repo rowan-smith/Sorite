@@ -12,6 +12,11 @@ class Parse(unittest.TestCase):
         tree = 'ide-core feature "remote-experiment"\n└── ide-remote v0.1.0\n'
         self.assertEqual(rf.violations(tree), ["ide-core/remote-experiment"])
 
+    def test_extensions_with_code_are_reported(self):
+        tree = 'ide-core feature "extension-modules"\n└── ide-extension-worker v0.1.0\n'
+        self.assertEqual(rf.violations(tree), ["ide-core/extension-modules"])
+        self.assertIn("wasmi", rf.ABSENT)
+
     def test_other_features_and_crates_pass(self):
         tree = 'ide-core feature "default"\nide-language-api feature "testing"\n'
         self.assertEqual(rf.violations(tree), [])

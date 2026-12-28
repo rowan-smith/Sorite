@@ -279,6 +279,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("decorations", &["decorations.rs"]),
     ("dependencies", &["dependencies.rs"]),
     ("documentation", &["documentation.rs"]),
+    ("extension_modules", &["extension_modules.rs"]),
     ("hosting", &["hosting.rs"]),
     ("http", &["http_client.rs"]),
     ("index_stores", &["index_store.rs"]),

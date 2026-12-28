@@ -7,7 +7,7 @@ sidebar_label: Extension runtime plan
 
 :::info[Status]
 
-Package EM-016A, 2026-12-26. **A plan, nothing of it is in the product.** No extension can run code. It builds on the accepted direction of [ADR 0116](../adr/0116-executable-extension-runtime.md). **The owner chose route A, the interpreter, on 2026-12-27** ([amendment](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)); no exception was granted.
+Package EM-016A, 2026-12-26. **A plan; no product build contains any of it.** No extension can run code there. The host program and the worker were built with EM-016B, off in product builds ([ledger](./extension-management-validation.md#em-016b)). It builds on the accepted direction of [ADR 0116](../adr/0116-executable-extension-runtime.md). **The owner chose route A, the interpreter, on 2026-12-27** ([amendment](../adr/0116-executable-extension-runtime.md#owner-decision-2026-12-27)); no exception was granted.
 
 :::
 
@@ -88,11 +88,12 @@ flowchart LR
 | Text about its own faults | 64 KiB, the latest | Older text goes |
 | Active extensions | 8 processes, counted in the one process limit of Sorite | The one idle longest ends first; if none is idle, the new one waits for its deadline |
 
-The first five were exercised in the hostile suite. The figures are first proposals and are measured again when built.
+All of them are enforced and tested since EM-016B. The figures are first proposals; what they cost was measured again in the [ledger](./extension-management-validation.md#em-016b).
 
 ### Permissions and lifecycle
 
 - **Nothing new is invented.** A request from an extension becomes one of the existing calls, with the extension as the caller. The [permissions](../architecture/platform/extension-platform.md#permissions), workspace trust and their epochs decide, as for any other caller.
+- **A file's content leaves the core only where the folder may share it**, as for every other caller: the sharing permission and the ignore rules hold for an extension too (EM-016B).
 - **The first version offers four things**: read a file or document in the granted folders, project structure and symbols, return a proposal, and log a line. Commands, the network, secrets, tools and AI come later, one at a time, each with tests of its own.
 - **An extension cannot change a file.** It returns a proposal that is reviewed like every other.
 - **Turning it off, withdrawing a permission or losing trust** ends the process, cancels what is waiting and drops late answers. An answer for an older revision of a document is dropped too.
@@ -141,8 +142,8 @@ A fifth would come with Windows: calls that put the process into an AppContainer
 
 ## Order of work, once a route is chosen {#order}
 
-1. Host program and worker in the product, behind a switch that release builds do not have; the hostile suite in required CI on all three systems.
-2. The four first calls, bound to permissions; accounting for each extension in the manager (EM-017).
+1. Host program and worker in the product, behind a switch that release builds do not have; the hostile suite in required CI on all three systems. **Built with EM-016B.**
+2. The four first calls, bound to permissions (**built with EM-016B**); accounting for each extension in the manager (EM-017).
 3. The second layer: Linux first, then the request for Windows, then macOS with signing.
 4. An independent security review.
 5. **Owner decision** to switch it on, for each platform.

@@ -86,6 +86,8 @@ The owner chose the interpreter-first route of the [plan](../roadmap/extension-r
 
 **Kept as conditions:** start on first use; one process for each extension; enforced limits for memory, processor time, concurrency, time and messages; cancellation and full reclamation; no unrestricted files, network, variables or programs; containment by the operating system that was verified; an independent security review; and **a separate approval for each platform** before it is switched on in product builds.
 
+**Built (2026-12-28, EM-016B):** the program, the worker, the messages and the first capabilities, behind the feature `extension-modules`, which no product build has. The system's own containment and the independent review are still missing (EM-016C).
+
 **Not granted:** any new exception for `unsafe` code or licences. Wasmtime's licence was on the allow list all along; earlier pages were wrong and are corrected.
 
 **When Wasmtime is looked at again:** when real extensions are too slow in the interpreter. The comparison uses extensions that answer events, language tools and conversions of data, and several *different* ones active at once. Arithmetic loops alone decide nothing.

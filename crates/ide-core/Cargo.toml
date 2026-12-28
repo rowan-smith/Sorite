@@ -32,6 +32,8 @@ ide-hosting-gitlab.workspace = true
 ide-terminal.workspace = true
 ide-debug.workspace = true
 ide-extensions.workspace = true
+ide-extension-channel = { workspace = true, optional = true }
+ide-extension-worker = { workspace = true, optional = true }
 serde.workspace = true
 toml.workspace = true
 regex.workspace = true
@@ -67,10 +69,13 @@ testing = []
 # Documents whose file is in another place (P4-039A, experimental). Only
 # `ide-remote` turns it on; never in a product build.
 remote-experiment = []
+# Extensions with code of their own (EM-016B, experimental, ADR 0116).
+# Never in a product build.
+extension-modules = ["dep:ide-extension-channel", "dep:ide-extension-worker"]
 
 [dev-dependencies]
 # The crate's own integration tests use the test target.
-ide-core = { path = ".", features = ["testing"] }
+ide-core = { path = ".", features = ["testing", "extension-modules"] }
 serde_json.workspace = true
 flate2.workspace = true
 tar.workspace = true

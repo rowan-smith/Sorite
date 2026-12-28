@@ -25,6 +25,7 @@ LOCKS = [
     "apps/desktop-web/src-tauri/Cargo.lock",
     "apps/desktop-web/session-host/Cargo.lock",
     "apps/preview-host/Cargo.lock",
+    "apps/extension-host/Cargo.lock",
 ]
 LONGEST = datetime.timedelta(days=30)
 

@@ -26,14 +26,19 @@ PRODUCTS = [
 ]
 
 # crate -> features a product build must never enable.
-# `remote-experiment` is the WSL experiment (P4-039A, ADR 0117).
+# `remote-experiment` is the WSL experiment (P4-039A, ADR 0117),
+# `extension-modules` runs extensions with code of their own (EM-016B,
+# ADR 0116): each platform needs the owner's approval first.
 FORBIDDEN = {
-    "ide-core": {"testing", "remote-experiment"},
+    "ide-core": {"testing", "remote-experiment", "extension-modules"},
     "ide-workbench": {"remote-experiment"},
     "sorite-desktop": {"remote-experiment"},
 }
 # crates no product build may contain at all.
-ABSENT = {"ide-remote", "sorite-workspace-host"}
+ABSENT = {
+    "ide-remote", "sorite-workspace-host",
+    "ide-extension-channel", "ide-extension-worker", "sorite-extension-host", "wasmi",
+}
 
 FEATURE_LINE = re.compile(r'([A-Za-z0-9_-]+) feature "([^"]+)"')
 

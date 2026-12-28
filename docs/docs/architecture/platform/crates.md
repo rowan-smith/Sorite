@@ -114,7 +114,7 @@ Arrows point down only. A crate may depend on its own layer only where an arrow 
 |---|---|
 | A crate per core subsystem (`ide-tasks`, `ide-search`, `ide-history` and so on) | They share documents, trust, the background pool and the waker. Ownership is fixed inside the core first ([below](#core-subsystem-ownership)). A subsystem becomes a crate only when a dependency reason appears, as `ide-vcs` and `ide-toolchains` did. |
 | `ide-test`, `ide-packages`, `ide-artifacts`, `ide-profiler` | [ADR 0033](../../adr/0033-capability-and-command-contracts.md): created by the package that first needs them (026, 028, 021, 031). |
-| An extension host or SDK crate | Depends on the execution model, which is Open. |
+| An extension host or SDK crate | Not by this plan. ADR 0116 chose the execution model later. The program is `apps/extension-host`, with its own lockfile; the messages and the author's side are `ide-extension-channel`, which names no runtime; `ide-extension-worker` starts, limits and ends the program. No product build contains them (EM-016B). |
 | A remote agent crate | Not by this plan. The WSL experiment (P4-039A) has a program, `apps/workspace-host`, and a crate for the connection, `ide-remote`; no product build contains them. |
 | A workbench model crate | `ide-workbench` is created by the native frontend queue (ADR 0044), not by this plan. |
 

@@ -812,41 +812,62 @@ impl Ide {
             .map_err(Refusal::new)?;
         proposal.validate().map_err(Refusal::new)?;
         let converted = self.proposal_from_contract(cx, proposal)?;
-        // An agent run proposes only in the folders it owns (AW-012).
-        if let Some(scope) = cx.write_scope() {
-            let mut paths: Vec<PathBuf> = converted
-                .changes
-                .iter()
-                .filter_map(|c| match &c.target {
-                    ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
-                        Some(path.clone())
-                    }
-                    ChangeTarget::Document { id, .. } => self.document(*id).map(|d| d.path.clone()),
-                })
-                .collect();
-            for op in &converted.resources {
-                paths.extend(paths_of(op).iter().map(|p| p.to_path_buf()));
+        self.hold_proposal(cx, converted, now).map_err(|mut r| {
+            if r.error == ContractError::Stale {
+                r.current = self.current_of(proposal);
             }
-            if let Some(outside) = paths.iter().find(|p| {
+            r
+        })
+    }
+
+    /// Hold `converted` for review, once the caller may propose and every
+    /// path in it was named by the core.
+    pub(crate) fn hold_proposal(
+        &mut self,
+        cx: &CallContext,
+        converted: EditProposal,
+        now: Instant,
+    ) -> Result<ProposalId, Refusal> {
+        self.expire_proposals(now);
+        let mut paths: Vec<PathBuf> = converted
+            .changes
+            .iter()
+            .filter_map(|c| match &c.target {
+                ChangeTarget::File { path, .. } | ChangeTarget::NewFile { path } => {
+                    Some(path.clone())
+                }
+                ChangeTarget::Document { id, .. } => self.document(*id).map(|d| d.path.clone()),
+            })
+            .collect();
+        for op in &converted.resources {
+            paths.extend(paths_of(op).iter().map(|p| p.to_path_buf()));
+        }
+        for path in &paths {
+            self.check(cx, Request::new(AccessClass::Proposal).at(path))
+                .map_err(Refusal::new)?;
+        }
+        // An agent run proposes only in the folders it owns (AW-012).
+        if let Some(scope) = cx.write_scope()
+            && let Some(outside) = paths.iter().find(|p| {
                 !crate::agent_ownership::resolve(p)
                     .is_some_and(|r| scope.iter().any(|f| r.starts_with(f)))
-            }) {
-                return Err(Refusal::new(ContractError::Denied {
-                    reason: format!(
-                        "{} is outside the folders this agent run owns",
-                        outside.display()
-                    ),
-                    needs: Some("the person widens the run's folders".into()),
-                }));
-            }
+            })
+        {
+            return Err(Refusal::new(ContractError::Denied {
+                reason: format!(
+                    "{} is outside the folders this agent run owns",
+                    outside.display()
+                ),
+                needs: Some("the person widens the run's folders".into()),
+            }));
         }
         // It must hold now: the person reviews what will apply.
         self.preflight(&converted)
-            .map_err(|c| self.refusal_with_current(c, proposal))?;
+            .map_err(|c| Refusal::from_conflicts(self, c))?;
         let ops = commit_order(&converted.resources);
         if !ops.is_empty() {
             self.preview_resources(&ops)
-                .map_err(|c| self.refusal_with_current(c, proposal))?;
+                .map_err(|c| Refusal::from_conflicts(self, c))?;
         }
         let proposer = cx.origin().record();
         let mine = self
@@ -1069,14 +1090,6 @@ impl Ide {
             pending.root_label.clone(),
             outcome,
         );
-    }
-
-    fn refusal_with_current(&self, conflicts: Vec<Conflict>, proposal: &wire::Proposal) -> Refusal {
-        let mut refusal = Refusal::from_conflicts(self, conflicts);
-        if refusal.error == ContractError::Stale {
-            refusal.current = self.current_of(proposal);
-        }
-        refusal
     }
 
     /// What every target of `proposal` is now.

@@ -4,7 +4,7 @@ resolver = "3"
 # existing builds and CI do not need WebKitGTK. See ADR 0027.
 # tools/perf/sql-analysis is a comparison harness with experiment-only
 # parser dependencies (SQL parser decision, 2026-12-16).
-exclude = ["apps/desktop-web", "apps/preview-host", "tools/perf/sql-analysis"]
+exclude = ["apps/desktop-web", "apps/extension-host", "apps/preview-host", "tools/perf/sql-analysis"]
 members = [
     "crates/ide-contracts",
     "crates/ide-language-api",
@@ -16,6 +16,8 @@ members = [
     "crates/ide-sys-fd",
     "crates/ide-agent-product",
     "crates/ide-remote",
+    "crates/ide-extension-channel",
+    "crates/ide-extension-worker",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -142,6 +144,8 @@ ide-workbench = { path = "crates/ide-workbench" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-preview-channel = { path = "crates/ide-preview-channel" }
 ide-remote = { path = "crates/ide-remote" }
+ide-extension-channel = { path = "crates/ide-extension-channel" }
+ide-extension-worker = { path = "crates/ide-extension-worker" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-vcs-git = { path = "extensions/version-control/git" }

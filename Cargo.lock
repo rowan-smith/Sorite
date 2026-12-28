@@ -2236,6 +2236,8 @@ dependencies = [
  "ide-credentials",
  "ide-debug",
  "ide-editor-decorations",
+ "ide-extension-channel",
+ "ide-extension-worker",
  "ide-extensions",
  "ide-hosting",
  "ide-hosting-github",
@@ -2321,6 +2323,26 @@ dependencies = [
  "swash",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "ide-extension-channel"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-extension-worker"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-extension-channel",
+ "ide-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

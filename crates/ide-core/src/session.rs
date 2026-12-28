@@ -232,6 +232,9 @@ pub mod debug;
 #[cfg(feature = "remote-experiment")]
 #[path = "elsewhere.rs"]
 mod elsewhere;
+#[cfg(feature = "extension-modules")]
+#[path = "extension_modules.rs"]
+pub mod extension_modules;
 #[path = "prediction.rs"]
 pub mod prediction;
 #[path = "prediction_insight.rs"]
@@ -749,6 +752,8 @@ pub struct Ide {
     /// first used, closed (files kept) when AI is turned off.
     pub(crate) conversations: Option<crate::conversation_store::ConversationStore>,
     pub(crate) project_model: crate::project_model::ProjectModelState,
+    #[cfg(feature = "extension-modules")]
+    pub(crate) modules: extension_modules::ModuleState,
     pub(crate) workspace_session: crate::workspace_session::WorkspaceSession,
     /// Subject ids handed out for context actions (AW-003): a bounded table.
     pub(crate) subjects: crate::subjects::Subjects,
@@ -1079,6 +1084,8 @@ impl Ide {
             mcp_inspection: None,
             conversations: None,
             project_model: crate::project_model::ProjectModelState::default(),
+            #[cfg(feature = "extension-modules")]
+            modules: extension_modules::ModuleState::default(),
             workspace_session: crate::workspace_session::WorkspaceSession::default(),
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
@@ -3449,6 +3456,8 @@ impl Ide {
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
         self.extension_packages_tick();
+        #[cfg(feature = "extension-modules")]
+        self.extension_modules_tick(now);
         self.icon_packs_tick();
         self.extension_suggestions_tick();
         self.agent_cleanup_tick(now);
@@ -5714,6 +5723,8 @@ pub(crate) struct Parts<'a> {
     pub(crate) agent_sessions: Option<&'a mut crate::agent_sessions::AgentSessions>,
     pub(crate) conversations: Option<&'a mut crate::conversation_store::ConversationStore>,
     pub(crate) project_model: &'a mut crate::project_model::ProjectModelState,
+    #[cfg(feature = "extension-modules")]
+    pub(crate) modules: &'a mut extension_modules::ModuleState,
     pub(crate) workspace_session: &'a mut crate::workspace_session::WorkspaceSession,
 }
 
@@ -5771,6 +5782,8 @@ impl Ide {
             agent_sessions: self.agent_sessions.as_mut(),
             conversations: self.conversations.as_mut(),
             project_model: &mut self.project_model,
+            #[cfg(feature = "extension-modules")]
+            modules: &mut self.modules,
             workspace_session: &mut self.workspace_session,
         }
     }
@@ -5820,6 +5833,8 @@ impl Ide {
             conversations,
             project_model,
             workspace_session,
+            #[cfg(feature = "extension-modules")]
+            modules,
         } = self.parts(now);
         let all: [&mut dyn Subsystem; 34] = [
             debug,
@@ -5868,6 +5883,8 @@ impl Ide {
         if let Some(conversations) = conversations {
             step(conversations, &mut cx);
         }
+        #[cfg(feature = "extension-modules")]
+        step(modules, &mut cx);
     }
 
     fn subsystems_poll(&mut self, now: Instant) {

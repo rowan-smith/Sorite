@@ -1563,6 +1563,7 @@ The two rules that existed before are one now: what was moved has a new time, an
 - `24a588e8`, extended run [52265865150](https://github.com/rowan-smith/Sorite/actions/runs/52265865150): all tests that build with Cargo passed on Windows and Linux. Two new unit tests failed on Windows, both through mistakes of their own ([record](./phase-4h-validation.md#p4h-008-ci)).
 
 - `432c3d10`, extended run [52282896116](https://github.com/rowan-smith/Sorite/actions/runs/52282896116): all tests that build with Cargo passed on Windows and Linux. One window test failed on macOS through a mistake of its own ([record](./phase-4h-validation.md#p4h-008-ci)).
+- `8358da40`, extended run [52293761859](https://github.com/rowan-smith/Sorite/actions/runs/52293761859): all agent build tests passed on Windows and Linux. The macOS Rust job got no machine: **not verified**.
 
 ### What was built {#ag-020-built}
 

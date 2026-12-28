@@ -134,6 +134,19 @@ class Impact(unittest.TestCase):
         self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
         self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
 
+    def test_extension_host_changes_select_its_jobs_on_every_system(self):
+        p = plan("push", ["apps/extension-host/src/system.rs"], ref="refs/heads/x")
+        self.assertTrue(p["extension_host"])
+        self.assertFalse(p["rust"] or p["dependencies"], "a separate package does not widen the Rust jobs")
+        for system in ("ubuntu-24.04", "windows-latest", "macos-latest"):
+            self.assertIn(f"Extension host ({system})", p["required_jobs"])
+        self.assertTrue(plan("push", ["apps/extension-host/Cargo.lock"], ref="refs/heads/x")["dependencies"])
+        # What starts and ends it is in the workspace.
+        for path in ("crates/ide-extension-channel/src/lib.rs", "crates/ide-process/src/lib.rs"):
+            p = plan("push", [path], ref="refs/heads/x")
+            self.assertTrue(p["extension_host"] and p["rust"], path)
+        self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["extension_host"])
+
     def test_process_containment_changes_select_the_kernel_cgroup_job(self):
         p = plan("push", ["crates/ide-process/src/contained/cgroup.rs"], ref="refs/heads/x")
         self.assertTrue(p["kernel_cgroup"])
@@ -159,14 +172,14 @@ class Impact(unittest.TestCase):
 
     def test_transitive_dependants(self):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
-                         ["ide-agent-product", "ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
+                         ["ide-agent-product", "ide-ai", "ide-core", "ide-debug", "ide-extension-worker", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
                           "ide-remote", "ide-schemas", "ide-services", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         self.assertEqual(sorted(ci.dependants(WS, {"sorite-perf"})), ["sorite-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["ide-agent-product", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
-                          "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
+                          "ide-editor-decorations", "ide-extension-worker", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-process", "ide-remote", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
                           "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The language provider contract sits under the language registry.
@@ -265,7 +278,7 @@ class Required(unittest.TestCase):
             for n in names
         ]
         every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
-                                                     "dependencies", "docs", "web", "preview_host",
+                                                     "dependencies", "docs", "web", "preview_host", "extension_host",
                                                      "kernel_cgroup")})
         for job in every:
             matched = [p for p in patterns if p.match(job)]

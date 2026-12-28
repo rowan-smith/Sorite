@@ -163,6 +163,9 @@ analysis
 # Subsystem: the logical project model, active-context choices and project-layer
 # settings (P4-007, ADR 0103).
 project_model
+# Subsystem: extensions with code of their own (EM-016B, ADR 0116). Only with
+# the feature `extension-modules`, which no product build has.
+modules
 workspace_session
 # Launch configuration, not feature state: the folders language-server
 # extensions are installed in, as given in `IdeOptions` (ADR 0108 stage 2).

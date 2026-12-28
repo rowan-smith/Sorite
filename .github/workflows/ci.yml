@@ -101,6 +101,7 @@ jobs:
       docs: ${{ steps.plan.outputs.docs }}
       web: ${{ steps.plan.outputs.web }}
       preview_host: ${{ steps.plan.outputs.preview_host }}
+      extension_host: ${{ steps.plan.outputs.extension_host }}
       kernel_cgroup: ${{ steps.plan.outputs.kernel_cgroup }}
     steps:
       - uses: actions/checkout@v4
@@ -1725,9 +1726,9 @@ jobs:
           tool: cargo-deny
       # NF-025: the native preview host is its own workspace (WebKitGTK,
       # wry) and gets the same policy.
-      - name: WebView app and preview host (licences, advisories, bans, sources)
+      - name: WebView app, preview host and extension host (licences, advisories, bans, sources)
         run: |
-          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host apps/preview-host; do
+          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host apps/preview-host apps/extension-host; do
             cargo deny --manifest-path "$m/Cargo.toml" --config deny.toml check
           done
       - uses: actions/setup-node@v4
@@ -1765,6 +1766,45 @@ jobs:
           cache-dependency-path: docs/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  extension-host:
+    # The program that runs extensions with code of their own (EM-016B,
+    # ADR 0116), in no product build. A real extension that misbehaves is
+    # run by the real program: a required check on every system.
+    name: Extension host (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.extension_host == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/extension-host
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/extension-host
+          key: extension-host-${{ runner.os }}
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: An extension that misbehaves on request, run by the program
+        run: |
+          cargo build --locked -p sorite-test-extension --target wasm32-wasip1 --release
+          cargo test --locked
 
   preview-host:
     # The isolated preview host (NF-021, ADR 0044 section 5): its own Cargo
@@ -2427,7 +2467,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms, preview-host, kernel-cgroup]
+    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms, preview-host, extension-host, kernel-cgroup]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5

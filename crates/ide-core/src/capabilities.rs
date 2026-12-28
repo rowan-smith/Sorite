@@ -671,6 +671,17 @@ impl CapabilityState {
         &self.registry
     }
 
+    /// The files `caller` read below `root`, each at the revision it saw.
+    #[cfg(feature = "extension-modules")]
+    pub(crate) fn files_read(
+        &self,
+        caller: &Caller,
+        root: &std::path::Path,
+    ) -> Vec<(std::path::PathBuf, u64)> {
+        let session = self.sessions.get(&caller_key(caller));
+        session.map_or_else(Vec::new, |s| s.shared(root))
+    }
+
     /// Query calls in flight.
     pub fn in_flight(&self) -> usize {
         self.calls.len()
@@ -720,9 +731,7 @@ impl crate::subsystem::Subsystem for CapabilityState {
     }
 }
 
-/// A started query call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CallTicket(pub u64);
+pub use crate::shared_ids::CallTicket;
 
 impl Ide {
     /// The capability registry.

@@ -1,0 +1,51 @@
+[package]
+name = "sorite-extension-host"
+description = "Runs one extension with code of its own in a process that opens nothing and reaches nothing (ADR 0116). In no product build."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Outside the root workspace on purpose: the interpreter must never be
+# linked into Sorite itself, and no other crate may name it.
+[workspace]
+members = ["test-extension"]
+
+[[bin]]
+name = "sorite-extension-host"
+path = "src/main.rs"
+
+[dependencies]
+ide-extension-channel = { path = "../../crates/ide-extension-channel" }
+serde_json = "1.0"
+# An interpreter: it makes, keeps and loads no machine code.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "auto-dispatch", "validate"] }
+
+[dev-dependencies]
+ide-contracts = { path = "../../crates/ide-contracts" }
+ide-extension-worker = { path = "../../crates/ide-extension-worker" }
+ide-process = { path = "../../crates/ide-process" }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.release]
+debug = "line-tables-only"
+
+# An interpreter without this takes minutes for the tests.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The unsafe policy lints (ADR 0064); keep in step with the root Cargo.toml.
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"

@@ -38,6 +38,7 @@ Use release builds for anything you measure. Debug builds optimise dependencies 
 |---|---|
 | `apps/desktop` | The default IDE: the `sorite` binary, the native workbench (egui shell, Sorite's editor view). Previews and extension panels open in `apps/preview-host`. |
 | `apps/desktop-web` | The browser and cloud version, `sorite-web`: React + CodeMirror 6, today in Tauri 2 + Wry, over `sorite-session-host` (separate workspace). |
+| `apps/extension-host` | The program that runs one extension with code of its own, in an interpreter. Experimental: no product build contains it. Its own workspace and lockfile. |
 | `crates/ide-core` | Session, workspace, documents, trust, profiles, themes, decorations, commands. |
 | `crates/ide-text` | Rope documents, coordinates, undo/redo. |
 | `crates/ide-languages` | Language registry, Tree-sitter, LSP client and lifecycle, fake server. |

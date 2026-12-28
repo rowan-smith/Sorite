@@ -102,6 +102,8 @@ mod workspace_fs;
 
 pub use background::{BackgroundLimits, Busy};
 pub use session::extension_host::{ActivationFact, ActivationFacts, MAX_PROJECT_KINDS};
+#[cfg(feature = "extension-modules")]
+pub use session::extension_modules;
 pub use session::{
     Authorization, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
