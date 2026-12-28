@@ -118,26 +118,23 @@ impl AppliedChange {
     }
 
     /// Its files that are not among `read`, the real paths of what a build
-    /// read. Empty: the build read all it made. A file it removed leaves
-    /// nothing to read, so it counts only for a proposal that does no more.
+    /// said it read. Empty: it read all this change made. A file that was
+    /// removed cannot be read, so it is among them, unless the same text is
+    /// in another file that was read: it was moved.
     pub(crate) fn not_read(&self, read: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
-        let real = |f: &&ChangedFile| {
+        let was_read = |f: &ChangedFile| {
             let path = crate::workspace::canonicalize(&f.path);
             path.is_ok_and(|p| read.contains(&p))
         };
-        let made = self.files.iter().filter(|f| f.made.is_some());
-        let mut found: Vec<PathBuf> = made
-            .filter(|f| !real(f) && !f.path.is_dir())
-            .map(|f| f.path.clone())
-            .collect();
-        if self
-            .files
-            .iter()
-            .all(|f| f.made.is_none() || f.path.is_dir())
-        {
-            found = self.files.iter().map(|f| f.path.clone()).collect();
-        }
-        found
+        let moved = |f: &ChangedFile| {
+            let mut others = self.files.iter();
+            f.was.is_some() && others.any(|o| o.made == f.was && was_read(o))
+        };
+        let missing = self.files.iter().filter(|f| match f.made {
+            Some(_) => !f.path.is_dir() && !was_read(f),
+            None => !moved(f),
+        });
+        missing.map(|f| f.path.clone()).collect()
     }
 
     /// Work out which lines are its own and which of `applied` (oldest
@@ -317,6 +314,35 @@ mod tests {
         }
         fs::remove_file(&path).unwrap();
         assert!(in_place(&applied).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_nobody_read_is_named_and_a_moved_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::workspace::canonicalize(dir.path()).unwrap();
+        let at = |name: &str| root.join(name);
+        let version = |t: &str| Some(version_of(t.as_bytes()));
+        let change = |was: &[(&str, &str)], made: &[(&str, &str)]| {
+            let all = |list: &[(&str, &str)]| -> BTreeMap<PathBuf, Version> {
+                let named = was.iter().chain(made).map(|(n, _)| (at(n), None));
+                let there = list.iter().map(|(n, t)| (at(n), version(t)));
+                named.chain(there).collect()
+            };
+            AppliedChange::new(1, all(was), &all(made), &[])
+        };
+        for (name, text) in [("read", "new"), ("other", "new")] {
+            fs::write(at(name), text).unwrap();
+        }
+        let read = BTreeSet::from([at("read")]);
+        let edited = change(&[("read", "old")], &[("read", "new")]);
+        assert!(edited.not_read(&read).is_empty());
+        let two = change(&[], &[("read", "new"), ("other", "new")]);
+        assert_eq!(two.not_read(&read), [at("other")]);
+        // Nobody can say that a file is not there in the program.
+        let removed = change(&[("read", "old"), ("gone", "x")], &[("read", "new")]);
+        assert_eq!(removed.not_read(&read), [at("gone")]);
+        let moved = change(&[("gone", "new")], &[("read", "new")]);
+        assert!(moved.not_read(&read).is_empty());
     }
 
     /// Proposals that made each of `texts` from the one before.

@@ -351,6 +351,48 @@ impl Inputs {
     }
 }
 
+/// Folders that a build tool named among what it read, with their files.
+#[derive(Debug, Clone)]
+pub(crate) struct Listed {
+    folders: Folders,
+    inputs: Inputs,
+}
+
+impl Listed {
+    /// Of `named`; what the build of `project` passed over is passed over
+    /// here too.
+    pub(crate) fn of(named: Vec<PathBuf>, project: Option<&ProjectFiles>) -> Result<Self, String> {
+        let folders = Folders {
+            compared: named.into_iter().collect(),
+            passed_over: project
+                .map(|p| p.folders.passed_over.clone())
+                .unwrap_or_default(),
+        };
+        let inputs = Inputs::of(&folders, project.map(|p| &p.inputs))?;
+        Ok(Self { folders, inputs })
+    }
+
+    pub(crate) fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.inputs.files.keys()
+    }
+
+    /// A file that was written after `when`.
+    pub(crate) fn newer_than(&self, when: Option<std::time::SystemTime>) -> Option<&PathBuf> {
+        let mut files = self.inputs.files.iter();
+        let written = |mark: &FileMark| mark.stamp.and_then(|s| s.changed());
+        files.find(|(_, m)| written(m) > when).map(|(p, _)| p)
+    }
+
+    /// The first file that is another now, is gone or is new.
+    pub(crate) fn changed(&self) -> Option<PathBuf> {
+        match Inputs::of(&self.folders, Some(&self.inputs)) {
+            Ok(now) => self.inputs.changed(&now).into_iter().next(),
+            // One of them is gone, or something writes there now.
+            Err(_) => self.folders.compared.first().cloned(),
+        }
+    }
+}
+
 /// The project's files as a build of it found them, all of which stood
 /// still while it ran.
 #[derive(Debug, Clone)]

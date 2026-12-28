@@ -591,3 +591,48 @@ fn a_package_is_named_by_its_place() {
         Some("file://server/share/x#app")
     );
 }
+
+/// Anything in a linker's place can hand back what it linked before.
+#[test]
+fn only_known_linkers_outside_the_project_are_linkers() {
+    let root = Path::new("/w");
+    let known = |path: &str| crate::cargo_programs::is_linker(root, Path::new(path));
+    for name in [
+        "cc",
+        "clang-18",
+        "aarch64-linux-gnu-gcc",
+        "x86_64-linux-gnu-gcc-13",
+        "ld.lld",
+        "ld.mold",
+        "rust-lld",
+        "clang++",
+    ] {
+        assert!(known(&format!("/usr/bin/{name}")), "{name}");
+    }
+    for path in ["/usr/bin/cached-link", "/usr/bin/mygcc", "/w/tools/gcc"] {
+        assert!(!known(path), "{path}");
+    }
+}
+
+#[test]
+fn a_toolchain_that_is_asked_for_by_folder_or_day_has_to_be_that_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let stable = root.join("toolchains/stable-x/bin/rustc");
+    let nightly = root.join("toolchains/nightly-2024-01-01-x/bin/rustc");
+    assert!(as_asked(root, &stable).is_ok());
+    write(root, "rust-toolchain", "nightly-2024-01-01\n");
+    assert!(as_asked(root, &stable).is_err());
+    assert!(as_asked(root, &nightly).is_ok());
+    // Sorite compares versions and channels itself.
+    write(root, "rust-toolchain", "1.97.0-x86_64-unknown-linux-gnu\n");
+    assert!(as_asked(root, &stable).is_ok());
+    std::fs::remove_file(root.join("rust-toolchain")).unwrap();
+    write(
+        root,
+        "rust-toolchain.toml",
+        "[toolchain]\npath = \"toolchains/stable-x\"\n",
+    );
+    assert!(as_asked(root, &stable).is_ok());
+    assert!(as_asked(root, &nightly).is_err());
+}

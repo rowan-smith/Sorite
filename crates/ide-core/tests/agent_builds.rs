@@ -1858,7 +1858,12 @@ fn files_named(folder: &Path, name: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![folder.to_path_buf()];
     while let Some(folder) = stack.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
+        // A build that runs makes folders for a moment and removes them.
+        let entries = match fs::read_dir(folder) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            entries => entries.unwrap(),
+        };
+        for entry in entries {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 stack.push(path);
@@ -2290,9 +2295,9 @@ fn a_build_names_only_the_proposals_whose_files_it_read() {
     let report = f.build();
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(report.includes, [fix], "{report:?}");
-    let named: Vec<_> = report.unread.iter().map(|u| u.proposal).collect();
+    let named: Vec<_> = report.not_named.iter().map(|u| u.proposal).collect();
     assert_eq!(named, unread, "{report:?}");
-    assert_eq!(report.unread[0].files, ["README.md"], "{report:?}");
+    assert_eq!(report.not_named[0].files, ["README.md"], "{report:?}");
 }
 
 /// A wrapper that answers from a store of its own brings back what it made
@@ -2423,4 +2428,157 @@ fn a_folder_that_cannot_be_written_is_removed_too() {
     let session = f.session();
     f.ide.end_agent_session(session);
     wait(&mut f.ide, "the folder's end", |_| !own.exists());
+}
+
+// ---- what the fourth review of 2026-12-28 found ------------------------------
+
+fn configure(root: &Path, text: &str) {
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    fs::write(root.join(".cargo/config.toml"), text).unwrap();
+}
+
+/// Cargo reads the settings of the folder it starts in and above, never
+/// those of a member.
+#[test]
+fn settings_the_build_never_reads_are_not_in_the_program() {
+    let mut f = Fixture::new(|root| {
+        configure(&root.join("app"), "# mine\n");
+        configure(root, "include = [\"more.toml\"]\n");
+        fs::write(root.join(".cargo/more.toml"), "# more\n").unwrap();
+        fs::write(root.join("app/rust-toolchain.toml"), "[toolchain]\n").unwrap();
+    });
+    f.approve();
+    let idle = [
+        propose(&mut f, "app/.cargo/config.toml", "[env]\nMINE = \"1\"\n"),
+        propose(&mut f, "app/rust-toolchain.toml", "# changed\n"),
+    ];
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert!(report.includes.is_empty(), "{report:?}");
+    let named: Vec<_> = report.not_named.iter().map(|u| u.proposal).collect();
+    assert_eq!(named, idle, "{report:?}");
+    // One that a file it reads names is read.
+    let used = propose(&mut f, ".cargo/more.toml", "[env]\nMORE = \"1\"\n");
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    let session = f.session();
+    let approval = f.read(report.approval.unwrap());
+    assert!(f.ide.approve_agent_build(session, approval.id, 5, 10));
+    let report = f.build();
+    assert_eq!(report.includes, [used], "{report:?}");
+}
+
+/// A script that names a folder, or a file that need not be there.
+#[test]
+fn a_script_that_names_a_folder_does_not_make_the_program_outdated() {
+    let mut f = Fixture::new(|root| {
+        fs::create_dir_all(root.join("app/data/more")).unwrap();
+        fs::write(root.join("app/data/more/one.txt"), "one").unwrap();
+        fs::write(
+            root.join("app/build.rs"),
+            "fn main() {\n    println!(\"cargo:rerun-if-changed=data\");\n    println!(\"cargo:rerun-if-changed=none.txt\");\n    println!(\"cargo:rustc-env=MADE={}\", std::fs::read_to_string(format!(\"data/{}/one.txt\", \"more\")).unwrap());\n}\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    let fix = propose(&mut f, "app/data/more/one.txt", "two");
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(report.includes, [fix], "{report:?}");
+    let session = f.session();
+    for (rel, text) in [
+        ("app/data/more/one.txt", "three"),
+        ("app/data/two.txt", "new"),
+        ("app/none.txt", "there"),
+    ] {
+        let path = f.root.join(rel);
+        let before = fs::read(&path).ok();
+        fs::write(&path, text).unwrap();
+        let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+        assert_eq!(found.state, ProgramState::Outdated, "{rel}: {found:?}");
+        match before {
+            Some(before) => fs::write(&path, before).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+        assert_eq!(found.state, ProgramState::Current, "{rel}: {found:?}");
+    }
+}
+
+/// Programs and stores that can bring back what was made earlier.
+#[cfg(unix)]
+#[test]
+fn what_can_answer_with_an_earlier_result_leaves_the_program_in_doubt() {
+    for (settings, why) in [
+        (
+            "[target.'cfg(unix)']\nlinker = \"tools/bind\"\n",
+            "the linker",
+        ),
+        (
+            "[build]\nrustflags = [\"-Clinker=tools/bind\"]\n",
+            "the linker",
+        ),
+        (
+            "[build]\nrustflags = [\"-Cincremental=STORE\"]\n",
+            "incremental",
+        ),
+    ] {
+        let mut f = Fixture::new(|_| ());
+        let linker = script(&f, "tools/bind", "#!/bin/sh\nexec cc \"$@\"\n");
+        let store = f._dir.path().join("store");
+        configure(
+            &f.root,
+            &settings
+                .replace(
+                    "-Clinker=tools/bind",
+                    &format!("-Clinker={}", linker.display()),
+                )
+                .replace("STORE", store.to_str().unwrap()),
+        );
+        f.approve();
+        let report = f.build();
+        assert_eq!(report.state, "built", "{settings}: {report:?}");
+        let check = report.program.as_ref().unwrap();
+        assert_eq!(check.state, ProgramState::Unverifiable, "{report:?}");
+        assert!(check.reason.contains(why), "{report:?}");
+    }
+    // The system's own ones are no such program.
+    let mut f = Fixture::new(|root| {
+        configure(root, "[target.'cfg(unix)']\nlinker = \"cc\"\n");
+    });
+    f.approve();
+    assert_eq!(state(&f.build()), ProgramState::Current);
+}
+
+/// A folder that the project names as its toolchain is not replaced by
+/// what is installed.
+#[test]
+fn a_toolchain_the_project_names_by_its_folder_is_not_replaced() {
+    let mut f = Fixture::new(|root| {
+        fs::create_dir_all(root.join("tc/bin")).unwrap();
+        fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\npath = \"tc\"\n",
+        )
+        .unwrap();
+    });
+    let approval = f.asked();
+    assert_eq!(approval.state, BuildApprovalState::Refused, "{approval:?}");
+    assert!(approval.reason.unwrap().contains("rust-toolchain.toml"));
+}
+
+/// Cargo's way to say that there is no wrapper, and no script.
+#[test]
+fn what_the_project_switches_off_is_off() {
+    let mut f = Fixture::new(|root| {
+        configure(root, "[build]\nrustc-wrapper = \"\"\n");
+        fs::write(root.join("helper/build.rs"), "fn main() {}\n").unwrap();
+        let path = root.join("helper/Cargo.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{text}build = false\n")).unwrap();
+    });
+    f.approve();
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
 }

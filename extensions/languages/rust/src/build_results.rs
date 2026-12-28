@@ -33,9 +33,12 @@ const OF_THE_FOLDER: [&str; 6] = [
 pub(crate) struct CargoResults {
     /// The folder of the profile, which has a name the project chose.
     pub(crate) profile: String,
-    /// The setting that puts a program around or in the place of the
-    /// compiler, if there is one.
-    pub(crate) wrapper: Option<String>,
+    /// What takes part in the build and can bring back an earlier result, if
+    /// there is something: a program around the compiler, a linker nobody
+    /// knows, a store outside the folder. `sccache` goes by what the
+    /// compiler names, and a macro can read a file without the compiler
+    /// knowing.
+    pub(crate) earlier: Option<String>,
 }
 
 /// The unit a file or folder name carries: 16 hexadecimal digits, alone or
@@ -111,15 +114,8 @@ impl CargoResults {
 }
 
 impl BuildResults for CargoResults {
-    /// Such a program can keep what it made before and answer with that,
-    /// as `sccache` does. It goes by what the compiler names, and a macro
-    /// can read a file without the compiler knowing.
     fn doubt(&self) -> Option<String> {
-        self.wrapper.as_ref().map(|role| {
-            format!(
-                "`{role}` puts another program between Cargo and the compiler, which can answer with an earlier result"
-            )
-        })
+        self.earlier.clone()
     }
 
     fn unexplained(&self, output: &Path, files: &[PathBuf], made: &[PathBuf]) -> Option<PathBuf> {
@@ -216,7 +212,7 @@ mod tests {
             let all = |names: &[&str]| names.iter().map(|n| self.at(n)).collect::<Vec<_>>();
             let results = CargoResults {
                 profile: "debug".into(),
-                wrapper: None,
+                earlier: None,
             };
             results
                 .unexplained(self.0.path(), &all(changed), &all(made))
@@ -312,7 +308,7 @@ mod tests {
         let profile = format!("p-{RUN}");
         let results = CargoResults {
             profile: profile.clone(),
-            wrapper: None,
+            earlier: None,
         };
         let at = |file: String| dir.path().join(&profile).join(file);
         let (program, library) = (at("app".into()), at(format!("deps/libhelper-{LIB}.rlib")));

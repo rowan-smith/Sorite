@@ -136,6 +136,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// has every such build start in an empty folder, so the provider no longer
 /// says what of an earlier one can stay. 3.53 has it say when no build can
 /// vouch for its program ([`crate::build_definition::BuildResults::doubt`]).
+/// 3.54 has it name the settings that the tool reads for every build
+/// ([`crate::build_definition::BuildDefinition::settings`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -144,7 +146,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 53);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 54);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

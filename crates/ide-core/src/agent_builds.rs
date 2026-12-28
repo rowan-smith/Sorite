@@ -250,31 +250,35 @@ pub struct AgentBuildReport {
     /// Applied proposals the program was built with. Only for a program
     /// that is up to date.
     pub includes: Vec<u64>,
-    /// Applied proposals that are not in the program, or not wholly.
-    pub unread: Vec<UnreadChange>,
+    /// Applied proposals with files that the build tool did not name.
+    pub not_named: Vec<ChangeNotNamed>,
     pub plan: Option<String>,
     pub seconds: u64,
     pub evidence: Option<EvidenceId>,
 }
 
-/// An applied proposal with files that the build tool did not name as read:
-/// what it says there is not in the program.
+/// An applied proposal with files that the build tool did not name as read.
+/// Whether they are in the program is not known: a script can read a file
+/// without saying so, and one that was removed cannot be named.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct UnreadChange {
+pub struct ChangeNotNamed {
     pub proposal: u64,
     pub files: Vec<String>,
 }
 
 /// Files named of one such proposal.
-const MAX_UNREAD_FILES: usize = 8;
+const MAX_NOT_NAMED: usize = 8;
 
 /// The same, for the summary of a piece of evidence.
-pub(crate) fn unread_text(unread: &[UnreadChange]) -> String {
-    if unread.is_empty() {
+pub(crate) fn not_named_text(not_named: &[ChangeNotNamed]) -> String {
+    if not_named.is_empty() {
         return String::new();
     }
-    let ids: Vec<String> = unread.iter().map(|u| u.proposal.to_string()).collect();
-    format!("; not built from every file of proposal {}", ids.join(", "))
+    let ids: Vec<String> = not_named.iter().map(|u| u.proposal.to_string()).collect();
+    format!(
+        "; the build tool does not name every file of proposal {}",
+        ids.join(", ")
+    )
 }
 
 fn refused(why: impl Into<String>) -> ContractError {
@@ -1093,9 +1097,9 @@ impl Ide {
             let ids: Vec<String> = report.includes.iter().map(u64::to_string).collect();
             format!("; built with applied proposal {}", ids.join(", "))
         };
-        let unread = unread_text(&report.unread);
+        let not_named = not_named_text(&report.not_named);
         let summary = format!(
-            "build {build} of {}: {}, {} errors, {} warnings{program}{includes}{unread}",
+            "build {build} of {}: {}, {} errors, {} warnings{program}{includes}{not_named}",
             report.configuration, report.state, report.errors, report.warnings
         );
         let value = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
@@ -1153,7 +1157,7 @@ impl Ide {
             problems: Vec::new(),
             output: None,
             includes: Vec::new(),
-            unread: Vec::new(),
+            not_named: Vec::new(),
             plan: start.as_ref().map(|s| s.plan.clone()),
             seconds: view.duration.map_or(0, |d| d.as_secs()),
             evidence: kept.evidence,
@@ -1223,7 +1227,7 @@ impl Ide {
             && check.state == ProgramState::Current
         {
             report.includes = self.agent_included(session, check);
-            report.unread = self.agent_unread(session, check);
+            report.not_named = self.agent_not_named(session, check);
         }
         report.problems = self.agent_build_problems(&view.problems);
         if state != "built" && view.problems.is_empty() {
@@ -1236,12 +1240,12 @@ impl Ide {
     }
 
     /// The session's applied proposals that were in place when the program
-    /// `check` looked at was built, and that the build did not wholly read.
-    pub(crate) fn agent_unread(
+    /// `check` looked at was built, and of which the build tool did not name every file.
+    pub(crate) fn agent_not_named(
         &self,
         session: AgentSessionId,
         check: &ProgramCheck,
-    ) -> Vec<UnreadChange> {
+    ) -> Vec<ChangeNotNamed> {
         if check.state != ProgramState::Current {
             return Vec::new();
         }
@@ -1251,14 +1255,14 @@ impl Ide {
             .map(|(_, proposal)| proposal)
             .collect();
         check
-            .unread
+            .not_named
             .iter()
             .filter(|(proposal, _)| own.contains(proposal))
-            .map(|(proposal, files)| UnreadChange {
+            .map(|(proposal, files)| ChangeNotNamed {
                 proposal: *proposal,
                 files: files
                     .iter()
-                    .take(MAX_UNREAD_FILES)
+                    .take(MAX_NOT_NAMED)
                     .map(|file| self.shown_path(file))
                     .collect(),
             })

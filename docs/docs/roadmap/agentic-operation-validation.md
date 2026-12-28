@@ -1388,7 +1388,7 @@ The revised design, its measured costs and an independent review go to the owner
 | Compiled scripts and libraries that were exchanged | Nothing of an earlier build is there when one starts, and every file is accounted for at the end | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
 | Conservative building again | Every build makes everything. Two designs that kept a part were rejected after their reviews ([first](#ag-020-reuse-review), [second](#ag-020-reuse-review-2)). What a wrapper around the compiler gives back cannot be known, so its program is *not known* ([third](#ag-020-reuse-review-3)) | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `packages_from_elsewhere_follow_their_files_and_the_settings`, `a_build_finds_nothing_of_the_one_before_it` |
 | Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the project is read after it, directly before the start, and compared at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt`, `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt` |
-| Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`, and `unread` for changes the build did not read. The origin is the build itself, or *not known* | The same tests, `a_build_names_only_the_proposals_whose_files_it_read` |
+| Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`, and `not_named` for changes with files the build tool did not name (called `unread` until the [fourth review](#ag-020-reuse-review-4)). The origin is the build itself, or *not known* | The same tests, `a_build_names_only_the_proposals_whose_files_it_read` |
 | Never "verified current" when it cannot be established | *Not known*, and no proposal is named. That holds for programs the person built too, when an agent asks | The same, `build_records` and `a_program_the_person_built_is_not_vouched_for_to_an_agent` |
 | The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
 | The same for agent test runs | **Not done.** Each run would be a full build, which changes what product builds do today | For the owner to decide |
@@ -1477,6 +1477,25 @@ It also named eight statements in the documents that were not true, and that a r
 
 Not looked at by this review: Windows, macOS, two real Sorites at once, a real `sccache`, the size limit with real gigabytes, and the figures for cost.
 
+### Fourth review of the revised design {#ag-020-reuse-review-4}
+
+2026-12-28, by a fourth separate agent session that had not written the code, on `189c5588`. **Verdict: not ready to be turned on.** Of the third review it closed H3, H4, H6, H8 and H9 and found H5, H7 and H10 fairly stated; H1 and H2 were open in part. It found eight points. Those marked * have a test that failed on `189c5588`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| R1* | P1 | A `.cargo/config.toml`, lock file or toolchain file of a member, which Cargo never reads from there, counted as read. A proposal for it was listed as contained | Only the settings that were in force count. `settings_the_build_never_reads_are_not_in_the_program` |
+| R2* | P2 | A script that names a folder, or a file that is not there, made the program *out of date* at once and always | The folder's files are compared; a missing file counts once it appears. `a_script_that_names_a_folder_does_not_make_the_program_outdated` |
+| R3 | P2 | `unread` said that a change is not in the program, though a script can have read the file without saying so | Called `not_named` and described as that. The tests above check the lists |
+| R4* | P2 | A linker of the project's own that hands back an earlier program left it *current* | *Not known* with a linker that Sorite does not know. `what_can_answer_with_an_earlier_result_leaves_the_program_in_doubt`, `only_known_linkers_outside_the_project_are_linkers` |
+| R5* | P3 | `-Cincremental` with a folder elsewhere brought earlier results back | *Not known*. The first test of R4 |
+| R6* | P2 | A toolchain named by its folder was silently replaced by another. From reading: so was one named by its day | Refused. `a_toolchain_the_project_names_by_its_folder_is_not_replaced`, `a_toolchain_that_is_asked_for_by_folder_or_day_has_to_be_that_one` |
+| R7* | P3 | A wrapper switched off with an empty text was looked for as a program; a `build.rs` beside `build = false` stopped every build | Both are taken as switched off. `what_the_project_switches_off_is_off` |
+| R8 | P3 | A file that a proposal removes was not mentioned | Listed as not named, unless it was moved into a file that was read. `a_file_that_nobody_read_is_named_and_a_moved_one_is_not` |
+
+It also found statements in ADR 0118 and in the architecture page that said more than is true; they are corrected. After the corrections, 64 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. One older test failed once with 1.97 because it listed a folder that Cargo was just removing; the test now passes over a folder that is gone.
+
+**These corrections have not been reviewed.**
+
 ### CI of the revised design {#ag-020-reuse-ci}
 
 - `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
@@ -1496,7 +1515,7 @@ Not looked at by this review: Windows, macOS, two real Sorites at once, a real `
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 61 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 66 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

@@ -132,8 +132,65 @@ fn is_launcher(tool: &Path) -> bool {
     sibling(tool, "rustup").is_some()
 }
 
+/// The nearest toolchain file, with what is in it.
+fn toolchain_file(root: &Path) -> Option<(PathBuf, String)> {
+    root.ancestors()
+        .flat_map(|dir| ["rust-toolchain", "rust-toolchain.toml"].map(|n| dir.join(n)))
+        .find(|file| file.is_file())
+        .map(|file| {
+            let text = read_small_file(&file, 64 * 1024).unwrap_or_default();
+            (file, text)
+        })
+}
+
+/// Refuse a toolchain file that asks for what the chosen compiler, which
+/// Sorite found among the installed ones, cannot be known to be: a folder,
+/// or the nightly of one day.
+fn as_asked(root: &Path, chosen: &Path) -> Result<(), ProviderError> {
+    let Some((file, text)) = toolchain_file(root) else {
+        return Ok(());
+    };
+    let table = text.parse::<toml::Table>().ok();
+    let entry = |name: &str| {
+        let entry = table.as_ref()?.get("toolchain")?.get(name)?;
+        entry.as_str().map(str::to_owned)
+    };
+    let asks = |what: &str| {
+        refuse(format!(
+            "{} asks for {what}, and Sorite cannot tell that {} is that one",
+            file.display(),
+            chosen.display()
+        ))
+    };
+    if let Some(folder) = entry("path") {
+        let folder = plain(&file.parent().unwrap_or(root).join(&folder));
+        return if chosen.starts_with(&folder) {
+            Ok(())
+        } else {
+            Err(asks(&format!("the toolchain in {}", folder.display())))
+        };
+    }
+    let channel = match &table {
+        Some(_) => entry("channel"),
+        None => text.lines().next().map(|line| line.trim().to_owned()),
+    };
+    // `nightly-2024-01-01`; rustup's folder is called the same.
+    let dated = channel.filter(|c| c.split('-').skip(1).any(|part| part.parse::<u16>().is_ok()));
+    match dated {
+        Some(channel)
+            if !chosen
+                .iter()
+                .any(|part| part.to_string_lossy().starts_with(&channel)) =>
+        {
+            Err(asks(&format!("`{channel}`")))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools, ProviderError> {
     if let Some(chosen) = project.toolchain.as_deref().filter(|p| !is_launcher(p)) {
+        as_asked(&project.root, chosen)?;
         let cargo = sibling(chosen, "cargo").ok_or_else(|| {
             refuse(format!(
                 "the chosen compiler {} has no Cargo beside it",
@@ -154,6 +211,7 @@ fn tools(project: &ProjectDescriptor, vars: &BuildVariables<'_>) -> Result<Tools
         let rustc = sibling(&cargo, "rustc")
             .or_else(|| on_path("rustc", path.as_deref()))
             .ok_or_else(|| refuse("the Rust compiler was not found; install Rust first"))?;
+        as_asked(&project.root, &rustc)?;
         return Ok(Tools {
             cargo,
             rustc,
@@ -440,6 +498,8 @@ fn setting<'a>(
     }
     config
         .text(&["build", key])
+        // Cargo's way to say that there is none.
+        .filter(|(value, _)| !value.is_empty())
         .map(|(value, base)| (value.to_owned(), base, format!("build.{key}")))
 }
 
@@ -931,9 +991,8 @@ struct Resolved {
     /// The compiler is chosen by the person's settings, not by the
     /// toolchain.
     rustc_is_set: bool,
-    /// The setting that has something else than the toolchain's compiler
-    /// answer Cargo.
-    wrapper: Option<String>,
+    /// What takes part in the build and can bring back an earlier result.
+    earlier: Option<String>,
 }
 
 /// Settings that put a program around the compiler.
@@ -977,8 +1036,10 @@ fn resolve(
         ..Sources::default()
     };
     for (folder, package) in &packages.by_folder {
-        if package.script.is_none() {
-            sources.absent.insert(folder.join("build.rs"));
+        // It can be there and be switched off (`build = false`).
+        let usual = folder.join("build.rs");
+        if package.script.is_none() && !usual.exists() {
+            sources.absent.insert(usual);
         }
         if let Some(script) = &package.script {
             sources.add(script.clone())?;
@@ -1021,6 +1082,12 @@ fn resolve(
     if let Some(count) = &mut definition.external_packages {
         *count = count.saturating_sub(external);
     }
+    definition.settings = [root.join("Cargo.toml"), lock.clone()]
+        .into_iter()
+        .chain(config.files.iter().map(|(file, ..)| file.clone()))
+        .chain(tools.files.iter().cloned())
+        .chain(toolchain_file(root).map(|(file, _)| file))
+        .collect();
     definition.files = sources.files;
     definition.absent = sources
         .absent
@@ -1122,6 +1189,13 @@ fn resolve(
     let manifest = read_small_toml(&root.join("Cargo.toml"));
     let named = cargo_programs::find(root, &config, manifest.as_ref(), vars)?;
     definition.files.extend(named.files);
+    let mut earlier = wrapper
+        .map(|role| format!("`{role}` puts another program between Cargo and the compiler, which"));
+    if let Some(setting) = named.store {
+        earlier.get_or_insert(format!(
+            "{setting} has the compiler keep incremental results outside the build's folder, which"
+        ));
+    }
     for (role, path) in named.programs {
         definition.code.insert(BuildCode {
             kind: BuildCodeKind::Wrapper,
@@ -1129,6 +1203,14 @@ fn resolve(
             path: path.clone(),
         });
         definition.programs.insert(role, path);
+    }
+    for (role, path) in &definition.programs {
+        if role.to_lowercase().contains("linker") && !cargo_programs::is_linker(root, path) {
+            earlier.get_or_insert(format!(
+                "the linker {} of `{role}` is none that Sorite knows, and it",
+                path.display()
+            ));
+        }
     }
     // What the compiler links with when nothing says otherwise.
     if cfg!(unix)
@@ -1160,9 +1242,9 @@ fn resolve(
         tools,
         config,
         packages: own,
+        earlier: earlier.map(|what| format!("{what} can bring back an earlier result")),
         definition,
         rustc_is_set,
-        wrapper,
     })
 }
 
@@ -1348,7 +1430,7 @@ pub(crate) fn build(
         output: own.to_path_buf(),
         results: Arc::new(CargoResults {
             profile: folder.to_owned(),
-            wrapper: resolved.wrapper,
+            earlier: resolved.earlier,
         }),
         passed_over,
         definition: resolved.definition,

@@ -2797,6 +2797,11 @@ fn record_programs(
             .flat_map(|d| d.files.iter().chain(&d.absent))
             .cloned()
             .collect(),
+        settings: definition
+            .into_iter()
+            .flat_map(|d| &d.settings)
+            .cloned()
+            .collect(),
     };
     let known = lock(records).clone();
     let made = artifacts

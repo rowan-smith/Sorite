@@ -19,6 +19,26 @@ pub(crate) struct Found {
     pub(crate) programs: Vec<(String, PathBuf)>,
     /// Files the compiler or linker reads because a flag says so.
     pub(crate) files: BTreeSet<PathBuf>,
+    /// The setting that has the compiler keep results of its own.
+    pub(crate) store: Option<String>,
+}
+
+/// Whether `program` is a linker by its name, and none of the project's.
+/// Any other program in its place can hand back what it linked before.
+pub(crate) fn is_linker(root: &Path, program: &Path) -> bool {
+    const NAMES: [&str; 15] = [
+        "cc", "c++", "gcc", "g++", "clang", "clang++", "clang-cl", "ld", "ld.lld", "ld.mold",
+        "ld64.lld", "lld", "lld-link", "mold", "wild",
+    ];
+    let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let name = name.strip_suffix(".exe").unwrap_or(name).to_lowercase();
+    // `aarch64-linux-gnu-gcc`, `clang-18`, `rust-lld`.
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
+    let last = |n: &str| {
+        name.strip_suffix(n)
+            .is_some_and(|p| p.is_empty() || p.ends_with('-'))
+    };
+    !program.starts_with(root) && (name == "link" || NAMES.iter().any(|n| last(n)))
 }
 
 /// Parts of the names of variables that hold a tool: `CC`, `HOST_CC`,
@@ -422,6 +442,10 @@ impl Look<'_> {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         match name.replace('_', "-").as_str() {
             "linker" => self.named(&format!("{setting} linker"), value, true),
+            "incremental" => {
+                self.found.store.get_or_insert_with(|| setting.to_owned());
+                Ok(())
+            }
             "ar" => self.named(&format!("{setting} ar"), value, false),
             "link-arg" => self.link(setting, value),
             "link-args" => value

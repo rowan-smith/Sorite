@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::applied_changes::AppliedChange;
 use crate::build_fingerprint::{FileMark, Stamp};
-use crate::build_outputs::ProjectFiles;
+use crate::build_outputs::{Listed, ProjectFiles};
 
 /// Records kept; the oldest go first.
 pub(crate) const MAX_RECORDS: usize = 32;
@@ -63,9 +63,10 @@ pub struct ProgramCheck {
     /// files it read.
     #[serde(skip)]
     pub(crate) applied: Vec<u64>,
-    /// The others, with the files that it did not name as read.
+    /// The others, with the files that it did not name as read. They can be
+    /// in the program all the same: nobody said so.
     #[serde(skip)]
-    pub(crate) unread: Vec<(u64, Vec<PathBuf>)>,
+    pub(crate) not_named: Vec<(u64, Vec<PathBuf>)>,
     /// An agent's build made it, and something else wrote it since.
     #[serde(skip)]
     pub(crate) replaced: bool,
@@ -95,7 +96,7 @@ impl ProgramCheck {
             built_by: None,
             plan: None,
             applied: Vec::new(),
-            unread: Vec::new(),
+            not_named: Vec::new(),
             replaced: false,
             compared: false,
             stamp: None,
@@ -131,6 +132,8 @@ pub(crate) struct BuildRecord {
     seen: Option<[u8; 32]>,
     /// `None`: the tool did not name them.
     inputs: Option<Vec<(PathBuf, FileMark)>>,
+    /// Folders it named, with all that was in them.
+    folders: Option<Listed>,
     /// What decides how it is built; a file that did not exist has no
     /// stamp.
     definition: Vec<(PathBuf, FileMark)>,
@@ -140,7 +143,7 @@ pub(crate) struct BuildRecord {
     pub(crate) doubt: Option<String>,
     pub(crate) plan: Option<String>,
     applied: Vec<u64>,
-    unread: Vec<(u64, Vec<PathBuf>)>,
+    not_named: Vec<(u64, Vec<PathBuf>)>,
     /// Every file of the project, for a build whose tool does not say all
     /// it read.
     files: Option<Arc<ProjectFiles>>,
@@ -163,6 +166,8 @@ pub(crate) struct Ended<'a> {
     /// names it: more than the build tool's own list, such as the files a
     /// build script is made of.
     pub(crate) definition: Vec<PathBuf>,
+    /// Those of them that every build of the project reads.
+    pub(crate) settings: Vec<PathBuf>,
     /// Files with changes the person had not saved, by their real paths.
     pub(crate) unsaved: &'a [PathBuf],
 }
@@ -236,20 +241,55 @@ impl BuildRecord {
             Some(found) => (Some(found.files), found.definition),
             None => (None, Vec::new()),
         };
+        // A script can name a folder, for all that is in it.
+        let (folders, inputs) = match inputs {
+            Some(paths) => {
+                let (folders, files): (Vec<_>, Vec<_>) =
+                    paths.into_iter().partition(|path| path.is_dir());
+                (folders, Some(files))
+            }
+            None => (Vec::new(), None),
+        };
+        let folders = if folders.is_empty() {
+            None
+        } else {
+            match Listed::of(folders, ended.files.as_deref()) {
+                Ok(listed) => {
+                    if let (None, Some(path)) = (&changed, listed.newer_than(limit)) {
+                        changed = Some(name_of(path));
+                    }
+                    Some(listed)
+                }
+                Err(why) => {
+                    doubt.get_or_insert(why);
+                    None
+                }
+            }
+        };
+        let listed = || folders.iter().flat_map(Listed::files);
         // A change that lies in the project and not in what was read is not
         // in the program: a text about it, a file no module names.
-        let read = inputs.iter().flatten().chain(&definition);
+        // Of the settings only those count that were in force: a tool looks
+        // in more places than it reads from.
+        let known = definition.iter().filter(|p| ended.definition.contains(p));
+        let read = inputs
+            .iter()
+            .flatten()
+            .chain(listed())
+            .chain(known)
+            .chain(&ended.settings);
         let read = read
             .filter_map(|path| crate::workspace::canonicalize(path).ok())
             .collect();
-        let (unread, applied): (Vec<_>, Vec<_>) = ended
+        let (not_named, applied): (Vec<_>, Vec<_>) = ended
             .applied
             .iter()
             .map(|change| (change.id, change.not_read(&read)))
             .partition(|(_, files)| !files.is_empty());
         let mut touched = None;
         let definition: std::collections::BTreeSet<PathBuf> = definition
-            .into_iter()
+            .iter()
+            .cloned()
             .chain(ended.definition.iter().cloned())
             .collect();
         let definition = definition
@@ -274,10 +314,14 @@ impl BuildRecord {
             doubt = inputs
                 .iter()
                 .flatten()
+                .chain(listed())
                 .take(MAX_INPUTS)
                 .find(|p| ended.unsaved.contains(&real(p)))
                 .map(|p| format!("the person has unsaved changes in {}", name_of(p)));
         }
+        // It can name a file that need not be there. Whether one was
+        // removed meanwhile is known when the whole project was compared.
+        let may_be_missing = ended.files.is_some();
         let inputs = inputs.map(|paths| {
             if paths.len() > MAX_INPUTS {
                 doubt.get_or_insert_with(|| {
@@ -292,7 +336,8 @@ impl BuildRecord {
                     left -= mark.stamp.map_or(0, |s| s.len()).min(left);
                     let written = mark.stamp.and_then(|s| s.changed());
                     if output.is_none_or(|o| !path.starts_with(o))
-                        && (mark.stamp.is_none() || written > limit)
+                        && (written > limit
+                            || mark.stamp.is_none() && !(may_be_missing && !path.exists()))
                     {
                         changed.get_or_insert_with(|| name_of(&path));
                     }
@@ -314,6 +359,7 @@ impl BuildRecord {
             program: program.to_path_buf(),
             file,
             inputs,
+            folders,
             definition,
             changed: changed
                 .map(|name| (name, fresh))
@@ -328,7 +374,7 @@ impl BuildRecord {
             doubt,
             plan: ended.plan.clone(),
             applied: applied.into_iter().map(|(id, _)| id).collect(),
-            unread,
+            not_named,
             files: ended.files.clone(),
         }
     }
@@ -365,19 +411,21 @@ impl BuildRecord {
         };
         let moved = |(path, mark): &&(PathBuf, FileMark)| {
             if mark.stamp.is_none() && mark.content.is_none() {
-                Stamp::of(path).is_some()
+                path.exists()
             } else {
                 !same(mark, path)
             }
         };
         match inputs
             .iter()
-            .find(|(path, mark)| !same(mark, path))
+            .find(moved)
             .or_else(|| self.definition.iter().find(moved))
+            .map(|(path, _)| path.clone())
+            .or_else(|| self.folders.as_ref().and_then(Listed::changed))
         {
-            Some((path, _)) => (
+            Some(path) => (
                 ProgramState::Outdated,
-                format!("{} changed since the program was built", name_of(path)),
+                format!("{} changed since the program was built", name_of(&path)),
             ),
             None => match self.files.as_ref().and_then(|f| f.moved()) {
                 Some(why) => (ProgramState::Unverifiable, why),
@@ -432,7 +480,7 @@ pub(crate) fn check(
             built_by: None,
             plan: None,
             applied: Vec::new(),
-            unread: Vec::new(),
+            not_named: Vec::new(),
             replaced: false,
             compared: false,
             stamp,
@@ -445,7 +493,7 @@ pub(crate) fn check(
         built_by: Some(record.run),
         plan: record.plan.clone(),
         applied: record.applied.clone(),
-        unread: record.unread.clone(),
+        not_named: record.not_named.clone(),
         replaced: matches!(record.holder, Holder::AgentSession(_))
             && stamp.is_some()
             && !same(&record.file, program),
@@ -553,6 +601,7 @@ mod tests {
                     applied: &[],
                     doubt: None,
                     definition: Vec::new(),
+                    settings: Vec::new(),
                     unsaved: &[],
                 },
                 &self.program,
@@ -630,6 +679,7 @@ mod tests {
             applied: &[],
             doubt: None,
             definition: Vec::new(),
+            settings: Vec::new(),
             unsaved: &[],
             files: None,
         };
@@ -683,6 +733,7 @@ mod tests {
             applied: &[],
             doubt: None,
             definition: vec![helper.clone()],
+            settings: Vec::new(),
             unsaved: &[],
             files: None,
         };

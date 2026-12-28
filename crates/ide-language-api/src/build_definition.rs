@@ -54,6 +54,10 @@ pub struct BuildDefinition {
     /// Their content counts: manifests, lock files, configuration, build
     /// scripts and whatever is compiled into build-time code.
     pub files: BTreeSet<PathBuf>,
+    /// Those of `files` that the build tool reads for every build of the
+    /// project, whichever program it makes: a change there is in the
+    /// program (contract 3.54).
+    pub settings: BTreeSet<PathBuf>,
     /// Programs the build starts, by role (`cargo`, `rustc`, `linker`).
     /// Their identity counts.
     pub programs: BTreeMap<String, PathBuf>,
