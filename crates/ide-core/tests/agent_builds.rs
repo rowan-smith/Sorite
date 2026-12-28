@@ -2843,6 +2843,97 @@ fn a_lock_that_git_makes_for_a_moment_leaves_the_program_current() {
     assert_eq!(state(&report), ProgramState::Outdated, "{report:?}");
 }
 
+/// The same for a repository outside the project and for a further working
+/// tree of one. There, too, the whole folder can be exchanged.
+#[cfg(unix)]
+#[test]
+fn a_repository_outside_the_project_leaves_the_program_current() {
+    for git in ["main/.git", "main/.git/worktrees/one"] {
+        let prepare = |root: &Path| {
+            let beside = root.parent().unwrap();
+            for folder in [beside.join(git), beside.join("other")] {
+                fs::create_dir_all(&folder).unwrap();
+                fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+            }
+        };
+        let named = format!("../../{git}/HEAD");
+        let report = meanwhile(&named, true, prepare, |root| {
+            let lock = root.parent().unwrap().join(git).join("index.lock");
+            fs::write(&lock, "").unwrap();
+            fs::remove_file(lock).unwrap();
+        });
+        assert_eq!(state(&report), ProgramState::Current, "{git}: {report:?}");
+        let report = meanwhile(&named, true, prepare, |root| {
+            let beside = root.parent().unwrap();
+            fs::rename(beside.join(git), beside.join("away")).unwrap();
+            fs::rename(beside.join("other"), beside.join(git)).unwrap();
+        });
+        assert_ne!(state(&report), ProgramState::Current, "{git}: {report:?}");
+    }
+}
+
+/// Package managers fill `node_modules` with links into a store in it, or
+/// make it a link itself. Named without `..`, as a script in the same
+/// folder does.
+#[cfg(unix)]
+#[test]
+fn a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt() {
+    let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+    let inside = |root: &Path| {
+        let store = root.join("app/node_modules/.pnpm");
+        two_files(&store.join("pkg/node_modules/pkg"), "old");
+        two_files(
+            &root.parent().unwrap().join("other/node_modules/pkg"),
+            "new",
+        );
+        link(
+            ".pnpm/pkg/node_modules/pkg",
+            root.join("app/node_modules/pkg"),
+        );
+    };
+    let outside = |root: &Path| {
+        let beside = root.parent().unwrap();
+        two_files(&beside.join("store"), "old");
+        two_files(&beside.join("other"), "new");
+        link("../../store", root.join("app/node_modules"));
+    };
+    let exchange = |at: PathBuf, root: &Path| {
+        let beside = root.parent().unwrap();
+        fs::rename(&at, beside.join("away")).unwrap();
+        fs::rename(beside.join("other"), at).unwrap();
+    };
+    for named in ["node_modules/pkg/text", "node_modules/pkg"] {
+        let report = meanwhile(named, true, inside, |root| {
+            exchange(root.join("app/node_modules/.pnpm/pkg"), root);
+        });
+        assert_ne!(state(&report), ProgramState::Current, "{named}: {report:?}");
+    }
+    let report = meanwhile("node_modules/text", true, outside, |root| {
+        exchange(root.parent().unwrap().join("store"), root);
+    });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// Exchanged and put back, while something else explains the new time of
+/// the folder around it.
+#[test]
+fn a_folder_that_is_put_back_leaves_the_program_in_doubt() {
+    let prepare = |root: &Path| {
+        two_files(&root.join("node_modules"), "old");
+        two_files(&root.parent().unwrap().join("other"), "new");
+    };
+    let report = meanwhile("../node_modules/text", true, prepare, |root| {
+        let beside = root.parent().unwrap();
+        let (at, away) = (root.join("node_modules"), beside.join("away"));
+        fs::rename(&at, &away).unwrap();
+        fs::rename(beside.join("other"), &at).unwrap();
+        fs::rename(&at, beside.join("other")).unwrap();
+        fs::rename(away, at).unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+    });
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
 /// Nothing changed where a file is that a script names and that is not
 /// there, or where one is that lies elsewhere.
 #[test]

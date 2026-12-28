@@ -365,15 +365,41 @@ impl Inputs {
 /// What was exchanged as a whole has new times itself, whatever the files
 /// in it say. One that was exchanged further up does not show.
 pub(crate) fn exchanged(path: &Path, when: Option<std::time::SystemTime>) -> Option<PathBuf> {
-    if let Some(link) = exchanged_link(path, when) {
-        return Some(link);
+    exchanged_link(path, when).or_else(|| exchanged_folder(&resolved(path)?, None, when))
+}
+
+/// The folder on the way to `real`, a place without links, that may have
+/// been another for a while after `when`. Looked at are all up to `top`, or
+/// without one the nearest.
+///
+/// A new time says that a folder was moved, or that something came or went
+/// in it. On Unix what stands on both sides tells the two apart: what was
+/// moved has a new time itself, and so has the folder it was moved in. So a
+/// lock that Git makes for a moment does no harm to the files beside it.
+fn exchanged_folder(
+    real: &Path,
+    top: Option<&Path>,
+    when: Option<std::time::SystemTime>,
+) -> Option<PathBuf> {
+    let mut inner_stood = real.exists();
+    for folder in real.ancestors().skip(1).filter(|p| p.is_dir()) {
+        let stood = !folder_changed(folder, when);
+        let same = || {
+            cfg!(unix)
+                && inner_stood
+                && folder
+                    .parent()
+                    .is_none_or(|above| !folder_changed(above, when))
+        };
+        if !stood && !same() {
+            return Some(folder.to_owned());
+        }
+        if top.is_none_or(|top| folder == top) {
+            break;
+        }
+        inner_stood = stood;
     }
-    let real = crate::workspace::canonicalize(path).ok();
-    let places = [Some(path), real.as_deref()];
-    places.into_iter().flatten().find_map(|path| {
-        let folder = path.ancestors().skip(1).find(|p| p.is_dir())?;
-        folder_changed(folder, when).then(|| folder.to_owned())
-    })
+    None
 }
 
 /// The real place of `path`, also when it is not there: build tools name
@@ -539,32 +565,24 @@ impl ProjectFiles {
         if let Some(link) = exchanged_link(path, when) {
             return Some(link);
         }
-        let real = resolved(path);
-        let mut places = [Some(path), real.as_deref()].into_iter().flatten();
-        let below = places.find_map(|place| {
+        let real = resolved(path)?;
+        let over = |place: &Path| {
             let mut above = place.ancestors().skip(1);
-            above.find_map(|f| Some((place, f, *self.passed_over.get(f)?)))
-        });
-        let Some((place, folder, stayed)) = below else {
-            // A folder is compared itself, with its own time.
-            return (!path.is_dir() && !self.compared_at(path))
-                .then(|| exchanged(path, when))
-                .flatten();
+            above.find_map(|f| Some((f.to_owned(), *self.passed_over.get(f)?)))
         };
-        if !stayed {
-            return Some(folder.to_owned());
+        // Through a link it can be below one as it is named, below another
+        // where it is, or only one of the two.
+        let below: Vec<_> = [over(path), over(&real)].into_iter().flatten().collect();
+        if let Some((folder, _)) = below.iter().find(|(_, stayed)| !stayed) {
+            return Some(folder.clone());
         }
-        // The same folder still. What is directly in it has a time of its
-        // own: another program that makes a file there for a moment, as Git
-        // does for a lock, changes nothing else.
-        let there = place.exists();
-        let mut between = place.ancestors().skip(1).filter(|p| p.is_dir());
-        let known = |f: &Path| cfg!(unix) && there && f == folder;
-        between
-            .by_ref()
-            .take_while(|f| f.starts_with(folder))
-            .find(|f| !known(f) && folder_changed(f, when))
-            .map(Path::to_path_buf)
+        // A folder is compared itself, with its own time.
+        if below.is_empty() && (path.is_dir() || self.compared_at(path)) {
+            return None;
+        }
+        let tops = below.iter().filter_map(|(f, _)| resolved(f));
+        let top = tops.filter(|top| real.starts_with(top)).min();
+        exchanged_folder(&real, top.as_deref(), when)
     }
 
     /// Whether `path` is the file the build left, going by `stamp`.

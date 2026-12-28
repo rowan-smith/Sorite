@@ -1541,7 +1541,20 @@ The statements it found untrue in ADR 0118 and in the architecture page are corr
 | V5 | P3 | ADR 0118 was wrong about the manifests of vendored packages | Corrected |
 | V6 | P3 | From reading, the person's builds only: a project inside a folder with the mark of a cache had its sources taken for results | A cache that holds the project is not the output. `sources_in_a_cache_are_no_results` |
 
-After the corrections, 77 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. **These corrections have not been reviewed.**
+After the corrections, 77 tests pass with Cargo 1.97 and with 1.101 on Linux, and the two with a real debugger. These corrections were checked next.
+
+### Eighth review, of those corrections {#ag-020-reuse-review-8}
+
+2026-12-28, by an eighth separate agent session that had not written the code, on `ce8b4621`. **Verdict: not ready.** V1, V4, V5 and V6 are closed; V2 was not for one layout, and the correction of V3 brought two new cases. All four were shown with real Cargo workspaces, W1 to W3 also with Cargo 1.97. Each has a test that failed on `ce8b4621`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| W1 | P1, a folder must be exchanged during the build | A package that `node_modules` reaches through a link into its own store, exchanged there: *current* | Judged is the real place of a file, with every folder up to the one that is passed over. `a_store_behind_links_that_is_exchanged_leaves_the_program_in_doubt` |
+| W2 | P1, new with V3 | `node_modules` is a link itself, and the folder behind it was exchanged: *current* | The same test |
+| W3 | P1, very narrow, new with V3 | `node_modules` exchanged and put back while `target/` appeared: *current* | A new time is excused only if the folder around it has none. `a_folder_that_is_put_back_leaves_the_program_in_doubt` |
+| W4 | P2 | A script that names `.git/HEAD` of a repository around the project, or of a further working tree, and runs `git status`: *not known* at every build | The same rule holds outside the project. `a_repository_outside_the_project_leaves_the_program_current` |
+
+The two rules that existed before are one now: what was moved has a new time, and so has the folder it was moved in. That is true on Unix only, so Windows has no exception. A script that names a file in `.git` that is not there still leaves the program *not known* when Git makes a lock; the ADR says so. After the corrections, 80 tests pass with Cargo 1.97 and with 1.101 on Linux. **These corrections have not been reviewed.**
 
 ### CI of the revised design {#ag-020-reuse-ci}
 
@@ -1564,7 +1577,7 @@ After the corrections, 77 tests pass with Cargo 1.97 and with 1.101 on Linux, an
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 79 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 82 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 
