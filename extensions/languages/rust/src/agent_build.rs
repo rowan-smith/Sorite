@@ -1183,6 +1183,7 @@ fn output(
 pub(crate) fn build(
     project: &ProjectDescriptor,
     program: &Path,
+    own: &Path,
     vars: &BuildVariables<'_>,
 ) -> Result<AgentBuild, ProviderError> {
     let resolved = resolve(project, vars)?;
@@ -1196,6 +1197,7 @@ pub(crate) fn build(
     };
     let relative = plain(program);
     let relative = relative.strip_prefix(&output).map_err(|_| elsewhere())?;
+    let made = own.join(relative);
     let mut parts: Vec<&str> = relative
         .iter()
         .map(|p| p.to_str().ok_or_else(elsewhere))
@@ -1248,7 +1250,15 @@ pub(crate) fn build(
         args.extend(["--profile".to_owned(), folder.to_owned()]);
     }
     args.push("--message-format=json".to_owned());
-    let env = environment(&resolved, vars)?;
+    args.extend([
+        "--target-dir".to_owned(),
+        own.to_str()
+            .ok_or_else(|| refuse("the output folder's path is not plain text"))?
+            .to_owned(),
+    ]);
+    let mut env = environment(&resolved, vars)?;
+    // Its own files would be most of what has to be compared.
+    env.insert("CARGO_INCREMENTAL".into(), "0".into());
     Ok(AgentBuild {
         plan: TaskPlan {
             prepare: Vec::new(),
@@ -1262,7 +1272,9 @@ pub(crate) fn build(
         },
         target: name.to_owned(),
         kind: kind.to_owned(),
-        output,
+        program: made,
+        output: own.to_path_buf(),
+        sources: &["rs"],
         definition: resolved.definition,
     })
 }

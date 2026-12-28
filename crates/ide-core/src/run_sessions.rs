@@ -1158,6 +1158,7 @@ impl Ide {
             cwd,
             adapter: config.adapter.clone(),
             project_env: Vec::new(),
+            built: None,
         })
     }
 
@@ -1536,7 +1537,13 @@ impl Ide {
                 (_, Some(program), _) => {
                     let project = project.ok_or("debugging a program needs its project")?;
                     let path = program_path(&folder, program);
-                    let options = self.debug_options(&c.config, &folder)?;
+                    let mut options = self.debug_options(&c.config, &folder)?;
+                    if let ide_process::Holder::AgentSession(session) = c.holder {
+                        options.built = self.agent_built_program(
+                            ide_contracts::wire::AgentSessionId(session),
+                            &c.configuration,
+                        );
+                    }
                     c.debug = Some(self.debug_program_options(&project, &path, options, c.holder)?);
                 }
                 (_, None, _) => {

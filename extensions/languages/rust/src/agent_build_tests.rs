@@ -123,8 +123,13 @@ impl Machine {
         build(
             &self.project(),
             &self.root().join(program),
+            &self.own(),
             &BuildVariables(&get),
         )
+    }
+    /// The folder of the agent's own that it is built in.
+    fn own(&self) -> PathBuf {
+        self.base().join("own")
     }
     fn why(&self, program: &str) -> String {
         self.build(program).unwrap_err().to_string()
@@ -300,17 +305,24 @@ fn the_toolchains_own_cargo_runs_and_not_rustups_launcher() {
 #[test]
 fn the_command_builds_the_launched_program_and_nothing_else() {
     let mut m = machine();
+    let own = m.own();
+    let to = |start: &str| {
+        format!(
+            "{start} --message-format=json --target-dir {}",
+            own.display()
+        )
+    };
     let args = |b: AgentBuild| b.plan.invocation.args.join(" ");
-    assert_eq!(
-        args(m.app()),
-        "build --frozen -p app --bin app --message-format=json"
-    );
+    assert_eq!(args(m.app()), to("build --frozen -p app --bin app"));
     let built = m.build(&format!("target/release/{}", exe("app"))).unwrap();
     assert_eq!((built.target.as_str(), built.kind.as_str()), ("app", "bin"));
-    assert_eq!(built.output, m.root().join("target"));
+    // Never the person's own output folder.
+    assert_eq!(built.output, own);
+    assert_eq!(built.program, own.join("release").join(exe("app")));
+    assert_eq!(built.plan.invocation.env["CARGO_INCREMENTAL"], "0");
     assert_eq!(
         args(built),
-        "build --frozen -p app --bin app --profile release --message-format=json"
+        to("build --frozen -p app --bin app --profile release")
     );
     for (program, why) in [
         ("target/debug/other", "no package"),
@@ -334,7 +346,11 @@ fn the_command_builds_the_launched_program_and_nothing_else() {
         .insert("CARGO_BUILD_TARGET".into(), "some-triple".into());
     assert!(m.why("target/debug/app").contains("not where"));
     let program = out.join("some-triple/debug").join(exe("app"));
-    assert!(m.build(program.to_str().unwrap()).is_ok());
+    let built = m.build(program.to_str().unwrap()).unwrap();
+    assert_eq!(
+        built.program,
+        m.own().join("some-triple/debug").join(exe("app"))
+    );
 }
 
 #[test]

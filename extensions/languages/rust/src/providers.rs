@@ -898,9 +898,10 @@ impl LanguageProvider for CargoTasks {
         &self,
         project: &ProjectDescriptor,
         program: &Path,
+        output: &Path,
         variables: &BuildVariables<'_>,
     ) -> Result<AgentBuild, ProviderError> {
-        crate::agent_build::build(project, program, variables)
+        crate::agent_build::build(project, program, output, variables)
     }
     fn agent_tests(
         &self,
@@ -1218,6 +1219,23 @@ fn compiler_message(value: &Value) -> Option<ParsedItem> {
     }))
 }
 
+/// The files of a package that Cargo did not have to build again.
+fn reused(value: &Value) -> Option<ParsedItem> {
+    if value.get("reason")?.as_str() != Some("compiler-artifact")
+        || value.get("fresh")?.as_bool() != Some(true)
+    {
+        return None;
+    }
+    let files = value.get("filenames")?.as_array()?;
+    Some(ParsedItem::Reused(
+        files
+            .iter()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .collect(),
+    ))
+}
+
 fn artifact(value: &Value) -> Option<ParsedItem> {
     let executable = value.get("executable")?.as_str()?;
     let target = value.get("target")?;
@@ -1263,6 +1281,7 @@ impl OutputParser for CargoParser {
         if stream == OutputStream::Stdout && line.starts_with("{\"reason\":") {
             match serde_json::from_str::<Value>(line) {
                 Ok(value) => {
+                    out.extend(reused(&value));
                     let item = match value.get("reason").and_then(Value::as_str) {
                         Some("compiler-message") => compiler_message(&value),
                         Some("compiler-artifact") => match &mut self.binaries {

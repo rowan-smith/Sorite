@@ -20,6 +20,9 @@ pub struct LaunchOptions {
     pub adapter: Option<String>,
     /// Names among `env` that are the project's variables.
     pub project_env: Vec<String>,
+    /// The program an agent's build made of the one named, in a folder of
+    /// Sorite's: only the core names one.
+    pub(crate) built: Option<PathBuf>,
 }
 
 /// What a session's console hides and its launch record shows.

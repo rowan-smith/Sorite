@@ -27,6 +27,9 @@ agent_sessions.rs disk
 analysis.rs text
 artifacts.rs disk
 breakpoints.rs disk
+# build_outputs.rs empties the folder below Sorite's cache that one agent run
+# builds in, never a folder of the person (ADR 0118).
+build_outputs.rs disk
 config.rs disk
 # conversation_store.rs keeps the person's conversations in
 # <config>/conversations/ (owner-only on Unix; AW-005) and deletes one

@@ -380,13 +380,16 @@ External clients are drivers of the same run/session and capability dispatch, no
 
 | Part | Where |
 |---|---|
-| What a build runs, from files only | `LanguageProvider::agent_build` and `agent_tests` (contract 3.46, `ide-language-api/src/build_definition.rs`); Cargo in `extensions/languages/rust/src/` (`agent_build.rs`; what a script is compiled from: `script_sources.rs`; programs named in flags and variables: `cargo_programs.rs`; `vendored.rs`), MSBuild in `extensions/languages/dotnet/src/msbuild_files.rs` |
+| What a build runs, from files only | `LanguageProvider::agent_build` and `agent_tests` (contract 3.46, output folder 3.50, `ide-language-api/src/build_definition.rs`); Cargo in `extensions/languages/rust/src/` (`agent_build.rs`; what a script is compiled from: `script_sources.rs`; programs named in flags and variables: `cargo_programs.rs`; `vendored.rs`), MSBuild in `extensions/languages/dotnet/src/msbuild_files.rs` |
 | What the approval is bound to | `ide-core/src/build_fingerprint.rs`: command, folder, variables (keyed digests), content of the definition's files, identity of the programs |
 | Approvals, limits, results | `ide-core/src/agent_builds.rs` |
+| Where it is built, and whether earlier results are used | `ide-core/src/build_outputs.rs` |
 | Whether a program is what its sources say | `ide-core/src/build_records.rs` |
 | Start and end | The task runner (`ide-core/src/tasks.rs`) with the existing supervisor |
 
 **Between the check and the start.** The plan is made again and compared right before the process starts. Another program can still change a file in the moment that follows. So right after the start Sorite looks again, first at the files it compared and at those that were not there, then by making the whole plan once more, and stops the process tree if anything differs. It does the same when the build ended, which leaves the program *not known to be up to date*. No change goes unnoticed on Unix, where the system keeps the time of the last change. On Windows a program can set that time.
+
+**What an earlier build made.** An agent run builds each project in a folder of its own below Sorite's cache (`ide-core/src/build_outputs.rs`), never in the person's `target/`. After each build Sorite keeps in memory what the system says of every file in it. Before the next one it compares them, and compares the project's files that Cargo may not look at. Any difference empties the folder and everything is built again; the result says so and why. After the build it looks once more at what Cargo said it did not have to build. The debugger starts the program of that folder. Why, what it stops and what it costs: [ADR 0118](../../adr/0118-agent-builds-of-an-approved-program.md#reuse).
 
 **Offline is not cut off.** `--frozen` keeps Cargo itself from the network and from the lock file. A build script or procedural macro is an ordinary program with the person's rights and can open connections. Sorite says so in the approval and never calls it isolation.
 
@@ -399,9 +402,8 @@ What remains:
 - A file that a .NET project imports from a restored package is compared; what that file imports in turn is not. NuGet checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
 - An MSBuild import that cannot be worked out is taken for a compared file whose path ends the same way, if there is one. A Gradle script applied by an expression without a text, such as a variable, is not seen.
 - Libraries and headers in folders of the system are not compared. A folder of the project that a flag names for programs or libraries refuses the build; one that another variable names is compared file by file.
-- A library of the project that a build script links is not compared unless the script says `rerun-if-changed`: Cargo then finds nothing to do, and the program counts as up to date.
-- What an earlier build left in `target/` is not compared: Cargo takes it for its own. Another program that exchanges a compiled build script there has it run in the next build, and Sorite does not notice.
-- A script that a build script starts by a path it works out (`format!`), and files that a procedural macro names in code it writes, are not compared.
+- A library outside the project that a build script links is not compared.
+- **Agent test runs** still take over what lies in the person's `target/`. Another program that exchanges a compiled build script there has a test run start it, and Sorite does not notice.
 - What an MSBuild `Exec` task starts is compared where the command names a file; a program found by name is not.
 - Files a build script finds by itself, and the sources of downloaded packages in Cargo's cache, are not in the fingerprint. Cargo checks a package when it unpacks it and trusts the folder afterwards, and so does Sorite.
 - Programs a script starts by name are found on the `PATH` it gets. The path is part of the approval, the programs behind it are not.

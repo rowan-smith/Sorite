@@ -576,6 +576,12 @@ impl Ide {
         let Some(rel) = config.program.as_deref() else {
             return Err(refused(format!("`{configuration}` names no program")));
         };
+        if self.agent_built_program(session, configuration).is_some() {
+            // The person's file is another one, and may be older.
+            return Err(refused(format!(
+                "this session built its own program for `{configuration}`, and only programs in the open folders can be inspected"
+            )));
+        }
         let path = below(&folder, rel)?;
         self.agent_artifact_room(session)?;
         let id = self.inspect_artifact(&path).map_err(refused)?;

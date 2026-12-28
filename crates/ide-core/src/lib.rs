@@ -38,6 +38,7 @@ pub mod attach;
 mod background;
 pub mod breakpoints;
 pub mod build_fingerprint;
+mod build_outputs;
 pub mod build_records;
 pub mod capabilities;
 mod capability_handlers;

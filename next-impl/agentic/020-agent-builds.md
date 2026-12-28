@@ -47,13 +47,12 @@ Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
 6. Apply what matters to agent test runs, which product builds have.
 7. An amendment to ADR 0118, an independent review, and a decision card. No activation before.
 
-## Design to be tested (2026-12-27, nothing of it is built or shown yet)
+## Design (tried on 2026-12-28)
 
-1. **An output folder of the agent's own**, private to Sorite, for each project and approved plan. The person's `target/` is neither used nor written. The program the agent debugs is the one there, so the approved configuration needs a rule for the other path.
-2. **A sealed record of that folder.** After a build Sorite lists every file the next build could use: compiled build scripts, libraries, macros, what scripts wrote, Cargo's own notes. Before the next one it compares. Anything changed, missing or new: the folder is emptied and everything is built again. To measure: digests of all of it, against device, file number, size and change time, which a program without administrator rights cannot set on Linux; on Windows it can, so digests there.
-3. **Looked at again after the build**, because another program can write while it runs. A difference makes the result *not known*.
-4. **Libraries a script links:** Cargo names the folders and libraries (`build-script-executed`: `linked_paths`, `linked_libs`). Those in the project are inputs like sources. One that cannot be found or changed makes the program *not known* or is built again.
-5. **Scripts at worked-out paths:** when a build script or macro starts or reads something whose name the source does not spell out, every file of the project that is not an ordinary source is part of the plan. It asks more often, and nothing changes unseen.
-6. **Freshness by content:** Cargo goes by times. A source whose content differs from the last build while Cargo finds nothing to do is built again.
-   Seen while building Sorite itself (2026-12-27): two checkouts of one repository shared an output folder, and Cargo took a library built from the older one for the current one. That time the build failed. With the same interfaces it would have passed with the other checkout's code. A folder therefore belongs to one project at one place.
-7. What stays open and has to be said: a program with the person's rights that writes between the last look and the start, the system's own programs and libraries, Cargo's download cache.
+[ADR 0118, results that a build takes over](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.50, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
+
+Left:
+
+1. The new tests on Windows (extended run).
+2. The independent review of the change.
+3. The card: turn it on or not; whether agent **test runs**, which product builds have, get a folder of their own at the price of a first full build in each run.

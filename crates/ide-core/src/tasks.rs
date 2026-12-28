@@ -33,6 +33,7 @@ use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, 
 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
 use crate::build_fingerprint::{Compared, Fingerprint};
+use crate::build_outputs::{AgentOutput, Readable, Reuse};
 use crate::build_records::{BuildRecord, Ended, Looking, ProgramCheck};
 use crate::launch_record::{LaunchRecord, Planned, VariableSource};
 pub use crate::shared_ids::RunId;
@@ -229,6 +230,8 @@ struct RunInner {
     launch: Option<Arc<LaunchRecord>>,
     /// How an agent's run compared with what the person approved.
     agent: Option<AgentStart>,
+    /// Files its build tool took from an earlier build.
+    reused: Vec<PathBuf>,
     /// Applied proposals that were on disk when it started, and still when
     /// it ended.
     in_place: Vec<u64>,
@@ -875,6 +878,7 @@ impl Ide {
                 cwd: None,
                 launch: None,
                 agent: None,
+                reused: Vec::new(),
                 in_place: Vec::new(),
                 terminal: None,
                 started: None,
@@ -1490,14 +1494,34 @@ impl Ide {
         program: &Path,
         options: crate::debug_requests::LaunchOptions,
     ) -> Result<LaunchPlan, String> {
-        let owner = crate::workspace::canonicalize(program)
-            .ok()
-            .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
-            .ok_or("the program must be a file inside the open folders")?;
-        let authorization = self.authorize_in(Permission::WorkspaceExecution, &owner)?;
-        let program = inside(&authorization.root, &authorization.root, program)
-            .filter(|p| p.is_file())
-            .ok_or("the program must be a file inside the open folder")?;
+        let mut options = options;
+        let program = if let Some(built) = options.built.take() {
+            // In the agent run's own folder. The permission is that of the
+            // folder it was built from.
+            let root = self.project(project).map(|p| p.root.clone());
+            let owner = root
+                .as_deref()
+                .and_then(|r| self.owner_root(r))
+                .map(|r| r.root().to_path_buf())
+                .ok_or("the project is outside the open folders")?;
+            self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+            if !built.is_file() {
+                return Err("the agent's build left no program; build it again".into());
+            }
+            // Not in the folder the build tool takes its results from.
+            let usual = program.parent().filter(|p| p.is_dir());
+            options.cwd = options.cwd.or(usual.map(Path::to_path_buf)).or(root);
+            built
+        } else {
+            let owner = crate::workspace::canonicalize(program)
+                .ok()
+                .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
+                .ok_or("the program must be a file inside the open folders")?;
+            let authorization = self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+            inside(&authorization.root, &authorization.root, program)
+                .filter(|p| p.is_file())
+                .ok_or("the program must be a file inside the open folder")?
+        };
         if self.project_model().projects.is_empty() && self.current_or_stale_projects().is_none() {
             return Err("projects have not been discovered yet".into());
         }
@@ -2207,8 +2231,11 @@ type Command = (
 /// What an agent's run is.
 #[derive(Debug, Clone)]
 pub(crate) enum AgentKind {
-    /// Build this program.
-    Build(PathBuf),
+    /// Build this program, in a folder of the agent run's own.
+    Build {
+        program: PathBuf,
+        output: Arc<AgentOutput>,
+    },
     Tests,
 }
 
@@ -2241,7 +2268,9 @@ pub(crate) struct AgentPlan {
 pub(crate) struct Made {
     pub(crate) target: String,
     pub(crate) kind: String,
+    pub(crate) program: PathBuf,
     pub(crate) output: PathBuf,
+    sources: &'static [&'static str],
 }
 
 impl AgentPlan {
@@ -2260,6 +2289,16 @@ impl AgentPlan {
             builds: form.builds,
             own: form.own.clone(),
         })
+    }
+
+    /// What code that runs in the build can read of the project.
+    fn readable(&self) -> Readable {
+        let runs_code = !self.definition.code.is_empty();
+        let own = std::iter::once(&self.cwd).chain(&self.definition.folders);
+        Readable {
+            folders: own.filter(|_| runs_code).cloned().collect(),
+            sources: self.made.as_ref().map_or(&[], |m| m.sources),
+        }
     }
 
     /// What `now` would run that this one, which was approved, did not.
@@ -2337,6 +2376,10 @@ pub(crate) struct AgentStart {
     pub(crate) changed: Vec<String>,
     /// Whether the run builds what it runs.
     pub(crate) builds: bool,
+    /// What a build found of earlier ones.
+    pub(crate) reuse: Option<Reuse>,
+    /// Why nothing can be said about what it took over.
+    pub(crate) doubt: Option<String>,
 }
 
 /// A command to be worked out.
@@ -2435,14 +2478,17 @@ fn prepare(
             let own = |plan: &TaskPlan| plan.invocation.env.keys().cloned().collect();
             let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 match (asked.agent, asked.tests) {
-                    (Some(AgentKind::Build(program)), _) => {
-                        let build = provider.agent_build(&project, program, &variables)?;
+                    (Some(AgentKind::Build { program, output }), _) => {
+                        let build =
+                            provider.agent_build(&project, program, output.path(), &variables)?;
                         agent = Some(AgentParts {
                             definition: build.definition,
                             made: Some(Made {
                                 target: build.target,
                                 kind: build.kind,
+                                program: build.program,
                                 output: build.output,
+                                sources: build.sources,
                             }),
                             builds: true,
                             own: own(&build.plan),
@@ -2647,6 +2693,8 @@ fn admit(run: &RunShared, form: &AgentForm, prepared: &Prepared) -> Result<Agent
         raced: Vec::new(),
         changed: Vec::new(),
         builds: now.builds,
+        reuse: None,
+        doubt: None,
     };
     if changes.is_empty() {
         lock(&run.inner).agent = Some(start);
@@ -2682,11 +2730,14 @@ fn record_programs(
         return;
     }
     let plan = start.as_ref().map(|s| s.plan.clone());
-    let doubt = start.filter(|s| !s.changed.is_empty()).map(|s| {
-        format!(
+    let doubt = start.and_then(|s| {
+        if s.changed.is_empty() {
+            return s.doubt;
+        }
+        Some(format!(
             "what decides what the build runs changed while it ran ({})",
             s.changed.join(", ")
-        )
+        ))
     });
     let ended = Ended {
         run: run.id.0,
@@ -2906,6 +2957,21 @@ fn launch(
         Some(Ok(plan)) => Some(plan),
         None => None,
     };
+    // The build tool takes what lies in its output folder for its own work.
+    let output = run.agent.as_ref().and_then(|form| match &form.kind {
+        AgentKind::Build { output, .. } => Some(output),
+        AgentKind::Tests => None,
+    });
+    if let (Some(output), Some(plan)) = (output, &plan) {
+        match output.begin(&plan.readable()) {
+            Ok(reuse) => {
+                if let Some(start) = &mut lock(&run.inner).agent {
+                    start.reuse = Some(reuse);
+                }
+            }
+            Err(why) => return finish(run, RunState::Failed(why)),
+        }
+    }
     let Prepared {
         mut spec,
         parser,
@@ -3053,6 +3119,15 @@ fn launch(
         let changed = recheck(plan);
         if let Some(start) = &mut lock(&run.inner).agent {
             start.changed = changed;
+        }
+    }
+    // Also after a build with errors, which wrote what it could; one that
+    // was stopped leaves nothing to rely on.
+    if ended_itself && let Some(output) = output {
+        let reused = std::mem::take(&mut lock(&run.inner).reused);
+        let doubt = output.finish(&reused);
+        if let Some(start) = &mut lock(&run.inner).agent {
+            start.doubt = doubt;
         }
     }
     if !run.applied.is_empty() {
@@ -3270,6 +3345,8 @@ fn item_limit(run: &RunShared) -> usize {
 
 /// Longest test failure message and details kept, in bytes.
 const MAX_TEST_MESSAGE: usize = 4 * 1024;
+/// Files of an agent's build kept as taken from an earlier one.
+const MAX_REUSED: usize = 100_000;
 const MAX_TEST_DETAILS: usize = 16 * 1024;
 
 fn cut(text: &mut String, max: usize) {
@@ -3291,6 +3368,16 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
             found.id = ide_languages::testing::bounded(&found.id);
             found.label = ide_languages::testing::bounded(&found.label);
             inner.discovered.push(found);
+        }
+        return;
+    }
+    if let ParsedItem::Reused(files) = item {
+        // Past the limit a path that no folder has: then nothing is said
+        // about what the build took over.
+        if inner.reused.len() + files.len() < MAX_REUSED {
+            inner.reused.extend(files);
+        } else {
+            inner.reused.resize(MAX_REUSED, PathBuf::new());
         }
         return;
     }
@@ -3342,7 +3429,7 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .and_then(|(path, _)| inside(root, cwd, path));
             inner.tests.push(TaskTest { result, location });
         }
-        ParsedItem::Artifact(_) | ParsedItem::Discovered(_) => {}
+        ParsedItem::Artifact(_) | ParsedItem::Discovered(_) | ParsedItem::Reused(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;
             if text.len() > 512 {

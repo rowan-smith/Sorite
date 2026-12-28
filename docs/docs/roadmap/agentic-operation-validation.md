@@ -1378,6 +1378,23 @@ Found while reading the code for it: an agent's test run compiles code under an 
 
 The revised design, its measured costs and an independent review go to the owner for another decision.
 
+### The revised design {#ag-020-reuse}
+
+2026-12-28, off in product builds. What was wrong, the design, its costs and what stays open: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse). The figures are in `data/ag-020-reuse.json`.
+
+| Request of the owner | Answer | Evidence |
+|---|---|---|
+| Output folders of the agent's own, with a bound | One for each project, two at most, below Sorite's cache, gone with the run. Alone it stops none of the seven failures | `the_folder_goes_with_its_owner`; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
+| Compiled scripts and libraries that were exchanged | Every file is compared before the next build | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
+| Conservative building again | Any doubt empties the folder, and the result says why | `what_the_build_tool_does_not_notice_builds_everything_again`, `a_changed_library_of_the_project_is_linked_again`, `a_build_that_was_stopped_leaves_nothing_to_use` |
+| Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the folder is compared after it, directly before the start, and what Cargo took over once more at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt` puts the same bytes back and is noticed on Unix |
+| Plan, origin, compilation and inclusion told apart | Four fields of the result: `plan`, `took_over`, `state`, and `program` with `includes` | The same tests |
+| Never "verified current" when it cannot be established | *Not known*, and no proposal is named | The same, and `build_records` |
+| The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
+| The same for agent test runs | **Not done.** A folder of their own costs a full first build in each run and changes what product builds do today | For the owner to decide |
+
+Run on Linux. Windows compares by content and has not run these tests yet.
+
 ### What was built {#ag-020-built}
 
 `build.run` with three tools (`sorite.build_run`, `sorite.build_approval`, `sorite.build_result`), the approval on the session card, and the same protections for agent test runs in all six languages. How it works: [agent builds](../architecture/platform/agentic-operation.md#agent-builds). What differs from the design: [as built](../adr/0118-agent-builds-of-an-approved-program.md#as-built). A product build has neither the class nor the tools (`agent_product.py`).

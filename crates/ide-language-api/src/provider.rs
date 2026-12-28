@@ -128,6 +128,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// of a diagnostic ([`crate::analysis::AnalysisResult::names`],
 /// [`crate::analysis::AnalysisDiagnostic::fix`]), DS-014. 3.49 added the
 /// further projects a running server loads ([`crate::ProjectOf`]), P4H-004.
+/// 3.50 has an agent's build write to a folder it is given
+/// ([`LanguageProvider::agent_build`]), and the parser name what the tool
+/// took from an earlier build ([`crate::task::ParsedItem::Reused`]), AG-020.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -136,7 +139,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 49);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 50);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1203,13 +1206,15 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     }
 
     /// The build of `program`, one of this project's, that an agent may
-    /// start (contract 3.45). Refuse unless the tool has a form that
+    /// start (contract 3.45). It writes to `output`, a folder of the host's
+    /// own that nothing else uses (contract 3.50). Refuse unless the tool has a form that
     /// downloads nothing and keeps the lock file, and what it runs can be
     /// named. Reads files; never runs a tool.
     fn agent_build(
         &self,
         project: &ProjectDescriptor,
         _program: &Path,
+        _output: &Path,
         _variables: &crate::build_definition::BuildVariables<'_>,
     ) -> Result<crate::build_definition::AgentBuild, ProviderError> {
         Err(ProviderError::Invalid(format!(

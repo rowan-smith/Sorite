@@ -39,6 +39,7 @@ use serde::Serialize;
 use crate::Ide;
 use crate::access::{AccessClass, Privilege, Request, agent_refusal_error};
 use crate::agent_sessions::{Acquire, AgentRefusal, AgentSessionState, OwnedResource};
+use crate::build_outputs::{AgentOutput, Reuse};
 use crate::build_records::{Looking, ProgramCheck, ProgramState};
 use crate::debug::Holder;
 use crate::invalidations::Invalidation;
@@ -61,6 +62,8 @@ pub const MAX_BUILD_MINUTES: u32 = 30;
 pub const MAX_BUILD_APPROVALS: usize = 16;
 /// Builds one session keeps for reading.
 const MAX_KEPT_BUILDS: usize = 16;
+/// Projects one session keeps the results of.
+const MAX_OUTPUTS: usize = 2;
 /// Problems one result has, and characters of one message.
 pub const MAX_BUILD_PROBLEMS: usize = 32;
 const MAX_MESSAGE: usize = 300;
@@ -203,6 +206,8 @@ pub(crate) struct SessionBuilds {
     /// Refused test runs that were already asked about.
     asked: BTreeSet<RunId>,
     last: BTreeMap<String, AgentBuildStart>,
+    /// Where it builds each project, the newest last.
+    outputs: Vec<(String, Arc<AgentOutput>)>,
     /// Looks at the program of a configuration before it is debugged.
     looks: BTreeMap<String, (PathBuf, Arc<Looking>)>,
     /// The session's own, for digests of variables.
@@ -238,6 +243,10 @@ pub struct AgentBuildReport {
     pub program: Option<ProgramCheck>,
     /// The build tool found nothing to do.
     pub fresh: bool,
+    /// What it took over from earlier builds: `nothing` in the first one,
+    /// `earlier results` that nothing else had touched, or `nothing` with
+    /// the reason why they were removed.
+    pub took_over: Option<String>,
     pub errors: usize,
     pub warnings: usize,
     /// Errors first, at most [`MAX_BUILD_PROBLEMS`].
@@ -270,12 +279,12 @@ fn clip(text: &str, max: usize) -> String {
     out
 }
 
-fn shown(plan: &AgentPlan, program: Option<PathBuf>) -> ShownPlan {
+fn shown(plan: &AgentPlan) -> ShownPlan {
     let d = &plan.definition;
     ShownPlan {
         command: plan.command.clone(),
         folder: plan.cwd.clone(),
-        program,
+        program: plan.made.as_ref().map(|m| m.program.clone()),
         output: plan.made.as_ref().map(|m| m.output.clone()),
         tools: d.programs.clone().into_iter().collect(),
         code: d
@@ -587,9 +596,7 @@ impl Ide {
             return Ok(());
         };
         if holder != Holder::Person {
-            return Err(
-                "an agent's build is replacing programs of this folder; wait until it ended".into(),
-            );
+            return Err("an agent's build of this folder is running; wait until it ended".into());
         }
         let mut spec = crate::notifications::NotificationSpec::new(
             crate::notifications::NotificationLevel::Warning,
@@ -643,10 +650,14 @@ impl Ide {
             .session_builds(session)
             .map(|b| b.key.clone())
             .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
+        let output = self.agent_build_output(session, &target.project)?;
         let reading = self
             .read_agent_plan(
                 Self::agent_build_task(target, provider),
-                AgentKind::Build(target.program.clone()),
+                AgentKind::Build {
+                    program: target.program.clone(),
+                    output,
+                },
                 key,
             )
             .map_err(refused)?;
@@ -662,15 +673,10 @@ impl Ide {
             used: 0,
             minutes: DEFAULT_BUILD_MINUTES,
         };
-        let program = target.program.clone();
         self.with_builds(session, |b| {
             b.supersede(&subject);
             let id = b.add(approval)?;
             b.plans.insert(id, reading);
-            b.looks.insert(
-                format!("approval {id}"),
-                (program, Arc::new(Looking::default())),
-            );
             Some(AgentBuildStart::Reading { approval: id })
         })
         .flatten()
@@ -679,6 +685,48 @@ impl Ide {
                 "{MAX_BUILD_APPROVALS} builds are waiting for the person's approval"
             ))
         })
+    }
+
+    /// The folder of this session's own that `project` is built in. A
+    /// session that builds many projects gives up the oldest folder.
+    fn agent_build_output(
+        &mut self,
+        session: AgentSessionId,
+        project: &str,
+    ) -> Result<Arc<AgentOutput>, ContractError> {
+        let kept = self
+            .session_builds(session)
+            .and_then(|b| b.outputs.iter().find(|(p, _)| p == project))
+            .map(|(_, o)| Arc::clone(o));
+        if let Some(output) = kept {
+            return Ok(output);
+        }
+        let output = AgentOutput::new(&self.config_paths().cache_base())
+            .map(Arc::new)
+            .map_err(refused)?;
+        self.with_builds(session, |b| {
+            if b.outputs.len() >= MAX_OUTPUTS {
+                b.outputs.remove(0);
+            }
+            b.outputs.push((project.to_owned(), Arc::clone(&output)));
+        })
+        .ok_or_else(|| agent_refusal_error(&AgentRefusal::NoSession))?;
+        Ok(output)
+    }
+
+    /// The program this session's last build for `configuration` was to
+    /// make: that one is debugged, not the person's.
+    pub(crate) fn agent_built_program(
+        &self,
+        session: AgentSessionId,
+        configuration: &str,
+    ) -> Option<PathBuf> {
+        let builds = self.session_builds(session)?;
+        let last = builds.builds.iter().rfind(|b| {
+            b.configuration == configuration
+                && b.checked.as_ref().is_some_and(|c| c.stamp.is_some())
+        })?;
+        Some(last.program.clone())
     }
 
     fn agent_build_start(
@@ -699,6 +747,7 @@ impl Ide {
             .and_then(Result::ok)
             .and_then(|p| p.made.clone())
             .ok_or_else(|| refused("the approval is no longer kept; ask again"))?;
+        let output = self.agent_build_output(session, &target.project)?;
         self.with_agent_sessions(|a, _| a.acquire(session, Acquire::Launch))
             .unwrap_or(Err(AgentRefusal::NoSession))
             .map_err(|r| agent_refusal_error(&r))?;
@@ -713,7 +762,10 @@ impl Ide {
                 Self::agent_build_task(target, provider),
                 Holder::AgentSession(session.0),
                 AgentForm {
-                    kind: AgentKind::Build(target.program.clone()),
+                    kind: AgentKind::Build {
+                        program: target.program.clone(),
+                        output,
+                    },
                     approved: plan,
                     key,
                     limit: Some(limit),
@@ -735,7 +787,7 @@ impl Ide {
             configuration: target.configuration.clone(),
             project: target.project.clone(),
             root: target.root.clone(),
-            program: target.program.clone(),
+            program: made.program,
             target: made.target,
             kind: made.kind,
             noticed: false,
@@ -968,6 +1020,16 @@ impl Ide {
             approval: None,
             program: kept.checked.clone(),
             fresh: false,
+            took_over: start
+                .as_ref()
+                .and_then(|s| s.reuse.as_ref())
+                .map(|r| match r {
+                    Reuse::First => "nothing: this was the first build".to_owned(),
+                    Reuse::Kept => "earlier results, which nothing else had touched".to_owned(),
+                    Reuse::Emptied(why) => {
+                        format!("nothing: everything was built again, because {why}")
+                    }
+                }),
             errors: count(TaskSeverity::Error),
             warnings: count(TaskSeverity::Warning),
             problems: Vec::new(),
@@ -1222,6 +1284,9 @@ impl Ide {
             .join(Path::new(program).components().collect::<PathBuf>())
             .components()
             .collect();
+        let program = self
+            .agent_built_program(session, &config.id)
+            .unwrap_or(program);
         let project = config.project.clone()?;
         let looking = self.look_at_program(&project, &program);
         self.with_builds(session, |b| {
@@ -1328,11 +1393,7 @@ impl Ide {
             .filter(|a| a.state == BuildApprovalState::Reading)
             .filter_map(|a| {
                 let plan = builds.plans.get(&a.id)?.now()?;
-                let program = builds
-                    .looks
-                    .get(&format!("approval {}", a.id))
-                    .map(|(p, _)| p.clone());
-                Some((a.id, plan.map(|p| shown(&p, program))))
+                Some((a.id, plan.map(|p| shown(&p))))
             })
             .collect();
         if found.is_empty() {
@@ -1340,7 +1401,6 @@ impl Ide {
         }
         self.with_builds(session, |b| {
             for (id, plan) in found {
-                b.looks.remove(&format!("approval {id}"));
                 let Some(a) = b.approval(id) else { continue };
                 match plan {
                     Ok(plan) => {
@@ -1362,7 +1422,6 @@ impl Ide {
         session: AgentSessionId,
         subject: BuildSubject,
         name: String,
-        program: Option<PathBuf>,
         changed: Vec<String>,
         plan: Arc<AgentPlan>,
     ) {
@@ -1381,7 +1440,7 @@ impl Ide {
                 subject,
                 name,
                 state: BuildApprovalState::Waiting,
-                plan: Some(shown(&plan, program)),
+                plan: Some(shown(&plan)),
                 changed,
                 reason: None,
                 builds: before.0,
@@ -1418,7 +1477,6 @@ impl Ide {
                         configuration: build.configuration.clone(),
                     },
                     name,
-                    Some(build.program.clone()),
                     changed,
                     plan,
                 );
@@ -1509,7 +1567,6 @@ impl Ide {
                     project: project.clone(),
                 },
                 crate::roots::local_project_id(&project).to_owned(),
-                None,
                 changed,
                 plan,
             );

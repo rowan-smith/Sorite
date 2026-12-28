@@ -126,6 +126,9 @@ pub enum ParsedItem {
     /// A file the tool reported building (for example a test or binary
     /// executable), for debugging and running without guessing paths.
     Artifact(BuildArtifact),
+    /// Files the tool says it took from an earlier build as they were
+    /// (contract 3.50).
+    Reused(Vec<PathBuf>),
     /// A test the tool listed (a test listing task, Phase 3 026).
     Discovered(crate::testing::TestItem),
 }

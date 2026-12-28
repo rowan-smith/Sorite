@@ -83,8 +83,14 @@ pub struct AgentBuild {
     /// ([`crate::task::BuildArtifact`]).
     pub target: String,
     pub kind: String,
+    /// The program it is to make, below `output`.
+    pub program: PathBuf,
     /// Where the build writes. One build at a time uses it.
     pub output: PathBuf,
+    /// Endings of the files whose changes the build tool notices by their
+    /// time (`rs`). Whatever else the build reads from the project, the
+    /// host compares (contract 3.50).
+    pub sources: &'static [&'static str],
     pub definition: BuildDefinition,
 }
 

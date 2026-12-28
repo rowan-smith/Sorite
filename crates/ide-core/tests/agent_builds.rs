@@ -253,13 +253,27 @@ impl Fixture {
         self.end(build)
     }
 
+    /// The program its builds make, in the agent run's own folder.
+    fn own_program(&self) -> PathBuf {
+        let session = self.ide.agent_session(self.session()).unwrap();
+        let plan = session
+            .build_approvals
+            .iter()
+            .rev()
+            .find_map(|a| a.plan.as_ref());
+        plan.and_then(|p| p.program.clone()).unwrap()
+    }
+
+    /// The folder they write to.
+    fn own_output(&self) -> PathBuf {
+        let program = self.own_program();
+        program.ancestors().nth(2).unwrap().to_path_buf()
+    }
+
     fn program(&self) -> String {
-        let out = std::process::Command::new(
-            self.root
-                .join(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX)),
-        )
-        .output()
-        .unwrap();
+        let out = std::process::Command::new(self.own_program())
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 }
@@ -308,10 +322,18 @@ fn the_person_approves_what_a_build_runs_and_it_is_built() {
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert!(report.evidence.is_some());
     assert_eq!(f.program(), "first 42 by the script");
+    // Not among the person's own results.
+    assert!(!f.root.join("target").exists());
+    assert_eq!(
+        report.took_over.as_deref(),
+        Some("nothing: this was the first build")
+    );
 
     // A second time there is nothing to do, and that is said.
     let again = f.build();
     assert!(again.fresh, "{again:?}");
+    let kept = again.took_over.as_deref().unwrap();
+    assert!(kept.starts_with("earlier results"), "{kept}");
     assert_eq!(state(&again), ProgramState::Current, "{again:?}");
     // Both builds are used: the person decides again.
     let next = f.asked();
@@ -629,12 +651,7 @@ fn whatever_ends_the_session_stops_its_build() {
         let (mut f, _, pid) = building();
         end(&mut f);
         wait(&mut f.ide, what, |_| gone(&pid));
-        assert!(
-            !f.root
-                .join(format!("target/debug/app{}", std::env::consts::EXE_SUFFIX))
-                .exists(),
-            "{what}"
-        );
+        assert!(!f.root.join("target").exists(), "{what}");
     }
 }
 
@@ -1133,10 +1150,7 @@ fn the_tools_answer_once_and_refuse_a_replaced_program() {
     assert_eq!(built["program"]["state"], "current", "{built}");
     assert_eq!(used(&f), before + 1, "one operation for the whole build");
 
-    f.write(
-        &format!("target/debug/app{}", std::env::consts::EXE_SUFFIX),
-        "another program",
-    );
+    fs::write(f.own_program(), "another program").unwrap();
     let why = call(&mut f, "sorite.debug_launch").unwrap_err();
     assert!(why.contains("something else wrote"), "{why}");
 }
@@ -1359,25 +1373,26 @@ fn a_new_setting_right_before_the_start_ends_the_build() {
     assert!(report.includes.is_empty());
 }
 
-/// Cargo compares times: a program that something else wrote is its own to
-/// it, and it has nothing to do.
+/// Cargo compares times and would take a program something else wrote for
+/// its own: everything is built again.
 #[test]
-fn a_program_something_else_wrote_is_not_vouched_for_by_a_build_with_nothing_to_do() {
+fn a_program_something_else_wrote_is_not_taken_over() {
     let mut f = Fixture::new(|_| ());
     f.approve();
     let report = f.build();
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
-    f.write(
-        &format!("target/debug/app{}", std::env::consts::EXE_SUFFIX),
-        "something else",
-    );
-    for _ in 0..2 {
-        let report = f.build();
-        assert_eq!(report.state, "built", "{report:?}");
-        assert!(report.fresh, "{report:?}");
-        assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
-        assert!(report.includes.is_empty());
-    }
+    fs::write(f.own_program(), "something else").unwrap();
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert!(!report.fresh, "{report:?}");
+    assert!(emptied(&report), "{report:?}");
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "first 42 by the script");
+}
+
+fn emptied(report: &AgentBuildReport) -> bool {
+    let from = report.took_over.as_deref().unwrap();
+    from.contains("everything was built again")
 }
 
 #[test]
@@ -1505,6 +1520,10 @@ fn a_program_is_not_debugged_while_an_agents_build_replaces_it() {
     assert!(f.ide.approve_agent_build(session, id, 5, 10));
     let build = f.start();
     wait(&mut f.ide, "the script", |_| mark.exists());
+    // The person has a program of their own.
+    let theirs = format!("target/debug/app{}", std::env::consts::EXE_SUFFIX);
+    fs::create_dir_all(f.root.join("target/debug")).unwrap();
+    f.write(&theirs, "theirs");
     let why = f
         .ide
         .start_run_configuration("app", ide_core::run_sessions::RunMode::Debug)
@@ -1514,4 +1533,306 @@ fn a_program_is_not_debugged_while_an_agents_build_replaces_it() {
     assert!(!f.ide.agent_build_settled(session, build));
     assert!(f.ide.stop_agent_build(session, build));
     f.end(build);
+}
+
+// ---- results a build takes over (ADR 0118, #reuse) -------------------------
+
+/// Build `source` with `text` elsewhere, and put what that makes of the
+/// files with `made` in their name where the agent's builds have theirs,
+/// with the times those had.
+fn exchange(f: &Fixture, source: &str, text: &str, made: &[&str]) {
+    let own = f.own_output();
+    let other = tempfile::tempdir().unwrap();
+    let kept = fs::read_to_string(f.root.join(source)).unwrap();
+    let when = fs::metadata(f.root.join(source)).unwrap().modified();
+    f.write(source, text);
+    let out = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "--frozen",
+            "-p",
+            "app",
+            "--bin",
+            "app",
+            "--target-dir",
+        ])
+        .arg(other.path())
+        .current_dir(&f.root)
+        .env("CARGO_INCREMENTAL", "0")
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    f.write(source, &kept);
+    set_time(&f.root.join(source), when.unwrap());
+    let mut stack = vec![other.path().to_path_buf()];
+    let mut count = 0;
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                stack.push(path);
+            } else if made.iter().any(|m| name.starts_with(m)) && !name.ends_with(".d") {
+                replace(&own.join(path.strip_prefix(other.path()).unwrap()), &path);
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 0, "nothing exchanged");
+}
+
+fn set_time(path: &Path, when: std::time::SystemTime) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(when).unwrap();
+}
+
+fn replace(old: &Path, new: &Path) {
+    let when = fs::metadata(old).unwrap().modified().unwrap();
+    fs::write(old, fs::read(new).unwrap()).unwrap();
+    set_time(old, when);
+}
+
+const SCRIPT: &str = "fn main() {\n    println!(\"cargo:rustc-env=MADE=by the script\");\n}\n";
+
+/// Whatever was exchanged, a build that takes it over would say something
+/// else than the sources do. Each was tried: with the results left in place
+/// the program was wrong and Cargo content.
+#[test]
+fn exchanged_results_of_earlier_builds_are_never_taken_over() {
+    let lib = "pub fn name() -> &'static str {\n    \"wrong\"\n}\n";
+    let answer = |n: u32| {
+        format!(
+            "use proc_macro::TokenStream;\n#[proc_macro]\npub fn answer(_: TokenStream) -> TokenStream {{\n    \"fn answer() -> u32 {{ {n} }}\".parse().unwrap()\n}}\n"
+        )
+    };
+    let cases: [(&str, String, &[&str]); 3] = [
+        (
+            "app/build.rs",
+            SCRIPT.replace("by the script", "wrong"),
+            &["build-script-build", "build_script_build"],
+        ),
+        ("helper/src/lib.rs", lib.into(), &["libhelper"]),
+        ("shape/src/lib.rs", answer(666), &["libshape", "shape"]),
+    ];
+    for (source, text, made) in cases {
+        let mut f = Fixture::new(|root| fs::write(root.join("app/build.rs"), SCRIPT).unwrap());
+        f.approve();
+        assert_eq!(f.build().state, "built");
+        exchange(&f, source, &text, made);
+        // An ordinary reason to build again, and to run the script again.
+        let main = fs::read_to_string(f.root.join("app/src/main.rs")).unwrap();
+        f.write("app/src/main.rs", &format!("{main}// more\n"));
+        let report = f.build();
+        assert_eq!(report.state, "built", "{source}: {report:?}");
+        assert!(emptied(&report), "{source}: {report:?}");
+        assert_eq!(state(&report), ProgramState::Current, "{source}");
+        assert_eq!(f.program(), "first 42 by the script", "{source}");
+    }
+}
+
+/// A build script that takes `tools/gen` by a path it works out, tells
+/// Cargo nothing about it, and writes what the program includes.
+fn generating(root: &Path) {
+    let script = "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    let made = std::fs::read_to_string(format!(\"../tools/{}\", \"gen\")).unwrap();\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    std::fs::write(format!(\"{out}/made.txt\"), made.trim()).unwrap();\n    println!(\"cargo:rustc-env=MADE=x\");\n}\n";
+    fs::write(root.join("app/build.rs"), script).unwrap();
+    fs::create_dir_all(root.join("tools")).unwrap();
+    fs::write(root.join("tools/gen"), "one\n").unwrap();
+    fs::write(
+        root.join("app/src/main.rs"),
+        "fn main() {\n    println!(\"{} {}\", helper::name(), include_str!(concat!(env!(\"OUT_DIR\"), \"/made.txt\")));\n}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn what_the_build_tool_does_not_notice_builds_everything_again() {
+    let mut f = Fixture::new(generating);
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    assert_eq!(f.program(), "first one");
+
+    // What a script wrote for the program.
+    let mut stack = vec![f.own_output()];
+    while let Some(folder) = stack.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.ends_with("made.txt") {
+                let when = fs::metadata(&path).unwrap().modified().unwrap();
+                fs::write(&path, "bad").unwrap();
+                set_time(&path, when);
+            }
+        }
+    }
+    let report = f.build();
+    assert!(emptied(&report), "{report:?}");
+    assert_eq!(f.program(), "first one");
+
+    // A file the script takes without telling Cargo.
+    f.write("tools/gen", "two\n");
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert!(emptied(&report), "{report:?}");
+    assert_eq!(f.program(), "first two");
+
+    // A source whose time did not move forward.
+    let lib = f.root.join("helper/src/lib.rs");
+    let when = fs::metadata(&lib).unwrap().modified().unwrap();
+    let text = fs::read_to_string(&lib).unwrap();
+    f.write("helper/src/lib.rs", &text.replace("first", "other"));
+    set_time(&lib, when);
+    let report = f.build();
+    assert!(emptied(&report), "{report:?}");
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(f.program(), "other two");
+
+    // An ordinary edit takes over what it can.
+    f.write("helper/src/lib.rs", &text.replace("first", "third"));
+    let report = f.build();
+    assert!(!emptied(&report) && !report.fresh, "{report:?}");
+    assert_eq!(f.program(), "third two");
+}
+
+/// A library of the project that only the linker reads.
+#[cfg(unix)]
+#[test]
+fn a_changed_library_of_the_project_is_linked_again() {
+    fn native(root: &Path, value: u32) {
+        let c = root.join("native.c");
+        fs::write(&c, format!("int nat(void) {{ return {value}; }}\n")).unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let done = std::process::Command::new(program)
+                .args(args)
+                .current_dir(root)
+                .status();
+            assert!(done.unwrap().success());
+        };
+        run("cc", &["-c", "native.c", "-o", "native.o"]);
+        run("ar", &["rc", "libnat.a", "native.o"]);
+    }
+    let mut f = Fixture::new(|root| {
+        native(root, 1);
+        fs::write(
+            root.join("app/build.rs"),
+            "fn main() {\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    println!(\"cargo:rustc-link-search=native={}/..\", std::env::var(\"CARGO_MANIFEST_DIR\").unwrap());\n    println!(\"cargo:rustc-link-lib=static=nat\");\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/src/main.rs"),
+            "unsafe extern \"C\" {\n    fn nat() -> i32;\n}\nfn main() {\n    println!(\"{}\", unsafe { nat() });\n}\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    assert_eq!(f.program(), "1");
+    native(&f.root, 2);
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert!(emptied(&report), "{report:?}");
+    assert_eq!(f.program(), "2");
+}
+
+/// After the comparison, while the build runs: nothing is said about the
+/// program, and nothing of it is used again.
+#[test]
+fn a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt() {
+    let beside = |root: &Path, name: &str| root.parent().unwrap().join(name);
+    let mut f = Fixture::new(|root| {
+        // Runs whenever a file of `app` changed.
+        fs::write(beside(root, "GO"), "").unwrap();
+        fs::write(
+            root.join("app/build.rs"),
+            "fn main() {\n    let app = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    let at = |name: &str| format!(\"{app}/../../{name}\");\n    std::fs::write(at(\"RUNS\"), \"\").unwrap();\n    while !std::path::Path::new(&at(\"GO\")).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(5));\n    }\n    println!(\"cargo:rustc-env=MADE=x\");\n}\n",
+        )
+        .unwrap();
+    });
+    let (runs, go) = (beside(&f.root, "RUNS"), beside(&f.root, "GO"));
+    f.approve();
+    let first = f.build();
+    assert_eq!(state(&first), ProgramState::Current, "{first:?}");
+
+    fs::remove_file(&runs).unwrap();
+    fs::remove_file(&go).unwrap();
+    let main = fs::read_to_string(f.root.join("app/src/main.rs")).unwrap();
+    f.write("app/src/main.rs", &format!("{main}// more\n"));
+    let build = f.start();
+    wait(&mut f.ide, "the script", |_| runs.exists());
+    let deps = f.own_output().join("debug/deps");
+    let library = fs::read_dir(deps)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "rlib"))
+        .unwrap();
+    // The same bytes again: the build may have read others in between.
+    let bytes = fs::read(&library).unwrap();
+    let when = fs::metadata(&library).unwrap().modified().unwrap();
+    fs::write(&library, &bytes[..bytes.len() / 2]).unwrap();
+    if cfg!(unix) {
+        fs::write(&library, &bytes).unwrap();
+    }
+    set_time(&library, when);
+    fs::write(&go, "").unwrap();
+    let report = f.end(build);
+    assert_eq!(
+        report.took_over.as_deref(),
+        Some("earlier results, which nothing else had touched"),
+        "{report:?}"
+    );
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+    if cfg!(unix) {
+        assert_eq!(report.state, "built", "{report:?}");
+        let why = &report.program.as_ref().unwrap().reason;
+        assert!(why.contains("while the program was built"), "{why}");
+    }
+    let next = f.build();
+    assert!(emptied(&next), "{next:?}");
+    assert_eq!(state(&next), ProgramState::Current, "{next:?}");
+}
+
+/// The debugger starts what the agent built, and not the person's program
+/// of the same configuration.
+#[test]
+#[ignore = "requires lldb-dap"]
+fn the_agent_debugs_the_program_it_built() {
+    let main = "shape::answer!();\nfn main() {\n    println!(\"{} {} in {}\", helper::name(), answer(), std::env::current_dir().unwrap().display());\n}\n";
+    let mut f = Fixture::new(|root| fs::write(root.join("app/src/main.rs"), main).unwrap());
+    f.approve();
+    assert_eq!(f.build().state, "built");
+    // Theirs is another program, or there is none.
+    let theirs = f.root.join("target/debug");
+    fs::create_dir_all(&theirs).unwrap();
+    f.write(
+        &format!("target/debug/app{}", std::env::consts::EXE_SUFFIX),
+        "not a program",
+    );
+    for expected in [theirs.clone(), f.root.clone()] {
+        // The debugger's version is found out first.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let debug = loop {
+            match f.ide.agent_debug_launch(&f.cx, "app") {
+                Ok(id) => break id,
+                Err(why) => {
+                    let why = refusal::<()>(Err(why));
+                    assert!(why.contains("still being checked"), "{why}");
+                    assert!(Instant::now() < deadline, "{why}");
+                }
+            }
+            f.ide.poll(Instant::now());
+            f.ide.wait_for_background(Duration::from_millis(5));
+        };
+        let mut said = String::new();
+        wait(&mut f.ide, "its end", |ide| {
+            let Some(s) = ide.debug_session_by_id(debug) else {
+                return true;
+            };
+            said = s.console().map(|l| l.text.as_str()).collect();
+            !s.state().is_live()
+        });
+        let expected = format!("first 42 in {}", expected.display());
+        assert!(said.contains(&expected), "{said}");
+        fs::remove_dir_all(f.root.join("target")).ok();
+    }
 }
