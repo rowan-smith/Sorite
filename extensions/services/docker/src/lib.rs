@@ -16,6 +16,7 @@ mod place;
 mod reach;
 mod registry;
 mod runs;
+mod stats;
 mod stores;
 mod tree;
 mod version;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 
 use ide_contracts::services::{
     ChangeSink, ConnectionContext, ConnectionInfo, ExecRequest, LineSink, OperationSink, RunBegun,
-    ServiceProvider,
+    SampleSink, ServiceProvider,
 };
 use ide_contracts::{
     ActionNeeds, CallContext, Cell, ChildrenPage, ChildrenRequest, ContractError, Detail,
@@ -457,6 +458,16 @@ impl ServiceProvider for Docker {
             }
             _ => Err(ContractError::Unsupported),
         }
+    }
+
+    fn sample(
+        &self,
+        cx: &CallContext,
+        to: &ConnectionContext,
+        nodes: &[NodeId],
+        samples: &SampleSink,
+    ) -> Result<(), ContractError> {
+        stats::sample(cx, to, &self.reading, nodes, samples)
     }
 
     fn watch(

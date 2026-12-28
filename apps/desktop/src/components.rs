@@ -1274,22 +1274,10 @@ pub fn grid(
             }
         });
     }
-    // Header.
-    ui.horizontal(|ui| {
-        // The cells below have no gaps between them either.
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (title, w) in columns {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(*w, row_h), Sense::hover());
-            ui.painter().text(
-                rect.left_center() + egui::vec2(t.spacing.s, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                egui::TextStyle::Body.resolve(ui.style()),
-                c.strong,
-            );
-        }
-    });
-    egui::ScrollArea::both()
+    // The headings stay above the cells and move sideways with them.
+    let room = egui::vec2(ui.available_width(), row_h);
+    let (head, _) = ui.allocate_exact_size(room, Sense::hover());
+    let scrolled = egui::ScrollArea::both()
         .id_salt(("grid", id))
         .auto_shrink(false)
         .show_viewport(ui, |ui, viewport| {
@@ -1327,6 +1315,18 @@ pub fn grid(
                 }
             }
         });
+    let mut x = head.left() - scrolled.state.clamped_offset().x;
+    for (title, w) in columns {
+        let of = egui::Rect::from_min_size(egui::pos2(x, head.top()), egui::vec2(*w, row_h));
+        ui.painter_at(of.intersect(head)).text(
+            of.left_center() + egui::vec2(t.spacing.s, 0.0),
+            egui::Align2::LEFT_CENTER,
+            title,
+            egui::TextStyle::Body.resolve(ui.style()),
+            c.strong,
+        );
+        x += w;
+    }
 }
 
 /// A small chart of one series over time, oldest on the left, from zero

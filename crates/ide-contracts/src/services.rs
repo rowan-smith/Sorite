@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use crate::runtime::CallContext;
+use crate::runtime::{CallContext, CancelToken};
 use crate::wire::{
     ActionNeeds, ChildrenPage, ChildrenRequest, ContractError, Detail, LineLevel,
     MAX_CHANGED_NODES, NodeId, OperationEnd, ProgramCall, ResourceNode, RunPlan, RunRequest,
@@ -195,6 +195,9 @@ pub struct ExecRequest {
     /// in. Since 1.6.
     pub sign_in: Option<String>,
     pub output: ExecOutput,
+    /// Ends this program and not the call, which then answers
+    /// [`ContractError::Cancelled`] for it. Since 1.8.
+    pub stop: Option<CancelToken>,
 }
 
 impl ExecRequest {
@@ -205,6 +208,7 @@ impl ExecRequest {
             body: None,
             sign_in: None,
             output: ExecOutput::Collect,
+            stop: None,
         }
     }
 }

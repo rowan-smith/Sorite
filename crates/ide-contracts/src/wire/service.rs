@@ -17,7 +17,7 @@ use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
 /// Its version in this build.
-pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 7);
+pub const SERVICES_VERSION: ContractVersion = ContractVersion::new(1, 8);
 
 /// Longest node id, in bytes.
 pub const MAX_NODE_ID: usize = 256;

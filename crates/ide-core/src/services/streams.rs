@@ -47,7 +47,7 @@ const MAX_LINE: usize = 2000;
 /// Measurements kept of one series.
 pub const MAX_SAMPLES: usize = 120;
 /// Series of one connection.
-pub const MAX_SERIES: usize = 32;
+pub const MAX_SERIES: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
@@ -490,6 +490,16 @@ impl ServicesState {
         if c.sampler.as_ref().map_or(&[][..], |s| &s.nodes) == wanted {
             return;
         }
+        // What stays on screen keeps its past.
+        let series = self
+            .connections
+            .get_mut(&id)
+            .and_then(|c| c.sampler.as_mut())
+            .map(|s| std::mem::take(&mut s.series))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|((node, _), _)| wanted.contains(node))
+            .collect();
         self.stop_measuring(id);
         cx.mark(Invalidation::ServiceSamples { connection: id });
         if wanted.is_empty() {
@@ -511,7 +521,7 @@ impl ServicesState {
                 nodes: wanted,
                 live: live.ok(),
                 sink,
-                series: BTreeMap::new(),
+                series,
                 ended,
             });
         }

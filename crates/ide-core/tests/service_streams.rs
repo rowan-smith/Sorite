@@ -375,6 +375,29 @@ fn measuring_runs_only_while_a_chart_is_shown() {
     );
 }
 
+/// DS-017: a second chart on screen does not empty the first one.
+#[test]
+fn what_stays_on_screen_keeps_its_past() {
+    let mut f = fixture();
+    let c = f.c;
+    let control = Arc::clone(&f.control);
+    let kept = |ide: &Ide, node: &str| {
+        let series = ide.service_measured(c, &id(node)).series;
+        series.first().map_or(0, |s| s.samples.len())
+    };
+    f.ide.service_measure(c, &[id("workers/0")]);
+    f.wait("the sampler", |_| control.samplers() == 1);
+    for _ in 0..5 {
+        f.control.measure();
+    }
+    f.wait("five", |ide| kept(ide, "workers/0") == 5);
+    f.ide
+        .service_measure(c, &[id("workers/0"), id("workers/1")]);
+    assert_eq!(kept(&f.ide, "workers/0"), 5);
+    f.ide.service_measure(c, &[id("workers/1")]);
+    assert_eq!(kept(&f.ide, "workers/0"), 0, "out of sight");
+}
+
 #[test]
 fn a_measurement_marks_the_charts_only() {
     let mut f = fixture();

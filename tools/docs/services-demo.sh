@@ -43,11 +43,12 @@ if [ "$1" = down ]; then
   exit
 fi
 # With a number it ends with it; without one it writes a few lines and
-# waits to be stopped.
+# works a little until it is stopped.
 cat > "$work/app.c" <<'C'
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 static void end(int s) { (void)s; _exit(0); }
 int main(int n, char **a) {
@@ -62,7 +63,15 @@ int main(int n, char **a) {
   usleep(20000);
   puts("GET /prices 200 3 ms");
   fflush(stdout);
-  for (;;) pause();
+  /* A little work that comes and goes, and memory that grows to 24 MiB. */
+  static char kept[24 << 20];
+  size_t used = 0;
+  for (unsigned round = getpid();; round++) {
+    volatile unsigned n = (round / 20 % 5) * 1500000u;
+    while (n) n--;
+    if (used < sizeof kept) memset(kept + used, 1, 65536), used += 65536;
+    usleep(50000);
+  }
 }
 C
 cc -static -o "$work/root/app" "$work/app.c"

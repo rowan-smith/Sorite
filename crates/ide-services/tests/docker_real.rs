@@ -569,6 +569,117 @@ fn an_idle_connection_is_one_program_that_waits() {
     );
 }
 
+/// Processor time of a program of this computer, in hundredths of a second.
+fn ticks_of(name: &str) -> u64 {
+    let mut sum = 0;
+    for process in std::fs::read_dir("/proc").unwrap().flatten() {
+        let stat = std::fs::read_to_string(process.path().join("stat")).unwrap_or_default();
+        if !stat.contains(&format!("({name})")) {
+            continue;
+        }
+        let after = stat.rsplit(')').next().unwrap();
+        let numbers: Vec<&str> = after.split_whitespace().collect();
+        sum += [11, 12]
+            .iter()
+            .filter_map(|i| numbers.get(*i)?.parse::<u64>().ok())
+            .sum::<u64>();
+    }
+    sum
+}
+
+/// DS-017: what a real container uses, one program for all that is on
+/// screen, and none a moment after it is hidden.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn a_busy_container_is_measured_only_while_it_is_shown() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    // In a process of its own: programs of other tests would be counted.
+    const ALONE: &str = "SORITE_TEST_DOCKER_STATS_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_busy_container_is_measured_only_while_it_is_shown"])
+            .args(["--exact", "--ignored", "--nocapture"])
+            .env(ALONE, "1")
+            .status()
+            .unwrap();
+        assert!(ended.success());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let made = Made::new("stats");
+    let image = made.shell_image(&base);
+    let busy = made.runs(&image, "busy", &[], "while :; do :; done");
+    let calm = made.runs(&image, "calm", &[], "sleep 600");
+    let mut ide = session(&base);
+    let c = open(&mut ide, &busy);
+    let measuring = || {
+        let all = started_here();
+        all.into_iter()
+            .filter(|(_, line, ..)| line.contains("container stats"))
+            .collect::<Vec<_>>()
+    };
+    let newest = |ide: &Ide, node: &NodeId, metric: &str| {
+        let all = ide.service_measured(c, node).series;
+        let one = all.into_iter().find(|s| s.metric == metric)?;
+        one.samples.last().copied()
+    };
+    assert!(measuring().is_empty(), "nobody looks");
+    let both = [busy.clone(), calm.clone()];
+    ide.service_measure(c, &both);
+    wait(&mut ide, "the figures", |ide| {
+        newest(ide, &busy, "cpu").is_some_and(|v| v > 20.0)
+            && newest(ide, &calm, "cpu").is_some_and(|v| v < 20.0)
+    });
+    assert!(newest(&ide, &busy, "memory").is_some_and(|v| v > 0.0));
+    assert!(newest(&ide, &busy, "processes").is_some_and(|v| v >= 1.0));
+
+    // What it costs while it is shown.
+    let samples = |ide: &Ide| ide.service_measured(c, &busy).series[0].samples.len();
+    let (count, engine) = (samples(&ide), ticks_of("dockerd"));
+    let before = measuring();
+    assert_eq!(before.len(), 1, "one for both");
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_secs(10) {
+        ide.poll(Instant::now());
+        ide.service_measure(c, &both);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after = measuring();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].0, before[0].0, "the same one");
+    let told = samples(&ide) - count;
+    println!(
+        "two containers for 10 s: {told} rounds, program {} ms of processor time and {:.1} MiB, engine {} ms",
+        (after[0].2 - before[0].2) * 10,
+        after[0].3 as f64 / 1024.0,
+        (ticks_of("dockerd") - engine) * 10
+    );
+    assert!((5..=12).contains(&told), "{told}");
+
+    // Hidden: gone within one interval, and the engine is not asked.
+    let hidden = Instant::now();
+    ide.service_measure(c, &[]);
+    while !measuring().is_empty() {
+        assert!(hidden.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    println!("ended {:?} after it was hidden", hidden.elapsed());
+    let engine = ticks_of("dockerd");
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_secs(10) {
+        ide.poll(Instant::now());
+        assert!(measuring().is_empty());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!(
+        "hidden for 10 s: engine {} ms",
+        (ticks_of("dockerd") - engine) * 10
+    );
+}
+
 /// A restart of the engine, where the machine lets the test do that:
 /// `SORITE_TEST_DOCKER_RESTART` is a program that restarts it.
 #[test]

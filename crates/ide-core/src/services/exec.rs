@@ -553,7 +553,8 @@ impl Broker {
             .deadline
             .map(|d| d.saturating_duration_since(Instant::now()));
         // The last look before a process exists.
-        if self.cancel.is_cancelled() {
+        let stopped = request.stop.unwrap_or_default();
+        if self.cancel.is_cancelled() || stopped.is_cancelled() {
             return Err(ContractError::Cancelled);
         }
         let mut handle = self.supervisor.spawn(spec, None).map_err(|e| failed(&e))?;
@@ -565,15 +566,17 @@ impl Broker {
         });
         let watcher = handle.watcher();
         let handle = Arc::new(Mutex::new(handle));
-        let stop: Weak<Mutex<ProcessHandle>> = Arc::downgrade(&handle);
-        self.cancel.on_cancel(move || {
-            if let Some(handle) = stop.upgrade() {
-                handle
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .terminate(GRACE);
-            }
-        });
+        for token in [&self.cancel, &stopped] {
+            let stop: Weak<Mutex<ProcessHandle>> = Arc::downgrade(&handle);
+            token.on_cancel(move || {
+                if let Some(handle) = stop.upgrade() {
+                    handle
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .terminate(GRACE);
+                }
+            });
+        }
         if let Some((mut pipe, value)) = writer {
             // On its own: a program that does not read must not hold the
             // call past its cancellation.
@@ -602,7 +605,7 @@ impl Broker {
         };
         // Everything it wrote, unless something it left behind holds on.
         let _ = ended.recv_timeout(LAST_OUTPUT);
-        if self.cancel.is_cancelled() {
+        if self.cancel.is_cancelled() || stopped.is_cancelled() {
             return Err(ContractError::Cancelled);
         }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {

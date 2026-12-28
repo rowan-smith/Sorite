@@ -807,6 +807,11 @@ impl Reading {
         lists.kept.take_if(|k| k.connection == connection);
     }
 
+    /// Grows with every change.
+    pub fn changes(&self) -> u64 {
+        self.lists().changes
+    }
+
     fn lists(&self) -> MutexGuard<'_, Lists> {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }

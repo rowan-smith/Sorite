@@ -4376,6 +4376,15 @@ fn containers(h: &mut Harness<'static, SoriteApp>, theme: &str) {
     });
     settle(h);
     shoot(h, "guides/services/logs", theme);
+    // A project with its services: a table of each and charts of the sum.
+    h.state_mut().services.view.tab = DetailTab::Measurements;
+    choose(h, "shop");
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < std::time::Duration::from_secs(45) {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    shoot(h, "guides/services/measurements", theme);
     h.state_mut().services.view.tab = DetailTab::Details;
 
     choose(h, "shop-migrate-1");

@@ -21,6 +21,7 @@ use ide_core::services::{
 
 use super::declarative::cell_text;
 use super::service_fields::{FieldsForm, Purpose};
+use super::service_log;
 
 /// A row's identity: a connection, or a resource of one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -34,6 +35,13 @@ impl RowKey {
     pub fn node(&self) -> Option<&NodeId> {
         self.path.last()
     }
+}
+
+/// What rows under a resource use now, as a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
 }
 
 /// What a row stands for.
@@ -202,7 +210,12 @@ impl ServicesView {
                         Err(err) => self.stream_refused = Some(refusal(&err)),
                     }
                 }
-                DetailTab::Measurements => measured = Some((key.connection, node.clone())),
+                DetailTab::Measurements => {
+                    let below = self.measured_rows(ide, &key);
+                    let below = below.iter().filter_map(|r| r.key.node().cloned());
+                    let nodes: Vec<NodeId> = Some(node.clone()).into_iter().chain(below).collect();
+                    measured = Some((key.connection, nodes));
+                }
             }
         }
         ide.service_streams_shown(&self.stream.into_iter().collect());
@@ -210,9 +223,70 @@ impl ServicesView {
             let nodes = measured
                 .as_ref()
                 .filter(|(id, _)| *id == c.id)
-                .map(|(_, n)| std::slice::from_ref(n));
+                .map(|(_, nodes)| nodes.as_slice());
             ide.service_measure(c.id, nodes.unwrap_or_default());
         }
+    }
+
+    /// The rows directly under this one that have measurements.
+    fn measured_rows(&self, ide: &Ide, key: &RowKey) -> Vec<&Row> {
+        let connections = ide.service_connections();
+        let Some(c) = connections.iter().find(|c| c.id == key.connection) else {
+            return Vec::new();
+        };
+        let has = |kind: &String| c.kind.metrics.iter().any(|m| m.kinds.contains(kind));
+        let depth = key.path.len();
+        self.rows
+            .iter()
+            .filter(|r| {
+                r.key.connection == key.connection
+                    && r.key.path.len() == depth + 1
+                    && r.key.path.starts_with(&key.path)
+                    && r.selectable()
+                    && r.resource_kind.as_ref().is_some_and(has)
+            })
+            .collect()
+    }
+
+    /// What each of the rows under this one uses now: the columns, and a
+    /// line for each. `None` when there are none.
+    pub fn measured_below(&self, ide: &Ide, key: &RowKey) -> Option<Measured> {
+        let rows = self.measured_rows(ide, key);
+        let connections = ide.service_connections();
+        let c = connections.iter().find(|c| c.id == key.connection)?;
+        let kinds: BTreeSet<&String> = rows
+            .iter()
+            .filter_map(|r| r.resource_kind.as_ref())
+            .collect();
+        let metrics: Vec<_> = c
+            .kind
+            .metrics
+            .iter()
+            .filter(|m| m.kinds.iter().any(|k| kinds.contains(k)))
+            .collect();
+        (!rows.is_empty()).then(|| Measured {
+            columns: Some("Name".to_owned())
+                .into_iter()
+                .chain(metrics.iter().map(|m| m.title.clone()))
+                .collect(),
+            rows: rows
+                .iter()
+                .map(|r| {
+                    let view = r.key.node().map(|n| ide.service_measured(c.id, n));
+                    let now = |id: &str| {
+                        let series = view.iter().flat_map(|v| &v.series);
+                        series
+                            .filter(|s| s.metric == id)
+                            .find_map(|s| Some(service_log::amount(s.unit, *s.samples.last()?)))
+                            .unwrap_or_default()
+                    };
+                    Some(r.label.clone())
+                        .into_iter()
+                        .chain(metrics.iter().map(|m| now(&m.id)))
+                        .collect()
+                })
+                .collect(),
+        })
     }
 
     /// The tabs of the chosen resource, by what its kind declares.
@@ -1098,6 +1172,38 @@ mod tests {
         let group = f.at("Stores");
         f.view.pick(group, Pick::Only);
         assert!(f.view.offers(&f.ide, ActionPlacement::Toolbar).is_empty());
+    }
+
+    /// DS-017.
+    #[test]
+    fn each_row_below_has_its_figures_in_a_table() {
+        let mut f = fixture();
+        f.wait("groups", |r| r.len() == 4);
+        f.toggle("Workers");
+        f.wait("workers", |r| r.contains(&"    mailer".into()));
+        f.view.rows(&f.ide);
+        let at = f.at("Workers");
+        let group = f.view.built()[at].key.clone();
+        let table = f.view.measured_below(&f.ide, &group).unwrap();
+        assert_eq!(table.columns, ["Name", "Processor", "Memory"]);
+        assert!(table.rows.iter().any(|r| *r == ["mailer", "", ""]));
+        // A worker has nothing under it.
+        let at = f.at("mailer");
+        let mailer = f.view.built()[at].key.clone();
+        assert_eq!(f.view.measured_below(&f.ide, &mailer), None);
+        f.ide
+            .service_measure(mailer.connection, &[mailer.node().unwrap().clone()]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            f.control.measure();
+            f.ide.poll(Instant::now());
+            let table = f.view.measured_below(&f.ide, &group).unwrap();
+            let row = table.rows.iter().find(|r| r[0] == "mailer").unwrap();
+            if row[2].ends_with(" MiB") && row[1].ends_with('%') {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{row:?}");
+        }
     }
 
     #[test]

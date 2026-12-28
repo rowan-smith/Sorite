@@ -4,7 +4,7 @@ title: Docker
 
 # Docker
 
-Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs, open a terminal in them, start a Compose project from its file, build images, and exchange them with a registry. Volumes and networks can only be looked at so far.
+Connect Sorite to the Docker engine on your computer. The Services window then shows its Compose projects, containers, images, volumes and networks, and follows what happens to them. You can start, stop and remove containers, read their logs, open a terminal in them, start a Compose project from its file, build images, and exchange them with a registry. While you look at a container or a project, you see what it uses.
 
 You need Docker 25 or later: the `docker` program and an engine, such as Docker Engine or Docker Desktop. Sorite uses the program that is installed and brings none of its own. For Compose projects it needs Docker Compose too, and for building images Docker Buildx. Both come with Docker Desktop, and with the packages `docker-compose-plugin` and `docker-buildx-plugin`.
 
@@ -95,6 +95,24 @@ Choose the **Logs** tab. It starts with the last 2,000 lines and goes on while i
 ![The Logs tab of shop-api-1 with times. A line about a failed request is red.](/img/docs/guides/services/logs-dark.png)
 
 Logs can hold secrets. Sorite hides those it recognises, such as private keys and tokens of well-known services, and cannot know the others.
+
+### See what it uses {#measurements}
+
+Choose the **Measurements** tab of a running container, a Compose service or a whole project. Each chart covers about the last two minutes, with the value now and the range in words above it.
+
+![The Measurements tab of the project shop: a table with the processor time and memory of api, db, migrate and web, and charts of the sums below it.](/img/docs/guides/services/measurements-dark.png)
+
+| Chart | What it says |
+|---|---|
+| **Processor** | 100% is one processor core. A container that keeps two cores busy shows 200% |
+| **Memory** | What the container uses now, as Docker counts it |
+| **Network received so far**, **Network sent so far** | Totals since the container started |
+| **Disk read so far**, **Disk written so far** | Totals since the container started |
+| **Processes** | Processes and threads |
+
+A service or a project shows the sum of its containers. When you open it in the tree, a table compares what is directly under it. The table can be scrolled sideways.
+
+Docker is asked only while this tab is open. When you leave it or hide the window, the measuring ends and the charts are forgotten.
 
 ### Open a terminal
 
@@ -386,6 +404,9 @@ Docker is a bundled extension. Turn it off in **Extensions**: its connections en
 - While Docker signs in, it writes the password into a folder that only you can open. Sorite deletes the folder with the call.
 - You type the name of a container to connect. There is no list to choose from yet.
 - A new volume has no options and a new network is a `bridge`. Use the `docker` program for others.
+- Network and disk are totals, not speeds. Docker rounds them, so a speed worked out from them would be wrong.
+- At most 300 containers are measured at once. Sorite says so when a project has more.
+- When Docker stops answering while you measure, open the tab again.
 - A run configuration has no terminal: a program that asks questions cannot be answered. Open a terminal in the container instead.
 - A run configuration cannot run a command in a container that is already there.
 - When Sorite itself ends while something runs, it is not removed afterwards. Look for the label `dev.sorite.run`.

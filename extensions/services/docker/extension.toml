@@ -440,6 +440,50 @@ id = "logs"
 title = "Logs"
 kinds = ["container", "container-paused", "container-stopped", "project", "project-file", "compose-service", "service-file"]
 
+# Docker counts the network and the disk from the start of a container and
+# rounds the totals, so no speed can be told from them.
+[[contributes.services.metrics]]
+id = "cpu"
+title = "Processor"
+unit = "percent"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "memory"
+title = "Memory"
+unit = "bytes"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "received"
+title = "Network received so far"
+unit = "bytes"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "sent"
+title = "Network sent so far"
+unit = "bytes"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "read"
+title = "Disk read so far"
+unit = "bytes"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "written"
+title = "Disk written so far"
+unit = "bytes"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
+[[contributes.services.metrics]]
+id = "processes"
+title = "Processes"
+unit = "count"
+kinds = ["container", "container-paused", "project", "project-file", "compose-service", "service-file"]
+
 [[contributes.services.files]]
 id = "compose"
 title = "Compose file"
@@ -733,6 +777,13 @@ id = "network-disconnect"
 words = ["network", "disconnect"]
 classes = ["operate"]
 refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--force", "-f"]
+
+# Without a name it would measure every container.
+[[contributes.services.program.commands]]
+id = "stats"
+words = ["container", "stats", "--no-trunc"]
+classes = ["inspect"]
+refuse = ["--config", "--host", "-H", "--context", "-c", "--tls", "--tlscacert", "--tlscert", "--tlskey", "--tlsverify", "--all", "-a"]
 
 [[contributes.services.program.commands]]
 id = "events"

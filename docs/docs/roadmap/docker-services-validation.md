@@ -1352,3 +1352,66 @@ The open findings go on in these packages:
 | Engines on Windows and macOS, Docker Desktop | DS-021, and FINAL-000 for physical machines |
 
 Phase 4H and the independent work on the extension runtime go on meanwhile. Remote engines and Docker for agents keep their own gates (DS-019, AG-016).
+
+## DS-017: Resource statistics {#ds-017}
+
+Done on 2026-12-28 on Linux. What people see is in the [Docker guide](../guides/docker.md#measurements).
+
+![The Measurements tab of a Compose project: a table of its services and charts of the sums.](/img/docs/guides/services/measurements-dark.png)
+
+### What changed {#ds-017-changes}
+
+| Where | What |
+|---|---|
+| `extensions/services/docker/src/stats.rs`, `extension.toml` | Seven metrics for containers, Compose services and projects, from one `docker container stats` |
+| `crates/ide-contracts`, `crates/ide-core/src/services/exec.rs` | Services contract 1.8: a provider can end one program without ending its call |
+| `crates/ide-core/src/services/streams.rs` | What stays on screen keeps its samples when something is added; 128 series for a connection instead of 32 |
+| `crates/ide-workbench`, `apps/desktop` | A table of what is directly under the chosen resource |
+| `apps/desktop/src/components.rs` | Headings of a wide table stay in their room and move with the cells |
+
+No new dependency, no new process boundary and no unsafe code. AI is given no measurements.
+
+### Decisions {#ds-017-decisions}
+
+- **Totals and no speeds for network and disk.** Docker writes them rounded to three digits (`1.23GB`). A speed worked out from that is 0 for a long time and then a jump that never happened.
+- **A value nobody measured is left out.** Docker writes `--` for a container that is gone. The first processor value of a program is also left out when it is 0: Docker needs two readings and writes 0 before.
+- **A stopped container counts as 0** in the sum of its project, and stays in the list: when it starts again, the same program goes on (tried). Another program is started only when a container was made or removed. Changes elsewhere in the engine cost at most one list a second.
+- **Never without an id.** Without one, `docker container stats` measures everything. A project without containers starts no program.
+- **At most 300 containers.** Their ids become arguments. Beyond that Sorite says so and does not show a sum of some.
+
+### Found on the way {#ds-017-found}
+
+**Headings of a wide table pushed the details over the tree beside them.** The first screenshot with a real project showed it. It concerned every table that is wider than its room, also in **Details**. The headings also stayed where they were when the cells were scrolled sideways. `a_wide_table_stays_in_its_room_and_its_headings_move_with_the_cells` checks both. The recorded scene of the Services window changed with it: its details now have the half of the window they were meant to have.
+
+### Measurements {#ds-017-measurements}
+
+Linux VM (4 cores), Docker Engine 29.9.3, development build, nothing else in the engine. Two containers, one of them busy, for 10 s; three runs of `a_busy_container_is_measured_only_while_it_is_shown`.
+
+| | Shown | Hidden |
+|---|---|---|
+| Rounds of figures | 9, 9, 9 | none |
+| Programs that measure | 1 | 0 |
+| Processor time of that program | 20, 10, 20 ms | |
+| Its memory | 20.8 to 20.9 MiB | |
+| Processor time of the engine | 20, 10, 10 ms | 0, 10, 0 ms |
+| From hiding to the end of the program | 0.8 to 1.2 ms | |
+
+The system counts processor time in steps of 10 ms, so these are close to the smallest that can be seen. `containerd` and the kernel are not in them.
+
+An idle connection without a view of measurements is as in [DS-008](#ds-008): one program that waits, 0 ms in 10 s (`an_idle_connection_is_one_program_that_waits`).
+
+### Requirements {#ds-017-requirements}
+
+| Requirement | Evidence |
+|---|---|
+| Only what is shown, one program for each connection (R5.1) | `containers_are_measured_only_while_they_are_shown` with a stand-in, `a_busy_container_is_measured_only_while_it_is_shown` with the real engine |
+| Sampling stops within one interval of hiding | The same; about 1 ms |
+| Charts and a table (R3) | `each_row_below_has_its_figures_in_a_table`, `charts_say_what_they_show_and_measure_only_while_shown`, the picture above |
+| Sums of a service, and `--` | `a_round_is_told_once_a_second_with_the_sum_of_a_service` |
+| Why nothing is measured | `what_cannot_be_measured_says_why` |
+
+### Limits {#ds-017-limits}
+
+- When the engine stops answering, the measuring ends with Docker's words and does not begin again by itself.
+- Containers without a network were tried, so network totals other than 0 come from the stand-in only.
+- **Not verified:** engines on Windows and macOS, Docker Desktop, Windows containers (which count differently), a screen reader, physical machines (DS-021, FINAL-000).

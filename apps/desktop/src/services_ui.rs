@@ -31,7 +31,7 @@ pub(crate) struct ServicesUi {
     pub(crate) view: ServicesView,
     revealed: Revealed,
     /// The current cell of each table of the shown details.
-    cells: std::collections::HashMap<usize, (usize, usize)>,
+    pub(super) cells: std::collections::HashMap<usize, (usize, usize)>,
     /// The stream on screen.
     pub(crate) log: super::service_streams_ui::LogUi,
     pub(crate) connections: super::service_connections_ui::ConnectionsUi,
@@ -912,23 +912,14 @@ fn sections(
                             }
                         }
                         DetailSection::Table { columns, rows, .. } => {
-                            let width = (ui.available_width() / columns.len().max(1) as f32)
-                                .max(t.sizes.field_narrow);
-                            let columns: Vec<(&str, f32)> =
-                                columns.iter().map(|c| (c.as_str(), width)).collect();
-                            let shown = rows.len().min(TABLE_ROWS) as f32 + 1.0;
-                            let height = shown * (t.sizes.row + ui.spacing().item_spacing.y)
-                                + t.sizes.scrollbar;
-                            ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
-                                components::grid(
-                                    ui,
-                                    title,
-                                    &columns,
-                                    rows.len(),
-                                    state.cells.entry(s).or_default(),
-                                    |r, col| rows[r].get(col).map(cell_text).unwrap_or_default(),
-                                );
-                            });
+                            table(
+                                ui,
+                                title,
+                                columns,
+                                rows.len(),
+                                state.cells.entry(s).or_default(),
+                                |r, col| rows[r].get(col).map(cell_text).unwrap_or_default(),
+                            );
                         }
                         DetailSection::Text { text, .. } => {
                             let lines: Vec<&str> = text.lines().collect();
@@ -952,6 +943,25 @@ fn sections(
                 said(ui, "Some of this was cut to fit Sorite's limits.", c.muted);
             }
         });
+}
+
+/// A table as high as its rows, up to a limit.
+pub(super) fn table(
+    ui: &mut egui::Ui,
+    title: &str,
+    columns: &[String],
+    rows: usize,
+    current: &mut (usize, usize),
+    cell: impl FnMut(usize, usize) -> String,
+) {
+    let t = style::tokens(ui.ctx());
+    let width = (ui.available_width() / columns.len().max(1) as f32).max(t.sizes.field_narrow);
+    let columns: Vec<(&str, f32)> = columns.iter().map(|c| (c.as_str(), width)).collect();
+    let shown = rows.min(TABLE_ROWS) as f32 + 1.0;
+    let height = shown * (t.sizes.row + ui.spacing().item_spacing.y) + t.sizes.scrollbar;
+    ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+        components::grid(ui, title, &columns, rows, current, cell);
+    });
 }
 
 /// Markdown as text only: no links, no images, no HTML.

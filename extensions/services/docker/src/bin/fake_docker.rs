@@ -213,6 +213,10 @@ fn main() {
             follow(&folder, "logs");
             std::process::exit(0);
         }
+        ("container", "stats") if !folder.join("container-stats.code").exists() => {
+            follow(&folder, "stats");
+            std::process::exit(0);
+        }
         ("container", "exec") => std::process::exit(exec(&folder, &args)),
         _ => {}
     }

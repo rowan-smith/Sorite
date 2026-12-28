@@ -1197,6 +1197,150 @@ fn logs_are_followed_with_their_times_and_their_end_is_told() {
     });
 }
 
+/// One round of `docker container stats` for people, with the codes that
+/// move the cursor back.
+fn round(of: &[(&str, &str, &str)]) -> String {
+    let lines: String = of
+        .iter()
+        .map(|(id, cpu, memory)| {
+            format!(
+                "{{\"id\":\"{id}\",\"cpu\":\"{cpu}\",\"memory\":\"{memory} / 15.71GiB\",\"network\":\"1kB / 2kB\",\"disk\":\"0B / 3MB\",\"processes\":\"2\"}}\u{1b}[K\n"
+            )
+        })
+        .collect();
+    format!("\u{1b}[H{lines}\u{1b}[K\n\u{1b}[J")
+}
+
+/// The newest value of each metric, as `id value`.
+fn newest(ide: &Ide, c: ServiceConnectionId, node: &NodeId) -> Vec<String> {
+    ide.service_measured(c, node)
+        .series
+        .iter()
+        .map(|s| format!("{} {}", s.metric, s.samples.last().unwrap()))
+        .collect()
+}
+
+/// DS-017: one program measures what is on screen, and none when nothing
+/// is.
+#[test]
+fn containers_are_measured_only_while_they_are_shown() {
+    let mut f = fixture();
+    let two =
+        container("a1", "api-1", "running", "shop") + &container("b1", "api-2", "running", "shop");
+    let (_engine, c) = f.with(&two);
+    f.wait("the events", |ide| ide.service_programs_for_test() == 1);
+    assert_eq!(f.count("stats"), 0, "nobody looks");
+
+    let one = node("c:a1");
+    f.says("stats.out", &round(&[("a1", "12.50%", "2MiB")]));
+    f.ide.service_measure(c, std::slice::from_ref(&one));
+    f.wait("its figures", |ide| !newest(ide, c, &one).is_empty());
+    assert_eq!(
+        newest(&f.ide, c, &one),
+        [
+            "cpu 12.5",
+            "memory 2097152",
+            "received 1000",
+            "sent 2000",
+            "read 0",
+            "written 3000000",
+            "processes 2"
+        ]
+    );
+    let args = f.did("stats")[0].clone();
+    assert!(args.contains(&"a1".into()) && !args.contains(&"b1".into()));
+    assert!(!args.iter().any(|a| a == "--all"));
+
+    // A service is the sum of its containers. The container stays on
+    // screen and keeps its past.
+    f.shows(c, "projects", &["shop Running"]);
+    f.shows(c, "p:shop", &["web Running"]);
+    f.shows(c, "s:4:shopweb", &["api-1 Running", "api-2 Running"]);
+    let service = node("s:4:shopweb");
+    f.says(
+        "stats.out",
+        &round(&[("a1", "10.00%", "2MiB"), ("b1", "5.50%", "1MiB")]),
+    );
+    f.ide.service_measure(c, &[service.clone(), one.clone()]);
+    assert!(!newest(&f.ide, c, &one).is_empty(), "kept");
+    f.wait("the sum", |ide| {
+        let got = newest(ide, c, &service);
+        got.starts_with(&["cpu 15.5".into(), "memory 3145728".into()])
+    });
+    f.wait("one program", |ide| ide.service_programs_for_test() == 2);
+
+    // One more container: only then is another program needed.
+    let started = f.did("stats").len();
+    f.happens(&event("container", "die", "b1", "shop"));
+    f.happens(&event("container", "start", "b1", "shop"));
+    f.says(
+        "container.out",
+        &(two + &container("e1", "api-3", "running", "shop")),
+    );
+    f.says(
+        "stats.out",
+        &round(&[
+            ("a1", "10.00%", "2MiB"),
+            ("b1", "5.50%", "1MiB"),
+            ("e1", "1.00%", "1MiB"),
+        ]),
+    );
+    f.happens(&event("container", "create", "e1", "shop"));
+    f.wait("three", |ide| {
+        newest(ide, c, &service).contains(&"memory 4194304".into())
+    });
+    assert_eq!(f.did("stats").len(), started + 1);
+
+    // Out of sight.
+    f.ide.services_shown(false);
+    // Only the one that follows changes goes on for a moment.
+    f.wait("its end", |ide| {
+        ide.service_counts().samplers == 0 && ide.service_programs_for_test() <= 1
+    });
+    assert_eq!(f.did("stats").len(), started + 1);
+    assert!(newest(&f.ide, c, &service).is_empty());
+}
+
+/// Docker's own words say why nothing is measured, and a project without a
+/// container is never the reason to measure all there are.
+#[test]
+fn what_cannot_be_measured_says_why() {
+    let mut f = fixture();
+    let (_engine, c) = f.with(&container("a1", "api", "running", "shop"));
+    f.says("container-stats.code", "1");
+    f.says(
+        "container-stats.err",
+        "Error response from daemon: No such container: a1\n",
+    );
+    let one = node("c:a1");
+    f.ide.service_measure(c, std::slice::from_ref(&one));
+    f.wait("the reason", |ide| {
+        let ended = ide.service_measured(c, &one).ended;
+        ended.is_some_and(|why| why.contains("No such container"))
+    });
+    f.ide.service_measure(c, &[]);
+
+    f.shows(c, "projects", &["shop Running"]);
+    f.says("container.out", "");
+    let calls = f.bin.join("calls");
+    let (project, before) = (node("p:shop"), f.did("stats").len());
+    f.ide.service_measure(c, std::slice::from_ref(&project));
+    let lists = f.count("ls");
+    f.wait("the list", |_| {
+        std::fs::read_to_string(&calls)
+            .unwrap()
+            .matches("\nls\n")
+            .count()
+            > lists
+    });
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(f.did("stats").len(), before);
+}
+
 #[test]
 fn a_terminal_uses_the_best_shell_the_container_has() {
     let mut f = fixture();

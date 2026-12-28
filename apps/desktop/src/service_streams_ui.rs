@@ -11,7 +11,7 @@ use ide_workbench::model::service_log::{self, LogView};
 use ide_workbench::model::services::RowKey;
 
 use super::SoriteApp;
-use super::services_ui::said;
+use super::services_ui::{said, table};
 use crate::components;
 use crate::labels::Labels;
 use crate::style;
@@ -144,6 +144,18 @@ impl SoriteApp {
             .id_salt(("services-measured", key))
             .auto_shrink(false)
             .show(ui, |ui| {
+                if let Some(below) = self.services.view.measured_below(&self.ide, key) {
+                    table(
+                        ui,
+                        "Now",
+                        &below.columns,
+                        below.rows.len(),
+                        // Not a section of the details.
+                        self.services.cells.entry(usize::MAX).or_default(),
+                        |r, column| below.rows[r].get(column).cloned().unwrap_or_default(),
+                    );
+                    ui.add_space(style::spacing(ui.ctx()).m);
+                }
                 for s in &measured.series {
                     let chart = service_log::chart(&s.title, s.unit, &s.samples);
                     components::chart(ui, &chart.text, &s.samples, chart.top, |v| {

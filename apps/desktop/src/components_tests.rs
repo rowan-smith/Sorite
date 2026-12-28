@@ -468,3 +468,43 @@ fn a_long_finding_stays_in_its_panel_and_is_shown_whole_when_pointed_at() {
         assert_eq!(h.query_by_label(&whole).is_some(), cut, "{width} {name}");
     }
 }
+
+/// Found by DS-017: headings of a table wider than its room took the room
+/// of what stands beside it.
+#[test]
+fn a_wide_table_stays_in_its_room_and_its_headings_move_with_the_cells() {
+    let mut cell = (0, 0);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(300.0, 200.0))
+        .build_ui(move |ui| {
+            let room = ui.available_width();
+            let columns: Vec<(&str, f32)> = vec![("Heading", 120.0); 8];
+            crate::components::grid(ui, "Wide", &columns, 3, &mut cell, |r, c| {
+                format!("{r}.{c}")
+            });
+            assert!(ui.min_rect().width() <= room, "{:?}", ui.min_rect());
+        });
+    let headings = |h: &Harness<'_>| -> Vec<f32> {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Heading" => Some(t.pos.x),
+                _ => None,
+            })
+            .collect()
+    };
+    h.run();
+    let before = headings(&h);
+    h.hover_at(egui::pos2(100.0, 60.0));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(-90.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Trackpad,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    let after = headings(&h);
+    assert!(after[0] < before[0], "{before:?} {after:?}");
+}

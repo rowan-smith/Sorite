@@ -55,7 +55,7 @@ flowchart TD
 | **Stream** | A bounded, line-oriented output tied to a node: logs, build output, progress. |
 | **Metric series** | A bounded ring of numeric samples tied to a node: CPU, memory, network. |
 
-## Contract `sorite.services.resources` 1.7
+## Contract `sorite.services.resources` 1.8
 
 Data shapes live in `ide_contracts::wire::service`; the provider trait is a runtime type in `ide_contracts::services`, so a provider crate depends on contract crates only (ADR 0069).
 
@@ -182,6 +182,7 @@ flowchart LR
 - **The environment** is a clean one: only what programs need to start. Nothing Sorite was started with is passed on, so a variable cannot redirect the program.
 - **Secrets** go to the program's input. The provider names the field and never puts the value in an argument.
 - **Bounds.** 512 arguments, 24 KiB in all; 8 MiB of kept output, beyond which the call fails rather than answer with half; 4 programs for one call. Over all connections together, at most 12 programs that read and 8 that change something run at once and further ones wait, within the time of their call; at most 48 follow changes, logs and measurements, and further ones are refused. A program ends with its call: asked first, stopped after 5 seconds. Terminals and runs have limits of their own.
+- **Ending one program and not the call** (since 1.8). `ExecRequest::stop` lets a provider that follows something start its program again with other arguments, for example when a container joined the ones it measures. The run then answers `Cancelled`.
 - **There is no shell**, and a program that ends with an error is an answer for the provider to read.
 
 The same interface can be served by another extension runtime later (ADR 0069).
@@ -346,7 +347,8 @@ flowchart LR
 - **Bounded from the start.** The sink holds as much as a channel does. When the provider writes faster than the session reads, the oldest lines go. They keep their numbers, so a reader sees that lines are missing. The provider is never held up, and never fills memory.
 - **Output channels.** Each stream is the channel `services/<connection>/<stream>`, so it can also be read in the Output window.
 - **Open only while used.** A stream nobody shows stops after 5 seconds. What was read stays, and showing it again starts over. A pinned stream goes on, and keeps its connection.
-- **Measured only while shown.** One call for each connection measures the resources whose charts are on screen. Hiding them ends it at once and forgets the samples. Nothing is sampled for a hidden window.
+- **Measured only while shown.** One call for each connection measures the resources whose charts are on screen. Hiding them ends it at once and forgets the samples. Nothing is sampled for a hidden window. What stays on screen when something is added keeps its past.
+- **What is on screen** is the chosen resource and, in the tree, the rows directly under it that have metrics: at most 128 series for one connection, 120 samples each.
 - **Gone with the connection.** Removing or disconnecting it, or disabling its extension, ends every stream and drops the text.
 - **Cleaned before it is kept.** Terminal codes, control characters and private key blocks are removed, and the secrets Sorite knows or recognises are replaced.
 
@@ -499,7 +501,7 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Logs | stream `logs` | Inspect | `docker container logs --follow --tail <n> --timestamps <id>` |
 | Terminal | action | Execute | `docker container exec --interactive --tty <id> <shell>` in a provider terminal (DS-005) |
 | Create or run with elevated options | action | Execute, elevated | Flags derived from the request (privileged, mounts, devices, host network) |
-| Statistics | metrics | Inspect | `docker container stats --format json` (only while shown) |
+| Statistics | metrics | Inspect | `docker container stats` for the containers on screen, by their ids (only while shown). Without an id it would measure all of them, so none is started then |
 | Compose (built) | project and service kinds | as above | Docker Compose as a program of its own, not as a plugin: `config --format json` resolves the files once; that text goes to `up --dry-run` for the plan and to `up` through its input. `stop`, `start`, `restart`, `down` and `logs` get a project made of the containers that are there |
 | Build (built) | `dockerfile` | Operate and Execute | Docker Buildx as a program of its own: `build --progress=rawjson --file=- …` with the text the person agreed to as its input, on the engine's own builder. `BUILDX_GIT_INFO=false`, or it would start `git` in the folder |
 | Pull, tag, push, remove (built) | image actions | Operate; Destroy (remove) | `docker image pull`, `tag`, `push`, `rm`. The question names the registry and who is signed in. `docker login --password-stdin` before it, in the folder of the call |
