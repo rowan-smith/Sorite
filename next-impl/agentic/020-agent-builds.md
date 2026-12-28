@@ -49,12 +49,12 @@ Binding: /docs/docs/roadmap/agentic-operation-validation.md#ag-020-activation.
 
 ## Design (tried on 2026-12-28)
 
-[ADR 0118, every build starts from nothing](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.52, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
+[ADR 0118, every build starts from nothing](/docs/docs/adr/0118-agent-builds-of-an-approved-program.md#reuse): seven failures reproduced with `experiments/agent-builds/try.py`, the design stops all of them, costs measured. Built the same day for test builds: `crates/ide-core/src/build_outputs.rs`, contract 3.53, the start of the built program, a test for each failure ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse)).
 
 The independent review of 2026-12-28 found 14 points, five of them serious; the corrected design is in the same places ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review)).
 
 Left:
 
 1. The new tests on Windows (extended run).
-2. A third independent review. The second one found 16 points ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-2)); since then every build starts from an empty folder.
+2. A fourth independent review, of what changed after the third: that one confirmed the empty folder and found ten points around it ([ledger](/docs/docs/roadmap/agentic-operation-validation.md#ag-020-reuse-review-3)).
 3. The card: turn it on or not; whether agent **test runs**, which product builds have, are built from nothing too, at the price of a full build for each run.

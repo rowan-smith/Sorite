@@ -1384,16 +1384,16 @@ The revised design, its measured costs and an independent review go to the owner
 
 | Request of the owner | Answer | Evidence |
 |---|---|---|
-| Output folders of the agent's own, with a bound | One for each project, two at most over all runs, below Sorite's cache, gone when the session closes. Alone it stops none of the seven failures | `the_folder_goes_with_the_session`, `a_build_that_makes_too_much_is_stopped`, `a_program_that_is_debugged_keeps_its_folder` with a real lldb-dap; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
+| Output folders of the agent's own, with a bound | One for each project, two at most over all runs, below Sorite's cache, gone when the session closes. Alone it stops none of the seven failures. The two are for one Sorite | `the_folder_goes_with_the_session`, `a_build_that_makes_too_much_is_stopped`, `a_program_that_is_debugged_keeps_its_folder` with a real lldb-dap; the person's `target/` stays as it was in `the_person_approves_what_a_build_runs_and_it_is_built` |
 | Compiled scripts and libraries that were exchanged | Nothing of an earlier build is there when one starts, and every file is accounted for at the end | `exchanged_results_of_earlier_builds_are_never_taken_over`: a real build script, library and macro, built from other text, put in place with the old times |
-| Conservative building again | Every build makes everything. Two designs that kept a part were rejected after their reviews ([first](#ag-020-reuse-review), [second](#ag-020-reuse-review-2)) | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `packages_from_elsewhere_follow_their_files_and_the_settings`, `a_build_finds_nothing_of_the_one_before_it` |
+| Conservative building again | Every build makes everything. Two designs that kept a part were rejected after their reviews ([first](#ag-020-reuse-review), [second](#ag-020-reuse-review-2)). What a wrapper around the compiler gives back cannot be known, so its program is *not known* ([third](#ag-020-reuse-review-3)) | `what_the_build_tool_does_not_notice_is_built_again`, `a_changed_library_of_the_project_is_linked_again`, `packages_from_elsewhere_follow_their_files_and_the_settings`, `a_build_finds_nothing_of_the_one_before_it` |
 | Changes between check and start | The plan is compared as before ([above](#ag-020-review)); the project is read after it, directly before the start, and compared at the end | `a_result_exchanged_while_the_build_runs_leaves_the_program_in_doubt`, `a_project_file_that_changes_during_the_build_leaves_the_program_in_doubt` |
-| Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`. The origin is always the build itself | The same tests |
+| Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`, and `unread` for changes the build did not read. The origin is the build itself, or *not known* | The same tests, `a_build_names_only_the_proposals_whose_files_it_read` |
 | Never "verified current" when it cannot be established | *Not known*, and no proposal is named. That holds for programs the person built too, when an agent asks | The same, `build_records` and `a_program_the_person_built_is_not_vouched_for_to_an_agent` |
 | The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
 | The same for agent test runs | **Not done.** Each run would be a full build, which changes what product builds do today | For the owner to decide |
 
-Run on Linux, with Cargo 1.97 and 1.101. Windows compares by content; its result is recorded [below](#ag-020-reuse-ci).
+Run on Linux, with Cargo 1.97 and 1.101 (`SORITE_TEST_TOOLCHAIN=1.97.0`, which has the test projects name it). **Correction:** runs before 2026-12-28 10:00 UTC that were said to use 1.97 only started the tests with it. Sorite took the newest installed Cargo for the builds since the program path is worked out, so they tested 1.101 twice. Windows compares by content; its results are recorded [below](#ag-020-reuse-ci), run by run.
 
 ### Review of the revised design {#ag-020-reuse-review}
 
@@ -1411,14 +1411,14 @@ Run on Linux, with Cargo 1.97 and 1.101. Windows compares by content; its result
 | F8 | P2 | 8 GiB was looked at only after a build | Every two seconds; the build is stopped and the folder emptied. `a_build_that_makes_too_much_is_stopped` |
 | F9 | P2 | `build.build-dir` put intermediate files where nothing was compared | Overridden. `everything_a_build_makes_is_in_the_folder_of_the_run` |
 | F10 | P3 | A change seen right after the start was no reason for doubt, if the build ended before it was stopped | It is |
-| F11 | P3 | Lost output lines passed silently | A file nobody named is not explained |
+| F11 | P3 | Lost output lines passed silently | A file nobody named is not explained; for the folder of a script that was not enough ([H4](#ag-020-reuse-review-3)) |
 | F12 | P3 | Times of files and the clock decided | Contents decide; no time of a source is compared with another |
 | F13 | P3 | The program's working folder could lie outside the open folder | Only inside, else the project's folder |
 | F14 | P3 | The documents claimed too much | Corrected in [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse) |
 
 Found while correcting it:
 
-- **The newest Cargo sorts its results differently** (one folder for each unit). The extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) showed it: two tests failed on Linux because they looked in the old places. The correction reads both layouts, and every test ran with both.
+- **The newest Cargo sorts its results differently** (one folder for each unit). The extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933) showed it: two tests failed on Linux because they looked in the old places. The correction reads both layouts. That every test ran with both was true only from the [third review](#ag-020-reuse-review-3) on.
 - **What is built again in the same build** could be exchanged between its compilation and the linking. Sorite now notes each file when Cargo says it is done. `what_changes_after_the_tool_said_it_was_done_leaves_it_in_doubt`.
 - **rust-analyzer can make the person's `target/` first**, without the mark of a cache. Its files then counted as the project's. The provider names that folder now.
 
@@ -1456,6 +1456,27 @@ Found while correcting it:
 
 Not looked at by this review: Windows, macOS, a real debug session and two Sorites at once.
 
+### Third review of the revised design {#ag-020-reuse-review-3}
+
+2026-12-28, by a third separate agent session that had not written the code, on `24a588e8`. **Verdict: not ready to be turned on.** It closed 13 of the 16 findings of the second review and found ten more. Two of them need nobody who attacks anything. Findings marked * have a test that failed on `24a588e8`.
+
+| # | Weight | Finding | Correction and test |
+|---|---|---|---|
+| H1* | P1 | A wrapper around the compiler that keeps earlier results gave one back, and the program was *current* | *Not known* with any such wrapper. `a_wrapper_around_the_compiler_leaves_the_program_in_doubt` |
+| H2* | P1 | A proposal for `README.md` or for a file no module names was listed as contained in the program | Only when the build read all its files; the others are named. `a_build_names_only_the_proposals_whose_files_it_read` |
+| H3* | P2 | Every package's `target` folder was passed over, not only the one the person's builds write to | Only that one. `a_folder_that_only_looks_like_output_is_compared` |
+| H4* | P2 | Messages of Cargo over 8 KiB were lost. A package with 300 features was never *current*, or its program was not found, **also in the person's own builds**; for a script's folder a later exchange went unnoticed | Read up to 1 MiB; a longer one leaves the program *not known*. `a_package_with_hundreds_of_features_is_known` |
+| H5 | P2 | A folder further up, with finished results in it, was moved away during the build and put back | **Not corrected: a [stated limit](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open).** Cargo changes these folders itself while it builds, so their change time says nothing |
+| H6* | P3 | Any file called `CACHEDIR.TAG` hid its folder, the project's own among them | The agreed first line is needed, and a project or package is never a cache. The test of H3 |
+| H7* | P3 | False doubt with `build.dep-info-basedir`, and with a link into `target/`. A log file written into the project leaves the program *not known* | The first two are corrected: `sources_with_shortened_names_are_found`, `a_link_to_the_persons_output_is_passed_over`. The third stays: a script can read any file there |
+| H8 | P3 | A program that Sorite had removed for another build was said to be written by something else | It is said to be gone. `a_program_something_else_wrote_is_told_apart` |
+| H9 | P3 | A folder that a script made read-only could not be removed, and later builds were refused | It is made writable first. `a_folder_nothing_can_be_removed_from_goes_too`, run without administrator rights as well |
+| H10 | P3 | The limits hold for one Sorite, not for several | Said in ADR 0118 |
+
+It also named eight statements in the documents that were not true, and that a run said to use Cargo 1.97 had used 1.101. They are corrected.
+
+Not looked at by this review: Windows, macOS, two real Sorites at once, a real `sccache`, the size limit with real gigabytes, and the figures for cost.
+
 ### CI of the revised design {#ag-020-reuse-ci}
 
 - `9693dede`, extended run [52240371933](https://github.com/rowan-smith/Sorite/actions/runs/52240371933): 31 of 33 tests passed on Windows and 35 of 37 on Linux. The same two failed on both, as said above. macOS refuses agent builds; its Rust job passed.
@@ -1474,7 +1495,7 @@ Not looked at by this review: Windows, macOS, a real debug session and two Sorit
 | Offline is not isolation | Said in the approval, the guide and the architecture page | The window test looks for the sentence |
 | An outdated or unverifiable program never counts | Only a program that is up to date names the proposals it includes, and only those that were on disk (since [F4 and F5](#ag-020-review)); a test run that starts programs built earlier verifies none | `build_records` tests; `a_build_names_the_applied_proposals_it_includes`; `coverage_runs_and_verifies_an_applied_proposal` |
 | Existing supervisor, runner, evidence and waiting | No second runner: the same launch path as the person's tasks | `the_tools_answer_once_and_refuse_a_replaced_program` (one operation for the whole build) |
-| Real Cargo workspaces | `tests/agent_builds.rs`, 29 tests that run in the normal suite on Linux and Windows | The file |
+| Real Cargo workspaces | `tests/agent_builds.rs`, 61 tests on 2026-12-28, two of them with a real debugger, that run in the normal suite on Linux and Windows | The file |
 
 **Mandatory tests 19 to 30** ([list](./agentic-operation-security.md#proposed-build-tests)):
 

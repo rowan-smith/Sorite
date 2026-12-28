@@ -931,6 +931,9 @@ struct Resolved {
     /// The compiler is chosen by the person's settings, not by the
     /// toolchain.
     rustc_is_set: bool,
+    /// The setting that has something else than the toolchain's compiler
+    /// answer Cargo.
+    wrapper: Option<String>,
 }
 
 /// Settings that put a program around the compiler.
@@ -1052,11 +1055,17 @@ fn resolve(
         "rustc",
     );
     let rustc_is_set = rustc.is_some();
+    let mut wrapper = None;
     if let Some((value, base, role)) = rustc {
+        wrapper = Some(role.clone());
         add(role, &value, base, true)?;
     }
     for (key, names) in WRAPPERS {
         if let Some((value, base, role)) = setting(vars, &config, root, names, key) {
+            // No program is made with `rustdoc`.
+            if key != "rustdoc" {
+                wrapper = Some(role.clone());
+            }
             add(role, &value, base, true)?;
         }
     }
@@ -1153,6 +1162,7 @@ fn resolve(
         packages: own,
         definition,
         rustc_is_set,
+        wrapper,
     })
 }
 
@@ -1305,16 +1315,21 @@ pub(crate) fn build(
     // Its own files would be most of what has to be compared.
     env.insert("CARGO_INCREMENTAL".into(), "0".into());
     // `target` is not always marked as a cache: rust-analyzer can be first.
+    // No other folder of that name is: a script can read what is in it.
     let packages = &resolved.definition.folders;
     let passed_over = std::iter::once(output)
-        .chain(packages.iter().map(|folder| folder.join("target")))
-        .chain([project.root.join("target")])
         .filter(|made| !packages.iter().any(|folder| folder.starts_with(made)))
         .collect();
     // A setting can put what is made on the way somewhere else.
     env.insert(
         "CARGO_BUILD_BUILD_DIR".into(),
         own.to_string_lossy().into_owned(),
+    );
+    // The project can have the names of the sources written relative to a
+    // folder. Nothing lies in this one, so they stay whole.
+    env.insert(
+        "CARGO_BUILD_DEP_INFO_BASEDIR".into(),
+        own.join("none").to_string_lossy().into_owned(),
     );
     Ok(AgentBuild {
         plan: TaskPlan {
@@ -1333,6 +1348,7 @@ pub(crate) fn build(
         output: own.to_path_buf(),
         results: Arc::new(CargoResults {
             profile: folder.to_owned(),
+            wrapper: resolved.wrapper,
         }),
         passed_over,
         definition: resolved.definition,
@@ -1454,6 +1470,11 @@ pub(crate) fn inputs(program: &Path) -> Option<BuildInputs> {
     }
     if !name.is_empty() {
         found.push(PathBuf::from(name));
+    }
+    // Relative to a folder that the project chose and this file does not
+    // name (`build.dep-info-basedir`).
+    if found.iter().any(|file| !file.has_root()) {
+        return None;
     }
     (!found.is_empty()).then(|| BuildInputs {
         definition: definition_of(&found),

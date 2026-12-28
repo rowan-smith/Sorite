@@ -45,10 +45,35 @@ pub(crate) fn private_folder(cache: &Path, prefix: &str) -> std::io::Result<temp
             && entry.file_name().to_string_lossy().starts_with("sorite-")
             && lock_of(&entry.path()) != Some(true)
         {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = remove_folder(&entry.path());
         }
     }
     owner_only(tempfile::Builder::new().prefix(prefix)).tempdir_in(&base)
+}
+
+/// Remove `folder`, a private one or something in one, with all in it. A
+/// tool can leave folders that nothing can be removed from; Sorite's own
+/// place is not kept by that.
+pub(crate) fn remove_folder(folder: &Path) -> std::io::Result<()> {
+    let Err(why) = std::fs::remove_dir_all(folder) else {
+        return Ok(());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut waiting = vec![folder.to_path_buf()];
+        while let Some(folder) = waiting.pop() {
+            // Never through a link: what is behind it is not in here.
+            if std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+                let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+                let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+                waiting.extend(entries.map(|e| e.path()));
+            }
+        }
+        std::fs::remove_dir_all(folder).map_err(|_| why)
+    }
+    #[cfg(not(unix))]
+    Err(why)
 }
 
 /// The file that a Sorite holds locked in a folder it keeps for longer than
@@ -232,5 +257,32 @@ mod tests {
         let path = one.path().to_owned();
         drop(one);
         assert!(!path.exists());
+    }
+
+    /// Only where the test does not run as the administrator, who can
+    /// remove everything, does this say something.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_nothing_can_be_removed_from_goes_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let made = dir.path().join("made");
+        for folder in [&elsewhere, &made.join("a/b")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("file"), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(&elsewhere, made.join("a/link")).unwrap();
+        let locked = std::fs::Permissions::from_mode(0o500);
+        for folder in [made.join("a/b"), made.join("a"), elsewhere.clone()] {
+            std::fs::set_permissions(folder, locked.clone()).unwrap();
+        }
+        remove_folder(&made).unwrap();
+        assert!(!made.exists());
+        // What a link leads to is as it was.
+        let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o500);
+        assert!(elsewhere.join("file").is_file());
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 }

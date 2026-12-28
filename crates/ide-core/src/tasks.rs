@@ -233,6 +233,8 @@ struct RunInner {
     agent: Option<AgentStart>,
     /// Files its build tool said it made.
     made: Vec<PathBuf>,
+    /// A message of the tool was too long to be read.
+    cut: bool,
     /// The same and more, as they were when it said that they were done.
     done: Done,
     /// Applied proposals that were on disk when it started, and still when
@@ -882,6 +884,7 @@ impl Ide {
                 launch: None,
                 agent: None,
                 made: Vec::new(),
+                cut: false,
                 done: Done::default(),
                 in_place: Vec::new(),
                 terminal: None,
@@ -2755,6 +2758,11 @@ fn record_programs(
         (inner.artifacts.clone(), inner.agent.clone())
     };
     let in_place = lock(&run.inner).in_place.clone();
+    let in_place: Vec<_> = run
+        .applied
+        .iter()
+        .filter(|change| in_place.contains(&change.id))
+        .collect();
     if !ended_well {
         crate::build_records::stopped(&mut lock(records), project);
         return;
@@ -3174,14 +3182,21 @@ fn launch(
     }
     let mut files = None;
     if ended_well && let Some((output, folders, results)) = &compared {
-        let (made, done) = {
+        let (made, done, cut) = {
             let mut inner = lock(&run.inner);
             (
                 std::mem::take(&mut inner.made),
                 std::mem::take(&mut inner.done),
+                inner.cut,
             )
         };
-        let finished = output.finish(folders, results.as_ref(), &made, &done);
+        let mut finished = output.finish(folders, results.as_ref(), &made, &done);
+        if cut {
+            finished = Finished {
+                doubt: Some("the build tool said more on one line than Sorite reads".into()),
+                files: None,
+            };
+        }
         let Finished {
             doubt,
             files: found,
@@ -3245,6 +3260,7 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
     let secrets = secret_values(run);
     let line_overlap = secret_overlap(&secrets);
     let mut held: Vec<u8> = Vec::new();
+    let mut cut = false;
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
@@ -3281,8 +3297,10 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
             if b == b'\n' {
                 parse_line(run, stream, &line);
                 line.clear();
-            } else if line.len() < max + line_overlap {
+            } else if line.len() < parsed_limit(&line, max) + line_overlap {
                 line.push(b);
+            } else {
+                cut |= structured(&line);
             }
         }
         // Coalesce repaints while output floods in.
@@ -3297,7 +3315,29 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
     if !line.is_empty() {
         parse_line(run, stream, &line);
     }
+    if cut {
+        lock(&run.inner).cut = true;
+    }
     notify(run);
+}
+
+/// Longest message of a tool that is read, in bytes. Cargo names every
+/// feature of a package in one.
+const MAX_MESSAGE_LINE: usize = 1 << 20;
+
+/// Whether a line is a tool's message to another program, which says
+/// nothing at all once it is cut.
+fn structured(line: &[u8]) -> bool {
+    line.first() == Some(&b'{')
+}
+
+/// How much of a line that begins with `line` is read.
+fn parsed_limit(line: &[u8], max: usize) -> usize {
+    if structured(line) {
+        max.max(MAX_MESSAGE_LINE)
+    } else {
+        max
+    }
 }
 
 /// Values of the run's secret variables, longest first, so the longest
@@ -3369,7 +3409,7 @@ fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
         // The line may run past the limit by less than a value, so a
         // value is masked whole before the line is cut to the limit.
         let mut masked = mask_bytes(line, &secrets);
-        masked.truncate(run.limits.max_line_bytes);
+        masked.truncate(parsed_limit(line, run.limits.max_line_bytes));
         std::borrow::Cow::Owned(masked)
     };
     let text = String::from_utf8_lossy(&line);
@@ -3413,6 +3453,8 @@ const MAX_TEST_MESSAGE: usize = 4 * 1024;
 /// explained, and then nothing is said about the program.
 const MAX_MADE: usize = 100_000;
 const MAX_TEST_DETAILS: usize = 16 * 1024;
+/// Longest text of a diagnostic kept, in bytes.
+const MAX_DIAGNOSTIC: usize = 8 * 1024;
 
 fn cut(text: &mut String, max: usize) {
     if text.len() > max {
@@ -3471,7 +3513,8 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
         return;
     }
     match item {
-        ParsedItem::Diagnostic(diagnostic) => {
+        ParsedItem::Diagnostic(mut diagnostic) => {
+            cut(&mut diagnostic.message, MAX_DIAGNOSTIC);
             let location = (diagnostic.line > 0)
                 .then(|| inside(root, cwd, &diagnostic.path))
                 .flatten();

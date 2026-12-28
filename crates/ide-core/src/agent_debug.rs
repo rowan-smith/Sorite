@@ -180,6 +180,8 @@ pub(crate) struct LaunchedProgram {
     /// Applied proposals the program was built with; none unless it is up
     /// to date.
     includes: Vec<u64>,
+    /// Applied proposals that are not in it, or not wholly.
+    unread: Vec<crate::agent_builds::UnreadChange>,
     evidence: Option<ide_contracts::wire::EvidenceId>,
 }
 
@@ -451,9 +453,12 @@ impl Ide {
             let ids: Vec<String> = includes.iter().map(u64::to_string).collect();
             summary.push_str(&format!("; built with applied proposal {}", ids.join(", ")));
         }
+        let unread = self.agent_unread(session, &check);
+        summary.push_str(&crate::agent_builds::unread_text(&unread));
         let mut program = LaunchedProgram {
             check,
             includes,
+            unread,
             evidence: None,
         };
         let value = serde_json::to_value(&program).unwrap_or(serde_json::Value::Null);

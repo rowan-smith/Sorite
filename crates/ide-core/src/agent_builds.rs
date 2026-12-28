@@ -250,9 +250,31 @@ pub struct AgentBuildReport {
     /// Applied proposals the program was built with. Only for a program
     /// that is up to date.
     pub includes: Vec<u64>,
+    /// Applied proposals that are not in the program, or not wholly.
+    pub unread: Vec<UnreadChange>,
     pub plan: Option<String>,
     pub seconds: u64,
     pub evidence: Option<EvidenceId>,
+}
+
+/// An applied proposal with files that the build tool did not name as read:
+/// what it says there is not in the program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadChange {
+    pub proposal: u64,
+    pub files: Vec<String>,
+}
+
+/// Files named of one such proposal.
+const MAX_UNREAD_FILES: usize = 8;
+
+/// The same, for the summary of a piece of evidence.
+pub(crate) fn unread_text(unread: &[UnreadChange]) -> String {
+    if unread.is_empty() {
+        return String::new();
+    }
+    let ids: Vec<String> = unread.iter().map(|u| u.proposal.to_string()).collect();
+    format!("; not built from every file of proposal {}", ids.join(", "))
 }
 
 fn refused(why: impl Into<String>) -> ContractError {
@@ -1071,8 +1093,9 @@ impl Ide {
             let ids: Vec<String> = report.includes.iter().map(u64::to_string).collect();
             format!("; built with applied proposal {}", ids.join(", "))
         };
+        let unread = unread_text(&report.unread);
         let summary = format!(
-            "build {build} of {}: {}, {} errors, {} warnings{program}{includes}",
+            "build {build} of {}: {}, {} errors, {} warnings{program}{includes}{unread}",
             report.configuration, report.state, report.errors, report.warnings
         );
         let value = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
@@ -1130,6 +1153,7 @@ impl Ide {
             problems: Vec::new(),
             output: None,
             includes: Vec::new(),
+            unread: Vec::new(),
             plan: start.as_ref().map(|s| s.plan.clone()),
             seconds: view.duration.map_or(0, |d| d.as_secs()),
             evidence: kept.evidence,
@@ -1199,6 +1223,7 @@ impl Ide {
             && check.state == ProgramState::Current
         {
             report.includes = self.agent_included(session, check);
+            report.unread = self.agent_unread(session, check);
         }
         report.problems = self.agent_build_problems(&view.problems);
         if state != "built" && view.problems.is_empty() {
@@ -1211,7 +1236,38 @@ impl Ide {
     }
 
     /// The session's applied proposals that were in place when the program
-    /// `check` looked at was built. Nothing for one that is not current.
+    /// `check` looked at was built, and that the build did not wholly read.
+    pub(crate) fn agent_unread(
+        &self,
+        session: AgentSessionId,
+        check: &ProgramCheck,
+    ) -> Vec<UnreadChange> {
+        if check.state != ProgramState::Current {
+            return Vec::new();
+        }
+        let own: BTreeSet<u64> = self
+            .agent_proposals(session)
+            .into_iter()
+            .map(|(_, proposal)| proposal)
+            .collect();
+        check
+            .unread
+            .iter()
+            .filter(|(proposal, _)| own.contains(proposal))
+            .map(|(proposal, files)| UnreadChange {
+                proposal: *proposal,
+                files: files
+                    .iter()
+                    .take(MAX_UNREAD_FILES)
+                    .map(|file| self.shown_path(file))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The session's applied proposals that were in place when the program
+    /// `check` looked at was built, and whose files the build read. Nothing
+    /// for one that is not current.
     pub(crate) fn agent_included(&self, session: AgentSessionId, check: &ProgramCheck) -> Vec<u64> {
         if check.state != ProgramState::Current {
             return Vec::new();

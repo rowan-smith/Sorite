@@ -104,6 +104,15 @@ impl Fixture {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
+        // To try another Cargo: Sorite takes the newest that is installed,
+        // whichever runs these tests, unless the project names one.
+        if let Ok(toolchain) = std::env::var("SORITE_TEST_TOOLCHAIN") {
+            fs::write(
+                root.join("rust-toolchain.toml"),
+                format!("[toolchain]\nchannel = \"{toolchain}\"\n"),
+            )
+            .unwrap();
+        }
         change(&root);
         let config = base.join("config");
         fs::create_dir_all(&config).unwrap();
@@ -2261,4 +2270,157 @@ fn a_package_from_elsewhere_can_have_the_name_of_the_projects_own() {
     let report = f.build();
     assert_eq!(state(&report), ProgramState::Current, "{report:?}");
     assert_eq!(f.program(), "first 42 by the script");
+}
+
+// ---- what the third review of 2026-12-28 found -------------------------------
+
+/// Sources that change nothing in the program, and one that does.
+#[test]
+fn a_build_names_only_the_proposals_whose_files_it_read() {
+    let mut f = Fixture::new(|root| {
+        fs::write(root.join("README.md"), "# App\n").unwrap();
+        fs::write(root.join("helper/src/unused.rs"), "fn no() {}\n").unwrap();
+    });
+    f.approve();
+    let unread = [
+        propose(&mut f, "README.md", "changed\n"),
+        propose(&mut f, "helper/src/unused.rs", "// changed\n"),
+    ];
+    let fix = propose(&mut f, "helper/src/lib.rs", "// fixed\n");
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    assert_eq!(report.includes, [fix], "{report:?}");
+    let named: Vec<_> = report.unread.iter().map(|u| u.proposal).collect();
+    assert_eq!(named, unread, "{report:?}");
+    assert_eq!(report.unread[0].files, ["README.md"], "{report:?}");
+}
+
+/// A wrapper that answers from a store of its own brings back what it made
+/// from an earlier text.
+#[cfg(unix)]
+#[test]
+fn a_wrapper_around_the_compiler_leaves_the_program_in_doubt() {
+    let mut f = Fixture::new(|_| ());
+    script(&f, "tools/wrap", "#!/bin/sh\nexec \"$@\"\n");
+    fs::create_dir_all(f.root.join(".cargo")).unwrap();
+    f.write(
+        ".cargo/config.toml",
+        "[build]\nrustc-wrapper = \"tools/wrap\"\n",
+    );
+    f.approve();
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    let check = report.program.as_ref().unwrap();
+    assert_eq!(check.state, ProgramState::Unverifiable, "{report:?}");
+    assert!(check.reason.contains("rustc-wrapper"), "{report:?}");
+}
+
+/// Only the folder the person's builds write to is not compared, and one
+/// that says properly that it is a cache.
+#[test]
+fn a_folder_that_only_looks_like_output_is_compared() {
+    for (rel, empty_tag) in [("app/target/gen", false), ("tools/gen", true)] {
+        let mut f = Fixture::new(|root| {
+            generating(root);
+            if empty_tag {
+                fs::write(root.join("CACHEDIR.TAG"), "").unwrap();
+                fs::write(root.join("tools/CACHEDIR.TAG"), "").unwrap();
+                return;
+            }
+            fs::create_dir_all(root.join("app/target")).unwrap();
+            fs::copy(root.join("tools/gen"), root.join(rel)).unwrap();
+            let script = fs::read_to_string(root.join("app/build.rs")).unwrap();
+            fs::write(
+                root.join("app/build.rs"),
+                script.replace("../tools/{}", "target/{}"),
+            )
+            .unwrap();
+        });
+        f.approve();
+        assert_eq!(state(&f.build()), ProgramState::Current);
+        f.write(rel, "two\n");
+        let session = f.session();
+        let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+        assert_eq!(found.state, ProgramState::Unverifiable, "{rel}: {found:?}");
+    }
+}
+
+/// Cargo names every feature of a package on one line.
+#[test]
+fn a_package_with_hundreds_of_features_is_known() {
+    for package in ["helper", "app"] {
+        let mut f = Fixture::new(|root| {
+            let names: Vec<String> = (0..300)
+                .map(|n| format!("a-feature-with-a-rather-long-name-{n}"))
+                .collect();
+            let path = root.join(package).join("Cargo.toml");
+            let mut text = fs::read_to_string(&path).unwrap();
+            text.push_str(&format!("[features]\ndefault = {names:?}\n"));
+            for name in &names {
+                text.push_str(&format!("{name} = []\n"));
+            }
+            fs::write(path, text).unwrap();
+        });
+        f.approve();
+        let report = f.build();
+        assert_eq!(report.state, "built", "{package}: {report:?}");
+        assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    }
+}
+
+/// Cargo can be told to write the names of the sources relative to a
+/// folder.
+#[test]
+fn sources_with_shortened_names_are_found() {
+    let mut f = Fixture::new(|root| {
+        fs::create_dir_all(root.join(".cargo")).unwrap();
+        fs::write(
+            root.join(".cargo/config.toml"),
+            "[build]\ndep-info-basedir = \".\"\n",
+        )
+        .unwrap();
+    });
+    f.approve();
+    let report = f.build();
+    assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    f.write("helper/src/lib.rs", "pub fn name() -> u8 { 1 }\n");
+    let session = f.session();
+    let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+    assert_eq!(found.state, ProgramState::Outdated, "{found:?}");
+}
+
+/// A link into the person's own output folder is that folder.
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_persons_output_is_passed_over() {
+    let mut f = Fixture::new(|root| {
+        fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::os::unix::fs::symlink("target/debug", root.join("bin")).unwrap();
+        std::os::unix::fs::symlink("target/debug/app", root.join("run")).unwrap();
+    });
+    f.approve();
+    assert_eq!(state(&f.build()), ProgramState::Current);
+    f.write("target/debug/app", "the person's");
+    let session = f.session();
+    let found = f.ide.agent_program_now_for_test(session, "app").unwrap();
+    assert_eq!(found.state, ProgramState::Current, "{found:?}");
+}
+
+/// A script can make a folder that nothing can be removed from.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_is_removed_too() {
+    let mut f = Fixture::new(|root| {
+        let script = "use std::os::unix::fs::PermissionsExt;\nfn main() {\n    println!(\"cargo:rustc-env=MADE=x\");\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    std::fs::create_dir_all(format!(\"{out}/fixed/in\")).unwrap();\n    std::fs::write(format!(\"{out}/fixed/in/file\"), \"x\").unwrap();\n    for folder in [\"fixed/in\", \"fixed\"] {\n        std::fs::set_permissions(format!(\"{out}/{folder}\"), std::fs::Permissions::from_mode(0o555)).unwrap();\n    }\n}\n";
+        fs::write(root.join("app/build.rs"), script).unwrap();
+    });
+    f.approve();
+    for _ in 0..2 {
+        let report = f.build();
+        assert_eq!(state(&report), ProgramState::Current, "{report:?}");
+    }
+    let own = f.own_output();
+    let session = f.session();
+    f.ide.end_agent_session(session);
+    wait(&mut f.ide, "the folder's end", |_| !own.exists());
 }

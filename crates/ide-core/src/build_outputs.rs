@@ -20,7 +20,7 @@ use std::time::Instant;
 use ide_languages::provider::BuildResults;
 
 use crate::build_fingerprint::{FileMark, Stamp};
-use crate::tool_runs::{LOCK, lock_of};
+use crate::tool_runs::{LOCK, lock_of, remove_folder};
 
 /// Files one folder may have; past it nothing is said about it.
 const MAX_FILES: usize = 100_000;
@@ -177,7 +177,7 @@ impl Seal {
 const MAX_INPUTS: usize = 50_000;
 const MAX_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 /// Folders that tools fill, whatever the project. One that says of itself
-/// that it is a cache (`CACHEDIR.TAG`) is passed over too.
+/// that it is a cache ([`is_cache`]) is passed over too.
 const TOOL_FOLDERS: [&str; 6] = [
     ".git",
     ".hg",
@@ -186,6 +186,31 @@ const TOOL_FOLDERS: [&str; 6] = [
     ".venv",
     "__pycache__",
 ];
+
+/// Whether `folder` has the mark of a cache, whose text is agreed
+/// (<https://bford.info/cachedir/>). The name of the file alone says
+/// nothing.
+fn is_cache(folder: &Path) -> bool {
+    const MARK: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+    let mut begin = [0; MARK.len()];
+    let path = folder.join("CACHEDIR.TAG");
+    path.is_file()
+        && std::fs::File::open(path)
+            .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut begin))
+            .is_ok()
+        && begin == MARK
+}
+
+/// Where `link` leads, also when nothing is there yet; `None` when it is no
+/// link.
+fn leads_to(link: &Path) -> Option<PathBuf> {
+    let to = std::fs::read_link(link).ok()?;
+    if let Ok(real) = crate::workspace::canonicalize(link) {
+        return Some(real);
+    }
+    let from = crate::workspace::canonicalize(link.parent()?).ok()?;
+    Some(ide_toolchains::discover::normalize(&from.join(to)))
+}
 
 /// What of a project is compared.
 #[derive(Debug, Clone, Default)]
@@ -229,10 +254,17 @@ impl Inputs {
         let mut left = MAX_INPUT_BYTES;
         let mut waiting: Vec<PathBuf> = folders.compared.iter().cloned().collect();
         let mut seen = BTreeSet::new();
+        let output: Vec<PathBuf> = folders
+            .passed_over
+            .iter()
+            .filter_map(|path| crate::workspace::canonicalize(path).ok())
+            .collect();
         while let Some(folder) = waiting.pop() {
             // By its real place, so that a link to a folder ends.
             let real = crate::workspace::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
-            if !seen.insert(real) || folder.join("CACHEDIR.TAG").is_file() {
+            // A project or package is never a cache.
+            let package = folders.compared.contains(&folder);
+            if !seen.insert(real) || !package && is_cache(&folder) {
                 continue;
             }
             let unreadable = |path: &Path| format!("{} cannot be read", path.display());
@@ -242,6 +274,11 @@ impl Inputs {
             for entry in std::fs::read_dir(&folder).map_err(|_| unreadable(&folder))? {
                 let entry = entry.map_err(|_| unreadable(&folder))?;
                 let path = entry.path();
+                // A link into what is passed over is no other place.
+                if leads_to(&path).is_some_and(|to| output.iter().any(|o| to.starts_with(o))) {
+                    passed_over.insert(path, None);
+                    continue;
+                }
                 // Through a link too: what it leads to can be read.
                 if path.is_dir() {
                     let tools = TOOL_FOLDERS.iter().any(|t| entry.file_name() == *t);
@@ -482,7 +519,7 @@ fn remove_abandoned(runs: &Path) {
         if entry.file_name().to_string_lossy().starts_with(PREFIX)
             && lock_of(&entry.path()) == Some(false)
         {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = remove_folder(&entry.path());
         }
     }
 }
@@ -613,6 +650,9 @@ impl AgentOutput {
         done: &Done,
     ) -> Result<ProjectFiles, String> {
         let inputs = self.inputs().take().ok_or("the build was not compared")?;
+        if let Some(why) = results.doubt() {
+            return Err(why);
+        }
         settle();
         let now = self.seal().inspect_err(|_| self.discard())?;
         if let Some(path) = done.differs(&now) {
@@ -660,7 +700,7 @@ impl AgentOutput {
         for entry in std::fs::read_dir(&self.path).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             if entry.file_type().map_err(failed)?.is_dir() {
-                std::fs::remove_dir_all(entry.path()).map_err(failed)?;
+                remove_folder(&entry.path()).map_err(failed)?;
             } else {
                 std::fs::remove_file(entry.path()).map_err(failed)?;
             }
@@ -690,7 +730,11 @@ impl Drop for AgentOutput {
             .spawn(move || {
                 // Windows removes no file that is open.
                 drop(lock);
-                drop(dir);
+                if let Some(dir) = dir
+                    && let Err(why) = remove_folder(&dir.keep())
+                {
+                    log::warn!("the folder of an agent's build stays: {why}");
+                }
             });
     }
 }

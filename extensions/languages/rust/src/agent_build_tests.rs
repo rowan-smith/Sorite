@@ -442,6 +442,13 @@ fn inputs_are_read_as_cargo_writes_them() {
     write(dir.path(), "a b/app.d", "/other: /x\n");
     assert_eq!(inputs(&program), None);
     assert_eq!(inputs(&dir.path().join("none")), None);
+    // Names relative to a folder nobody knows here.
+    write(
+        dir.path(),
+        "a b/app.d",
+        &format!("{escaped}: src/main.rs /y/lib.rs\n"),
+    );
+    assert_eq!(inputs(&program), None);
 }
 
 #[test]

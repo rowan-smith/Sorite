@@ -15,6 +15,7 @@ use ide_languages::provider::LanguageProvider;
 use ide_process::Holder;
 use serde::Serialize;
 
+use crate::applied_changes::AppliedChange;
 use crate::build_fingerprint::{FileMark, Stamp};
 use crate::build_outputs::ProjectFiles;
 
@@ -58,9 +59,13 @@ pub struct ProgramCheck {
     pub built_by: Option<u64>,
     /// The digest of the approved build, when an agent's build made it.
     pub plan: Option<String>,
-    /// Proposals already applied when that build started.
+    /// Proposals already applied when that build started, all of whose
+    /// files it read.
     #[serde(skip)]
     pub(crate) applied: Vec<u64>,
+    /// The others, with the files that it did not name as read.
+    #[serde(skip)]
+    pub(crate) unread: Vec<(u64, Vec<PathBuf>)>,
     /// An agent's build made it, and something else wrote it since.
     #[serde(skip)]
     pub(crate) replaced: bool,
@@ -90,6 +95,7 @@ impl ProgramCheck {
             built_by: None,
             plan: None,
             applied: Vec::new(),
+            unread: Vec::new(),
             replaced: false,
             compared: false,
             stamp: None,
@@ -133,7 +139,8 @@ pub(crate) struct BuildRecord {
     /// Why nothing can be said, whatever the files look like.
     pub(crate) doubt: Option<String>,
     pub(crate) plan: Option<String>,
-    pub(crate) applied: Vec<u64>,
+    applied: Vec<u64>,
+    unread: Vec<(u64, Vec<PathBuf>)>,
     /// Every file of the project, for a build whose tool does not say all
     /// it read.
     files: Option<Arc<ProjectFiles>>,
@@ -146,7 +153,8 @@ pub(crate) struct Ended<'a> {
     pub(crate) holder: Holder,
     pub(crate) started: SystemTime,
     pub(crate) plan: Option<String>,
-    pub(crate) applied: &'a [u64],
+    /// Proposals that were in the files from its start to its end.
+    pub(crate) applied: &'a [&'a AppliedChange],
     /// Why nothing can be said about what it made.
     pub(crate) doubt: Option<String>,
     /// What the project was while it was built.
@@ -228,6 +236,17 @@ impl BuildRecord {
             Some(found) => (Some(found.files), found.definition),
             None => (None, Vec::new()),
         };
+        // A change that lies in the project and not in what was read is not
+        // in the program: a text about it, a file no module names.
+        let read = inputs.iter().flatten().chain(&definition);
+        let read = read
+            .filter_map(|path| crate::workspace::canonicalize(path).ok())
+            .collect();
+        let (unread, applied): (Vec<_>, Vec<_>) = ended
+            .applied
+            .iter()
+            .map(|change| (change.id, change.not_read(&read)))
+            .partition(|(_, files)| !files.is_empty());
         let mut touched = None;
         let definition: std::collections::BTreeSet<PathBuf> = definition
             .into_iter()
@@ -308,12 +327,24 @@ impl BuildRecord {
             }),
             doubt,
             plan: ended.plan.clone(),
-            applied: ended.applied.to_vec(),
+            applied: applied.into_iter().map(|(id, _)| id).collect(),
+            unread,
             files: ended.files.clone(),
         }
     }
 
     fn state(&self) -> (ProgramState, String) {
+        if Stamp::of(&self.program).is_none() {
+            let why = match self.holder {
+                // Sorite removes what an agent built itself, when another
+                // build needs the place or that build is tried again.
+                Holder::AgentSession(_) => {
+                    "the program is no longer there; the agent can build it again"
+                }
+                _ => "the program is no longer there",
+            };
+            return (ProgramState::Outdated, why.into());
+        }
         if !same(&self.file, &self.program) {
             return (
                 ProgramState::Outdated,
@@ -401,6 +432,7 @@ pub(crate) fn check(
             built_by: None,
             plan: None,
             applied: Vec::new(),
+            unread: Vec::new(),
             replaced: false,
             compared: false,
             stamp,
@@ -413,7 +445,10 @@ pub(crate) fn check(
         built_by: Some(record.run),
         plan: record.plan.clone(),
         applied: record.applied.clone(),
-        replaced: matches!(record.holder, Holder::AgentSession(_)) && !same(&record.file, program),
+        unread: record.unread.clone(),
+        replaced: matches!(record.holder, Holder::AgentSession(_))
+            && stamp.is_some()
+            && !same(&record.file, program),
         compared: record.files.is_some(),
         stamp,
     }
@@ -576,8 +611,12 @@ mod tests {
         let found = c.check(Some(&record));
         assert_eq!(found.state, ProgramState::Outdated);
         assert!(found.replaced);
+        // Nothing wrote one that is gone.
         fs::remove_file(&c.program).unwrap();
-        assert_eq!(c.check(Some(&record)).state, ProgramState::Outdated);
+        let found = c.check(Some(&record));
+        assert_eq!(found.state, ProgramState::Outdated);
+        assert!(!found.replaced);
+        assert!(found.reason.contains("no longer there"), "{found:?}");
     }
 
     /// A build that had nothing to do, after what `before` knew.

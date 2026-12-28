@@ -13,7 +13,7 @@
 //!
 //! Values and file reads; the comparison never runs on the owner thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -115,6 +115,29 @@ impl AppliedChange {
             .filter(|f| f.was != f.made)
             .collect();
         Self { id, files }
+    }
+
+    /// Its files that are not among `read`, the real paths of what a build
+    /// read. Empty: the build read all it made. A file it removed leaves
+    /// nothing to read, so it counts only for a proposal that does no more.
+    pub(crate) fn not_read(&self, read: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+        let real = |f: &&ChangedFile| {
+            let path = crate::workspace::canonicalize(&f.path);
+            path.is_ok_and(|p| read.contains(&p))
+        };
+        let made = self.files.iter().filter(|f| f.made.is_some());
+        let mut found: Vec<PathBuf> = made
+            .filter(|f| !real(f) && !f.path.is_dir())
+            .map(|f| f.path.clone())
+            .collect();
+        if self
+            .files
+            .iter()
+            .all(|f| f.made.is_none() || f.path.is_dir())
+        {
+            found = self.files.iter().map(|f| f.path.clone()).collect();
+        }
+        found
     }
 
     /// Work out which lines are its own and which of `applied` (oldest

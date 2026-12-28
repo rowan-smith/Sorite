@@ -109,6 +109,13 @@ pub trait BuildResults: std::fmt::Debug + Send + Sync {
     /// ([`crate::task::ParsedItem::Made`]). What the provider cannot tell
     /// counts as not explained.
     fn unexplained(&self, output: &Path, files: &[PathBuf], made: &[PathBuf]) -> Option<PathBuf>;
+
+    /// Why nothing can be said about what such a build makes, whatever its
+    /// files look like: the project has something take part that can hand
+    /// over an earlier result (contract 3.53).
+    fn doubt(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A test run an agent may start, under the same terms.
