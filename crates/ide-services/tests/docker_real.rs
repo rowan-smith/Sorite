@@ -570,6 +570,7 @@ fn an_idle_connection_is_one_program_that_waits() {
 }
 
 /// Processor time of a program of this computer, in hundredths of a second.
+#[cfg(target_os = "linux")]
 fn ticks_of(name: &str) -> u64 {
     let mut sum = 0;
     for process in std::fs::read_dir("/proc").unwrap().flatten() {

@@ -1,0 +1,265 @@
+{
+ "tool": "experiments/agent-builds/try.py",
+ "date": "2026-12-28",
+ "conditions": "4-core VM, Linux, ext4, cargo 1.97, incremental off; two soak tests ran beside it, so times are a little high",
+ "cases": {
+  "compiled build script exchanged": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=1 script=666 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "compiled library exchanged": {
+   "shared": {
+    "right": false,
+    "program": "dep=666 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "compiled macro exchanged": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=666 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "what a script wrote exchanged": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=1 script=666 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "program started by a worked-out path changed": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": true,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=2 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=2 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=2 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "linked library of the project changed": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": true,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=2 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=2 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=2 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "source changed, with an old time": {
+   "shared": {
+    "right": false,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": true,
+    "emptied": false
+   },
+   "sealed": {
+    "right": true,
+    "program": "dep=2 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "sealed by content": {
+    "right": true,
+    "program": "dep=2 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": true
+   },
+   "clean": {
+    "right": true,
+    "program": "dep=2 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  },
+  "library exchanged during the build": {
+   "sealed": {
+    "program": "dep=666 macro=1 script=1 native=1 source=1",
+    "noticed": true
+   },
+   "sealed by content": {
+    "program": "dep=666 macro=1 script=1 native=1 source=1",
+    "noticed": true
+   }
+  },
+  "the same, and put back before the end": {
+   "sealed": {
+    "program": "dep=666 macro=1 script=1 native=1 source=1",
+    "noticed": true
+   },
+   "sealed by content": {
+    "program": "dep=666 macro=1 script=1 native=1 source=1",
+    "noticed": false
+   }
+  },
+  "ordinary edit": {
+   "sealed": {
+    "right": true,
+    "program": "dep=1 macro=1 script=1 native=1 source=1",
+    "cargo_had_nothing_to_do": false,
+    "emptied": false
+   }
+  }
+ },
+ "cost": [
+  {
+   "package": "ide-text",
+   "clean_s": 8.016,
+   "nothing_to_do_s": [
+    0.167,
+    0.163,
+    0.153
+   ],
+   "files": 123,
+   "mib": 54.0,
+   "record_kib": 11.7,
+   "seal_by_system_s": [
+    0.001,
+    0.0,
+    0.001
+   ],
+   "seal_by_content_s": [
+    0.04,
+    0.044,
+    0.04
+   ],
+   "empty_s": 0.039
+  },
+  {
+   "package": "ide-core",
+   "clean_s": 232.071,
+   "nothing_to_do_s": [
+    0.246,
+    0.249,
+    0.245
+   ],
+   "files": 2896,
+   "mib": 2386.6,
+   "record_kib": 283.2,
+   "seal_by_system_s": [
+    0.012,
+    0.01,
+    0.012
+   ],
+   "seal_by_content_s": [
+    1.695,
+    1.701,
+    1.695
+   ],
+   "empty_s": 0.55
+  }
+ ]
+}

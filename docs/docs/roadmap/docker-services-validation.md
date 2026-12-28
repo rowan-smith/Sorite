@@ -1412,7 +1412,7 @@ An idle connection without a view of measurements is as in [DS-008](#ds-008): on
 
 ### CI {#ds-017-ci}
 
-Extended run [52225063926](https://github.com/rowan-smith/sorite/actions/runs/52225063926) on `9185f26b`: the tests **did not compile on macOS**. `a_busy_container_is_measured_only_while_it_is_shown` counts programs through `/proc` and was not kept to Linux; Windows would have failed alike. Only the test was concerned. It is now compiled on Linux alone, and the suite is checked for Windows before a push. The run was stopped and started again on the corrected commit.
+Extended run [52225063926](https://github.com/rowan-smith/sorite/actions/runs/52225063926) on `9185f26b`: the tests **did not compile on macOS**. `a_busy_container_is_measured_only_while_it_is_shown` counts programs through `/proc` and was not kept to Linux; Windows would have failed alike. Only the test was concerned. It is now compiled on Linux alone. The next run, [52226373831](https://github.com/rowan-smith/sorite/actions/runs/52226373831) on `7d750e7c`, stopped at a helper of the same test that macOS then did not use; Linux and all real toolchains passed in it. Since then the whole project is checked for macOS on the VM before a push, with a compiler that only pretends to translate the C code (`cargo clippy --target aarch64-apple-darwin`): it finds such mistakes in three minutes.
 
 ### Limits {#ds-017-limits}
 
