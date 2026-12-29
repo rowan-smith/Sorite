@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import repeat
 
@@ -42,6 +43,24 @@ class Repeat(unittest.TestCase):
         code, said = run("--times", "50", "--minutes", "0", "--", sys.executable, "-c", "")
         self.assertEqual(code, 0)
         self.assertIn("0 of 1 failed", said)
+
+    def test_a_pass_that_does_not_end_is_ended_and_says_what_ran(self):
+        script = "import time; print('waits', flush=True); time.sleep(600)"
+        code, said = run("--times", "2", "--pass-minutes", "0.02", "--", sys.executable, "-c", script)
+        self.assertEqual(code, 1)
+        self.assertIn("2 of 2 failed", said)
+        self.assertIn("pass 1: not ended", said)
+        self.assertIn("waits\n", said)
+        self.assertIn("time.sleep(600)", said.split("running then")[1])
+
+    def test_a_program_left_behind_fails_the_pass(self):
+        child = "import time; time.sleep(601)"
+        script = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}]); print('done')"
+        with mock.patch.object(repeat, "LEFT_OVER", 0.5):
+            code, said = run("--times", "1", "--", sys.executable, "-c", script)
+        self.assertEqual(code, 1)
+        self.assertIn("a program it started still holds its output", said)
+        self.assertIn("time.sleep(601)", said.split("running then")[1])
 
 
 if __name__ == "__main__":
