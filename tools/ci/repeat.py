@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 # How long the output may stay open after the command itself has ended.
 LEFT_OVER = 15.0
@@ -44,6 +45,29 @@ def programs() -> str:
         return said.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"(the running programs are not known: {e})"
+
+
+def stacks() -> str:
+    """Where the threads of the built programs are, on Windows with its
+    debugger installed (as on GitHub's machines) and on macOS."""
+    here = str(Path(__file__).resolve().parents[2] / "target")
+    if os.name == "nt":
+        debugger = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+        ask = "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '%s*' } | ForEach-Object { $_.ProcessId }"
+        listing = ["powershell", "-NoProfile", "-NonInteractive", "-Command", ask % here.replace("'", "''")]
+        look = [debugger, "-pv", "-lines", "-c", "~*k 60; qd", "-p"]
+    elif sys.platform == "darwin":
+        listing, look = ["pgrep", "-f", here], ["sample"]
+    else:
+        return ""
+    said = []
+    try:
+        for pid in subprocess.run(listing, capture_output=True, timeout=60).stdout.decode().split()[:4]:
+            seen = subprocess.run([*look, pid], stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+            said.append(f"\n--- threads of {pid}:\n" + seen.stdout.decode("utf-8", "replace")[-60_000:])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        said.append(f"\n(the threads are not known: {e})")
+    return "".join(said)
 
 
 def end(child: subprocess.Popen) -> None:
@@ -82,7 +106,7 @@ def one_pass(command: list[str], limit: float) -> tuple[str, str]:
     except subprocess.TimeoutExpired:
         why = "not ended"
     if why == "not ended" or reader.is_alive():
-        parts.append(b"\n--- running then:\n" + programs().encode())
+        parts.append(b"\n--- running then:\n" + (programs() + stacks()).encode())
         end(child)
         child.wait()
     if not reader.is_alive():
