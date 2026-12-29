@@ -31,7 +31,6 @@
 
 ## Order
 
-- 016C — Containment by the system, representative extensions, independent review (`016C-containment-and-review.md`)
 - 017 — Runtime-hosted extensions in the manager (`017-runtime-lifecycle.md`)
 - 018 — Checkpoint D: final acceptance (`018-checkpoint-final.md`)
   - **Checkpoint: stop for owner review.**

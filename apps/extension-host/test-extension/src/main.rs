@@ -123,6 +123,26 @@ impl Extension for Test {
                 }
                 Ok(Answer::Nothing)
             }
+            "unknown" => {
+                raw(&frame(b"{\"type\":\"\\u001b[2J\"}"));
+                Ok(Answer::Nothing)
+            }
+            "fault-after" => {
+                eprint!("{}", given("text"));
+                std::process::abort();
+            }
+            "fail" => Err(given("text")),
+            "flood-faults" => {
+                if input["answer"] == true {
+                    let done = r#"{"type":"answer","id":ID,"result":{"Ok":{"answer":"nothing"}}}"#;
+                    raw(&frame(
+                        done.replace("ID", &input["id"].to_string()).as_bytes(),
+                    ));
+                }
+                loop {
+                    let _ = std::io::stderr().write_all(b"\n");
+                }
+            }
             "flood-log" => {
                 for _ in 0..100_000 {
                     sorite.log("x");
@@ -130,7 +150,7 @@ impl Extension for Test {
                 Ok(Answer::Nothing)
             }
             "say" => {
-                for i in 0..200 {
+                for i in 0..150 {
                     eprintln!("{i} {}", "ä".repeat(3000));
                 }
                 eprintln!("\u{1b}[2J");

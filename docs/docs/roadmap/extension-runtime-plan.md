@@ -114,7 +114,7 @@ There are two layers. The runtime gives the extension no way to reach anything. 
 
 | Platform | First layer | Second layer |
 |---|---|---|
-| Linux | Hostile suite passed with both routes | Landlock and seccomp, tried in the prototype. If the kernel cannot do it, the extension does not start |
+| Linux | Hostile suite passed with both routes | **Built and tried without the first** ([EM-016C](./extension-management-validation.md#em-016c)). If the kernel cannot do it, the extension does not start |
 | Windows | Suite passed with Wasmtime (P4-036). Interpreter: see [the ledger](./extension-management-validation.md#em-016a-platforms) | **Missing.** AppContainer needs calls that are `unsafe`, so an exception of its own |
 | macOS | As Windows | **Missing.** Needs a signed program with the App Sandbox; signing is a decision of the owner |
 
@@ -122,6 +122,27 @@ There are two layers. The runtime gives the extension no way to reach anything. 
 - Whether the first layer alone is enough on Windows and macOS is a separate question for that moment. This plan does not assume it.
 - Until then the product says "Extensions with code are not available on this system". It does not say "sandboxed" for one layer.
 - **How it is verified:** the hostile suite becomes a required check on all three systems. It gains a test that skips the first layer on purpose, to show that the second holds by itself.
+
+### Requests for Windows and macOS {#containment-requests}
+
+Prepared with EM-016C, **not asked for yet and not granted**. Nothing below was tried.
+
+**Windows: an exception for `unsafe`.** An AppContainer without capabilities takes away files, network and other people's programs. The process has to be *started* in it, so the calls belong to Sorite's side.
+
+| | |
+|---|---|
+| Calls | Make and remove a container profile; start the program with its security attributes and with rules against machine code made at run time and against child programs; a job object for memory |
+| Where | One registered module beside the job objects that exist (E-02), under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md) |
+| Alternative | The library [`rappct`](https://docs.rs/crate/rappct/latest) (MIT, last release 2025-10-23) wraps these calls. It has one maintainer's project behind it and no audit that it names. It moves the `unsafe` code, it does not remove it |
+| To be shown | The test without the first layer, on a real Windows system |
+
+**macOS: a signed program.** The App Sandbox is switched on by an entitlement in the program's signature. Sorite itself is not sandboxed, so the program needs a sandbox of its own and must not claim to inherit one ([Apple](https://developer.apple.com/forums/thread/706390)).
+
+| | |
+|---|---|
+| Needed | Signing of the extension host with that entitlement, as part of the owner's open decision about signing |
+| Open | Whether a signature without an Apple account is enough for people who build Sorite themselves; whether the program needs a bundle |
+| To be shown | The same test, on a real Mac |
 
 ### What the installation grows by
 
@@ -144,8 +165,8 @@ A fifth would come with Windows: calls that put the process into an AppContainer
 
 1. Host program and worker in the product, behind a switch that release builds do not have; the hostile suite in required CI on all three systems. **Built with EM-016B.**
 2. The four first calls, bound to permissions (**built with EM-016B**); accounting for each extension in the manager (EM-017).
-3. The second layer: Linux first, then the request for Windows, then macOS with signing.
-4. An independent security review.
+3. The second layer: Linux first (**built with EM-016C**), then the request for Windows, then macOS with signing.
+4. An independent security review (**for Linux with EM-016C**).
 5. **Owner decision** to switch it on, for each platform.
 
 First-party providers stay compiled in. Signing, a registry and publication keep their own gates.

@@ -16,7 +16,7 @@ use ide_process::supervision::{Decision, Stop, Supervision};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::link::{Heard, Link};
+use crate::link::{Faults, Heard, Link};
 use crate::slots::Slot;
 use crate::{Event, Failure, Job, Limit, Question, Shared, Start, Ticket, lock};
 
@@ -48,28 +48,50 @@ struct Run {
     idle_since: Instant,
 }
 
+/// How often in a row its use may be unknown where it can be read.
+const UNKNOWN: u32 = 10;
+
 /// What it used, over the window of the limit.
 struct Meter {
+    pid: u32,
+    faults: Arc<Mutex<Faults>>,
+    unknown: u32,
     last: Instant,
     /// Processor time at a moment; the first is the oldest that counts.
     cpu: VecDeque<(Instant, Duration)>,
 }
 
 impl Meter {
-    fn new(now: Instant) -> Self {
+    fn new(link: &Link, now: Instant) -> Self {
         Self {
+            pid: link.pid(),
+            faults: link.faults(),
+            unknown: 0,
             last: now,
             cpu: VecDeque::from([(now, Duration::ZERO)]),
         }
     }
 
-    fn look(&mut self, start: &Start, pid: u32, now: Instant) -> Result<(), Failure> {
+    fn look(&mut self, start: &Start) -> Result<(), Failure> {
+        if lock(&self.faults).too_much() {
+            return Err(Failure::Limit(Limit::Faults));
+        }
+        let now = Instant::now();
         if now.duration_since(self.last) < MEASURE {
             return Ok(());
         }
         self.last = now;
-        let used = (start.meter)(pid);
+        let used = (start.meter)(self.pid);
         let limits = &start.limits;
+        // Unknown is not little.
+        self.unknown = if used.memory.is_some() && used.cpu.is_some() {
+            0
+        } else {
+            self.unknown + 1
+        };
+        if cfg!(target_os = "linux") && self.unknown > UNKNOWN {
+            return Err(Failure::Ended("what it uses cannot be read".into()));
+        }
         if used
             .memory
             .is_some_and(|m| m > limits.memory + limits.around)
@@ -149,7 +171,8 @@ impl Worker {
             match next {
                 Ok(job) => {
                     let ticket = job.ticket;
-                    let result = self.one(job);
+                    // It holds text from outside; from here on it is shown.
+                    let result = self.one(job).map_err(Failure::plain);
                     if let Err(why) = &result {
                         self.failed(why, true);
                     }
@@ -168,14 +191,14 @@ impl Worker {
         let Some(run) = &mut self.run else { return };
         let now = Instant::now();
         let result = match run.link.hear(Duration::ZERO) {
-            Ok(Heard::Nothing) => run.meter.look(&self.start, run.link.pid(), now),
+            Ok(Heard::Nothing) => run.meter.look(&self.start),
             Ok(Heard::Message(_)) => {
                 Err(Failure::Protocol("a message that nobody asked for".into()))
             }
             Err(why) => Err(why),
         };
         if let Err(why) = result {
-            self.failed(&why, false);
+            self.failed(&why.plain(), false);
         } else if run.slot.wanted() || now.duration_since(run.idle_since) >= self.start.limits.idle
         {
             self.end();
@@ -188,7 +211,9 @@ impl Worker {
         let stop = match why {
             // Its own error leaves it as it was, and these never reached it.
             Failure::Failed(_) | Failure::Busy | Failure::Off(_) => return,
-            Failure::NotStarted(_) | Failure::Version { .. } => Stop::LaunchFailure,
+            Failure::NotStarted(_) | Failure::Refused(_) | Failure::Version { .. } => {
+                Stop::LaunchFailure
+            }
             _ => Stop::Crash,
         };
         // After anything else its state is unknown, and it cannot be
@@ -199,7 +224,14 @@ impl Worker {
         if *why == Failure::Cancelled || (*why == Failure::TimedOut && !ran) {
             return;
         }
-        lock(&self.shared).note(&format!("[Sorite] {why}"));
+        {
+            let mut shared = lock(&self.shared);
+            shared.note(&why.to_string(), true);
+            // A fault's words are in the record already.
+            if let Failure::Refused(words) = why {
+                shared.note(words, false);
+            }
+        }
         let now = Instant::now();
         // The next call is what starts it again, never a clock.
         if self
@@ -217,7 +249,7 @@ impl Worker {
             let mut shared = lock(&self.shared);
             shared.status.process = None;
             for line in said {
-                shared.note(&line);
+                shared.note(&line, false);
             }
         }
     }
@@ -273,6 +305,8 @@ impl Worker {
             }
             std::thread::sleep(LOOK);
         }
+        // Before it takes a place from others: its folder may be slow.
+        let module = read(&self.start)?;
         let mut why = None;
         let slot = self
             .start
@@ -285,7 +319,6 @@ impl Worker {
                 Some(Failure::Cancelled) => Failure::Cancelled,
                 _ => Failure::Busy,
             })?;
-        let module = read(&self.start)?;
         let mut link = Link::open(&self.start)?;
         let now = Instant::now();
         self.supervision.started(now);
@@ -294,7 +327,7 @@ impl Worker {
             shared.status.starts += 1;
             shared.status.process = Some(link.pid());
         }
-        let mut meter = Meter::new(now);
+        let mut meter = Meter::new(&link, now);
         let until = until.within(self.start.limits.start);
         let ready = greet(&mut link, &mut meter, &self.start, &module, &until);
         // Kept also when it failed, so that it is ended like any other.
@@ -313,8 +346,22 @@ impl Worker {
 fn read(start: &Start) -> Result<Vec<u8>, Failure> {
     let not = |why: &str| Failure::NotStarted(why.to_owned());
     let mut bytes = Vec::new();
-    std::fs::File::open(&start.module)
-        .and_then(|f| f.take(MAX_MODULE as u64 + 1).read_to_end(&mut bytes))
+    let mut options = std::fs::File::options();
+    options.read(true);
+    // Opening or reading a pipe or a device could wait for ever.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        rustix::fs::OFlags::NONBLOCK.bits().cast_signed(),
+    );
+    let file = options
+        .open(&start.module)
+        .map_err(|e| not(&format!("its file cannot be read: {e}")))?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(not("its file is no ordinary file"));
+    }
+    file.take(MAX_MODULE as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| not(&format!("its file cannot be read: {e}")))?;
     if bytes.len() > MAX_MODULE {
         return Err(not("its file is larger than 16 MiB"));
@@ -339,12 +386,14 @@ fn hear(
         if let Heard::Message(body) = link.hear(LOOK)? {
             return Ok(body);
         }
-        meter.look(start, link.pid(), Instant::now())?;
+        meter.look(start)?;
     }
 }
 
 fn message<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
-    serde_json::from_slice(body).map_err(|e| Failure::Protocol(e.to_string()))
+    // The error would repeat what the extension wrote.
+    serde_json::from_slice(body)
+        .map_err(|e| Failure::Protocol(format!("not understood at byte {}", e.column())))
 }
 
 fn greet(
@@ -358,23 +407,39 @@ fn greet(
         version: HOST_INTERFACE,
         memory: start.limits.memory,
     };
-    link.send(&load, || until.over())?;
-    link.send_bytes(module, || until.over())?;
+    link.send(&load, || stop(meter, start, until))?;
+    link.send_bytes(module, || stop(meter, start, until))?;
     match message(&hear(link, meter, start, until)?)? {
-        Loaded::Yes { version } if version == HOST_INTERFACE => {}
-        Loaded::Yes { version } | Loaded::Version { version } => {
+        // Where the system can hold the program, it has to (EM-016C).
+        Loaded::Yes {
+            version: HOST_INTERFACE,
+            confined,
+        } => {
+            if !confined && (cfg!(target_os = "linux") || !start.unheld) {
+                return Err(Failure::NotStarted(
+                    "extensions with code cannot run on this system yet: it does not hold them back as well".into(),
+                ));
+            }
+        }
+        Loaded::Yes { version, .. } | Loaded::Version { version } => {
             return Err(Failure::NotStarted(format!(
                 "the program that runs extensions is of version {version}, Sorite needs {HOST_INTERFACE}: install Sorite again"
             )));
         }
-        Loaded::Refused { why } => return Err(Failure::NotStarted(why)),
+        Loaded::Refused { why } => return Err(Failure::Refused(why)),
     }
-    link.send(&ToExtension::Hello { version: INTERFACE }, || until.over())?;
+    let hello = ToExtension::Hello { version: INTERFACE };
+    link.send(&hello, || stop(meter, start, until))?;
     match message(&hear(link, meter, start, until)?)? {
         FromExtension::Hello { version } if INTERFACE.serves(version) => Ok(()),
         FromExtension::Hello { version } => Err(Failure::Version { wants: version }),
         _ => Err(Failure::Protocol("no version".into())),
     }
+}
+
+/// Why a wait for the extension or for Sorite ends.
+fn stop(meter: &mut Meter, start: &Start, until: &Until<'_>) -> Option<Failure> {
+    until.over().or_else(|| meter.look(start).err())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -397,12 +462,13 @@ fn call(
         input,
         deadline_ms: u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
     };
-    run.link.send(&sent, || until.over())?;
+    let meter = &mut run.meter;
+    run.link.send(&sent, || stop(meter, start, until))?;
     let mut requests = 0;
     loop {
-        let body = hear(&mut run.link, &mut run.meter, start, until)?;
+        let body = hear(&mut run.link, meter, start, until)?;
         // It may also talk without a pause.
-        run.meter.look(start, run.link.pid(), Instant::now())?;
+        meter.look(start)?;
         let mut counts = || {
             requests += 1;
             if requests > start.limits.requests {
@@ -417,7 +483,7 @@ fn call(
             }
             FromExtension::Log { line } => {
                 counts()?;
-                lock(shared).note(&line);
+                lock(shared).note(&line, false);
             }
             FromExtension::Ask { id, ask } => {
                 counts()?;
@@ -432,7 +498,7 @@ fn call(
                 };
                 let result = if events.try_send(Event::Asked(question)).is_ok() {
                     (start.wake)();
-                    match wait(&answer, until) {
+                    match wait(&answer, || stop(meter, start, until)) {
                         Ok(result) => result,
                         Err(why) => {
                             cancel.cancel();
@@ -447,10 +513,10 @@ fn call(
                 let result = if long {
                     Err("the answer is longer than a message may be; ask for less".into())
                 } else {
-                    result
+                    result.map_err(|why| crate::plain(&why))
                 };
-                run.link
-                    .send(&ToExtension::Told { id, result }, || until.over())?;
+                let told = ToExtension::Told { id, result };
+                run.link.send(&told, || stop(meter, start, until))?;
             }
             FromExtension::Answer { .. } | FromExtension::Hello { .. } => {
                 return Err(Failure::Protocol("an answer that nobody waits for".into()));
@@ -462,10 +528,10 @@ fn call(
 /// The owner's answer. A question it drops is refused.
 fn wait(
     answer: &Receiver<Result<String, String>>,
-    until: &Until<'_>,
+    mut stop: impl FnMut() -> Option<Failure>,
 ) -> Result<Result<String, String>, Failure> {
     loop {
-        if let Some(why) = until.over() {
+        if let Some(why) = stop() {
             return Err(why);
         }
         match answer.recv_timeout(LOOK) {

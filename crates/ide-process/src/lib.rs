@@ -88,6 +88,9 @@ pub enum EnvPolicy {
     Minimal,
     /// Everything except variables that look like secrets.
     InheritWithoutSecrets,
+    /// None, for a program that needs none (on Windows, where the system
+    /// is: nothing starts without that).
+    Nothing,
 }
 
 /// What this process passes on under [`EnvPolicy::Minimal`].

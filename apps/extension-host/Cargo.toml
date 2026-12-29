@@ -10,11 +10,16 @@ publish = false
 # Outside the root workspace on purpose: the interpreter must never be
 # linked into Sorite itself, and no other crate may name it.
 [workspace]
-members = ["test-extension"]
+members = ["samples", "test-extension"]
 
 [[bin]]
 name = "sorite-extension-host"
 path = "src/main.rs"
+
+# Tries the second layer from a main thread of its own.
+[[test]]
+name = "second_layer"
+harness = false
 
 [dependencies]
 ide-extension-channel = { path = "../../crates/ide-extension-channel" }
@@ -22,12 +27,23 @@ serde_json = "1.0"
 # An interpreter: it makes, keeps and loads no machine code.
 wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "auto-dispatch", "validate"] }
 
+# The second layer (EM-016C). Both have interfaces without `unsafe`.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+libc = "0.2"
+rustix = { version = "1.1", features = ["process"] }
+seccompiler = "0.5.0"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+memmap2 = "0.9"
+
 [dev-dependencies]
 ide-contracts = { path = "../../crates/ide-contracts" }
 ide-extension-worker = { path = "../../crates/ide-extension-worker" }
 ide-process = { path = "../../crates/ide-process" }
 serde_json = "1.0"
 sha2 = "0.10"
+sorite-sample-extensions = { path = "samples" }
 tempfile = "3"
 
 [profile.release]

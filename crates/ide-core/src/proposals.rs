@@ -870,22 +870,7 @@ impl Ide {
                 .map_err(|c| Refusal::from_conflicts(self, c))?;
         }
         let proposer = cx.origin().record();
-        let mine = self
-            .proposals
-            .pending
-            .iter()
-            .filter(|p| p.proposer == proposer)
-            .count();
-        if mine >= MAX_PENDING_PER_CALLER {
-            return Err(Refusal::new(ContractError::limit(
-                "proposals waiting for review from this caller",
-            )));
-        }
-        if self.proposals.pending.len() >= MAX_PENDING {
-            return Err(Refusal::new(ContractError::limit(
-                "proposals waiting for review",
-            )));
-        }
+        self.room_for_proposal(&proposer).map_err(Refusal::new)?;
         let root_label = converted
             .changes
             .iter()
@@ -914,6 +899,24 @@ impl Ide {
         });
         self.mark(crate::invalidations::Invalidation::Ai);
         Ok(id)
+    }
+
+    /// Whether one more of `proposer` may wait for the person.
+    pub(crate) fn room_for_proposal(
+        &self,
+        proposer: &ide_contracts::wire::CallerRecord,
+    ) -> Result<(), ContractError> {
+        let pending = &self.proposals.pending;
+        let mine = pending.iter().filter(|p| p.proposer == *proposer).count();
+        if mine >= MAX_PENDING_PER_CALLER {
+            return Err(ContractError::limit(
+                "proposals waiting for review from this caller",
+            ));
+        }
+        if pending.len() >= MAX_PENDING {
+            return Err(ContractError::limit("proposals waiting for review"));
+        }
+        Ok(())
     }
 
     /// Proposals waiting for review, oldest first.

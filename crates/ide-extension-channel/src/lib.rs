@@ -49,7 +49,7 @@ impl std::fmt::Display for Version {
 pub const INTERFACE: Version = Version { major: 1, minor: 0 };
 /// Between Sorite and the program that runs extensions. Both are installed
 /// together, so another version means a broken installation.
-pub const HOST_INTERFACE: Version = Version { major: 1, minor: 0 };
+pub const HOST_INTERFACE: Version = Version { major: 1, minor: 1 };
 
 /// Longest message in either direction.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
@@ -77,7 +77,11 @@ pub struct Load {
 #[serde(tag = "loaded", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Loaded {
     /// The extension runs; what follows is its own.
-    Yes { version: Version },
+    Yes {
+        version: Version,
+        /// The system holds the program as well (EM-016C).
+        confined: bool,
+    },
     /// The program is of another version.
     Version { version: Version },
     /// It cannot run this extension.
@@ -95,6 +99,8 @@ pub mod exit {
     pub const MEMORY: i32 = 22;
     /// Sorite and the program did not understand each other.
     pub const PROTOCOL: i32 = 23;
+    /// The system does not hold the program, so it reads no extension.
+    pub const NOT_CONFINED: i32 = 24;
 }
 
 /// To the extension.

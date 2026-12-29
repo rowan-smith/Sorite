@@ -1,0 +1,25 @@
+[package]
+name = "sorite-sample-extensions"
+description = "Three extensions of ordinary kinds, to measure what running real ones costs. Not shipped."
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+ide-extension-channel = { path = "../../../crates/ide-extension-channel" }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde_json = "1.0"
+toml_edit = "0.25"
+
+# The unsafe policy lints (ADR 0064); keep in step with the root Cargo.toml.
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"

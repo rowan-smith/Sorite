@@ -34,16 +34,20 @@ impl Extension for Fake {
 }
 
 fn main() {
+    let mut module = Vec::new();
     {
         let mut input = std::io::stdin().lock();
         for _ in 0..2 {
-            if !matches!(receive(&mut input, MAX_MODULE), Ok(Some(_))) {
+            let Ok(Some(body)) = receive(&mut input, MAX_MODULE) else {
                 return;
-            }
+            };
+            module = body;
         }
     }
     let yes = Loaded::Yes {
         version: HOST_INTERFACE,
+        // For the test that Sorite does not go on then.
+        confined: module != b"not held",
     };
     if send(&mut std::io::stdout().lock(), &yes).is_ok() {
         serve(Fake);

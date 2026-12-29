@@ -1803,7 +1803,7 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: An extension that misbehaves on request, run by the program
         run: |
-          cargo build --locked -p sorite-test-extension --target wasm32-wasip1 --release
+          cargo build --locked --workspace --exclude sorite-extension-host --target wasm32-wasip1 --release
           cargo test --locked
 
   preview-host:

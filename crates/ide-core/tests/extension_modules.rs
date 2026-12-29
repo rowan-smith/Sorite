@@ -124,7 +124,7 @@ impl Fixture {
             answer = ide.take_extension_answer(call);
             answer.is_some()
         });
-        answer.unwrap()
+        answer.unwrap().map_err(|e| e.to_string())
     }
 
     /// Let the extension ask for `ask`.
@@ -173,7 +173,36 @@ fn it_gets_what_its_permissions_allow() {
     assert_eq!(f.end(call), Ok(Answer::Nothing));
     let (status, record) = f.ide.extension_module_status(ID).unwrap();
     assert_eq!(status.starts, 1);
-    assert_eq!(record, ["a line"]);
+    assert_eq!(record.len(), 1);
+    assert_eq!(record[0].text, "a line");
+}
+
+/// A program that says that the system does not hold it runs nothing.
+#[test]
+fn nothing_runs_where_the_system_does_not_hold_it() {
+    let mut f = fixture(ALL);
+    let module = f.dir.path().join("module");
+    std::fs::write(&module, "not held").unwrap();
+    let digest = Sha256::digest("not held").into();
+    f.ide.set_extension_module(ID, module, digest);
+    let why = f.read("src/a.rs").unwrap_err();
+    assert!(why.contains("cannot run on this system"), "{why}");
+    f.gone();
+}
+
+/// A proposal is asked about before it is read, and counts like any call.
+#[test]
+fn proposals_are_checked_first_and_counted() {
+    let wrong = json!({"what": "propose", "plan": {"no": "plan"}});
+    let mut f = fixture(&["workspace.structure"]);
+    let why = f.ask(wrong.clone()).unwrap_err();
+    assert!(why.contains("no grant"), "{why}");
+    let mut f = fixture(ALL);
+    let answers: Vec<String> = (0..130)
+        .map(|_| f.ask(wrong.clone()).unwrap_err())
+        .collect();
+    assert!(!answers[0].contains("a minute"), "{}", answers[0]);
+    assert!(answers[129].contains("a minute"), "{}", answers[129]);
 }
 
 #[test]

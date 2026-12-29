@@ -2340,6 +2340,7 @@ dependencies = [
  "ide-contracts",
  "ide-extension-channel",
  "ide-process",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",

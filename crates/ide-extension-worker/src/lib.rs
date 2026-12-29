@@ -41,8 +41,10 @@ pub enum Failure {
     Failed(String),
     TimedOut,
     Cancelled,
-    /// It ended by itself, or did something that cannot be continued.
+    /// It ended by itself.
     Ended(String),
+    /// It did something that cannot be continued: its own last words.
+    Fault(String),
     /// It said something that is not the protocol.
     Protocol(String),
     /// More than it may have.
@@ -51,6 +53,8 @@ pub enum Failure {
     Busy,
     /// Its file or the program that runs it cannot be used.
     NotStarted(String),
+    /// Its file is no extension; why can name things from that file.
+    Refused(String),
     /// It is built for another version of the interface.
     Version {
         wants: Version,
@@ -66,12 +70,62 @@ pub enum Limit {
     /// Requests to Sorite during one call.
     Requests,
     Processor,
+    /// Text about its faults.
+    Faults,
+}
+
+/// Longest text of a failure.
+const MAX_WHY: usize = 4 * 1024;
+
+/// Text from outside, to be shown: nothing in it may act on what shows it,
+/// or make it read in another order than it is written.
+fn plain(text: &str) -> String {
+    let end = text.floor_char_boundary(text.len().min(MAX_WHY));
+    let shown = text[..end].chars().map(|c| match c {
+        '\n' | '\t' => c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' => ' ',
+        '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}' => ' ',
+        c if c.is_control() => ' ',
+        c => c,
+    });
+    let mut shown: String = shown.collect();
+    if end < text.len() {
+        shown.push('…');
+    }
+    shown
+}
+
+impl Failure {
+    /// The same, with its text made [`plain`].
+    fn plain(self) -> Self {
+        match self {
+            Self::Failed(why) => Self::Failed(plain(&why)),
+            Self::Ended(why) => Self::Ended(plain(&why)),
+            Self::Protocol(why) => Self::Protocol(plain(&why)),
+            Self::NotStarted(why) => Self::NotStarted(plain(&why)),
+            Self::Off(why) => Self::Off(plain(&why)),
+            Self::Fault(words) => Self::Fault(plain(&words)),
+            Self::Refused(words) => Self::Refused(plain(&words)),
+            other => other,
+        }
+    }
+
+    /// What the extension or its file says, which [`Display`](std::fmt::Display)
+    /// leaves out: to be shown as theirs, never as Sorite's.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Self::Failed(words) | Self::Fault(words) | Self::Refused(words) => Some(words),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Failure::Failed(why) => f.write_str(why),
+            Failure::Failed(_) => f.write_str("the extension answered with an error"),
+            Failure::Fault(_) => f.write_str("the extension ended with a fault"),
+            Failure::Refused(_) => f.write_str("its file is no extension that Sorite can run"),
             Failure::TimedOut => f.write_str("it took too long"),
             Failure::Cancelled => f.write_str("it was cancelled"),
             Failure::Ended(why) => write!(f, "the extension ended: {why}"),
@@ -82,6 +136,9 @@ impl std::fmt::Display for Failure {
             }
             Failure::Limit(Limit::Processor) => {
                 f.write_str("the extension used too much processor time")
+            }
+            Failure::Limit(Limit::Faults) => {
+                f.write_str("the extension reported faults without an end")
             }
             Failure::Busy => f.write_str("too much is waiting; try again later"),
             Failure::NotStarted(why) => write!(f, "the extension could not be started: {why}"),
@@ -158,6 +215,10 @@ pub struct Start {
     pub module: PathBuf,
     pub digest: [u8; 32],
     pub limits: Limits,
+    /// May it run where the system does not hold the program as well
+    /// (Windows and macOS so far, EM-016C)? Only for extensions this
+    /// project wrote. On Linux nothing runs without that.
+    pub unheld: bool,
     pub meter: Meter,
     /// Shared by all extensions of this Sorite.
     pub slots: Slots,
@@ -217,26 +278,29 @@ pub struct Status {
     pub last_failure: Option<Failure>,
 }
 
+/// A line of an extension's record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub text: String,
+    /// Sorite says it. Everything else is the extension's own words.
+    pub from_sorite: bool,
+}
+
 #[derive(Debug, Default)]
 struct Shared {
     status: Status,
-    record: Vec<String>,
+    record: Vec<Line>,
     record_bytes: usize,
 }
 
 impl Shared {
-    fn note(&mut self, line: &str) {
-        let end = line.floor_char_boundary(line.len().min(ide_extension_channel::MAX_LINE));
-        // Shown as it is, so nothing in it may act on what shows it.
-        let line: String = line[..end]
-            .chars()
-            .map(|c| if c.is_control() && c != '\t' { ' ' } else { c })
-            .collect();
-        self.record_bytes += line.len() + 1;
-        self.record.push(line);
+    fn note(&mut self, line: &str, from_sorite: bool) {
+        let text = plain(line).replace('\n', " ");
+        self.record_bytes += text.len() + 1;
+        self.record.push(Line { text, from_sorite });
         let mut gone = 0;
         while self.record_bytes > MAX_RECORD {
-            self.record_bytes -= self.record[gone].len() + 1;
+            self.record_bytes -= self.record[gone].text.len() + 1;
             gone += 1;
         }
         self.record.drain(..gone);
@@ -353,7 +417,7 @@ impl Extension {
     }
 
     /// What it noted and what it said about its faults, oldest first.
-    pub fn record(&self) -> Vec<String> {
+    pub fn record(&self) -> Vec<Line> {
         lock(&self.shared).record.clone()
     }
 
@@ -394,17 +458,22 @@ mod tests {
     #[test]
     fn the_record_keeps_the_latest_and_nothing_that_acts() {
         let mut shared = Shared::default();
-        shared.note("a\u{1b}[2Jb\nc");
-        assert_eq!(shared.record, ["a [2Jb c"]);
+        shared.note("a\u{1b}[2Jb\nc\u{202e}d", false);
+        assert_eq!(shared.record[0].text, "a [2Jb c d");
+        assert!(!shared.record[0].from_sorite);
         for i in 0..100 {
-            shared.note(&format!("{i}{}", "ä".repeat(3000)));
+            shared.note(&format!("{i}{}", "ä".repeat(3000)), false);
         }
         assert!(shared.record_bytes <= MAX_RECORD);
         assert_eq!(
             shared.record_bytes,
-            shared.record.iter().map(|l| l.len() + 1).sum::<usize>()
+            shared
+                .record
+                .iter()
+                .map(|l| l.text.len() + 1)
+                .sum::<usize>()
         );
-        assert!(shared.record.last().unwrap().starts_with("99"));
-        assert!(shared.record.iter().all(|l| l.len() <= 4096));
+        assert!(shared.record.last().unwrap().text.starts_with("99"));
+        assert!(shared.record.iter().all(|l| l.text.len() <= MAX_WHY + 3));
     }
 }

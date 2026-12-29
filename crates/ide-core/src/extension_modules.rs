@@ -22,8 +22,8 @@ use ide_contracts::{
 };
 use ide_extension_channel::Ask;
 pub use ide_extension_channel::{Answer, Item};
-use ide_extension_worker::{Event, Extension, Question, Slots, Start, Ticket, Usage};
-pub use ide_extension_worker::{Limits, Status};
+use ide_extension_worker::{Event, Extension, Failure, Question, Slots, Start, Ticket, Usage};
+pub use ide_extension_worker::{Limits, Line, Status};
 use serde_json::{Value, json};
 
 use super::Ide;
@@ -37,11 +37,46 @@ pub struct ModuleCall(u64);
 
 /// Answers that nobody has taken yet; older ones go.
 const MAX_ANSWERS: usize = 256;
+const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 /// How long an answer of the core may take. The extension's own deadline
 /// ends it earlier.
 const ASK_LIMIT: Duration = Duration::from_secs(5);
 /// Lines of a file for one request.
 const MAX_LINES: u32 = 2_000;
+
+/// Why an extension gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleFailure {
+    /// What Sorite says.
+    pub why: String,
+    /// What the extension says, to be shown as its own words.
+    pub words: Option<String>,
+}
+
+impl From<String> for ModuleFailure {
+    fn from(why: String) -> Self {
+        Self { why, words: None }
+    }
+}
+
+impl From<Failure> for ModuleFailure {
+    fn from(failure: Failure) -> Self {
+        Self {
+            why: failure.to_string(),
+            words: failure.words().map(str::to_owned),
+        }
+    }
+}
+
+impl std::fmt::Display for ModuleFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)?;
+        match &self.words {
+            Some(words) => write!(f, "; in its words: “{words}”"),
+            None => Ok(()),
+        }
+    }
+}
 
 /// What the core knows about extensions with code.
 #[derive(Debug, Default)]
@@ -53,7 +88,8 @@ pub(crate) struct ModuleState {
     supervisor: ide_process::Supervisor,
     files: BTreeMap<String, File>,
     running: BTreeMap<String, Running>,
-    answers: BTreeMap<ModuleCall, Result<Answer, String>>,
+    /// With its size.
+    answers: BTreeMap<ModuleCall, (usize, Result<Answer, ModuleFailure>)>,
     next: u64,
 }
 
@@ -129,9 +165,26 @@ fn usage(pid: u32) -> Usage {
     };
     let kib = s.rss_kib.or(s.working_set_kib).or(s.phys_footprint_kib);
     Usage {
-        memory: kib.map(|k| k * 1024),
+        memory: kib.map(|k| (k + kernel_kib(pid)) * 1024),
         cpu: s.cpu_ns.map(Duration::from_nanos),
     }
+}
+
+/// Memory the kernel keeps for a process beside what the process sees: the
+/// tables of its pages, and pages from the pool of large ones. Zero where
+/// it is not told.
+fn kernel_kib(pid: u32) -> u64 {
+    if !cfg!(target_os = "linux") {
+        return 0;
+    }
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let kib = |line: &str| {
+        let (name, value) = line.split_once(':')?;
+        let counted = matches!(name, "VmPTE" | "HugetlbPages");
+        let number = value.split_whitespace().next()?;
+        counted.then(|| number.parse::<u64>().ok()).flatten()
+    };
+    status.lines().filter_map(kib).sum()
 }
 
 impl crate::subsystem::Subsystem for ModuleState {
@@ -195,12 +248,15 @@ impl Ide {
     }
 
     /// The answer of a call, once.
-    pub fn take_extension_answer(&mut self, call: ModuleCall) -> Option<Result<Answer, String>> {
-        self.modules.answers.remove(&call)
+    pub fn take_extension_answer(
+        &mut self,
+        call: ModuleCall,
+    ) -> Option<Result<Answer, ModuleFailure>> {
+        self.modules.answers.remove(&call).map(|(_, answer)| answer)
     }
 
     /// How a running extension is, and what it noted.
-    pub fn extension_module_status(&self, id: &str) -> Option<(Status, Vec<String>)> {
+    pub fn extension_module_status(&self, id: &str) -> Option<(Status, Vec<Line>)> {
         let running = self.modules.running.get(id)?;
         Some((running.extension.status(), running.extension.record()))
     }
@@ -254,6 +310,8 @@ impl Ide {
             module: file.path.clone(),
             digest: file.digest,
             limits: state.limits.clone(),
+            // No product code of Sorite's own is an extension with code.
+            unheld: false,
             meter: Arc::new(usage),
             slots: state.slots.clone(),
             wake: Arc::clone(&self.waker),
@@ -285,15 +343,26 @@ impl Ide {
             }
             for call in running.calls.into_values() {
                 let why = format!("{id} was ended: it was turned off or a permission changed");
-                self.module_answered(call.id, Err(why));
+                self.module_answered(call.id, Err(why.into()));
             }
         }
     }
 
-    fn module_answered(&mut self, call: ModuleCall, result: Result<Answer, String>) {
-        self.modules.answers.insert(call, result);
-        while self.modules.answers.len() > MAX_ANSWERS {
-            self.modules.answers.pop_first();
+    fn module_answered(&mut self, call: ModuleCall, result: Result<Answer, ModuleFailure>) {
+        let size = match &result {
+            Ok(Answer::Text { text }) => text.len(),
+            Err(why) => why.why.len() + why.words.as_ref().map_or(0, String::len),
+            Ok(Answer::Items { items, .. }) => items
+                .iter()
+                .map(|i| size_of_val(i) + i.text.len() + i.path.as_ref().map_or(0, String::len))
+                .sum(),
+            Ok(Answer::Nothing) => 0,
+        };
+        let answers = &mut self.modules.answers;
+        answers.insert(call, (size, result));
+        let mut bytes: usize = answers.values().map(|(size, _)| size).sum();
+        while answers.len() > MAX_ANSWERS || (bytes > MAX_ANSWER_BYTES && answers.len() > 1) {
+            bytes -= answers.pop_first().map_or(0, |(_, (size, _))| size);
         }
         self.pending_events.push(crate::IdeEvent::Changed);
     }
@@ -322,9 +391,9 @@ impl Ide {
                                     .is_none_or(|d| d.revision().0 != revision)
                             });
                             let result = if changed {
-                                Err("the document changed meanwhile".to_owned())
+                                Err("the document changed meanwhile".to_owned().into())
                             } else {
-                                result.map_err(|e| e.to_string())
+                                result.map_err(ModuleFailure::from)
                             };
                             self.module_answered(call.id, result);
                         }
@@ -382,9 +451,15 @@ impl Ide {
         plan: &Value,
         now: Instant,
     ) -> Result<String, String> {
-        let plan = ide_ai::edit::parse_edit_plan(&plan.to_string()).map_err(|e| e.to_string())?;
+        // The cheap questions first: this runs where the window is drawn.
         self.check(cx, crate::access::Request::new(AccessClass::Proposal))
             .map_err(|e| crate::access::reason(&e))?;
+        self.capabilities
+            .admit(cx.origin(), now)
+            .map_err(|e| e.message)?;
+        self.room_for_proposal(&cx.origin().record())
+            .map_err(|e| crate::access::reason(&e))?;
+        let plan = ide_ai::edit::parse_edit_plan(&plan.to_string()).map_err(|e| e.to_string())?;
         let root = self
             .workspace()
             .map(|w| w.root().to_path_buf())
@@ -397,5 +472,43 @@ impl Ide {
         self.hold_proposal(cx, proposal, now)
             .map_err(|refusal| crate::access::reason(&refusal.error))?;
         Ok("The changes wait for the person's review.".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_the_kernel_keeps_for_a_process_counts() {
+        let own = std::process::id();
+        assert!(kernel_kib(own) > 0);
+        assert_eq!(kernel_kib(u32::MAX), 0);
+        let used = usage(own);
+        assert!(used.memory.is_some() && used.cpu.is_some());
+    }
+
+    #[test]
+    fn untaken_answers_have_a_size() {
+        let options = crate::IdeOptions::new(crate::config::ConfigPaths::at(
+            tempfile::tempdir().unwrap().path().to_path_buf(),
+        ));
+        let mut ide = Ide::new(options);
+        let long = || ide_extension_channel::Item {
+            text: String::new(),
+            path: Some("x".repeat(1024 * 1024)),
+            line: None,
+        };
+        for n in 0..40 {
+            let answer = Answer::Items {
+                items: vec![long()],
+                cut: false,
+            };
+            ide.module_answered(ModuleCall(n), Ok(answer));
+        }
+        assert_eq!(ide.modules.answers.len(), 15);
+        assert!(ide.take_extension_answer(ModuleCall(39)).is_some());
+        assert!(ide.take_extension_answer(ModuleCall(0)).is_none());
     }
 }

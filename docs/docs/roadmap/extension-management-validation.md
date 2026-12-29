@@ -1102,9 +1102,9 @@ The program is 2.0 MB stripped. The eight were copies of the same extension with
 
 ### What is still missing {#em-016b-open}
 
-- **The second layer.** Only the interpreter holds the code today. It is not called a sandbox.
+- **The second layer** and **the independent security review**: done for Linux in [EM-016C](#em-016c).
 - **The manifest names no module.** The core is told the file and its digest; EM-017 connects them with the manager.
-- **The independent security review** and the approval for each platform (EM-016C, EM-018).
+- **The approval for each platform** (EM-018).
 
 ### Sorite used on itself {#em-016b-dogfood}
 
@@ -1113,3 +1113,94 @@ Session 40 through the command line client, on a copy of this checkout: does eve
 - *Helped.* Two text searches showed that the check has two callers only, the public entry point and the extensions, and who uses the entry point.
 - *Did not help.* The search says that it stopped at its byte limit and left out six large files. A narrower search was refused, because it takes no folder. So "only two callers" was confirmed with `grep`, not by Sorite.
 - *Refused.* References need the file to be opened for analysis first. The answer says so.
+
+## EM-016C: containment by the system, and review {#em-016c}
+
+2026-12-29. **Still experimental, in no product build.** On Linux the system now holds the program as well. On Windows and macOS it does not, and Sorite starts no extension there.
+
+### The second layer on Linux {#em-016c-linux}
+
+The program gives up its rights before it reads the first byte of an extension (`apps/extension-host/src/confine.rs`). No `unsafe`: `landlock` and `seccompiler` offer safe interfaces.
+
+| What | How |
+|---|---|
+| Files | Landlock with no rule, so none. Linux 5.13 or later |
+| Everything else | seccomp with a list of 29 calls: its pipes, memory, waiting, the time, chance, ending. Any other call ends the process |
+| Its pipes only | Reading is allowed on input, writing on output and errors. A file that whoever started Sorite left open cannot be used |
+| Memory | Private, never code, where the kernel puts it. At most 512 MiB in all; Sorite ends it earlier, at 192 MiB |
+| A copy when it is ended | None, neither as a file nor to a crash collector |
+| Surroundings | No variables |
+
+**If the kernel cannot do it, no extension starts.** The program says so before it reads one, and Sorite also refuses a program that says it is not held.
+
+### Tried without the first layer {#em-016c-alone}
+
+`apps/extension-host/tests/second_layer.rs` runs machine code in place of the interpreter. Each attempt works without the layer and fails with it.
+
+| Attempt | Result |
+|---|---|
+| Read, write, delete or look at a file; list a folder; read a file left open; read its own memory map | Refused |
+| Start a program, a thread; trace or signal another process | Refused |
+| Connect, send a datagram, open a local socket | Refused |
+| Turn memory into code, change its limits or folder | Refused |
+| The same with Landlock alone, for files and programs | Refused |
+| Compute with 100 MiB, wait, read the time, use its pipes | Works |
+
+The test also reads the list of calls as the kernel would, and compares it number by number with the expected one. That covers the 32-bit and x32 ways into the kernel and arguments that safe code cannot use. Kernels before 6.18 and ARM were **not** tried.
+
+### Independent review {#em-016c-review}
+
+The code was reviewed by two separate reviewing agents, neither of which had written it. Both attacked the built program. The second looked at the corrections of the first. **They are AI agents, not an outside person**; whether that is enough before third-party code runs is the owner's decision at EM-018. Nothing critical or high was found.
+
+| Finding | Severity | Correction |
+|---|---|---|
+| Endless lines about faults kept one core of Sorite busy, and no limit saw it | Medium | Read as bytes, 1 MiB for each run, then ended |
+| Memory was only sampled: 1 GiB could be held after a break-out, and nothing looked while a question was open | Medium | A hard limit, no shared memory, looked at all the time; unknown use ends it |
+| A file left open by Sorite's starter could be read after a break-out | Medium | Calls are bound to the three pipes |
+| Text of an extension reached failures with control characters | Medium | Made plain and shortened where it enters |
+| Its words stood in the record as if Sorite had said them | Medium once shown | Sorite's sentence and the extension's words are separate everywhere |
+| Tables of memory pages counted nowhere: 507 MiB with 2 MiB visible | Low to medium | Counted with its memory |
+| Variables, with a proxy's password | Low | None are passed |
+| A proposal was read before its permission and rate were asked | Low | Asked first |
+| A pipe in place of its file blocked a place for ever | Low | Opened without waiting, checked, place taken afterwards |
+| A long path was not counted in untaken answers | Low | Counted; 16 MiB for all |
+| A limit of zero still handed the memory to a crash collector | Low | Tried here: with one byte the kernel does not |
+| Tests did not notice some broken protections | Low | The exact list, and a test for each row above |
+
+**Assumed, not checked:** nobody but the person can write to Sorite's installation, because the program itself has no digest that is compared. The interpreter's own code was not reviewed.
+
+### Ordinary extensions {#em-016c-kinds}
+
+Three extensions of ordinary kinds, in `apps/extension-host/samples`, with libraries of others in them. The same code runs outside as machine code, and a test compares the answers. Linux VM, release build, 100 calls each, `what_ordinary_ones_cost`. Advisory.
+
+| Kind | Work | First call | Later, median and p95 | Machine code |
+|---|---|---|---|---|
+| Answers events | Notes in a saved file of 17 KiB | 6.0 ms | 0.8 and 0.8 ms | 0.04 ms, 21 times faster |
+| Language tool | Reads, sorts and writes a 10 KiB TOML file | 11.5 ms | 2.9 and 2.9 ms | 0.23 ms, 13 times |
+| Conversion | 123 KiB of Markdown to HTML | 20.5 ms | 10.2 and 10.4 ms | 0.54 ms, 19 times |
+
+- **All three active:** 8.2 MiB.
+- **What the second layer costs:** nothing measurable. First call 5.7 ms before and after for the test extension, a small call 0.10 ms.
+- **Wasmtime is not worth another look now.** What people would wait for stays near 10 ms for a large page. A tool that needs 100 ms of machine code for each call would take about 2 s here, and nothing of that kind exists. That would be the reason to look again.
+
+### What Windows and macOS need {#em-016c-other}
+
+**No third-party code runs there.** The [plan](extension-runtime-plan.md#containment-requests) holds both requests: an `unsafe` exception for Windows, a signed program for macOS. **Neither is asked for yet**; they belong to the decision at EM-018.
+
+### Checks {#em-016c-checks}
+
+| Check | Result |
+|---|---|
+| Hostile suite against the real program, Linux VM | 24 of 24 passed |
+| Second layer without the first | 17 refused, 4 work, 2 kernels without it start nothing |
+| Core: permissions, sharing, proposals, a program that is not held | 9 of 9 passed, and 2 for sizes |
+| Clippy of the program for Linux, Windows and macOS | Clean |
+| Licences and advisories of its lockfile | `cargo deny` passes, no exception added |
+| Windows and macOS runners | See the next extended run |
+
+### Sorite used on itself {#em-016c-dogfood}
+
+Session 43 through the command line client, on a copy of this checkout: is an extension's text shown to a person or a model anywhere yet? 4 calls, none refused, 0.9 s of waiting, 1 KiB of answers. No tokens are visible to this session.
+
+- *Helped.* Nothing outside the core and its tests asks for an answer or a record. So the rules for showing them could go to EM-017 and need no correction now. The folder made each answer complete, apart from one large file it named.
+- *Did not work at first.* The client did not start with a build of Sorite that lacks the bridge, and said only that Sorite had exited.

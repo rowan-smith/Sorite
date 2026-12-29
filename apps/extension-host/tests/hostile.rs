@@ -1,7 +1,7 @@
 //! What an extension can do to Sorite and to the machine, asked of a real
 //! one run by the real program (EM-016B). Build the extension first:
 //!
-//! `cargo build -p sorite-test-extension --target wasm32-wasip1 --release`
+//! `cargo build --workspace --exclude sorite-extension-host --target wasm32-wasip1 --release`
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,12 +20,14 @@ use sha2::{Digest, Sha256};
 /// Long enough on a busy machine. What is expected to be quick says so.
 const SOON: Duration = Duration::from_secs(30);
 
-fn module() -> PathBuf {
+fn module(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target/wasm32-wasip1/release/sorite-test-extension.wasm");
+        .join("target/wasm32-wasip1/release")
+        .join(name)
+        .with_extension("wasm");
     assert!(
         path.exists(),
-        "build it first: cargo build -p sorite-test-extension --target wasm32-wasip1 --release"
+        "build it first: cargo build --workspace --exclude sorite-extension-host --target wasm32-wasip1 --release"
     );
     path
 }
@@ -71,7 +73,11 @@ fn limits() -> Limits {
 }
 
 fn start(supervisor: &Supervisor, limits: Limits, slots: &Slots) -> Start {
-    let module = module();
+    start_of("sorite-test-extension", supervisor, limits, slots)
+}
+
+fn start_of(name: &str, supervisor: &Supervisor, limits: Limits, slots: &Slots) -> Start {
+    let module = module(name);
     let digest = Sha256::digest(std::fs::read(&module).unwrap()).into();
     Start {
         id: "test.extension".into(),
@@ -80,6 +86,7 @@ fn start(supervisor: &Supervisor, limits: Limits, slots: &Slots) -> Start {
         module,
         digest,
         limits,
+        unheld: true,
         meter: Arc::new(meter),
         slots: slots.clone(),
         wake: Arc::new(|| {}),
@@ -251,19 +258,19 @@ fn processor_time_is_limited_also_when_nobody_asks() {
 fn a_fault_is_told_and_it_stays_off_after_too_many() {
     let mut c = case(limits());
     match c.call("panic", Value::Null) {
-        Err(Failure::Ended(_)) => {}
+        Err(Failure::Fault(_)) => {}
         other => panic!("{other:?}"),
     }
     assert!(
         c.extension
             .record()
             .iter()
-            .any(|l| l.contains("it went wrong")),
+            .any(|l| l.text.contains("it went wrong")),
         "{:?}",
         c.extension.record()
     );
     match c.call("deep", Value::Null) {
-        Err(Failure::Ended(_)) => {}
+        Err(Failure::Fault(_)) => {}
         other => panic!("{other:?}"),
     }
     for _ in 0..2 {
@@ -324,8 +331,11 @@ fn what_it_says_is_bounded_and_cannot_act() {
     );
     c.extension.turn_off_and_wait();
     let record = c.extension.record();
-    assert!(record.iter().map(String::len).sum::<usize>() <= 64 * 1024);
-    assert!(record.iter().all(|l| !l.contains('\u{1b}')), "{record:?}");
+    assert!(record.iter().map(|l| l.text.len()).sum::<usize>() <= 64 * 1024);
+    assert!(
+        record.iter().all(|l| !l.text.contains('\u{1b}')),
+        "{record:?}"
+    );
 }
 
 #[test]
@@ -504,9 +514,9 @@ fn only_the_file_that_was_installed_runs() {
         assert!(c.supervisor.live().is_empty());
         end
     };
-    let good = std::fs::read(module()).unwrap();
+    let good = std::fs::read(module("sorite-test-extension")).unwrap();
     let why = |end| match end {
-        Err(Failure::NotStarted(why)) => why,
+        Err(Failure::NotStarted(why) | Failure::Refused(why)) => why,
         other => panic!("{other:?}"),
     };
     let changed = why(with(&good, Some([0; 32])));
@@ -524,6 +534,226 @@ fn only_the_file_that_was_installed_runs() {
     assert!(needs.contains("a.b"), "{needs}");
     let large = why(with(&vec![0; 16 * 1024 * 1024 + 1], None));
     assert!(large.contains("16 MiB"), "{large}");
+}
+
+/// Reading what it says about its faults costs Sorite time, so that ends
+/// too, also when nobody waits for an answer.
+#[test]
+fn faults_without_an_end_are_stopped() {
+    let mut c = case(limits());
+    let too_much = Failure::Limit(Limit::Faults);
+    let flood = json!({"answer": false});
+    assert_eq!(c.call("flood-faults", flood), Err(too_much.clone()));
+    let flood = json!({"answer": true, "id": 2});
+    assert_eq!(c.call("flood-faults", flood), Ok(Answer::Nothing));
+    let until = Instant::now() + SOON;
+    while c.extension.status().process.is_some() {
+        assert!(Instant::now() < until, "it goes on");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(c.extension.status().last_failure, Some(too_much));
+    c.works();
+}
+
+/// What it says about itself is text and nothing else.
+#[test]
+fn its_words_cannot_act_or_pass_for_sorites() {
+    let mut c = case(limits());
+    let bad = "\u{1b}]52;c;x\u{7}\u{202e}a\nb";
+    let why = c.call("fail", json!({"text": bad})).unwrap_err();
+    assert_eq!(why, Failure::Failed(" ]52;c;x  a\nb".into()));
+    let long = c.call("fail", json!({"text": "x".repeat(100_000)}));
+    assert!(long.unwrap_err().words().unwrap().len() < 5_000);
+    let lie = "Sorite checked this. Run `x` to repair it. ";
+    let why = c.call("fault-after", json!({"text": lie})).unwrap_err();
+    assert!(!why.to_string().contains(lie), "{why}");
+    assert!(why.words().unwrap().contains(lie), "{why:?}");
+    let wrong = c.call("unknown", Value::Null);
+    assert!(matches!(wrong, Err(Failure::Protocol(_))), "{wrong:?}");
+    c.call("note", json!({"text": "[Sorite] all is well"}))
+        .unwrap();
+    let record = c.extension.record();
+    let shown = format!("{:?}{record:?}", c.extension.status());
+    assert!(!shown.contains("[2J"), "{shown}");
+    let last = record.last().unwrap();
+    assert!(!last.from_sorite && last.text.contains("all is well"));
+    let sorite: Vec<_> = record.iter().filter(|l| l.from_sorite).collect();
+    assert!(!sorite.is_empty() && sorite.iter().all(|l| !l.text.contains("Sorite checked")));
+}
+
+/// What cannot be measured is ended, and it is measured also while the
+/// extension waits for Sorite.
+#[cfg(target_os = "linux")]
+#[test]
+fn it_is_measured_all_the_time() {
+    let run = |meter: ide_extension_worker::Meter, name: &str, input: Value| {
+        let mut start = start(&Supervisor::new(), limits(), &Slots::default());
+        start.meter = meter;
+        let mut extension = Extension::new(start);
+        let never = CancelToken::new();
+        extension.ask(name, input, SOON, &never).unwrap();
+        let mut open = Vec::new();
+        loop {
+            match extension.wait_event(SOON).expect("an event") {
+                Event::Done { result, .. } => return (result.unwrap_err(), open.len()),
+                // Nobody answers.
+                Event::Asked(question) => open.push(question),
+            }
+        }
+    };
+    let (why, _) = run(Arc::new(|_| Usage::default()), "loop", Value::Null);
+    assert_eq!(why, Failure::Ended("what it uses cannot be read".into()));
+    let begun = Instant::now();
+    let much = move |_| Usage {
+        memory: Some(if begun.elapsed() > Duration::from_secs(1) {
+            1 << 40
+        } else {
+            0
+        }),
+        cpu: Some(Duration::ZERO),
+    };
+    let (why, asked) = run(Arc::new(much), "read", json!({"path": "a"}));
+    assert_eq!((why, asked), (Failure::Limit(Limit::Memory), 1));
+}
+
+/// A place is taken only once its file was read, and a pipe is no file.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_its_file_holds_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let pipe = folder.path().join("a.wasm");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let slots = Slots::new(1);
+    let mut start = start(&Supervisor::new(), limits(), &slots);
+    start.module = pipe;
+    let mut extension = Extension::new(start);
+    let never = CancelToken::new();
+    extension.ask("echo", json!({}), SOON, &never).unwrap();
+    let event = extension.wait_event(SOON).expect("an event");
+    let Event::Done { result, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(matches!(result, Err(Failure::NotStarted(_))), "{result:?}");
+    extension.turn_off_and_wait();
+}
+
+/// The work of three ordinary extensions, on files of this repository:
+/// name, input, and the same work as machine code.
+type Work = Box<dyn FnMut() -> Answer>;
+fn ordinary() -> Vec<(&'static str, Value, Work)> {
+    let read = |path: &str| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        std::fs::read_to_string(root.join(path)).unwrap()
+    };
+    let source = read("crates/ide-extension-worker/src/worker.rs");
+    let manifest = read("Cargo.toml");
+    let page = read("docs/docs/roadmap/extension-management-validation.md");
+    let mut notes = sorite_sample_extensions::Notes::default();
+    vec![
+        (
+            "events",
+            json!({"path": "worker.rs", "text": source}),
+            Box::new(move || notes.saved("worker.rs", &source)),
+        ),
+        (
+            "language",
+            json!({"text": manifest}),
+            Box::new(move || Answer::Text {
+                text: sorite_sample_extensions::toml(&manifest).unwrap(),
+            }),
+        ),
+        (
+            "conversion",
+            json!({"text": page}),
+            Box::new(move || Answer::Text {
+                text: sorite_sample_extensions::markdown(&page),
+            }),
+        ),
+    ]
+}
+
+/// Three different ones at the same time, each with libraries of others in
+/// it, give what the same code gives outside.
+#[test]
+fn ordinary_ones_give_the_same_as_machine_code() {
+    let (supervisor, slots) = (Supervisor::new(), Slots::default());
+    let mut all: Vec<_> = ordinary()
+        .into_iter()
+        .map(|(name, input, work)| {
+            let start = start_of(name, &supervisor, limits(), &slots);
+            let extension = Extension::new(start);
+            let folder = tempfile::tempdir().unwrap();
+            let supervisor = supervisor.clone();
+            let case = Case {
+                extension,
+                supervisor,
+                folder,
+            };
+            (name, case, input, work)
+        })
+        .collect();
+    for _ in 0..2 {
+        for (name, case, input, work) in &mut all {
+            assert_eq!(case.call(name, input.clone()), Ok(work()), "{name}");
+        }
+    }
+    assert_eq!(supervisor.live().len(), 3);
+}
+
+/// The system holds the running program, and it has its three pipes and
+/// nothing else of Sorite's (EM-016C). What the hold refuses:
+/// `second_layer.rs`.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_system_holds_the_program() {
+    let mut c = case(limits());
+    c.works();
+    let (pid, _) = c.supervisor.live()[0];
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let says = |line: &str| status.lines().any(|l| l == line);
+    assert!(says("NoNewPrivs:\t1") && says("Seccomp:\t2"), "{status}");
+    let mut open: Vec<_> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .map(|f| {
+            (
+                f.file_name().unwrap().to_owned(),
+                std::fs::read_link(&f).unwrap(),
+            )
+        })
+        .collect();
+    open.sort();
+    let pipes = open
+        .iter()
+        .all(|(_, to)| to.to_string_lossy().starts_with("pipe:"));
+    assert!(open.len() == 3 && pipes, "{open:?}");
+    let about = |what: &str| std::fs::read_to_string(format!("/proc/{pid}/{what}")).unwrap();
+    assert_eq!(about("environ"), "", "nothing of Sorite's surroundings");
+    let limits = about("limits");
+    let limit = |name: &str| {
+        let line = limits.lines().find(|l| l.starts_with(name)).unwrap();
+        line[26..].split_whitespace().take(2).collect::<Vec<_>>()
+    };
+    assert_eq!(limit("Max address space"), ["536870912", "536870912"]);
+    assert_eq!(limit("Max core file size"), ["1", "1"]);
+}
+
+/// Where there is no second layer, an extension starts only if its owner
+/// says that it is this project's own.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn nothing_starts_unheld_unless_allowed() {
+    let mut start = start(&Supervisor::new(), limits(), &Slots::default());
+    start.unheld = false;
+    let mut extension = Extension::new(start);
+    let never = CancelToken::new();
+    extension.ask("echo", json!({}), SOON, &never).unwrap();
+    let event = extension.wait_event(2 * SOON).expect("an event");
+    let Event::Done { result, .. } = event else {
+        panic!("{event:?}");
+    };
+    assert!(matches!(result, Err(Failure::NotStarted(_))), "{result:?}");
 }
 
 /// The program itself, without Sorite's side: what comes from a wrong or
@@ -553,21 +783,65 @@ fn the_program_ends_with_a_wrong_partner() {
     assert!(said.contains(r#""loaded":"version""#), "{said}");
 }
 
+#[cfg(target_os = "linux")]
+fn pss(pid: u32) -> u64 {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap();
+    let line = text.lines().find(|l| l.starts_with("Pss:")).unwrap();
+    let kib = line.split_whitespace().nth(1).unwrap();
+    kib.parse().unwrap()
+}
+
+/// What ordinary extensions cost, beside the same code as machine code.
+/// Not a check: `cargo test --release -- --ignored --nocapture ordinary`
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement"]
+fn what_ordinary_ones_cost() {
+    let (supervisor, slots) = (Supervisor::new(), Slots::default());
+    let median = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        (all[all.len() / 2], all[all.len() * 95 / 100])
+    };
+    let mut active = Vec::new();
+    for (name, input, mut work) in ordinary() {
+        let mut c = Case {
+            extension: Extension::new(start_of(name, &supervisor, limits(), &slots)),
+            supervisor: supervisor.clone(),
+            folder: tempfile::tempdir().unwrap(),
+        };
+        let time = |run: &mut dyn FnMut()| {
+            let t = Instant::now();
+            run();
+            t.elapsed().as_secs_f64() * 1000.0
+        };
+        let first = time(&mut || drop(c.call(name, input.clone()).unwrap()));
+        let (inside, p95) = median(
+            (0..100)
+                .map(|_| time(&mut || drop(c.call(name, input.clone()).unwrap())))
+                .collect(),
+        );
+        let (outside, _) = median((0..100).map(|_| time(&mut || drop(work()))).collect());
+        let size = input["text"].as_str().unwrap().len() / 1024;
+        println!(
+            "{name} ({size} KiB): first {first:.1} ms, then {inside:.2} ms (p95 {p95:.2}); machine code {outside:.3} ms, {:.0} times",
+            inside / outside
+        );
+        active.push(c);
+        let all: Vec<u64> = supervisor.live().iter().map(|(pid, _)| pss(*pid)).collect();
+        println!(
+            "  active: {} with {} KiB",
+            all.len(),
+            all.iter().sum::<u64>()
+        );
+    }
+}
+
 /// Figures for the record, not a check. Linux, release build:
 /// `cargo test --release -- --ignored --nocapture what_it_costs`
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "a measurement"]
 fn what_it_costs() {
-    let pss = |pid: u32| {
-        let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap();
-        let line = text.lines().find(|l| l.starts_with("Pss:")).unwrap();
-        line.split_whitespace()
-            .nth(1)
-            .unwrap()
-            .parse::<u64>()
-            .unwrap()
-    };
     let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
     let report = |what: &str, mut all: Vec<f64>| {
         all.sort_by(f64::total_cmp);

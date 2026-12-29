@@ -3,9 +3,11 @@
 //! and Sorite until it ends.
 //!
 //! This program opens no file and no connection, reads no setting and no
-//! variable, and starts nothing. What an extension can reach is what
+//! variable, and starts nothing. On Linux the system holds it to that
+//! ([`confine`]). What an extension can reach is what
 //! [`system`] gives it: its messages, the time, and a way to wait.
 
+mod confine;
 mod system;
 
 use std::io::{BufRead, BufReader};
@@ -14,8 +16,16 @@ use std::process::ExitCode;
 use ide_extension_channel::{HOST_INTERFACE, Load, Loaded, MAX_MESSAGE, MAX_MODULE, exit};
 
 fn main() -> ExitCode {
+    // Before anything of an extension is read.
+    let confined = match confine::confine() {
+        Ok(confined) => confined,
+        Err(why) => {
+            eprintln!("{why}");
+            return ExitCode::from(code(End::NotConfined));
+        }
+    };
     let mut input = BufReader::with_capacity(system::PIECE, std::io::stdin());
-    match begin(&mut input) {
+    match begin(&mut input, confined) {
         Ok(module) => ExitCode::from(code(system::run(module, input))),
         Err(end) => ExitCode::from(code(end)),
     }
@@ -28,6 +38,7 @@ enum End {
     Fault(String),
     Memory,
     Protocol,
+    NotConfined,
 }
 
 fn code(end: End) -> u8 {
@@ -35,6 +46,7 @@ fn code(end: End) -> u8 {
         End::Ended => exit::ENDED,
         End::Memory => exit::MEMORY,
         End::Protocol => exit::PROTOCOL,
+        End::NotConfined => exit::NOT_CONFINED,
         End::Fault(why) => {
             eprintln!("{why}");
             exit::FAULT
@@ -47,7 +59,7 @@ fn tell(message: &Loaded) -> Result<(), End> {
     ide_extension_channel::send(&mut std::io::stdout().lock(), message).map_err(|_| End::Ended)
 }
 
-fn begin(input: &mut impl BufRead) -> Result<system::Ready, End> {
+fn begin(input: &mut impl BufRead, confined: bool) -> Result<system::Ready, End> {
     let load = match ide_extension_channel::receive(input, MAX_MESSAGE) {
         Ok(Some(body)) => body,
         Ok(None) => return Err(End::Ended),
@@ -72,6 +84,7 @@ fn begin(input: &mut impl BufRead) -> Result<system::Ready, End> {
         Ok(ready) => {
             tell(&Loaded::Yes {
                 version: HOST_INTERFACE,
+                confined,
             })?;
             Ok(ready)
         }

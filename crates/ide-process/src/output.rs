@@ -132,6 +132,7 @@ pub(crate) fn filtered_env(
         match policy {
             EnvPolicy::Minimal => allowed(name, extra_prefixes),
             EnvPolicy::InheritWithoutSecrets => true,
+            EnvPolicy::Nothing => cfg!(windows) && name.eq_ignore_ascii_case("SystemRoot"),
         }
     })
     .collect()
@@ -274,6 +275,7 @@ mod tests {
             names.sort();
             names
         };
+        assert!(names(EnvPolicy::Nothing, &["CARGO_"]).is_empty());
         // Toolchain variables only when the caller names their prefixes.
         assert_eq!(names(EnvPolicy::Minimal, &[]), ["LC_ALL", "PATH"]);
         assert_eq!(

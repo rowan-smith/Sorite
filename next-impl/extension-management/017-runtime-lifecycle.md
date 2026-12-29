@@ -15,6 +15,8 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - What EM-016B left for this package: the manifest names no module yet; the core is told the file and its digest (`Ide::set_extension_module`). Ledger #em-016b.
 - The plan /docs/docs/roadmap/extension-runtime-plan.md (EM-016A). The owner chose the direction on 2026-12-26 (ADR 0116). The interpreter was chosen on 2026-12-27; this follows EM-016B and EM-016C.
 
+- What EM-016C left (ledger #em-016c): an extension's words come apart from Sorite's (`ModuleFailure`, `Line::from_sorite`); show them as the extension's. The text of answers is untrusted and passed on as it is: mark it for people and models, make it plain where it is shown, and check `Item::path` against the workspace before anything opens it. Nothing shows them today.
+
 ## Existing implementation to inspect or reuse
 
 - P4-036 prototype and decision; ADR 0069 interim hosting
