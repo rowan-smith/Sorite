@@ -387,7 +387,8 @@ fn when_sorite_is_killed_its_language_server_ends() {
         // Until it is killed; never for ever.
         for _ in 0..600 {
             ide.poll(Instant::now());
-            ide.wait_for_background(Duration::from_millis(100));
+            // Waiting for background work ends at once when there is none.
+            std::thread::sleep(Duration::from_millis(100));
         }
         return;
     }

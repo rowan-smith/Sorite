@@ -557,8 +557,11 @@ fn a_server_of_hidden_files_gives_way_to_short_memory_and_comes_back() {
     let main = open(&mut f, "src/main.rs");
     f.ide.open_file(&f.root.join("notes.txt")).unwrap();
     type_text(&mut f.ide, main, "// unsaved\n");
+    // Named as the core names it, like the window does: the temporary
+    // folder can have a second name (a short one on Windows).
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
     let show = |f: &mut Fixture, name: &str| {
-        let path = f.root.join(name);
+        let path = root.join(name);
         f.ide
             .set_indexing_focus(Some(&path), std::slice::from_ref(&path));
     };

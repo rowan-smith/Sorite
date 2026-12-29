@@ -1166,7 +1166,15 @@ Session 41 through the persistent CLI asked who starts programs for an agent: 5 
 
 ### Checks on the three systems {#p4h-010-ci}
 
-Every local check passed on `7ac03751`, after two stored descriptions of the Agents window got its new line about programs. Extended run [52415963596](https://github.com/rowan-smith/Sorite/actions/runs/52415963596) on it: Linux passed, with every real tool; on macOS the WebView job passed and two jobs got no machine (not verified); the Windows tests were still running when this was written. The push run of `19936a58` and the second attempt on `647a9486` show red only because macOS jobs were cancelled before a machine was found: not verified.
+Every local check passed on `7ac03751`, after two stored descriptions of the Agents window got its new line about programs. Extended run [52415963596](https://github.com/rowan-smith/Sorite/actions/runs/52415963596) on it: Linux passed, with every real tool; on macOS the WebView job passed and two jobs got no machine (not verified); the Windows job **failed** with the two tests below. The push run [52415151545](https://github.com/rowan-smith/Sorite/actions/runs/52415151545) failed with the third.
+
+| Test | Cause | Correction |
+|---|---|---|
+| `a_server_of_hidden_files_gives_way_to_short_memory_and_comes_back`, Windows | The test named a file by the temporary folder's second name, which is a short one there, so the file on screen counted as hidden. The window uses the core's names. Repeated on Linux with a linked folder: same line | The test names files as the core does |
+| `when_sorite_is_killed_its_language_server_ends`, Windows | The stand-in for Sorite waited for background work, and that ends at once when there is none. It was gone before the slower process list of Windows was asked | It waits by the clock |
+| `a_download_says_what_came_and_a_stopped_one_is_uncertain`, Linux | The test removed the mark of the first download after it had started the second, and sometimes removed the second one's | It removes the mark first |
+
+All three are faults of the tests. No limit and no check was changed. The push run of `19936a58` and the second attempt on `647a9486` show red only because macOS jobs were cancelled before a machine was found: not verified.
 
 ## P4H-011: what Sorite keeps {#p4h-011}
 

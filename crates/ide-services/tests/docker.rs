@@ -2152,9 +2152,10 @@ fn a_download_says_what_came_and_a_stopped_one_is_uncertain() {
     f.says("image-pull.hold", "");
     let q = f.invoke(c, "image-pull", &node("images"), &input);
     assert!(q.changes[2].contains("is eeeeeeeeeeee here now"), "{q:?}");
-    let op = f.ide.service_confirm(q.id).unwrap();
+    // Before it starts, or the second one's own mark could be removed.
     let signed = f.bin.join("signed");
     std::fs::remove_file(&signed).unwrap();
+    let op = f.ide.service_confirm(q.id).unwrap();
     f.wait("the second download", |_| signed.exists());
     f.ide.service_cancel_operation(op);
     let end = f.ended(c);
