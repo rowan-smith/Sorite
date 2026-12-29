@@ -552,6 +552,14 @@ fn debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running() {
         .local_addr()
         .unwrap()
         .port();
+    // A program started at that moment by another thread holds a copy of
+    // the socket until it runs. Taken for debugpy's below, it would be gone
+    // when the debugger attaches.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while ide_debug::connection::listener_owners(port).is_some_and(|o| !o.is_empty()) {
+        assert!(Instant::now() < deadline, "port {port} stays in use");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let script = f.root.join("svc.py");
     let mut program = std::process::Command::new("python3")
         .args(["-m", "debugpy", "--listen"])

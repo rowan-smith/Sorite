@@ -1413,6 +1413,10 @@ None of these was explained when it happened, and none has been seen since. No l
 | WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
 | AI workbench first opened after 57.8 ms (limit 50) | Windows | Not repeated. The test says which part took how long |
 
+**A new one, explained.** In extended run [52461041497](https://github.com/rowan-smith/Sorite/actions/runs/52461041497) on `e542720b`, `debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running` failed on Linux: "nothing is listening". The test had looked for a free port and waited until somebody listened there. A program that another thread starts at that moment holds a copy of the test's own socket for an instant, and the test took it for the debugger's. Two facts support this: it failed 0.14 s after the debugger's first line, which needs 0.23 s on a faster machine before it listens; and a small program that only opens and closes a port while others start saw its closed port still open in 30 of 13,755 tries, never without the others. The test now waits until its own port is free. **A fault of the test, not of Sorite.**
+
+In the same run the Windows job passed every test and was then cut off at its limit of 60 minutes, in the check after them. That was the third time (also 52415963596 and 52432150348). The limit stays; the code checks and the product build of agentic debugging are now a job of their own.
+
 ### Long sessions {#p4h-014-long}
 
 Not finished.

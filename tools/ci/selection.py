@@ -418,7 +418,9 @@ def required_jobs(flags: dict) -> list[str]:
     if flags["rust"]:
         jobs.append("Rust (Linux)")
     if flags["other_os"] or flags["platform_lint"]:
-        jobs += [f"Rust ({os})" for os in OTHER_OS]
+        jobs += ["Rust (macos-latest)", "Rust (windows-latest, checks)"]
+    if flags["other_os"]:
+        jobs.append("Rust (windows-latest)")
     if flags["real_toolchains"]:
         jobs += [f"Real toolchains ({leg})" for leg in REAL_TOOLCHAIN_SLICES]
         jobs += [f".NET SDK {sdk} (opt-in tests)" for sdk in DOTNET_SDKS]

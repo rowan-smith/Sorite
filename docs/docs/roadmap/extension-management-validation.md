@@ -1244,3 +1244,39 @@ Session 47 through the command line client, on a copy of this checkout: who sets
 
 - *Helped.* Only turning off sets *stopping*; withdrawing a permission does not. The draft of the documentation had claimed both and was corrected.
 - *Did not help.* The references of one function took 115 s until rust-analyzer had read the project. A text search would have answered the same in 0.3 s.
+
+## EM-018: final review of extension management {#em-018}
+
+Reported 2026-12-29. **This is a stop for the owner.** Nothing here switches anything on.
+
+### What there is {#em-018-state}
+
+| Part | State |
+|---|---|
+| Stages A to C: one manager for built-in and installed extensions, scopes, profiles, diagnostics | Accepted earlier, in the product |
+| Stage D: extensions with code of their own | Built and tested, in no product build |
+
+| Condition set for code of extensions | Linux | Windows | macOS |
+|---|---|---|---|
+| The interpreter gives no way out | [Hostile suite](#em-016b) passed | The same suite passed | The same suite passed |
+| The system holds the process as well | [Yes](#em-016c-linux), tried without the first layer | **No.** Needs an `unsafe` exception | **No.** Needs a signed program |
+| Limits, ending, use shown for each extension | [Yes](#em-017) | Built, runner result in [checks](#em-018-ci) | As Windows |
+| Independent review | [Yes, by an AI reviewer](#em-016c-review), before EM-017 | Not of a second layer, there is none | As Windows |
+| May run there | Only when the owner says so | No | No |
+
+### Not covered {#em-018-open}
+
+- **No person outside this project has reviewed it.** The reviewers were AI models. What EM-017 added was not reviewed independently.
+- The code of the interpreter itself was not reviewed.
+- No outside extension with code exists, and there is no published kit for writing one.
+- Sorite does not check who published an extension. Its checksum only shows that the file is the one that was installed.
+
+### Asked of the owner {#em-018-owner}
+
+1. **Is Stage D accepted as built, off everywhere?** Recommended.
+2. **Are AI reviewers enough before code runs on Linux in a product build?** Recommended: no. A person who knows sandboxes should look at the host program (`apps/extension-host`) first.
+3. **Work on the second layer for Windows and macOS?** Recommended: not now. Nothing waits for it.
+
+### Runners {#em-018-ci}
+
+Extended run [52466009156](https://github.com/rowan-smith/Sorite/actions/runs/52466009156) on `e6a7170e`: not finished.

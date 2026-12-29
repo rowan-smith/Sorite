@@ -237,8 +237,8 @@ class Required(unittest.TestCase):
         self.assertFalse(p["other_os"])
         self.assertEqual(
             p["required_jobs"],
-            ["Unsafe boundary check", "Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
-             "WebView candidate (Linux)"],
+            ["Unsafe boundary check", "Rust (Linux)", "Rust (macos-latest)",
+             "Rust (windows-latest, checks)", "WebView candidate (Linux)"],
         )
 
     def test_register_lint_tables_and_ci_tooling_select_platform_lints(self):
@@ -246,7 +246,7 @@ class Required(unittest.TestCase):
                      "tools/ci/unsafe_check.py", ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
             p = plan("push", [path], ref="refs/heads/x")
             self.assertTrue(p["platform_lint"], path)
-            self.assertIn("Rust (windows-latest)", p["required_jobs"], path)
+            self.assertIn("Rust (windows-latest, checks)", p["required_jobs"], path)
 
     def test_the_boundary_check_is_always_required(self):
         for changed in (["docs/docs/vision.md"], ["README.md"], []):
@@ -262,7 +262,7 @@ class Required(unittest.TestCase):
     def test_extended_requires_every_job_and_leg(self):
         p = plan("workflow_dispatch", None, requested_tier="extended")
         for job in ["Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
-                    "Real toolchains (fuzz)", "Real toolchains (webview-acceptance)",
+                    "Rust (windows-latest, checks)", "Real toolchains (fuzz)", "Real toolchains (webview-acceptance)",
                     ".NET SDK 10.0 (opt-in tests)",
                     ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
                     "WebView candidate (Linux)", "WebView candidate (macos-latest)",

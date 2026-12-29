@@ -302,7 +302,7 @@ jobs:
           retention-days: 14
 
   other-platforms:
-    name: Rust (${{ matrix.os }})
+    name: Rust (${{ matrix.name }})
     needs: plan
     # Clippy runs for every Rust change (ADR 0064: code behind platform
     # conditions is only linted here); builds and tests follow the tier.
@@ -310,7 +310,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Windows in two parts: together they reached the job's limit after
+        # every test had passed (runs 52415963596, 52432150348 and
+        # 52461041497). macOS machines are few, so it stays one job.
+        include: >-
+          ${{ fromJSON(needs.plan.outputs.other_os == 'true'
+          && '[{"name":"macos-latest","os":"macos-latest","part":"all"},{"name":"windows-latest, checks","os":"windows-latest","part":"checks"},{"name":"windows-latest","os":"windows-latest","part":"tests"}]'
+          || '[{"name":"macos-latest","os":"macos-latest","part":"all"},{"name":"windows-latest, checks","os":"windows-latest","part":"checks"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Code behind platform conditions is only compiled here: warnings
@@ -329,33 +335,36 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part == 'checks' && 'checks' || '' }}
       - name: Clippy (affected packages, all targets, this platform)
+        if: matrix.part != 'tests'
         run: |
           [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
       - name: Seeded unsafe lint cases (the cfg(windows) case runs here)
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-latest' && matrix.part == 'checks'
         run: python tools/ci/unsafe_lint_cases.py
       - name: Build workspace and tests
-        if: needs.plan.outputs.other_os == 'true'
+        if: matrix.part != 'checks' && needs.plan.outputs.other_os == 'true'
         run: cargo build --workspace --all-targets --locked
       # Full suites on these platforms run in the extended tier until they
       # have a passing history; ready PRs build only.
       - name: Test
-        if: needs.plan.outputs.other_os_tests == 'true'
+        if: matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
       - name: Agentic debugging in a product build (Windows on, macOS refused)
         # Run on its own: in the workspace run Cargo unifies features.
         # Reports even when the suite above failed.
-        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'tests' && needs.plan.outputs.other_os_tests == 'true' }}
         run: python tools/ci/agent_product.py
       - name: Launch the desktop app and draw a first frame (NF-004)
         # The runner's own display, the automatic renderer (wgpu: Direct3D
         # 12 or Metal). The log line says what was chosen and why.
         # Only after "Build workspace and tests" built the app.
-        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         env:
           RUST_LOG: sorite=info
@@ -365,7 +374,7 @@ jobs:
             target/debug/sorite --perf-startup README.md
       - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
         # Only after "Build workspace and tests" built the app.
-        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"
@@ -382,14 +391,14 @@ jobs:
           fi
           exit "$status"
       - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
-        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"
           exe=target/debug/sorite; [ "$RUNNER_OS" = Windows ] && exe=target/debug/sorite.exe
           "$py" tools/native-frontend/kit.py run --native "$exe" --only self --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.os }}.json"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
         with:
           name: native-kit-${{ matrix.os }}
           path: ${{ runner.temp }}/kit-${{ matrix.os }}.json
@@ -398,7 +407,7 @@ jobs:
       # Advisory figures for the validation ledger (Phase 3 030): what one
       # process-metrics sample costs here. Never a gate.
       - name: Process metric costs (advisory, printed)
-        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
         run: |
           # Tests run in parallel, so a figure can follow another test's
           # "test name ... " on the same line: match it anywhere.
