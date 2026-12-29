@@ -701,9 +701,41 @@ fn ordinary_ones_give_the_same_as_machine_code() {
     assert_eq!(supervisor.live().len(), 3);
 }
 
-/// The system holds the running program, and it has its three pipes and
-/// nothing else of Sorite's (EM-016C). What the hold refuses:
-/// `second_layer.rs`.
+/// What a process has open: number and target.
+#[cfg(target_os = "linux")]
+fn open_in(process: &str) -> Vec<(String, std::path::PathBuf)> {
+    let mut open: Vec<_> = std::fs::read_dir(format!("/proc/{process}/fd"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        // The listing itself is open while it is read, and gone after.
+        .filter_map(|f| {
+            let name = f.file_name()?.to_str()?.to_owned();
+            Some((name, std::fs::read_link(&f).ok()?))
+        })
+        .collect();
+    open.sort();
+    open
+}
+
+/// What this process was started with besides its three streams, and hands
+/// on to everything it starts: whoever started it left it open. Sorite
+/// itself opens nothing in this way.
+#[cfg(target_os = "linux")]
+fn handed_on() -> Vec<(String, std::path::PathBuf)> {
+    let closes_itself = |name: &str| {
+        let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{name}")).unwrap_or_default();
+        let flags = info.lines().find_map(|l| l.strip_prefix("flags:"));
+        flags.is_none_or(|f| u32::from_str_radix(f.trim(), 8).unwrap() & 0o2_000_000 != 0)
+    };
+    let mut open = open_in("self");
+    open.retain(|(name, _)| !["0", "1", "2"].contains(&name.as_str()) && !closes_itself(name));
+    open
+}
+
+/// The system holds the running program, and Sorite gives it its three
+/// pipes and nothing else (EM-016C). What was already left open by whoever
+/// started Sorite is there too, and of no use: a call that names it ends
+/// the program (`second_layer.rs`, with all else that the hold refuses).
 #[cfg(target_os = "linux")]
 #[test]
 fn the_system_holds_the_program() {
@@ -713,21 +745,16 @@ fn the_system_holds_the_program() {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let says = |line: &str| status.lines().any(|l| l == line);
     assert!(says("NoNewPrivs:\t1") && says("Seccomp:\t2"), "{status}");
-    let mut open: Vec<_> = std::fs::read_dir(format!("/proc/{pid}/fd"))
-        .unwrap()
-        .map(|f| f.unwrap().path())
-        .map(|f| {
-            (
-                f.file_name().unwrap().to_owned(),
-                std::fs::read_link(&f).unwrap(),
-            )
-        })
-        .collect();
-    open.sort();
+    let mut open = open_in(&pid.to_string());
+    let left_open = handed_on();
+    open.retain(|f| !left_open.contains(f));
     let pipes = open
         .iter()
         .all(|(_, to)| to.to_string_lossy().starts_with("pipe:"));
-    assert!(open.len() == 3 && pipes, "{open:?}");
+    assert!(
+        open.len() == 3 && pipes,
+        "{open:?}, handed on {left_open:?}"
+    );
     let about = |what: &str| std::fs::read_to_string(format!("/proc/{pid}/{what}")).unwrap();
     assert_eq!(about("environ"), "", "nothing of Sorite's surroundings");
     let limits = about("limits");
