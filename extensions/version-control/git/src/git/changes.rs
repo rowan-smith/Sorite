@@ -11,6 +11,7 @@
 //! empty), so the index write starts nothing either.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::command;
 use crate::diff::{self, Apply, Content, DiffLimits, Snapshot};
@@ -22,6 +23,16 @@ pub const INDEX: &str = ":index";
 pub const HEAD: &str = "HEAD";
 pub const STAGE: &str = "git.stage";
 pub const UNSTAGE: &str = "git.unstage";
+
+/// Waits between tries while another Git process holds the index, about a
+/// second in all.
+const INDEX_WAITS: [Duration; 5] = [
+    Duration::from_millis(30),
+    Duration::from_millis(60),
+    Duration::from_millis(120),
+    Duration::from_millis(240),
+    Duration::from_millis(480),
+];
 
 pub fn comparisons() -> Vec<Comparison> {
     let rev = |r: &str| Side::Revision(r.into());
@@ -278,7 +289,27 @@ impl Git<'_> {
         }
     }
 
+    /// Another Git process can hold the index for the moment it writes it.
+    /// Then nothing was changed here, so the whole change is made again:
+    /// what it was made from is compared again too, because the other
+    /// process may have staged something else. A lock that stays belongs to
+    /// a longer run, or was left behind; it is reported and never removed.
     pub fn apply(&self, request: &ChangeRequest) -> Result<(), VcsError> {
+        for wait in INDEX_WAITS {
+            match self.apply_once(request) {
+                Err(VcsError::Refused(why)) if why.starts_with(command::LOCKED) => {
+                    if self.ctx.cancel.is_cancelled() {
+                        return Err(VcsError::Cancelled);
+                    }
+                    std::thread::sleep(wait);
+                }
+                done => return done,
+            }
+        }
+        self.apply_once(request)
+    }
+
+    fn apply_once(&self, request: &ChangeRequest) -> Result<(), VcsError> {
         let rel = relative(self.repo, &request.path)?;
         let old_rel = match &request.old_path {
             Some(old) => Some(relative(self.repo, old)?),
@@ -302,10 +333,11 @@ impl Git<'_> {
                 if self.has_head()? {
                     let mut args = vec!["reset", "-q", "--"];
                     args.extend(&paths);
-                    // Exit status 1 only says the index still differs.
+                    // Exit status 1 without a word only says that the
+                    // index still differs.
                     match self.run(&args) {
                         Ok(_) => Ok(()),
-                        Err(VcsError::Failed(m)) if !m.starts_with("fatal") => Ok(()),
+                        Err(VcsError::Failed(m)) if m == command::QUIET_EXIT_ONE => Ok(()),
                         Err(e) => Err(e),
                     }
                 } else {

@@ -265,6 +265,13 @@ fn nothing_runs_before_a_person_allows_it_and_then_only_as_declared() {
             let named = format!("env {changes}");
             assert!(!call.iter().any(|a| a.starts_with(&named)), "{call:?}");
         }
+        // Every user can write to the real one, and plugins are looked for there.
+        #[cfg(windows)]
+        {
+            let installed = std::env::var("ProgramFiles").unwrap();
+            let named = format!("env ProgramData is {installed}");
+            assert!(call.contains(&named), "{call:?}");
+        }
     }
     folders.dedup();
     let [settings] = &folders[..] else {

@@ -19,11 +19,17 @@ base_url = "http://localhost:11434/v1"
 model = "qwen2.5-coder"
 ```
 
-For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), or kept in your operating system's credential store (`api_key_store = true`), never in a file. A folder you open cannot configure or enable AI.
-
-Until then, **AI > Chat** (**Ctrl+Shift+I**) opens a small dialog that says AI is not set up or is turned off (with **Turn AI On**), and the rest of the editor works as before.
+Until you do, **AI > Chat** (**Ctrl+Shift+I**) opens a small dialog that says AI is not set up or is turned off (with **Turn AI On**), and the rest of the editor works as before.
 
 ![The dialog AI > Chat shows before a provider is set up: "AI is not set up", where to add the ai section, and that the rest of the editor works without it.](/img/docs/guides/ai/no-provider-dark.png)
+
+For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), or kept in your operating system's credential store (`api_key_store = true`), never in a file. Set, remove or move a key under **API keys** in **Settings > AI Assistance**:
+
+![The API keys section of the AI Assistance settings: one provider's key is in the credential store, with Set Key and Remove Key; another's is in an environment variable, with Move to Credential Store.](/img/docs/guides/ai/keys-dark.png)
+
+Sorite never passes a variable that you name in `api_key_env` to a task, a tool or a debugger. A terminal has your whole environment.
+
+A folder you open cannot configure or enable AI.
 
 ## What you can do
 

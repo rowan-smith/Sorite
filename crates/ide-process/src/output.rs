@@ -1,9 +1,9 @@
 //! Bounded output handling and environment filtering.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use crate::EnvPolicy;
 
@@ -92,7 +92,27 @@ const DESKTOP: &[&str] = &[
     "XDG_SESSION_TYPE",
 ];
 
+/// Variables the person's settings say hold a secret, whatever they are
+/// called ([`crate::withhold_variables`]).
+static WITHHELD: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
+
+/// More names than settings could sensibly have.
+const MAX_WITHHELD: usize = 256;
+
+pub(crate) fn withhold(names: impl IntoIterator<Item = String>) {
+    let mut held = WITHHELD.write().unwrap_or_else(PoisonError::into_inner);
+    for name in names {
+        if held.len() < MAX_WITHHELD {
+            held.insert(name.to_ascii_uppercase());
+        }
+    }
+}
+
 fn looks_secret(name: &str) -> bool {
+    let held = WITHHELD.read().unwrap_or_else(PoisonError::into_inner);
+    if held.contains(&name.to_ascii_uppercase()) {
+        return true;
+    }
     if DESKTOP.contains(&name) {
         return false;
     }
@@ -249,6 +269,23 @@ pub(crate) fn capture(mut source: impl Read, limit: usize) -> (Vec<u8>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_variable_the_person_named_as_a_secret_stays_here() {
+        let pass = |policy| {
+            let vars = ["PLAIN_WORD_FOR_A_KEY", "Another_word", "OTHER_WORD"];
+            let vars = vars.map(|n| (OsString::from(n), OsString::from("v")));
+            let prefixes = ["PLAIN".to_owned(), "OTHER".to_owned()];
+            let passed = filtered_env(policy, &prefixes, vars.into_iter());
+            let names = passed.into_iter().map(|(n, _)| n.into_string().unwrap());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(pass(EnvPolicy::InheritWithoutSecrets).len(), 3);
+        crate::withhold_variables(["PLAIN_WORD_FOR_A_KEY".into(), "ANOTHER_WORD".into()]);
+        for policy in [EnvPolicy::InheritWithoutSecrets, EnvPolicy::Minimal] {
+            assert_eq!(pass(policy), ["OTHER_WORD"]);
+        }
+    }
 
     #[test]
     fn minimal_env_keeps_toolchain_and_drops_secrets() {

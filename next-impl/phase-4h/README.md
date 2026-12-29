@@ -25,7 +25,6 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 - 001 to 008 are accepted by the owner (2026-12-28); their extended CI run has passed (/docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner). 005 is superseded.
 - 012: Binary and archive size (`012-binary-size.md`; depends: P4H-001)
-- 013: Security hardening of outstanding limitations (`013-security-hardening.md`; depends: P4H-001)
 - 014: Reliability and data integrity under stress (`014-reliability-data-integrity.md`; depends: P4H-004 to P4H-013)
   - **Checkpoint: stop for owner review.** System-level hardening (009–014): security and data-integrity findings resolved or explicitly accepted by the owner.
 - 015: Distribution architecture assessment (`015-distribution-architecture.md`; depends: P4H-012)

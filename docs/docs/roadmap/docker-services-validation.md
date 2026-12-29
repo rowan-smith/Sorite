@@ -1346,7 +1346,7 @@ The open findings go on in these packages:
 | Finding | Package |
 |---|---|
 | An engine is known by its address and the id it gives itself, and a program that takes its place can give the same | DS-019 for engines elsewhere, DS-021 for this computer |
-| `docker info` starts plugins that are installed for all users | P4H-013 |
+| `docker info` starts plugins that are installed for all users | [P4H-013](./phase-4h-validation.md#p4h-013-docker): not from a folder everyone can write to |
 | What a run leaves when Sorite crashes, and the password file of a sign-in that a crash interrupts | P4H-014 |
 | Traffic between containers, drivers other than `local` and `bridge`, public registries | DS-021 |
 | Engines on Windows and macOS, Docker Desktop | DS-021, and FINAL-000 for physical machines |

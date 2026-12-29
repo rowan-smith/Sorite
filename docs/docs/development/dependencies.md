@@ -109,40 +109,15 @@ The executable-extension evaluation looked at these crates on 2026-12-09. **None
 
 A security notice fails the check. The owner can accept one for a while: by its id, for one version of one crate, in development CI only. `deny.toml` names it, `tools/ci/advisories.toml` records the approval, and `tools/ci/advisories.py` fails in CI when the review is overdue (at most 30 days), when another affected version appears, when the crate is not used any more, or when any policy file leaves out a notice without a record. Accepting a notice corrects nothing. Each is looked at again before anything is given to the public, and one that is still open then needs its own decision of the owner.
 
-### RUSTSEC-2026-0724: `zbus` 5.19.0 {#rustsec-2026-0724}
+None is accepted at present.
 
-| | |
-|---|---|
-| Approved | 2026-12-27 by the owner, for development CI |
-| Review by | 2027-01-26, and before any public distribution |
-| Affected | `zbus` before 6.9.0; here 5.19.0, on Linux and other Unix systems, not on Windows and macOS |
-| Rating | CVSS 5.5: availability only, no secrets read and nothing changed |
+### Corrected: RUSTSEC-2026-0724, `zbus` 5.19.0 {#rustsec-2026-0724}
 
-**What it is.** `zbus` speaks D-Bus, the message bus of Linux desktops. It ends its connection for good when a message has a flag or a header field that it does not know, although D-Bus asks programs to ignore those. Any program that may send Sorite a message can cause it: every program of the same person on the session bus, unless a sandbox filters the bus. Such a program could end Sorite altogether, so an attack gains little by this. A newer program that sends something new by accident is as likely.
+`zbus` speaks D-Bus, the message bus of Linux desktops. One message with a flag or header field that it did not know ended its connection for good. The accessibility libraries (`egui-winit`, `accesskit_unix`, `atspi`) and the credential store use it. The owner accepted the notice on 2026-12-27 for development CI until 2027-01-26, because the only corrected version was 6.9.0 and no accessibility library had moved to it.
 
-**Where it comes from.**
+**5.19.1 of 2026-12-28 corrects it in version 5.** Sorite uses it since 2026-12-29, and the exception is gone. Its changes were read: no `unsafe`, no new package. Tried with a small program and the real `dbus-daemon`: an unknown flag, and an unknown field that a relay added, cut 5.19.0 off and leave 5.19.1 connected.
 
-- `sorite-desktop` → `eframe` 0.38.0 → `egui-winit` 0.38.0 → `accesskit_winit` 0.34.2 → `accesskit_unix` 0.24.1 → `zbus`, and from there also → `atspi` 0.29.0 → `atspi-common` and `atspi-proxies` 0.13.0 → `zbus`: what a screen reader reads.
-- `ide-credentials` → `zbus-secret-service-keyring-store` 1.0.1 → `secret-service` 5.2.0 → `zbus`: the Secret Service. The session host of the WebView application has this path too.
-
-**What it does to Sorite** (Ubuntu 24.04, `dbus-daemon` 1.14.10, the real accessibility bus and a real gnome-keyring, one message with an unknown flag; `dbus-daemon` 1.14 does not pass on unknown fields, other buses may):
-
-| Connection cut | Seen |
-|---|---|
-| None (comparison) | The accessibility tree answers, before and after assistive technology is switched off and on |
-| Accessibility bus | **The tree does not answer any more**, and nothing tells the person. Typing and saving go on as before (0.05 s or less until the file is written), Sorite uses no more processor time, does not end and reports nothing. Switching assistive technology off and on connects again |
-| Session bus, accessibility | The tree goes on answering. Sorite no longer notices when assistive technology is switched on or off, until it is started again |
-| Session bus, credential store | Every use of the store failed until Sorite was started again. **Corrected in Sorite**: a failed call is tried once more on a new connection (`a_lost_connection_to_the_store_is_made_again`, in CI with a real keyring) |
-
-So the editor stays usable, and a person who depends on a screen reader can lose it. What a reader says at that moment was not tried.
-
-**Why there is no upgrade yet.** `accesskit_unix` up to 0.24.2, the newest, and `atspi` up to 0.30.0 ask for `zbus` 5 (crates.io, 2026-12-27), and `atspi`'s main branch does too. Both projects have the move under way ([AccessKit 927](https://github.com/AccessKit/accesskit/issues/927), [atspi 391](https://github.com/odilia-app/atspi/pull/391); found by a search, their discussions could not be read). `egui-winit` has to follow with a release. The `zbus` project gives security corrections to its newest version only, and its branch for version 5 does not have this one.
-
-**The credential store alone could move**: `zbus-secret-service-keyring-store` 2.0.0 and `secret-service` 6.0.0 use `zbus` 6, and `ide-credentials` compiles with them (three errors in its tests only). It was tried and not taken. The notice would stay, because accessibility needs version 5 as well; Sorite would hold two D-Bus libraries and five more packages, among them `zruntime` 0.2 and `zocket` 0.2, which nobody here has reviewed and which would carry secrets. The new connection above covers the same failure today.
-
-**Backport.** 13 added lines in three files of `zbus` 5.19.0 make it ignore unknown flags and fields. A small program with the original loses its connection by either one, and with the change by neither. The change has no `unsafe` and touches no interface. To use it, Sorite would keep a copy of the crate (1.2 MB, 18,500 lines) under `[patch.crates-io]`, compare it with every release and still need this exception, since the notice goes by the version number. It is **not used now**. It is the recommended way if no release exists when the review is due or something is to be given to the public.
-
-**When the exception goes.** When `accesskit_unix` (through `egui-winit`) has a release on `zbus` 6.9.0 or later: upgrade it with the credential store, remove the entry in `deny.toml` and its record. The check fails by itself once 5.19.0 is gone. Accessibility is not switched off to be rid of the dependency.
+What stays from that time: a failed call to the credential store is tried once more on a new connection (`a_lost_connection_to_the_store_is_made_again`), because a bus can also start again.
 
 ## Adding or updating a dependency
 

@@ -425,3 +425,55 @@ fn staging_runs_no_hook_or_filter() {
     git(&ws, &["add", "f.txt"]);
     assert!(sentinels.join("post-index-change").exists());
 }
+
+/// Another Git process stages files all the time while Sorite stages and
+/// unstages lines of one: every change is made as shown or refused with its
+/// reason, and nothing the other process staged is lost.
+#[test]
+fn staging_beside_another_busy_git_loses_nothing() {
+    let (_t, ws, provider, repo) = setup(&[("f.txt", &lines(20))]);
+    let f = ws.join("f.txt");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let theirs = std::thread::scope(|s| {
+        let other = s.spawn(|| {
+            let mut made = Vec::new();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) || made.len() < 40 {
+                let name = format!("other/{}.txt", made.len());
+                write(&ws.join(&name), &name);
+                // It meets Sorite's lock too, and tries again.
+                while !std::process::Command::new("git")
+                    .current_dir(&ws)
+                    .args(["add", "--", &name])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+                {}
+                made.push(name);
+            }
+            made
+        });
+        let mut done = 0;
+        for round in 0..30 {
+            let changed = lines(20).replace("line 7\n", &format!("line seven, {round}\n"));
+            write(&f, &changed);
+            let part = preview(&provider, &repo, &f, INDEX, None, Selection::hunks);
+            match apply(&provider, &repo, STAGE, &f, Some(part)) {
+                Ok(()) => {
+                    assert_eq!(git(&ws, &["show", ":f.txt"]), changed, "round {round}");
+                    done += 1;
+                }
+                Err(VcsError::Refused(why)) => assert!(why.contains("index.lock"), "{why}"),
+                Err(e) => panic!("round {round}: {e}"),
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(done >= 25, "only {done} of 30 were staged");
+        other.join().unwrap()
+    });
+    let staged = git(&ws, &["ls-files", "other"]);
+    for name in theirs {
+        assert!(staged.lines().any(|l| l == name), "{name} was lost");
+    }
+    git(&ws, &["fsck", "--strict"]);
+}

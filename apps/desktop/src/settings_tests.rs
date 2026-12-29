@@ -726,6 +726,68 @@ fn catalogued_editor_settings_apply_per_language() {
 /// after a theme is applied, pass WCAG contrast in both themes: text,
 /// muted text, links, warnings and errors on the dialog's fill, and each
 /// control's text on its own fill at rest, hovered and pressed.
+/// A provider with its key in the store, and one with it in a variable that
+/// Cargo always sets.
+const KEYS: &str = "[ai]\n[[ai.providers]]\nid = \"stored\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+     models = [\"m\"]\napi_key_store = true\n\
+     [[ai.providers]]\nid = \"variable\"\nbase_url = \"http://127.0.0.1:9/v1\"\nmodels = [\"n\"]\n\
+     api_key_env = \"CARGO_MANIFEST_DIR\"\n\n[ai.routes]\nchat = \"stored/m\"\n";
+
+#[test]
+fn an_ai_key_is_typed_moved_and_removed_in_the_settings() {
+    let ws = Workspace::new()
+        .file("src/main.rs", "fn main() {}\n")
+        .settings(KEYS);
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Ai));
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+
+    into_view(
+        &mut h,
+        egui_kittest::kittest::By::new().label("Set Key… stored"),
+    );
+    h.get_by_label("Set Key… stored").click();
+    frames(&mut h, 4);
+    type_text(&mut h, "plum-pudding");
+    frames(&mut h, 2);
+    let shown = h.query_by(|n| n.value().is_some_and(|v| v.contains("plum")));
+    assert!(shown.is_none(), "a key is not shown");
+    into_view(&mut h, egui_kittest::kittest::By::new().label("Save Key"));
+    h.get_by_label("Save Key").click();
+    wait_until(&mut h, "the key", |app| {
+        app.ide.ai_key_names() == ["stored"] && app.ide.credential_status().saving == 0
+    });
+    frames(&mut h, 2);
+    into_view(
+        &mut h,
+        egui_kittest::kittest::By::new().label("Remove Key stored"),
+    );
+    h.get_by_label("Remove Key stored").click();
+    wait_until(&mut h, "the key to go", |app| {
+        app.ide.ai_key_names().is_empty()
+    });
+
+    into_view(
+        &mut h,
+        egui_kittest::kittest::By::new().label("Move to Credential Store variable"),
+    );
+    h.get_by_label("Move to Credential Store variable").click();
+    wait_until(&mut h, "the key to move", |app| {
+        let keys = app.ide.ai_keys();
+        keys[1].place == ide_core::ai_models::AiKeyPlace::Store { saved: true }
+    });
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("Move to Credential Store variable")
+            .is_none()
+    );
+}
+
 #[test]
 fn the_dialog_colours_pass_contrast_in_both_themes() {
     use ide_core::theme::Rgba;

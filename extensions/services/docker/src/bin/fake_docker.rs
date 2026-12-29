@@ -165,6 +165,9 @@ fn main() {
     for (name, value) in std::env::vars_os() {
         let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
         said += &format!("env {name}\n");
+        if name.eq_ignore_ascii_case("ProgramData") {
+            said += &format!("env {name} is {value}\n");
+        }
         let directs = ["DOCKER_", "COMPOSE_", "BUILDX_"];
         if is_tool && directs.iter().any(|d| name.starts_with(d)) {
             said += &format!("set {name}={value}\n");

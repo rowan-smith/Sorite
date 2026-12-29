@@ -226,14 +226,21 @@ A repository is data that anyone may have written, including its configuration, 
 | Git would run | Prevented by |
 |---|---|
 | File system monitor (`core.fsmonitor`) | `-c core.fsmonitor=false` |
-| Clean/smudge filters and filter processes named by `.gitattributes` | Every filter configured anywhere is listed first (`git config --get-regexp`, which only reads files) and overridden with empty, non-required commands |
+| Clean/smudge filters and filter processes named by `.gitattributes` | Every filter configured anywhere is listed first (`git config --get-regexp`, which only reads files) and overridden with empty, non-required commands. A name that is not text cannot be overridden, so the read is refused |
 | Hooks (`post-index-change` when the index is refreshed, any hook) | `--no-optional-locks` (the index is not rewritten) and `core.hooksPath` pointed at an empty location |
+| Hooks named in the configuration (`hook.<name>.command`, Git 2.54 and later) | Listed with the filters and turned off by name; the two events a read can cause are off as well |
+| Fetching an object that is missing: its remote's address can be a command (`ext::…`), and `core.sshCommand` and `uploadpack` name one | `GIT_ALLOW_PROTOCOL=none` and `GIT_NO_LAZY_FETCH=1`. Both stand above the repository's own `protocol.<name>.allow`. A missing object is reported as missing |
+| The program that checks signatures (`log.showSignature`, `gpg.program`) | `log.showSignature=false` |
 | Submodule summaries and recursion | `status.submoduleSummary=false`, `submodule.recurse=false`, `--ignore-submodules=dirty` (each submodule is its own repository) |
 | External diff, text conversion, pager | `diff.external=` and `core.pager=cat`; status runs no diff |
-| Credential, askpass and remote helpers | `credential.helper=`, `core.askPass=`, `GIT_TERMINAL_PROMPT=0`, `protocol.allow=never` |
+| Credential, askpass and remote helpers | `credential.helper=`, `core.askPass=`, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=none` |
 | Anything else | Supervised process: minimal environment, no stdin, 30 s deadline, 32 MiB output limit, cancellation, killed with its tree on close |
 
-A test configures each of these with a program that leaves a marker file, proves that plain `git status` runs them, and proves the provider's read leaves no marker. Repositories owned by another user are refused by Git (`safe.directory`) and reported, not overridden. Operations that can run repository code need the folder's execution permission, and risky ones a native confirmation (see [Operations](#operations)).
+`tests/hostile.rs` of the Git provider configures about 40 settings, each with a program that leaves a marker file, and does every read there. Each has a control: plain Git does run the program. Repositories owned by another user are refused by Git (`safe.directory`) and reported, not overridden. Operations that can run repository code need the folder's execution permission, and risky ones a native confirmation (see [Operations](#operations)).
+
+**Beside another Git.** Another Git holds `index.lock` for a moment while it writes. Staging then waits up to about a second in all, compares the file and the index again before each attempt, and gives up with "another Git process is using the repository" when the lock stays. Nothing was changed then. A lock is never deleted.
+
+**What is left.** For part of a file there is an instant between the last comparison and Git's own lock, in which another program's staging of the same file would be replaced. On Windows the repository's configuration can name files on a network share, which Git reads by itself.
 
 ## Provider-specific concepts stay in the provider
 

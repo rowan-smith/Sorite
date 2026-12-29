@@ -97,7 +97,9 @@ Revocation stops services immediately, but full process-tree termination and per
 | Data loss | Content-checked atomic saves anchored to the parent folder; overwrite only of an acknowledged external version; a version that cannot be identified is kept, never deleted ([ADR 0010](../adr/0010-safe-document-persistence.md)); confirmation before reload, close or quit discards work. | Outside Linux and macOS (or without filesystem exchange support), a writer racing the final rename can lose its change. |
 | Local copies of files outside the workspace | Local history is opt-in per folder, stored in the user config directory with private permissions (`0700`/`0600`), never copies secret or generated files, never uploads, is bounded and can be cleared ([local history](./history-and-file-operations.md)). | Copies persist until they expire or are cleared; other processes of the same user can read them. |
 | Leaking code or secrets to AI providers | User-initiated requests, exact preview sealed to the approval, single-use scoped grants, one outbound path policy (nested sharing decisions, built-in ignored and secret files, `[ai] exclude`), redaction of context and agent tool results. HTTPS for remote endpoints, no redirects, keys redacted. | Redaction is a heuristic and `.gitignore` is not read until Phase 3; the user decides. |
-| Credential exposure | Keys only via environment variables; redacted from debug output; no logging of request bodies. | Environment variables are visible to other processes of the same user. |
+| Credential exposure | Secrets go into one [credential service](./credentials.md) over the system's store. An AI key can also be in an environment variable; no task, tool or debugger gets that variable, whatever it is called, and the settings can move the key into the store. Files that hold secrets leave nothing of their text in the search index. Redacted from debug output; no logging of request bodies. `secret_scan` reads the whole log and every stored file after a session with four secrets. | An environment variable, and an unlocked credential store, can be read by other programs of the same user. |
+| A repository's own Git configuration | Reading switches off everything in it that names a program ([list](./version-control.md#threat-model-and-trusted-invocation-policy)). `untrusted_folder` opens every file of a hostile folder and runs every command without permission: nothing of it is started. | See the list for what is left. |
+| Plugins of a tool in a folder that everyone can write to (Docker before 29.2 on Windows, CVE-2025-15558) | The program of a service gets the folder of installed programs in place of `ProgramData`. | Plugins that an administrator installed do run. They are as trusted as the tool. |
 | Command injection through task settings | Tasks are argv, never shell strings; programs come from absolute `PATH` entries or paths inside the workspace; folders must be inside the workspace. | A trusted project's own build scripts can do anything. |
 | Path tricks | Paths resolved and pinned at open; saves refuse targets or folders that became links; exclusive random temp files; reads refuse links, pipes and devices; symlink cycles not followed. Shared and searched content goes through the [workspace-anchored reader](#workspace-anchored-reads). | Hard links are split by a save. A hard link inside the folder to an outside file is read like any file. Outside Unix, a parent folder swapped and restored between two checks is not detected. |
 | Tampered or hostile tool downloads | Managed installs ([toolchains](./toolchains.md#installation-as-built)) need a native confirmation naming the host, or consent the user remembered for that source; sources are off by default. HTTPS on the catalogue's host only, redirects checked by hand, no credentials or cookies. A pinned SHA-256 (plus the vendor's SHA-512 or checksum list) with no override. Archives are unpacked by Sorite's own bounded reader: no `..`, absolute or drive paths, links only inside and made last, no hard links or devices, no set-ID bits, size and ratio limits. Nothing is run, and nothing outside Sorite's folders is written. | No vendor signature (GPG, Authenticode) is checked yet; the pinned hash is the trust anchor, so a compromised catalogue update would be trusted. |
@@ -117,6 +119,29 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) ru
 - **Web content** (Markdown previews, extension panels) runs only in a separate host process behind a typed, bounded channel, with WebKit's sandbox checked first; the host serves its one page at one exact address, with its content policy on every answer.
 - **Untrusted text** is bounded: labels are one row of at most a fixed number of glyphs; drops open at most 32 files and refuse pipes and devices.
 - **No `unsafe`** in the project's native frontend crates.
+
+## How processes are kept apart {#process-separation}
+
+Sorite does not claim that a tool of a trusted workspace is in a sandbox. What each kind of process is held by:
+
+| Process | Linux | macOS | Windows |
+|---|---|---|---|
+| Language servers, tasks, debuggers, Git | Own process group; own list of variables | The same | Job that ends with Sorite; own list of variables |
+| Programs of agents | A supervisor of their own, limits, cgroup where one is offered | Not offered: containment is not shown there | Job with limits |
+| Preview host | bubblewrap and seccomp, checked first | No preview | No preview |
+| Extension code (no product build) | Interpreter, Landlock and seccomp | Does not start | Does not start |
+
+Looked at in P4H-013 for every tool Sorite starts:
+
+| Option | Result |
+|---|---|
+| Namespaces, Landlock, macOS `sandbox-exec`, Windows AppContainer for language servers and builds | Not used. They write to the project, to caches that all projects share (`~/.cargo`, `~/.nuget`, `~/.m2`) and start any tool of the project. A rule that lets them work allows nearly everything, and anything narrower breaks them |
+| No new privileges (`no_new_privs`) | Not used. Tasks may use `sudo`, and rootless containers need programs with extra rights. Setting it for a child needs `unsafe` or one more program in between |
+| Hiding Sorite's memory and variables from other programs of the same user (`PR_SET_DUMPABLE`, Linux) | Not used. The system's file dialogs identify a program through the same files, so they could stop working; this was not tried. A program of the same user can read the open credential store anyway |
+| A user of its own for tools | Not used. It needs an administrator, and the files would belong to someone else |
+| Fewer variables | **Used**: a variable the settings name as an AI key is withheld from everything but a terminal |
+
+A folder you do not trust stays restricted: then none of these programs start.
 
 ## The shared temporary folder {#shared-temporary-folder}
 

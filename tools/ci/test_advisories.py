@@ -52,7 +52,7 @@ class Accepted(unittest.TestCase):
     def test_this_repository(self):
         """Its records are read and fit, whatever the day is."""
         read = lambda f: advisories.tomllib.loads((advisories.ROOT / f).read_text())  # noqa: E731
-        records = read("tools/ci/advisories.toml")["accepted"]
+        records = read("tools/ci/advisories.toml").get("accepted", [])
         day = min((r["review_by"] for r in records), default=DAY)
         self.assertEqual(advisories.problems(read("deny.toml"), records, [read(f) for f in advisories.LOCKS], day), [])
         self.assertEqual(advisories.elsewhere(), [])

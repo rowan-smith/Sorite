@@ -57,6 +57,29 @@ pub(crate) struct Tool {
     pub settings: Option<Arc<SettingsFolder>>,
 }
 
+/// `env`, and on Windows a `ProgramData` that is the folder of the installed
+/// programs. The real one can be written by every user of the computer, and
+/// some programs look there for plugins, which they start as soon as they are
+/// asked anything (CVE-2025-15558).
+fn away_from_everyones_folder(
+    mut env: Vec<(String, String)>,
+    windows: bool,
+    installed: Option<String>,
+) -> Vec<(String, String)> {
+    if windows {
+        env.retain(|(name, _)| !name.eq_ignore_ascii_case("ProgramData"));
+        // Without a value a program would look in its own current folder.
+        let folder = installed.unwrap_or_else(|| "C:\\Program Files".into());
+        env.push(("ProgramData".into(), folder));
+    }
+    env
+}
+
+/// The variables a service's program needs on this computer.
+fn variables(env: Vec<(String, String)>) -> Vec<(String, String)> {
+    away_from_everyones_folder(env, cfg!(windows), std::env::var("ProgramFiles").ok())
+}
+
 /// A folder only the person can open, made for this session and deleted
 /// with it: what a program would read of the person's own settings could
 /// name plugins to run and other places to go.
@@ -279,7 +302,7 @@ impl Tools {
         {
             return Ok(Arc::new(Tool {
                 program: program.clone(),
-                env: Vec::new(),
+                env: variables(Vec::new()),
                 settings: self.settings.get(kind).cloned(),
             }));
         }
@@ -702,7 +725,7 @@ impl Ide {
                     .map(|(chosen, env)| {
                         Arc::new(Tool {
                             program: chosen.executable,
-                            env,
+                            env: variables(env),
                             settings: settings.clone(),
                         })
                     });
@@ -735,6 +758,23 @@ impl Ide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_everyone_can_write_to_is_not_named() {
+        let own = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let given = vec![own("PROGRAMDATA", r"C:\ProgramData"), own("A", "b")];
+        let installed = Some(r"D:\Programs".to_owned());
+        assert_eq!(
+            away_from_everyones_folder(given.clone(), true, installed.clone()),
+            [own("A", "b"), own("ProgramData", r"D:\Programs")]
+        );
+        let unknown = away_from_everyones_folder(Vec::new(), true, None);
+        assert_eq!(unknown, [own("ProgramData", r"C:\Program Files")]);
+        assert_eq!(
+            away_from_everyones_folder(given.clone(), false, installed),
+            given
+        );
+    }
 
     #[test]
     fn programs_beyond_the_limit_wait_and_following_is_refused() {

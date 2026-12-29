@@ -656,23 +656,11 @@ const IGNORED_DIRS: &[&str] = &[
     ".vs",
 ];
 
-/// Why a workspace-relative path must not be shared, if it must not.
-pub fn ignored_reason(relative: &str) -> Option<&'static str> {
-    let parts: Vec<&str> = relative
-        .split(['/', '\\'])
-        .filter(|p| !p.is_empty())
-        .collect();
-    let (name, dirs) = parts.split_last()?;
-    // Case-insensitive: `Target` and `.GIT` name the same folder on Windows
-    // and macOS, and excluding a little more elsewhere is the safe side.
-    if dirs
-        .iter()
-        .any(|d| IGNORED_DIRS.iter().any(|i| i.eq_ignore_ascii_case(d)))
-    {
-        return Some("version-control, build or dependency folder");
-    }
+/// Whether a file of this name is there to hold secrets: environment files,
+/// keys, stored passwords.
+pub fn holds_secrets(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    let secret = lower == ".env"
+    lower == ".env"
         || lower.starts_with(".env.")
         || lower.ends_with(".env")
         || [
@@ -700,7 +688,25 @@ pub fn ignored_reason(relative: &str) -> Option<&'static str> {
         .contains(&lower.as_str())
         || lower.starts_with("credentials")
         || lower.starts_with("secrets.")
-        || lower.starts_with("secret.");
+        || lower.starts_with("secret.")
+}
+
+/// Why a workspace-relative path must not be shared, if it must not.
+pub fn ignored_reason(relative: &str) -> Option<&'static str> {
+    let parts: Vec<&str> = relative
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    let (name, dirs) = parts.split_last()?;
+    // Case-insensitive: `Target` and `.GIT` name the same folder on Windows
+    // and macOS, and excluding a little more elsewhere is the safe side.
+    if dirs
+        .iter()
+        .any(|d| IGNORED_DIRS.iter().any(|i| i.eq_ignore_ascii_case(d)))
+    {
+        return Some("version-control, build or dependency folder");
+    }
+    let secret = holds_secrets(name);
     secret.then_some("file that typically holds secrets")
 }
 

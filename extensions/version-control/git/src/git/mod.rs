@@ -197,7 +197,7 @@ impl VcsProvider for GitProvider {
             .git()
             .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
         let operation = self.operations.fetch_add(1, Ordering::Relaxed);
-        let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
+        let filters = command::named_programs(git, &repo.root, &repo.storage, ctx, operation)?;
         let out = command::run(
             git,
             &repo.root,
@@ -409,7 +409,7 @@ impl GitProvider {
             .git()
             .ok_or_else(|| VcsError::ToolMissing("Git".into()))?;
         let operation = self.operations.fetch_add(1, Ordering::Relaxed);
-        let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
+        let filters = command::named_programs(git, &repo.root, &repo.storage, ctx, operation)?;
         Ok(changes::Git {
             git,
             repo,

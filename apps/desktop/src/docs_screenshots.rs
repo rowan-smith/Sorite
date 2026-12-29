@@ -1971,6 +1971,39 @@ fn ai_no_provider(theme: &str) {
     shoot(&mut h, "guides/ai/no-provider", theme);
 }
 
+/// Settings, AI Assistance: a key in the credential store and one in a
+/// variable, which has to be set: `EXAMPLE_KEY=demo` (nothing is sent).
+fn ai_keys(theme: &str) {
+    if std::env::var_os("EXAMPLE_KEY").is_none() {
+        eprintln!("guides/ai/keys is left as it is: EXAMPLE_KEY is not set");
+        return;
+    }
+    let provider = |id: &str, key: &str| {
+        format!(
+            "[[ai.providers]]\nid = \"{id}\"\nbase_url = \"https://{id}.example/v1\"\nmodels = [\"m\"]\n{key}\n"
+        )
+    };
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\n[ai]\n{}{}\n[ai.routes]\nchat = \"north/m\"\n",
+        provider("north", "api_key_store = true"),
+        provider("south", "api_key_env = \"EXAMPLE_KEY\""),
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut()
+        .ide
+        .set_ai_key("north", Some("demo".into()))
+        .unwrap();
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Ai));
+    settle(&mut h);
+    h.get_by_label_contains("Other programs you start")
+        .scroll_to_me();
+    settle(&mut h);
+    h.state_mut().toasts.clear();
+    shoot(&mut h, "guides/ai/keys", theme);
+}
+
 /// A loopback model that answers every request with `reply`, streamed
 /// as one chunk (no network leaves the machine).
 fn stub_model(reply: &'static str) -> String {
@@ -5157,6 +5190,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/search-and-problems/text-index", text_index, BOTH),
     ("guides/toolbar/symbol-index", symbol_index, BOTH),
     ("guides/ai/no-provider", ai_no_provider, DARK),
+    ("guides/ai/keys", ai_keys, DARK),
     ("guides/ai/agents", ai_agents, BOTH),
     ("architecture/services/services", services, BOTH),
     ("architecture/services/suggested", service_connections, BOTH),

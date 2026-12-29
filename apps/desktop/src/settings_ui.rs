@@ -16,7 +16,7 @@ use ide_workbench::model::run_configs::EnvRow;
 use ide_workbench::model::settings::{self as model, Category, Field, Set, Settings, Value};
 use ide_workbench::model::toolchains::{self as tc, Offer, State};
 
-use super::SoriteApp;
+use super::{SoriteApp, ai_keys_ui};
 use crate::icons;
 use crate::{components, style};
 
@@ -51,6 +51,7 @@ pub(super) enum Act {
     Scope(ide_core::settings_catalogue::SettingScope),
     Command(String),
     OpenFile(PathBuf),
+    Key(ai_keys_ui::KeyAct),
     Apply,
     Ok,
     Cancel,
@@ -108,6 +109,11 @@ impl SoriteApp {
         } else {
             None
         };
+        let (keys, key_problem) = if s.category == Category::Ai {
+            (self.ide.ai_keys(), self.ide.credential_status().problem)
+        } else {
+            (Vec::new(), None)
+        };
         let changed = s.changed();
         let height = sizes.list_max + sizes.list_short;
         let response = components::dialog(
@@ -144,7 +150,11 @@ impl SoriteApp {
                             .id_salt("settings-page")
                             .max_height(height)
                             .auto_shrink([false, true])
-                            .show(ui, |ui| page_body(ui, s, &page, env.as_ref(), acts));
+                            .show(ui, |ui| {
+                                page_body(ui, s, &page, env.as_ref(), acts);
+                                let (typed, problem) = (&mut self.ai_key, key_problem.as_deref());
+                                ai_keys_ui::section(ui, &keys, problem, typed, acts);
+                            });
                     });
                 });
             },
@@ -204,6 +214,10 @@ impl SoriteApp {
                 }
                 Act::SaveEnv => s.toolchains.save_env(&mut self.ide),
                 Act::LeaveEnv => s.toolchains.env_edit = None,
+                Act::Key(act) => {
+                    s.errors.clear();
+                    s.errors.extend(self.ai_key.act(&mut self.ide, act).err());
+                }
                 Act::Scope(scope) => s.set_scope(&self.ide, scope),
                 Act::Command(id) => {
                     // Leave the dialog for the command's own place.
@@ -234,6 +248,9 @@ impl SoriteApp {
                     open = false;
                 }
             }
+        }
+        if !open {
+            self.ai_key = Default::default();
         }
         open
     }

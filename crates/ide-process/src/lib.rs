@@ -93,6 +93,14 @@ pub enum EnvPolicy {
     Nothing,
 }
 
+/// Never pass the variables `names` on to a child, under any policy: the
+/// person's settings say that they hold a secret, and their names need not
+/// show it. Names are only added, and count without case. A caller can still
+/// set one for a child ([`ProcessSpec::env`]).
+pub fn withhold_variables(names: impl IntoIterator<Item = String>) {
+    output::withhold(names);
+}
+
 /// What this process passes on under [`EnvPolicy::Minimal`].
 pub fn clean_environment() -> Vec<(OsString, OsString)> {
     output::filtered_env(EnvPolicy::Minimal, &[], std::env::vars_os())

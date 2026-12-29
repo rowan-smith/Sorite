@@ -861,6 +861,28 @@ pub fn ai_key_account(provider: &str) -> String {
 }
 
 impl AiSettings {
+    /// Providers whose key is in an environment variable, with its name.
+    pub fn key_variables(&self) -> Vec<(String, String)> {
+        let short = self
+            .api_key_env
+            .as_ref()
+            .filter(|_| self.base_url.is_some());
+        let short = short.map(|name| ("default".to_owned(), name.clone()));
+        let named = self.providers.iter();
+        let named = named.filter_map(|p| Some((p.id.clone(), p.api_key_env.clone()?)));
+        short.into_iter().chain(named).collect()
+    }
+
+    /// `provider`'s key is in the credential store from now on.
+    pub(crate) fn key_in_store(&mut self, provider: &str) {
+        for p in self.providers.iter_mut().filter(|p| p.id == provider) {
+            (p.api_key_env, p.api_key_store) = (None, true);
+        }
+        if provider == "default" && self.base_url.is_some() {
+            (self.api_key_env, self.api_key_store) = (None, true);
+        }
+    }
+
     /// Providers whose key is in the credential store.
     pub fn stored_key_providers(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
@@ -1567,10 +1589,16 @@ impl Settings {
 
     fn read(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|err| ConfigError::Parse {
-                path: path.to_path_buf(),
-                message: err.to_string(),
-            }),
+            Ok(text) => {
+                let read: Self = toml::from_str(&text).map_err(|err| ConfigError::Parse {
+                    path: path.to_path_buf(),
+                    message: err.to_string(),
+                })?;
+                // No task, tool or debugger gets the key of a model provider.
+                let keys = read.ai.iter().flat_map(AiSettings::key_variables);
+                ide_process::withhold_variables(keys.map(|(_, name)| name));
+                Ok(read)
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(source) => Err(ConfigError::Read {
                 path: path.to_path_buf(),

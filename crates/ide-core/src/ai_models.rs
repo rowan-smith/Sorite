@@ -9,6 +9,7 @@
 use ide_ai::registry::Purpose;
 
 use crate::Ide;
+use crate::config::AiSettings;
 use crate::invalidations::Invalidation;
 
 /// A configured model, and the purposes routed to it.
@@ -22,6 +23,29 @@ pub struct AiModelChoice {
     pub key_saved: bool,
     /// The provider's key comes from the credential store.
     pub key_in_store: bool,
+}
+
+/// Where a provider's key is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiKeyPlace {
+    /// It needs none.
+    None,
+    /// In an environment variable, which may not be set. `moving`: on its
+    /// way into the credential store.
+    Variable {
+        name: String,
+        set: bool,
+        moving: bool,
+    },
+    /// In the credential store, if one was saved.
+    Store { saved: bool },
+}
+
+/// A configured provider and where its key is; never the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiKey {
+    pub provider: String,
+    pub place: AiKeyPlace,
 }
 
 impl Ide {
@@ -97,6 +121,44 @@ impl Ide {
         check
             .route(Purpose::from_label(label).expect("checked"))
             .map_err(|e| e.to_string())?;
+        self.save_ai_settings(settings)
+    }
+
+    /// Every provider, with where its key is. Nothing is contacted.
+    pub fn ai_keys(&self) -> Vec<AiKey> {
+        let Some(settings) = self.settings().ai.as_ref() else {
+            return Vec::new();
+        };
+        let stored = settings.stored_key_providers();
+        let variables = settings.key_variables();
+        let saved = self.ai_key_names();
+        let short = settings.base_url.iter().map(|_| "default".to_owned());
+        short
+            .chain(settings.providers.iter().map(|p| p.id.clone()))
+            .map(|provider| {
+                let variable = variables.iter().find(|(id, _)| *id == provider);
+                let place = if stored.contains(&provider) {
+                    AiKeyPlace::Store {
+                        saved: saved.contains(&provider),
+                    }
+                } else if let Some((_, name)) = variable {
+                    AiKeyPlace::Variable {
+                        name: name.clone(),
+                        set: ide_ai::process_env(name).is_some_and(|v| !v.trim().is_empty()),
+                        moving: self.ai_key_moving(&provider),
+                    }
+                } else {
+                    AiKeyPlace::None
+                };
+                AiKey { provider, place }
+            })
+            .collect()
+    }
+
+    /// Save `settings` as the person's AI settings; clients made from the
+    /// earlier ones are dropped.
+    pub(crate) fn save_ai_settings(&mut self, settings: AiSettings) -> Result<(), String> {
+        let config = settings.to_config().map_err(|e| e.to_string())?;
         let mut next = self.settings().clone();
         next.ai = Some(settings);
         next.save(&self.config_paths().settings())

@@ -820,7 +820,7 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 
 - No unsafe code, dependency, permission, network access or process was added.
 - Corrected on the way: a rename that could miss files in a second C++ project (004), a wrong rename from the Java server (008), an agent's search that called small files too large (008).
-- The exception for `RUSTSEC-2026-0724` stands until 2027-01-26 ([dependencies](../development/dependencies.md#rustsec-2026-0724)).
+- The exception for `RUSTSEC-2026-0724` stood then; it went with [P4H-013](#p4h-013).
 
 ### Decisions of the owner (2026-12-28) {#p4h-008-owner}
 
@@ -1230,3 +1230,71 @@ To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/
 ### With Sorite itself {#p4h-011-cli}
 
 Session 42 through the persistent CLI asked who copies whole lists: 10 calls, 5 refused, 14 s of waiting. A search and the references of `task_runs` led to the toolbar, which reading the state's fields had not shown. What failed: four calls used `text` where the tool wants `query`, and the answer named the right field. One question for references ran into its time limit while rust-analyzer still read the project; a little later it took 0.13 s.
+
+## P4H-013: open security limits {#p4h-013}
+
+Done on 2026-12-29 on Linux (development VM as in [P4H-001](#p4h-001-conditions)). What Windows and macOS say comes from CI ([below](#p4h-013-ci)).
+
+### Defects found and corrected {#p4h-013-fixed}
+
+| What | How it was found | Now |
+|---|---|---|
+| **A repository could start a program while Git only read it**, without any permission: through the address of a missing object (`ext::…`), `core.sshCommand` or `uploadpack`; the program that checks signatures in the history; a filter while conflicts were listed; a filter with a name that is not text; hooks named in the configuration (Git 2.54 and later) | `hostile.rs` configures about 40 settings and has a control for each. On the old code the program ran in nine of the cases | None runs, with Git 2.43 and 2.55 |
+| **Staging beside another busy Git failed** with a message about a file | A second Git that stages without pause | Waits for the lock, compares again, then does it. Five runs lost nothing |
+| **A key's text could be put together again from the search index**: the index kept every three letters of `.env` and key files | Reading how the index is stored | Files that hold secrets leave only their name; a search still reads them. Older indexes are made anew |
+| **An AI key reached every task, test run and debugged program** when its variable did not look like a secret, such as `MY_PROVIDER_KEY` in our own documentation | Reading who passes variables on | A variable the settings name as a key is withheld, whatever it is called |
+| **The native settings could not fill the credential store with an AI key**, though a provider could ask for it | The same | [API keys](../guides/ai.md#set-up-a-provider) in the settings: set, remove, move from a variable |
+| **Docker before 29.2 on Windows starts plugins from a folder every user can write to** (CVE-2025-15558) | The open question of [DS-016](./docker-services-validation.md#ds-016-owner) | Sorite names the folder of installed programs instead |
+
+The first one is the serious one. It needed a folder with a prepared `.git/config`. A clone does not bring one, an unpacked archive does.
+
+### Every requirement {#p4h-013-trace}
+
+| Requirement | Evidence |
+|---|---|
+| Changes by other Git processes: noticed, tried again, reported | `staging_beside_another_busy_git_loses_nothing` ([what is left](../architecture/version-control.md#threat-model-and-trusted-invocation-policy)) |
+| Every setting of a repository that can run something | `hostile.rs` in the Git provider |
+| Trust, over all features of Phase 3 and 4 | `untrusted_folder.rs`: a folder full of stand-in tools, every file opened, every command run. Nothing started; with permission the same folder does start them. The about 20 places that start a process were read as well |
+| Separation of processes, for each system | [Evaluated](../architecture/security.md#process-separation). One change was harmless and is used: fewer variables |
+| One credential service, with a way out of variables | One existed ([ADR 0091](../adr/0091-credential-store.md)). `a_key_moves_from_its_variable_into_the_store`, `a_key_the_store_refuses_stays_in_its_variable` |
+| No secret in logs or shared context | `secret_scan.rs` reads the whole log at its most detailed level and every file Sorite stored. `ide-ai` tests hold the context |
+
+### Docker's plugins {#p4h-013-docker}
+
+`docker info` is the only command that says which engine answers, and it always lists plugins, which starts them. It runs only after the person allowed the connection. Plugins of the person's own folder do not start, because Sorite gives Docker an empty settings folder. Those an administrator installed do, as with any `docker` command in a terminal. The Windows folder above was the exception.
+
+**Decided: stay with `docker info`.** Without it another engine at the same address would not be noticed.
+
+### Accepted notice {#p4h-013-zbus}
+
+RUSTSEC-2026-0724 is corrected by `zbus` 5.19.1. The exception is gone ([dependencies](../development/dependencies.md#rustsec-2026-0724)).
+
+### Residual risks of P4-041 {#p4h-013-residual}
+
+[The list](./phase-4-validation.md#p4-041-residual) was read again:
+
+| Risk | State |
+|---|---|
+| 4 alerts in the experimental window hosts | Open, [asked again](#p4h-013-owner) |
+| Audit and conversations without an access list of their own on Windows; owner of a pipe; names of child processes | Open, [asked](#p4h-013-owner) |
+| Project in a shared folder; no home folder; the instant between check and start of a build; a late `.gitignore`; redaction knows patterns | Accepted as they were. Nothing here changed them |
+
+### Asked of the owner {#p4h-013-owner}
+
+Nothing of this is in the code.
+
+| Request | Why | Without it |
+|---|---|---|
+| Windows: read the names of child processes | The resource view and live Java recordings know a program only by what started it | Stays as it is |
+| Windows: read who owns a named pipe | A program of another user could take the name of an engine's pipe first | The engine's own id is compared, which an impostor could copy |
+| Windows: an access list of their own for the audit and stored conversations | They have that of the settings folder | Safe while that folder is the person's own, as it is by default |
+| Linux: the close-on-exec call of E-07 in the extension host too | Approved only for the agent supervisor. A pipe that Sorite's starter left open is open in the host | The host can hold a pipe it has no use for ([seen in CI](./extension-management-validation.md#em-016c-checks)). No product build has the host |
+| Remove the two experimental window hosts | They hold the last four dependency alerts of our own code and are not built or shipped | The alerts stay |
+
+### With Sorite itself {#p4h-013-cli}
+
+Session 44 through the persistent CLI asked who reads the environment and who starts a program past the supervisor: 10 calls, 2 refused, 16.4 s of waiting. Text search answered both in half a second: outside tests, only the supervisor and the search for tools read all variables, and no product code of the core starts a program directly. References of `inherited_environment` gave the three places that pass variables on. What failed: the first question for references was asked before the file was opened, and the second ran into its limit while rust-analyzer loaded. A search over the whole project stops at 32 MiB, which our recorded measurements reach.
+
+### Checks on the three systems {#p4h-013-ci}
+
+Not yet run on this commit.

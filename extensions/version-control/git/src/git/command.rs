@@ -9,7 +9,13 @@
 //! attributes), hooks (`core.hooksPath`, `post-index-change` when the index
 //! is refreshed), submodule summaries (`status.submoduleSummary`, which
 //! runs Git in submodules), external diff and text conversion, pagers,
-//! credential and remote helpers, and signing programs. Every invocation:
+//! credential and remote helpers, signing programs, and hooks named in the
+//! configuration (`hook.<name>.command`, Git 2.54). A missing object is
+//! fetched from the "promised" remote, whose address can be a command
+//! (`ext::…`), or that names one (`core.sshCommand`, `uploadpack`); the
+//! repository's `protocol.<name>.allow` wins over a general
+//! `protocol.allow`, so only the environment can forbid it. Every
+//! invocation:
 //!
 //! - uses an absolute Git from `PATH` (never one from the workspace),
 //! - takes no optional locks (`--no-optional-locks`: the index is not
@@ -17,8 +23,10 @@
 //! - points `core.hooksPath` at an empty location and turns the monitor,
 //!   untracked cache, submodule summaries, pager and external diff off,
 //! - overrides every filter driver configured anywhere with an empty,
-//!   non-required one (names listed first with `git config`, which reads
-//!   configuration and runs nothing),
+//!   non-required one and turns every configured hook off (names listed
+//!   first with `git config`, which reads configuration and runs nothing),
+//! - allows no transport at all and no fetching of missing objects,
+//! - shows no signatures, which would run the program that checks them,
 //! - never recurses into submodules (`--ignore-submodules=dirty`; each
 //!   submodule is a repository of its own),
 //! - runs supervised with a minimal environment, no terminal prompts, a
@@ -40,8 +48,9 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 /// How often a run checks for cancellation.
 const POLL: Duration = Duration::from_millis(25);
 
-/// The options that keep repository-controlled code from running.
-pub fn hardening_args(filters: &[String]) -> Vec<OsString> {
+/// The options that keep repository-controlled code from running. `named`:
+/// see [`named_programs`].
+pub fn hardening_args(named: &[String]) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["--no-optional-locks".into()];
     let mut set = |kv: String| {
         args.push("-c".into());
@@ -57,17 +66,30 @@ pub fn hardening_args(filters: &[String]) -> Vec<OsString> {
     set("status.submoduleSummary=false".into());
     set("submodule.recurse=false".into());
     set("protocol.allow=never".into());
-    for name in filters {
-        set(format!("filter.{name}.clean="));
-        set(format!("filter.{name}.smudge="));
-        set(format!("filter.{name}.process="));
-        set(format!("filter.{name}.required=false"));
+    set("log.showSignature=false".into());
+    // The two events a hardened run can cause; the names below are only
+    // those that were there a moment ago.
+    set("hook.post-index-change.enabled=false".into());
+    set("hook.reference-transaction.enabled=false".into());
+    for name in named {
+        if name.starts_with("hook.") {
+            set(format!("{name}.enabled=false"));
+            continue;
+        }
+        set(format!("{name}.clean="));
+        set(format!("{name}.smudge="));
+        set(format!("{name}.process="));
+        set(format!("{name}.required=false"));
     }
     args
 }
 
-/// A location that holds no hooks.
-/// Toolchain variables passed to consented operations (their hooks).
+/// Variables of a hardened run, which stand above every configuration
+/// file: no transport (`none` is not the name of one) and no fetching of
+/// objects that are missing (Git 2.45 and the corrected older ones).
+const NO_TRANSPORT: [(&str, &str); 2] =
+    [("GIT_ALLOW_PROTOCOL", "none"), ("GIT_NO_LAZY_FETCH", "1")];
+
 /// Toolchain variables hooks keep (they often run a build tool): the
 /// ecosystems' own, which the generic allowlist no longer carries.
 const HOOK_TOOLCHAIN_PREFIXES: &[&str] = &[
@@ -83,6 +105,7 @@ const HOOK_TOOLCHAIN_PREFIXES: &[&str] = &[
     "GOROOT",
 ];
 
+/// A location that holds no hooks.
 fn empty_hooks_path() -> String {
     if cfg!(windows) {
         // Not a folder: no hook can be found under it.
@@ -150,6 +173,8 @@ pub fn run_with_input(
     .args(args);
     spec.env_policy = EnvPolicy::Minimal;
     spec.env = env();
+    spec.env
+        .extend(NO_TRANSPORT.map(|(k, v)| (k.into(), v.into())));
     spec.env.push(("GIT_DIR".into(), git_dir.into()));
     spec.env.push(("GIT_WORK_TREE".into(), repo_root.into()));
     spec.stdin = if input.is_some() {
@@ -207,7 +232,7 @@ pub fn run_with_input(
             // Another Git process (a terminal, another tool) is writing.
             // Its lock is never removed here: that could corrupt its write.
             VcsError::Refused(format!(
-                "another Git process is using the repository ({lock} exists); try again when it finishes"
+                "{LOCKED} ({lock} exists); try again when it finishes"
             ))
         } else if message.contains("dubious ownership") {
             VcsError::Refused(
@@ -224,6 +249,10 @@ pub fn run_with_input(
     }
     Ok(report.stdout)
 }
+
+/// How the refusal begins when another Git process holds a lock. Nothing was
+/// changed then.
+pub const LOCKED: &str = "another Git process is using the repository";
 
 /// The lock file named by Git's "Unable to create '…/x.lock': File exists".
 pub fn held_lock(stderr: &[String]) -> Option<String> {
@@ -243,10 +272,10 @@ pub fn held_lock(stderr: &[String]) -> Option<String> {
 /// --get-regexp` exits so when nothing matched; anything else is an error.
 pub const QUIET_EXIT_ONE: &str = "Git exited with status 1 and no message";
 
-/// Names of every configured filter driver (`filter.<name>.<key>`), from
-/// every configuration file Git reads for this repository. `git config`
-/// reads files and runs nothing.
-pub fn filter_names(
+/// `filter.<name>` of every configured filter driver and `hook.<name>` of
+/// every configured hook, from every configuration file Git reads for this
+/// repository. `git config` reads files and runs nothing.
+pub fn named_programs(
     git: &Path,
     repo_root: &Path,
     git_dir: &Path,
@@ -258,7 +287,13 @@ pub fn filter_names(
         repo_root,
         git_dir,
         &[],
-        &["config", "-z", "--name-only", "--get-regexp", r"^filter\."],
+        &[
+            "config",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            r"^(filter|hook)\.",
+        ],
         ctx,
         operation,
     ) {
@@ -269,32 +304,39 @@ pub fn filter_names(
         Err(VcsError::Failed(message)) if message == QUIET_EXIT_ONE => Vec::new(),
         Err(VcsError::Failed(message)) => {
             return Err(VcsError::Refused(format!(
-                "could not list the repository's filters, so Git was not run: {message}"
+                "could not list the repository's filters and hooks, so Git was not run: {message}"
             )));
         }
         Err(e) => return Err(e),
     };
-    let mut names: Vec<String> = out
-        .split(|b| *b == 0)
-        .filter_map(|key| {
-            let key = String::from_utf8_lossy(key);
-            let rest = key.strip_prefix("filter.")?;
-            let (name, _) = rest.rsplit_once('.')?;
-            Some(name.to_owned())
-        })
-        .collect();
+    let mut names = Vec::new();
+    for key in out.split(|b| *b == 0).filter(|key| !key.is_empty()) {
+        // A name that is not text cannot be given to `-c` as it is.
+        let Ok(key) = std::str::from_utf8(key) else {
+            return Err(VcsError::Refused(
+                "the repository configures a filter or hook whose name is not text, which cannot be turned off safely".into(),
+            ));
+        };
+        // `hook.jobs` has no name.
+        if let Some((name, _)) = key.rsplit_once('.')
+            && name.contains('.')
+        {
+            names.push(name.to_owned());
+        }
+    }
     names.sort();
     names.dedup();
     // A name Git would not accept in `-c` is refused rather than skipped.
     if let Some(bad) = names.iter().find(|n| n.contains('=') || n.contains('\n')) {
+        let (kind, name) = bad.split_once('.').unwrap_or(("filter", bad));
         return Err(VcsError::Refused(format!(
-            "the repository configures a filter named `{bad}`, which cannot be turned off safely"
+            "the repository configures a {kind} named `{name}`, which cannot be turned off safely"
         )));
     }
     Ok(names)
 }
 
-/// Re-reads the filter drivers after a hardened read and refuses its result
+/// Re-reads the filter drivers and hooks after a hardened read and refuses its result
 /// when one appeared that the read did not turn off: the configuration (or
 /// a file it includes, which may be tracked) changed between inspection and
 /// execution, so the output may come from a filter. The caller retries on
@@ -307,11 +349,11 @@ pub fn confirm_filters(
     ctx: &StatusContext,
     operation: u64,
 ) -> Result<(), VcsError> {
-    let after = filter_names(git, repo_root, git_dir, ctx, operation)?;
+    let after = named_programs(git, repo_root, git_dir, ctx, operation)?;
     match after.iter().find(|n| !before.contains(n)) {
         None => Ok(()),
         Some(name) => Err(VcsError::Stale(format!(
-            "the Git configuration changed while reading (filter `{name}` appeared)"
+            "the Git configuration changed while reading (`{name}` appeared)"
         ))),
     }
 }
@@ -424,6 +466,10 @@ pub fn run_operation(
     if let Some((root, git_dir)) = repo {
         spec.env.push(("GIT_DIR".into(), git_dir.into()));
         spec.env.push(("GIT_WORK_TREE".into(), root.into()));
+    }
+    if matches!(mode, Mode::Hardened(_)) {
+        spec.env
+            .extend(NO_TRANSPORT.map(|(k, v)| (k.into(), v.into())));
     }
     if matches!(mode, Mode::Consented) {
         for name in FORWARDED {

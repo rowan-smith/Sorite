@@ -508,8 +508,8 @@ fn filter_discovery_failures_and_late_filters_are_refused() {
 
     // The filters configured so far (the machine's own, such as Git LFS,
     // or none: Git's silent exit 1 is an empty list).
-    let none = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
-    assert!(!none.contains(&"late".to_owned()));
+    let none = git::command::named_programs(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
+    assert!(!none.contains(&"filter.late".to_owned()));
 
     // A filter appears after the list was taken: the read is stale.
     git(&ws, &["config", "filter.late.clean", "cat"]);
@@ -517,8 +517,8 @@ fn filter_discovery_failures_and_late_filters_are_refused() {
         .expect_err("a new filter is noticed");
     assert!(matches!(err, VcsError::Stale(_)), "{err:?}");
     // With the filter known, the same check passes.
-    let now = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
-    assert!(now.contains(&"late".to_owned()));
+    let now = git::command::named_programs(&bin, &repo.root, &repo.storage, &c, 1).unwrap();
+    assert!(now.contains(&"filter.late".to_owned()));
     git::command::confirm_filters(&bin, &repo.root, &repo.storage, &now, &c, 1).unwrap();
 
     // A configuration file Git cannot parse: discovery refuses, and status
@@ -526,7 +526,7 @@ fn filter_discovery_failures_and_late_filters_are_refused() {
     let config = repo.storage.join("config");
     let good = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{good}\n[broken\n")).unwrap();
-    let err = git::command::filter_names(&bin, &repo.root, &repo.storage, &c, 1)
+    let err = git::command::named_programs(&bin, &repo.root, &repo.storage, &c, 1)
         .expect_err("a malformed configuration is not 'no filters'");
     assert!(
         matches!(err, VcsError::Refused(_) | VcsError::Failed(_)),

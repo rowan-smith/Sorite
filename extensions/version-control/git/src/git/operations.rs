@@ -1667,7 +1667,7 @@ impl GitProvider {
         }
         let git = self.git_path()?;
         let operation = self.next_operation();
-        let filters = command::filter_names(git, &repo.root, &repo.storage, ctx, operation)?;
+        let filters = command::named_programs(git, &repo.root, &repo.storage, ctx, operation)?;
         let run = |args: &[&str]| -> Result<String, VcsError> {
             let out = command::run(
                 git,
@@ -1836,7 +1836,7 @@ impl GitProvider {
         };
         let filters = match repo {
             Some(r) if steps.iter().any(|s| s.mode_hardened) => {
-                command::filter_names(git, &r.root, &r.storage, &ctx.status, operation)?
+                command::named_programs(git, &r.root, &r.storage, &ctx.status, operation)?
             }
             _ => Vec::new(),
         };
@@ -1945,6 +1945,8 @@ impl GitProvider {
         Ok(outcome)
     }
 
+    /// Files with a conflict, from the index alone: a comparison with the
+    /// files on disk would run filters.
     fn conflicts(
         &self,
         repo: &Repository,
@@ -1957,19 +1959,22 @@ impl GitProvider {
             &repo.root,
             &repo.storage,
             &[],
-            &[
-                "diff",
-                "--name-only",
-                "--diff-filter=U",
-                "-z",
-                "--no-ext-diff",
-            ],
+            &["ls-files", "--unmerged", "-z"],
             &ctx.status,
             operation,
         )
         .map(|out| {
-            out.split(|b| *b == 0)
-                .filter(|p| !p.is_empty())
+            // `<mode> <object> <stage>\t<path>`, up to three for a file.
+            let mut paths: Vec<&[u8]> = out
+                .split(|b| *b == 0)
+                .filter_map(|entry| {
+                    let tab = entry.iter().position(|b| *b == b'\t')?;
+                    Some(&entry[tab + 1..])
+                })
+                .collect();
+            paths.dedup();
+            paths
+                .into_iter()
                 .take(MAX_ITEMS)
                 .map(|p| {
                     String::from_utf8_lossy(p)
@@ -2130,6 +2135,13 @@ fn inspection_items(operation: &str, run: &OperationRun) -> Vec<Choice> {
 
 fn explain_failure(plan: &OperationPlan, run: &OperationRun) -> String {
     let all = run.stderr.join("\n");
+    if let Some(lock) = command::held_lock(&run.stderr) {
+        return format!(
+            "{} failed: {} ({lock} exists); try again when it finishes",
+            plan.label,
+            command::LOCKED
+        );
+    }
     if plan.impact.network
         && (all.contains("Authentication failed")
             || all.contains("could not read Username")

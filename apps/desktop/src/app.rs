@@ -335,6 +335,8 @@ pub struct SoriteApp {
     profiler: ide_workbench::model::profiler::ProfilerView,
     /// HTTP Requests and Documentation tool windows (Phase 3 034).
     http: ide_workbench::model::http_requests::HttpRequestsView,
+    /// An AI key being typed in the settings.
+    ai_key: ai_keys_ui::Typed,
     pub(crate) change_requests: ide_workbench::model::change_requests::ChangeRequests,
     documentation: ide_workbench::model::documentation_view::DocumentationView,
     /// Focus the Documentation window's address field next frame.
@@ -563,6 +565,7 @@ impl SoriteApp {
             dependencies: Default::default(),
             profiler: Default::default(),
             http: Default::default(),
+            ai_key: Default::default(),
             change_requests: Default::default(),
             documentation: Default::default(),
             documentation_focus_address: false,
@@ -5257,6 +5260,8 @@ mod vcs_ui;
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
 
+#[path = "ai_keys_ui.rs"]
+mod ai_keys_ui;
 #[path = "change_requests_ui.rs"]
 mod change_requests_ui;
 #[path = "dependencies_ui.rs"]

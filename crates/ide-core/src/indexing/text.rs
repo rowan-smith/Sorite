@@ -15,6 +15,8 @@
 //!   read from the compiled pattern's syntax tree. A character that can
 //!   match more than its ASCII case pair (case-insensitive `k` also matches
 //!   the Kelvin sign) ends a run, so folding never drops a true match.
+//! - A file made to hold secrets (`.env`, keys) matches every query: its
+//!   trigrams would tell what is in it.
 //! - Files with NUL bytes in the first 8 KiB or that are not UTF-8 get no
 //!   trigrams, as Find in Files skips them too. A file with more than
 //!   [`MAX_TRIGRAMS`] distinct trigrams matches every query.
@@ -23,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ide_ai::context::holds_secrets;
 use ide_index_store::{FamilySpec, IndexStore, Snapshot};
 use regex_syntax::hir::{Class, Hir, HirKind};
 
@@ -32,11 +35,12 @@ use super::worker::{FILES_FAMILY, Indexer, IndexerSpec};
 pub const TEXT_ID: &str = "sorite.text";
 pub const TEXT_FAMILY: FamilySpec = FamilySpec {
     name: "sorite.index.text",
-    schema: 1,
+    // 2: files made to hold secrets are not in it.
+    schema: 2,
 };
 pub const TEXT_POSTINGS: FamilySpec = FamilySpec {
     name: "sorite.index.text.postings",
-    schema: 1,
+    schema: 2,
 };
 /// The largest file indexed: the same as Find in Files reads.
 pub const MAX_TEXT_FILE: usize = 2 * 1024 * 1024;
@@ -129,10 +133,17 @@ impl Indexer for TextIndexer {
 
     fn index(
         &self,
-        _rel: &str,
+        rel: &str,
         bytes: &[u8],
         out: &mut Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), String> {
+        // The trigrams of a short text can be put together again, and the
+        // index lies in the cache folder: such a file is read by each
+        // search instead.
+        if holds_secrets(rel.rsplit('/').next().unwrap_or(rel)) {
+            out.push((postings::ALL.to_vec(), Vec::new()));
+            return Ok(());
+        }
         // As Find in Files: binary and non-UTF-8 files are not searched.
         if bytes.iter().take(8192).any(|b| *b == 0) || std::str::from_utf8(bytes).is_err() {
             return Ok(());
@@ -372,6 +383,27 @@ pub struct TextQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pieces of a short text are the text: what is in a file made to
+    /// hold secrets is not kept, and every search reads the file.
+    #[test]
+    fn a_file_of_secrets_leaves_nothing_in_the_index() {
+        let entries = |rel: &str| {
+            let mut out = Vec::new();
+            let text = b"KEY=correct horse battery";
+            TextIndexer::default().index(rel, text, &mut out).unwrap();
+            out.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
+        };
+        for rel in [
+            ".env",
+            "deploy/.env.production",
+            "keys/id_ed25519",
+            "a/server.PEM",
+        ] {
+            assert_eq!(entries(rel), [postings::ALL.to_vec()], "{rel}");
+        }
+        assert!(entries("src/main.rs").contains(&b"hor".to_vec()));
+    }
 
     fn t(s: &str) -> [u8; 3] {
         s.as_bytes().try_into().unwrap()

@@ -222,6 +222,9 @@ pub(crate) struct CredentialState {
     next: u64,
     requests: Sender<Request>,
     replies: Receiver<Reply>,
+    /// AI keys on their way from a variable into the store: the provider
+    /// and the key. Its settings change once the store has it.
+    moves: Vec<(String, Secret)>,
     /// Names changed since the owner last looked (loaded, or a change
     /// undone): run configurations recheck their secret references.
     names_changed: bool,
@@ -275,6 +278,7 @@ impl CredentialState {
             next: 1,
             requests,
             replies,
+            moves: Vec::new(),
             names_changed: false,
             changed: false,
         }
@@ -571,6 +575,21 @@ impl CredentialState {
         true
     }
 
+    /// The providers whose key the store has confirmed. One it refused is
+    /// dropped; [`CredentialStatus`] says why.
+    fn moved(&mut self) -> Vec<String> {
+        let mut arrived = Vec::new();
+        for (provider, key) in std::mem::take(&mut self.moves) {
+            let account = crate::config::ai_key_account(&provider);
+            if self.pending.values().any(|p| p.account == account) {
+                self.moves.push((provider, key));
+            } else if self.values.get(&account) == Some(&key) {
+                arrived.push(provider);
+            }
+        }
+        arrived
+    }
+
     /// Names changed since the last call (loaded, or a change undone).
     pub(crate) fn take_names_changed(&mut self) -> bool {
         std::mem::take(&mut self.names_changed)
@@ -653,6 +672,50 @@ impl crate::Ide {
         self.credentials.names("ai")
     }
 
+    /// Copy `provider`'s key from its environment variable into the
+    /// credential store. Its settings name the store once the store has
+    /// confirmed the key ([`Self::ai_key_moving`]); until then, and when the
+    /// store refuses it, the variable stays in use. Sorite cannot take the
+    /// variable out of the person's environment.
+    pub fn move_ai_key_to_store(&mut self, provider: &str) -> Result<(), String> {
+        let ai = self.settings().ai.as_ref();
+        let variables = ai.map(crate::config::AiSettings::key_variables);
+        let (_, name) = variables
+            .unwrap_or_default()
+            .into_iter()
+            .find(|(id, _)| id == provider)
+            .ok_or_else(|| format!("`{provider}` does not take its key from a variable"))?;
+        let key = ide_ai::process_env(&name)
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| format!("the environment variable `{name}` is not set"))?;
+        self.set_ai_key(provider, Some(key.clone()))?;
+        self.credentials.moves.retain(|(id, _)| id != provider);
+        let moving = (provider.to_owned(), Secret::new(key));
+        self.credentials.moves.push(moving);
+        Ok(())
+    }
+
+    /// The store has not answered yet about moving `provider`'s key.
+    pub fn ai_key_moving(&self, provider: &str) -> bool {
+        self.credentials.moves.iter().any(|(id, _)| id == provider)
+    }
+
+    /// Settings of providers whose key arrived in the store name the store.
+    fn finish_key_moves(&mut self) {
+        let arrived = self.credentials.moved();
+        let Some(mut ai) = self.settings().ai.clone().filter(|_| !arrived.is_empty()) else {
+            return;
+        };
+        for provider in &arrived {
+            ai.key_in_store(provider);
+        }
+        if let Err(e) = self.save_ai_settings(ai) {
+            self.credentials.problem = Some(format!(
+                "the key is in the credential store, but the settings still name the variable: {e}"
+            ));
+        }
+    }
+
     /// Clients built with an earlier key are dropped.
     fn ai_keys_changed(&mut self) {
         let config = self.settings().ai.as_ref().map(|s| s.to_config());
@@ -683,6 +746,7 @@ impl crate::Ide {
             self.credentials.ensure_started();
             self.mark(crate::invalidations::Invalidation::Credentials);
         }
+        self.finish_key_moves();
         if self.credentials.take_names_changed()
             && self
                 .run_configs

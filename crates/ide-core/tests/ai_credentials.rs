@@ -12,8 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ide_core::ai::registry::Purpose;
+use ide_core::ai_models::AiKeyPlace;
 use ide_core::config::ConfigPaths;
-use ide_core::credentials::{CredentialChoice, MemoryStore};
+use ide_core::credentials::{CredentialChoice, MemoryStore, Secret, SecretStore, StoreError};
 use ide_core::{Ide, IdeOptions};
 
 /// Answers each request with a short OpenAI-compatible stream and reports
@@ -147,6 +148,123 @@ fn a_stored_key_is_sent_changed_and_removed_through_the_credential_store() {
     assert!(ask(&mut ide, &requests).is_err());
     assert!(ide.set_ai_key("bad id!", Some("x".into())).is_err());
     assert!(ide.set_ai_key("default", Some("  ".into())).is_err());
+}
+
+/// A session with an `[ai]` section and a store.
+fn session(base: &std::path::Path, ai: &str, store: Arc<dyn SecretStore>) -> Ide {
+    let config = base.join("config");
+    fs::create_dir_all(base.join("project")).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("settings.toml"), ai).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(&config));
+    options.credentials = CredentialChoice::Store(store);
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&base.join("project")).unwrap();
+    ide
+}
+
+// Tests cannot set variables of their own process without `unsafe`: this one
+// is always set by Cargo, and stands for a key with a name of the person's.
+const VARIABLE: &str = "CARGO_MANIFEST_DIR";
+
+#[test]
+fn a_key_moves_from_its_variable_into_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let key = std::env::var(VARIABLE).unwrap();
+    let (url, requests) = serve();
+    let ai = format!(
+        "[ai]\nenabled = true\nbase_url = \"{url}\"\nmodel = \"m\"\napi_key_env = \"{VARIABLE}\"\n\
+         [[ai.providers]]\nid = \"local\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\n\
+         [[ai.providers]]\nid = \"unset\"\nbase_url = \"{url}\"\nmodels = [\"m\"]\napi_key_env = \"SORITE_NOT_SET\"\n"
+    );
+    let mut ide = session(&base, &ai, Arc::new(MemoryStore::default()));
+    // No tool gets it, whatever it is called.
+    for policy in [
+        ide_process::EnvPolicy::InheritWithoutSecrets,
+        ide_process::EnvPolicy::Minimal,
+    ] {
+        let passed = ide_process::inherited_environment(policy);
+        assert!(!passed.is_empty());
+        assert!(passed.iter().all(|(name, _)| name != VARIABLE));
+    }
+    let place = |ide: &Ide, id: &str| {
+        let keys = ide.ai_keys();
+        keys.into_iter().find(|k| k.provider == id).unwrap().place
+    };
+    let variable = |name: &str, set, moving| AiKeyPlace::Variable {
+        name: name.into(),
+        set,
+        moving,
+    };
+    assert_eq!(place(&ide, "default"), variable(VARIABLE, true, false));
+    assert_eq!(place(&ide, "local"), AiKeyPlace::None);
+    assert_eq!(
+        place(&ide, "unset"),
+        variable("SORITE_NOT_SET", false, false)
+    );
+    assert!(ide.move_ai_key_to_store("local").is_err());
+    let missing = ide.move_ai_key_to_store("unset").unwrap_err();
+    assert!(missing.contains("SORITE_NOT_SET"), "{missing}");
+
+    ide.move_ai_key_to_store("default").unwrap();
+    // The store has not answered: the variable is still what counts.
+    assert_eq!(place(&ide, "default"), variable(VARIABLE, true, true));
+    wait(&mut ide, "the store", |ide| !ide.ai_key_moving("default"));
+    assert_eq!(place(&ide, "default"), AiKeyPlace::Store { saved: true });
+    assert_eq!(
+        place(&ide, "unset"),
+        variable("SORITE_NOT_SET", false, false)
+    );
+    let written = fs::read_to_string(base.join("config/settings.toml")).unwrap();
+    assert!(written.contains("api_key_store = true"), "{written}");
+    assert!(!written.contains(VARIABLE), "{written}");
+    assert!(!written.contains(&key), "{written}");
+    let head = ask(&mut ide, &requests).unwrap();
+    let sent = format!("authorization: bearer {}", key.to_ascii_lowercase());
+    assert!(head.contains(&sent), "{head}");
+}
+
+/// A store that can be read and takes nothing.
+#[derive(Debug)]
+struct Refuses;
+
+impl SecretStore for Refuses {
+    fn name(&self) -> &str {
+        "refuses"
+    }
+    fn get(&self, _: &str) -> Result<Option<Secret>, StoreError> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &Secret) -> Result<(), StoreError> {
+        Err(StoreError::Invalid("not today".into()))
+    }
+    fn delete(&self, _: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_key_the_store_refuses_stays_in_its_variable() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let ai = format!(
+        "[ai]\nenabled = true\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\napi_key_env = \"{VARIABLE}\"\n"
+    );
+    let mut ide = session(&base, &ai, Arc::new(Refuses));
+    ide.move_ai_key_to_store("default").unwrap();
+    wait(&mut ide, "the store", |ide| !ide.ai_key_moving("default"));
+    assert!(ide.credential_status().problem.is_some());
+    assert!(matches!(
+        &ide.ai_keys()[0].place,
+        AiKeyPlace::Variable {
+            set: true,
+            moving: false,
+            ..
+        }
+    ));
+    let written = fs::read_to_string(base.join("config/settings.toml")).unwrap();
+    assert_eq!(written, ai);
 }
 
 #[test]
