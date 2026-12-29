@@ -87,6 +87,18 @@ class DevArchiveTests(unittest.TestCase):
             self.assertEqual(modes["LICENSE"], 0o644)
             self.assertEqual(owners, {(0, 0, 1765843200)})
 
+    def test_a_rebuild_has_something_to_compare_with_and_no_name_of_a_person(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "sorite"
+            program.write_bytes(b"program")
+            for actions, told in (("true", True), ("", False)):
+                with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}):
+                    info = devarchive.reproducibility([], [program])
+                self.assertEqual(info["programs"], {"sorite": devarchive.sha256_file(program)})
+                self.assertEqual(info["source_folder"] is not None, told)
+                self.assertNotIn(tmp, json.dumps(info))
+
     def test_every_bundled_schema_is_in_the_notices(self):
         text = (devarchive.REPO / "crates/ide-schemas/src/bundled.rs").read_text(encoding="utf-8")
         listed = devarchive.bundled_data_notices()

@@ -28,7 +28,7 @@ For a build of any commit, open **Actions > CI > Run workflow**, pick the branch
 | `aarch64-apple-darwin` | Apple Silicon Macs, macOS 13+ | Bridge self-test on the runner |
 | `x86_64-apple-darwin` | Intel Macs, macOS 13+ | Cross-compiled on Apple Silicon; tested only if the runner has Rosetta |
 
-Each artifact holds one archive (`.zip` on Windows, `.tar.gz` elsewhere, which keeps the executable bit) with:
+Each artifact holds the archive to use, and one that ends in `-symbols`, which you only need to [read a crash](packaging.md#crash-traces). The first (`.zip` on Windows, `.tar.gz` elsewhere, which keeps the executable bit) has:
 
 - `sorite-web` or `sorite-native` (with `.exe` on Windows), a release-profile build;
 - `README-EXPERIMENTAL.md`: how to run it, system dependencies per platform, known limitations;

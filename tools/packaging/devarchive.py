@@ -62,8 +62,9 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def reproducibility(lockfiles: list[Path]) -> dict:
-    """The inputs a rebuild needs to match, for BUILD-INFO.json."""
+def reproducibility(lockfiles: list[Path], programs: list[Path]) -> dict:
+    """The inputs a rebuild needs to match, and the programs it is compared
+    with (`release_build.py compare`), for BUILD-INFO.json."""
     epoch = source_date_epoch()
     toolchain = REPO / "rust-toolchain.toml"
     return {
@@ -75,7 +76,11 @@ def reproducibility(lockfiles: list[Path]) -> dict:
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "lockfiles": {str(p.relative_to(REPO)).replace("\\", "/"): sha256_file(p)
                       for p in lockfiles if p.exists()},
-        "binary_reproducible": "not verified: see docs/docs/development/packaging.md",
+        "programs": {p.name: sha256_file(p) for p in programs},
+        # The preview host is only the same from the same folder. Of a
+        # person's computer the folder stays unsaid: it can name them.
+        "source_folder": REPO.as_posix() if os.environ.get("GITHUB_ACTIONS") == "true" else None,
+        "binary_reproducible": "see docs/docs/development/packaging.md#reproducible-programs",
     }
 
 

@@ -10,13 +10,13 @@ How CI turns a release build into a development archive, what makes it reproduci
 
 | File | Content |
 |---|---|
-| `sorite-web` / `sorite-native` (`.exe` on Windows) | The release binary, built with `SORITE_COMMIT` set |
+| `sorite-web` / `sorite-native` (`.exe` on Windows) | The release binary, built by `tools/packaging/release_build.py`: without debug information and without the folders it was built in |
 | `README-EXPERIMENTAL.md` | Run, check and platform notes |
 | `LICENSE` | AGPL-3.0-or-later |
 | `THIRD_PARTY_NOTICES.md` | Every third-party crate (and, for the WebView, npm package) the binary contains, plus the 20 bundled third-party JSON schemas with source, licence and digest |
-| `BUILD-INFO.json` | Commit, target, `signed: false`, smoke-test result, and the rebuild inputs below |
+| `BUILD-INFO.json` | Commit, target, `signed: false`, smoke-test result, SHA-256 of each program, and the rebuild inputs below |
 
-Beside it: `<archive>.sha256`. Scripts: `apps/desktop-web/scripts/package_dev_build.py`, `tools/native-frontend/package_dev_build.py`, both through `tools/packaging/devarchive.py`.
+Beside it: `<archive>.sha256`, and an archive that ends in `-symbols` with what turns [addresses into lines](#crash-traces). Scripts: `apps/desktop-web/scripts/package_dev_build.py`, `tools/native-frontend/package_dev_build.py`, both through `tools/packaging/devarchive.py`.
 
 ## Reproducible archives
 
@@ -28,16 +28,33 @@ The archive's bytes depend only on its files:
 
 **Archive reproducibility is verified locally:** packaging the same binary twice gives the same SHA-256 (tested in `tools/ci/test_devarchive.py` and checked by hand for both scripts). CI runs `devarchive.py verify-dir` before upload: checksum, licence, notices and an honest `BUILD-INFO.json`.
 
-:::note Binary reproducibility is not verified yet
-Two independent builds of the same commit have not been compared. Rust embeds build paths unless they are remapped, so binaries from different checkouts may differ. Proving it needs `--remap-path-prefix` and a second builder; that belongs with P4H-012.
-:::
+## Reproducible programs {#reproducible-programs}
+
+`release_build.py build` replaces the folders of the checkout, of Cargo and of Rust with fixed names (`--remap-path-prefix`), sets every time to that of the commit, and lets the linker of Windows write no time (`/Brepro`). Two builds are compared with:
+
+```bash
+python3 tools/packaging/release_build.py compare ONE OTHER
+```
+
+It names the parts that differ. What was compared, and what was found, is in the [ledger](../roadmap/phase-4h-validation.md#p4h-012-same). The preview host is the same only when it is built from the same folder, which `BUILD-INFO.json` names for builds of CI: Cargo mixes the full path of packages outside a workspace into their names.
+
+## Reading a crash {#crash-traces}
+
+A published program has no names and lines of its own. When it crashes, it prints its version, commit and target, the place of the error, and `Calls:` with addresses. With the `-symbols` archive of the same build:
+
+```bash
+python3 tools/packaging/release_build.py trace --symbols symbols/sorite.debug crash.txt
+```
+
+CI does this for every development build before it is uploaded (`check`). It needs `llvm-symbolizer` or `addr2line`.
 
 ## Rebuild an archive
 
 1. Check out the commit in `BUILD-INFO.json` and install the toolchain in `reproducibility.rust_toolchain_file`.
 2. Confirm the lockfile digests in `reproducibility.lockfiles` match.
-3. Build with `SORITE_COMMIT=<commit>`: `cargo build --release --locked -p sorite-desktop --target <target>`, or for the WebView `npm ci && npm run build`, then the same in `apps/desktop-web/src-tauri`.
-4. Package with the script above and `SOURCE_DATE_EPOCH` from `reproducibility.source_date_epoch`.
+3. Build with `python3 tools/packaging/release_build.py build --package sorite-desktop --bin sorite --target <target> --symbols <folder>`. For the WebView `npm ci && npm run build` in `apps/desktop-web` first, then `--manifest apps/desktop-web/src-tauri/Cargo.toml --package sorite-desktop-web --bin sorite-web --keep-names`.
+4. Compare the program's SHA-256 with `reproducibility.programs`.
+5. Package with the script above and `SOURCE_DATE_EPOCH` from `reproducibility.source_date_epoch`.
 
 ## Redistribution review
 
@@ -78,4 +95,4 @@ A first preview of Sorite, a free, modern IDE with a shared Rust core.
 - **Breaking: one name everywhere.** The executable is `sorite`, settings live in a `sorite` folder and are overridden by `SORITE_CONFIG_DIR`, and extension, provider and tool ids are `sorite.*`. Folders, variables and ids of the earlier working name are not read any more; nothing is deleted. To keep settings from a pre-rename build, follow [Moving from a pre-rename build](naming.md#moving-from-a-pre-rename-build).
 - **Startup:** a Sorite splash for slow starts (`startup.splash`, `--no-splash`), and a one-time first-launch page.
 
-Known limitations: unsigned, no installers or updates; performance not yet measured on physical hardware; screen reader and IME verification of the native workbench pending; binary reproducibility not verified; Linux `perf` profiling needs a capable machine.
+Known limitations: unsigned, no installers or updates; performance not yet measured on physical hardware; screen reader and IME verification of the native workbench pending; Linux `perf` profiling needs a capable machine.

@@ -195,7 +195,8 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME") or run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "target": a.target,
         "profile": "release (thin LTO, codegen-units 1; stack trace information in the -symbols archive)",
-        "reproducibility": devarchive.reproducibility([ROOT / "Cargo.lock"]),
+        "reproducibility": devarchive.reproducibility(
+            [ROOT / "Cargo.lock"], [Path(p) for p in (a.binary, a.preview_host, a.perf, a.fake_lsp) if p]),
         "ci_run": run_url,
         "build_host": f"{platform.system()} {platform.machine()}",
         "rustc": run("rustc", "--version"),

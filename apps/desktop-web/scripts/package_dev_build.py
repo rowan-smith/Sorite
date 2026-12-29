@@ -68,7 +68,7 @@ def main() -> int:
         "target": a.target,
         "profile": "release (thin LTO, codegen-units 1; stack trace lines in the -symbols archive)",
         "reproducibility": devarchive.reproducibility([
-            HERE / "src-tauri/Cargo.lock", HERE / "session-host/Cargo.lock", HERE / "package-lock.json"]),
+            HERE / "src-tauri/Cargo.lock", HERE / "session-host/Cargo.lock", HERE / "package-lock.json"], [binary]),
         "ci_run": run_url,
         "build_host": f"{platform.system()} {platform.machine()}",
         "rustc": run("rustc", "--version"),
