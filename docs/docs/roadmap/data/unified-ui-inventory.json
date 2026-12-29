@@ -1898,6 +1898,20 @@
    "package": "Phase 3 035 / NF-027",
    "note": ""
   },
+  "services.keepLeftovers": {
+   "native": "working",
+   "native_entry": "palette, notification",
+   "place": "Notification \"Left in a service by earlier runs\"",
+   "package": "P4H-014",
+   "note": ""
+  },
+  "services.removeLeftovers": {
+   "native": "working",
+   "native_entry": "palette, notification",
+   "place": "Notification \"Left in a service by earlier runs\"",
+   "package": "P4H-014",
+   "note": "The notification names each thing first"
+  },
   "settings.export": {
    "native": "working",
    "native_entry": "palette",

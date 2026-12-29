@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 383 working, 0 partial, 0 missing.
+Totals: 385 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -241,6 +241,8 @@ Totals: 383 working, 0 partial, 0 missing.
 | Select Run Configuration… | `run.selectConfiguration` | toolbar, status bar, palette | palette, main menu, toolbar | working | Toolbar: run configuration selector | Native run configurations |
 | Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
 | Stop | `run.stop` | toolbar | palette, main menu, toolbar, key | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
+| Keep What Earlier Runs Left in Services | `services.keepLeftovers` | palette, notification | none (native shell only) | working | Notification "Left in a service by earlier runs" | P4H-014 |
+| Remove What Earlier Runs Left in Services | `services.removeLeftovers` | palette, notification | none (native shell only) | working | Notification "Left in a service by earlier runs" | P4H-014 |
 | Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
 | Choose Build Task… | `tasks.chooseBuild` | palette, application menu | palette, main menu | working | Choose Build Task dialog | P4-037 |
 | Choose Test Task… | `tasks.chooseTest` | palette, application menu | palette, main menu | working | Choose Test Task dialog | P4-037 |
