@@ -1496,7 +1496,7 @@ Session 46 through the persistent CLI asked which files are replaced without bei
 - What failed once and did not come back stays unexplained ([list](#p4h-014-once)); two of them were not repeated.
 - What happens when the power fails was not tried. Files are written to the disk before they get their name, and that order is tested.
 
-Extended run [52570328156](https://github.com/rowan-smith/Sorite/actions/runs/52570328156) on `f1fe3b2b`, the code of this report: everything passed on Linux and Windows, with all real tools. On macOS the Rust tests and the extension host got no machine, twice: **not verified there for this code**. The Rust tests had passed there on `d113dd7d`, one change earlier (the priority of builds), the extension host on `f0b850f7`.
+Extended run [52570328156](https://github.com/rowan-smith/Sorite/actions/runs/52570328156) on `f1fe3b2b`, the code of this report: **everything passed on Linux, Windows and macOS**, with all real tools. Two macOS jobs, the Rust tests and the extension host, had no machine at first and passed when they were started again.
 
 ### Asked of the owner {#p4h-014-owner}
 
