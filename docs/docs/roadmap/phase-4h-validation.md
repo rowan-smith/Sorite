@@ -1417,7 +1417,11 @@ None of these was explained when it happened, and none has been seen since. No l
 
 In the same run the Windows job passed every test and was then cut off at its limit of 60 minutes, in the check after them. That was the third time (also 52415963596 and 52432150348). The limit stays; the code checks and the product build of agentic debugging are now a job of their own.
 
+**The optimised crash tests found nothing to run with.** Run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812) is the first that ran them optimised in CI. The tests of the hardened paths and of service runs failed there, on Linux and macOS alike, because two helper programs (a stand-in language server and a program for tasks) were missing: the tests build them when they are absent, but unoptimised, into another folder. The other optimised tests of damaged files, transactions and stores passed. The job now builds both first. On the Linux VM the two suites then pass optimised, 2 of 2 and 28 of 28.
+
 ### Long sessions {#p4h-014-long}
+
+**The first four-hour sessions of the core do not count.** They ran in the same job, so without a language server, and ended red with "the language server was given up". What they did show, on Linux, over 192,399 rounds: private memory 15.2 MiB early and 15.5 late, 16 open files and 17 threads throughout, no program left. The test now refuses to start without the server. Repeated sessions are running.
 
 Not finished: sessions of eight hours before and after the correction below are running.
 

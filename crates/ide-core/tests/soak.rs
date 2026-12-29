@@ -37,12 +37,15 @@ fn fake_server() -> PathBuf {
     let dir = exe.parent().unwrap().parent().unwrap();
     let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
     if !path.exists() {
-        let status = Command::new(env!("CARGO"))
-            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let mut build = Command::new(env!("CARGO"));
+        build.args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"]);
+        if !cfg!(debug_assertions) {
+            build.arg("--release");
+        }
+        assert!(build.status().unwrap().success());
     }
+    // Without it the session would run to its end with no language server.
+    assert!(path.is_file(), "no {}", path.display());
     path
 }
 

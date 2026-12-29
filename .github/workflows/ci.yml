@@ -1383,6 +1383,10 @@ jobs:
           cache-on-failure: true
       - name: Crashes, damaged files and interrupted saves, optimised
         run: |
+          # The tests look for these beside themselves, and would build
+          # them unoptimised, into another folder.
+          cargo build --locked --release -p ide-languages -p ide-process \
+            --bin ide-fake-lsp --bin ide-fake-proc
           cargo test --locked --release --no-fail-fast -p ide-core --features testing \
             --test crash_recovery --test store_damage --test hardening_acceptance \
             --test transactions --test index_store --test conversations --test files \
