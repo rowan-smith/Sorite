@@ -1397,12 +1397,21 @@ jobs:
         run: |
           cargo test --locked -p sorite-desktop --bin sorite --no-run
           "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 100 --minutes 15 --expect "1 passed" -- \
-            cargo test --locked -q -p sorite-desktop --bin sorite the_branch_selector_follows_the_repository
+            cargo test --locked -q -p sorite-desktop --bin sorite the_branch_selector_follows_the_repository \
+            | tee -a "$RUNNER_TEMP/repeated.txt"
       - name: Failed once, an agent's build in the Agents window
         if: ${{ !cancelled() }}
         run: |
           "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 60 --minutes 20 --expect "1 passed" -- \
-            cargo test --locked -q -p sorite-desktop --bin sorite an_agents_build_is_approved_from_the_agents_window
+            cargo test --locked -q -p sorite-desktop --bin sorite an_agents_build_is_approved_from_the_agents_window \
+            | tee -a "$RUNNER_TEMP/repeated.txt"
+      # Now, not with the hours of work: a job's log is there only at its end.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: repeated-${{ matrix.os }}
+          path: ${{ runner.temp }}/repeated.txt
+          retention-days: 30
       - name: Hours of work hold no more than minutes, optimised
         if: ${{ !cancelled() }}
         env:
