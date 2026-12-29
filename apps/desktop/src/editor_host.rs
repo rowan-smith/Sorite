@@ -2543,7 +2543,7 @@ fn popups(
     if let Some(above) = state.popup_above
         && let Some(signature) = ide.signature_help().filter(|s| s.doc == id).cloned()
     {
-        egui::Area::new(egui::Id::unique(("signature-help", id)))
+        egui::Area::new(egui::Id::unique("sorite-signature-help"))
             .order(egui::Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
             .fixed_pos(above)
@@ -2592,7 +2592,7 @@ fn popups(
         })
     {
         let text = hover.text.clone();
-        egui::Area::new(egui::Id::unique(("hover", id)))
+        egui::Area::new(egui::Id::unique("sorite-hover"))
             .order(egui::Order::Foreground)
             .fixed_pos(below)
             .interactable(false)
@@ -2610,7 +2610,7 @@ fn popups(
         return;
     };
     let mut clicked = None;
-    egui::Area::new(egui::Id::unique(("completion", id)))
+    egui::Area::new(egui::Id::unique("sorite-completion"))
         .order(egui::Order::Foreground)
         .fixed_pos(below)
         .show(&ctx, |ui| {

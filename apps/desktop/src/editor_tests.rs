@@ -1853,8 +1853,8 @@ fn the_minimap_is_off_by_default_and_scrolls_when_on() {
 }
 
 /// What the window toolkit remembers: the controls that could take the
-/// keyboard, the areas, and the entries of its table.
-fn remembered(h: &Harness<'static, SoriteApp>) -> (usize, usize, usize) {
+/// keyboard, the areas, the entries of its table, and the layers.
+fn remembered(h: &Harness<'static, SoriteApp>) -> (usize, usize, usize, usize) {
     let (text, entries) = h.ctx.memory(|m| (format!("{m:?}"), m.data.len()));
     let within = |name: &str| {
         let rest = &text[text.find(name).expect("egui names it so")..];
@@ -1877,7 +1877,41 @@ fn remembered(h: &Harness<'static, SoriteApp>) -> (usize, usize, usize) {
         within("focus_widgets_cache: {"),
         within("areas: {"),
         entries,
+        h.ctx.viewport(|v| v.prev_pass.widgets.layer_ids().len()),
     )
+}
+
+/// The popups at the caret once had an identity for each file.
+#[test]
+fn suggestions_leave_nothing_behind_in_the_window() {
+    let (dir, mut h) = editor_with("one\ntwo\n", "");
+    let root = dir.path().join("project");
+    let mut seen = Vec::new();
+    for i in 0..8 {
+        let name = format!("f{i}.sql");
+        fs::write(root.join(&name), "ord").unwrap();
+        h.state_mut().open_file(&root.join(&name));
+        wait_until(&mut h, "the file to open", |app| {
+            active_path(app).is_some_and(|p| p.ends_with(&name))
+        });
+        h.get_by_label(&format!("Editor: {name}")).click();
+        h.step();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::End);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+        wait_until(&mut h, "suggestions", |app| {
+            app.ide
+                .completion()
+                .is_some_and(|c| !c.loading && !c.entries.is_empty())
+        });
+        frames(&mut h, 2);
+        h.key_press(Key::Escape);
+        h.step();
+        let id = doc_id(&h);
+        h.state_mut().close_document(id, true);
+        frames(&mut h, 3);
+        seen.push(remembered(&h));
+    }
+    assert!(seen[1..].iter().all(|r| *r == seen[1]), "{seen:?}");
 }
 
 #[test]
