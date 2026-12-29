@@ -3472,14 +3472,19 @@ pub fn run_with<R: Runtime>(
     let app = build(builder, args, process_start, host_setup);
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
-            let host = handle.state::<Host>();
-            let generation = host.owner.generation().to_owned();
-            // Stop language servers, tasks and terminals before exiting.
-            let _ = host.owner.call_blocking(&generation, |o| {
-                o.shutdown_now();
-                Ok(())
-            });
+            end_session(handle);
         }
+    });
+}
+
+/// Stop language servers, tasks and terminals, and let starts in progress
+/// finish. The last thing before the program exits.
+pub fn end_session<R: Runtime>(handle: &tauri::AppHandle<R>) {
+    let host = handle.state::<Host>();
+    let generation = host.owner.generation().to_owned();
+    let _ = host.owner.call_blocking(&generation, |o| {
+        o.shutdown_now();
+        Ok(())
     });
 }
 

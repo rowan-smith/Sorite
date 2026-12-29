@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use sorite_web::app::{Args, build};
+use sorite_web::app::{Args, build, end_session};
 use sorite_web::contract::COMMANDS;
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
@@ -361,6 +361,7 @@ fn every_command_answers_malformed_and_hostile_payloads() {
         json!({"args": {"generation": generation}}),
     );
     assert!(files.is_ok(), "{files:?}");
+    end_session(app.handle());
 }
 
 /// Phase 3 001: requests over their command's size limit are refused with
@@ -459,6 +460,7 @@ fn oversized_requests_are_refused_before_their_command_runs() {
 
     // The session still answers.
     assert!(invoke(&webview, "hello", json!({"args": {}})).is_ok());
+    end_session(app.handle());
 }
 
 /// Tagged input enums refuse fields they do not know (serde
