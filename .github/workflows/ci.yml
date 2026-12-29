@@ -54,6 +54,14 @@ on:
         description: Also measure this commit against the last milestone on Linux (P4H-002, advisory, about four hours)
         type: boolean
         default: false
+      reliability:
+        description: Also repeat tests that failed once and run hours of work on Linux, macOS and Windows (P4H-014, advisory)
+        type: boolean
+        default: false
+      soak_minutes:
+        description: How long the hours of work are
+        type: string
+        default: '240'
 
 permissions:
   contents: read
@@ -239,6 +247,14 @@ jobs:
         run: |
           cargo clippy --locked -p sorite-desktop --features remote-experiment --all-targets -- -D warnings
           cargo test --locked -p sorite-desktop --features remote-experiment --bin sorite elsewhere
+      # The runner of extended 52447463161 was lost here with a full disk,
+      # after every test had passed. The test programs were run already.
+      - name: Make room for the window checks
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          df -h /
+          find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -size +10M -delete
+          df -h /
       - name: Install runtime libraries for a headless launch
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
@@ -1326,6 +1342,129 @@ jobs:
             performance.json
             performance.md
           retention-days: 90
+
+  reliability:
+    # Manual only (input reliability), never part of CI result (P4H-014):
+    # the suites about crashes, damaged files and interrupted saves with the
+    # optimiser on, tests that failed once and were never explained, many
+    # times over, and hours of work in one session.
+    name: Reliability (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.reliability
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    env:
+      # As released, but for linking the whole program as one: dozens of
+      # test programs would each take minutes.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Crashes, damaged files and interrupted saves, optimised
+        run: |
+          cargo test --locked --release --no-fail-fast -p ide-core --features testing \
+            --test crash_recovery --test store_damage --test hardening_acceptance \
+            --test transactions --test index_store --test conversations --test files \
+            --test workspace_session --test settings_windows --test untrusted_folder \
+            --test service_runs
+      - name: Failed once, the branch selector
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p sorite-desktop --bin sorite --no-run
+          "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 100 --minutes 15 --expect "1 passed" -- \
+            cargo test --locked -q -p sorite-desktop --bin sorite the_branch_selector_follows_the_repository
+      - name: Failed once, an agent's build in the Agents window
+        if: ${{ !cancelled() }}
+        run: |
+          "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 60 --minutes 20 --expect "1 passed" -- \
+            cargo test --locked -q -p sorite-desktop --bin sorite an_agents_build_is_approved_from_the_agents_window
+      - name: Hours of work hold no more than minutes, optimised
+        if: ${{ !cancelled() }}
+        env:
+          SORITE_SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          SORITE_SOAK_LOG: ${{ runner.temp }}/soak.txt
+        run: cargo test --locked --release -p ide-core --features testing --test soak hours_of_work -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: reliability-${{ matrix.os }}
+          path: ${{ runner.temp }}/soak.txt
+          retention-days: 30
+
+  reliability-web:
+    # As above, for the WebView workbench: hostile messages to its host,
+    # and what is left when its window closes.
+    name: Reliability of the WebView workbench (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.reliability
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-web
+    env:
+      SORITE_WEB: src-tauri/target/debug/sorite-web${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb bubblewrap xdg-dbus-proxy xdotool x11-xkb-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop-web/package-lock.json
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-web/src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run build
+      - name: Every command answers hostile messages in time
+        working-directory: apps/desktop-web/src-tauri
+        run: |
+          cargo test --locked --no-run
+          "$(command -v python3 || command -v python)" ../../../tools/ci/repeat.py --times 200 --minutes 30 --expect "test result: ok" -- \
+            cargo test --locked --test ipc_fuzz -- --nocapture
+      - name: Nothing is left when the window closes
+        if: ${{ !cancelled() }}
+        run: |
+          (cd src-tauri && cargo build --locked)
+          before=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            before=(xvfb-run -a -s "-screen 0 1440x900x24")
+            # See the WebView candidate job.
+            if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+              printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-web %s flags=(unconfined) {\n  userns,\n}\n' \
+                "$PWD/$SORITE_WEB" | sudo tee /etc/apparmor.d/sorite-web
+              sudo apparmor_parser -r /etc/apparmor.d/sorite-web
+            fi
+          fi
+          python="$(command -v python3 || command -v python)"
+          "$python" ../../tools/ci/repeat.py --times 25 --minutes 40 -- \
+            ${before[@]+"${before[@]}"} "$python" scripts/cleanup_check.py "$SORITE_WEB"
 
   real-tools-other-os:
     # Manual only (input real_tools_other_os), never part of CI result: a

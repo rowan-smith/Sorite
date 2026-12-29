@@ -1666,29 +1666,38 @@ impl Settings {
         if Self::read(path).is_ok() {
             return Ok(());
         }
-        let failed = |source| ConfigError::Write {
-            path: path.to_path_buf(),
-            source,
-        };
-        let bytes = fs::read(path).map_err(failed)?;
-        for n in 1..=MAX_DAMAGED_COPIES {
-            let aside = path.with_extension(match n {
-                1 => "toml.damaged".to_owned(),
-                n => format!("toml.damaged-{n}"),
-            });
-            match fs::read(&aside) {
-                Ok(there) if there == bytes => return Ok(()),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                    return crate::fsio::replace_owned_file(&aside, &bytes).map_err(failed);
-                }
-                _ => {}
-            }
-        }
-        Err(failed(io::Error::other(format!(
-            "it cannot be read, and there are already {MAX_DAMAGED_COPIES} copies of earlier \
-             ones beside it; repair or remove it"
-        ))))
+        keep_damaged(path).map(|_| ())
     }
+}
+
+/// Copy a file that could not be read to `<name>.damaged`, or a further
+/// name where another copy has it, and tell where. The caller writes the
+/// file only once this worked.
+pub(crate) fn keep_damaged(path: &Path) -> Result<PathBuf, ConfigError> {
+    let failed = |source| ConfigError::Write {
+        path: path.to_path_buf(),
+        source,
+    };
+    let bytes = fs::read(path).map_err(failed)?;
+    for n in 1..=MAX_DAMAGED_COPIES {
+        let aside = path.with_extension(match n {
+            1 => "toml.damaged".to_owned(),
+            n => format!("toml.damaged-{n}"),
+        });
+        match fs::read(&aside) {
+            Ok(there) if there == bytes => return Ok(aside),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return crate::fsio::replace_owned_file(&aside, &bytes)
+                    .map(|()| aside)
+                    .map_err(failed);
+            }
+            _ => {}
+        }
+    }
+    Err(failed(io::Error::other(format!(
+        "it cannot be read, and there are already {MAX_DAMAGED_COPIES} copies of earlier \
+         ones beside it; repair or remove it"
+    ))))
 }
 
 /// Copy a file of an older format to `<name>.before-upgrade` before this

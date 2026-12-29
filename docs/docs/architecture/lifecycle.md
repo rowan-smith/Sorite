@@ -130,6 +130,11 @@ Every file Sorite keeps for a person is replaced by one atomic rename, so an int
 | `trust.toml` | Every folder is restricted, and trust cannot be granted until the file is repaired or removed |
 | `breakpoints.toml`, `run-configurations.toml` | Not written until repaired |
 | `recent-projects.toml` | Set aside as `.damaged`; the list starts again |
+| `credentials.toml` (the names of saved secrets, never the secrets) | Copied to `.damaged`, then what is still readable is used. The secrets are in the system's store under a number from this file: when the number is lost, they have to be entered again. Sorite does not change to a weaker store because of it |
+| `extension-installs.toml`, `extension-grants.toml` | Copied to `.damaged`; every permission is asked for again. A new extension never gets a number that a permission was given to before |
+| `toolchains.toml`, `extension-suggestions.toml` | Not used. Copied to `.damaged` before the next choice replaces them |
+| `service-connections.toml`, `service-files.toml` | Not used, and not written until repaired or removed |
+| `ai-inline.toml` | Inline suggestions are off until allowed again |
 | A conversation | That conversation is not shown, or not opened; the others are not affected, and its files stay |
 | A copy of unsaved text | Kept as `.damaged` |
 | The editors that were open | Not restored; the next change writes the list again |

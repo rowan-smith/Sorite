@@ -649,17 +649,26 @@ impl Ide {
             .unwrap_or_default()
     }
 
+    /// What was put away, read at the first use.
+    fn kept_loaded(&mut self) -> &Kept {
+        let (path, notices) = (self.paths.extension_suggestions(), &mut self.notices);
+        self.extension_suggestions.kept.get_or_insert_with(|| {
+            load_kept(&path).unwrap_or_else(|why| {
+                notices.push(crate::Notice::Warning(format!(
+                    "Extensions you do not want suggested may be suggested again: {why}"
+                )));
+                Kept::default()
+            })
+        })
+    }
+
     fn change_kept(&mut self, change: impl FnOnce(&mut KeptWorkspace)) -> Result<(), String> {
         let key = self.extension_workspace_key();
         if key.is_empty() {
             return Err("open a folder first".into());
         }
         let path = self.paths.extension_suggestions();
-        let mut next = self
-            .extension_suggestions
-            .kept
-            .clone()
-            .unwrap_or_else(|| load_kept(&path));
+        let mut next = self.kept_loaded().clone();
         let mut entry = next.workspaces.remove(&key).unwrap_or_default();
         change(&mut entry);
         if entry.len() > MAX_KEPT_IDS || next.workspaces.len() >= MAX_KEPT_WORKSPACES {
@@ -672,6 +681,9 @@ impl Ide {
             return Ok(());
         }
         let text = toml::to_string(&next).map_err(|e| e.to_string())?;
+        if load_kept(&path).is_err() {
+            crate::config::keep_damaged(&path).map_err(|e| e.to_string())?;
+        }
         crate::config::write_config_file(&path, &text).map_err(|e| e.to_string())?;
         self.extension_suggestions.kept = Some(next);
         self.mark(Invalidation::Extensions);
@@ -714,9 +726,7 @@ impl Ide {
         if self.roots.is_empty() {
             return;
         }
-        if self.extension_suggestions.kept.is_none() {
-            self.extension_suggestions.kept = Some(load_kept(&self.paths.extension_suggestions()));
-        }
+        self.kept_loaded();
         let announced = self.kept_workspace().announced;
         let fresh: Vec<(String, String)> = self
             .extension_suggestions()
@@ -847,12 +857,16 @@ fn read_text(file: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not UTF-8 text".into())
 }
 
-fn load_kept(path: &Path) -> Kept {
-    crate::fsio::read_bounded(path, MAX_KEPT_BYTES)
-        .ok()
-        .and_then(|(bytes, _)| String::from_utf8(bytes).ok())
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
+/// What was put away; `Err` when the file is there and cannot be read.
+fn load_kept(path: &Path) -> Result<Kept, String> {
+    let bad = |why: String| format!("{} cannot be read: {why}", path.display());
+    let bytes = match crate::fsio::read_bounded(path, MAX_KEPT_BYTES) {
+        Ok((bytes, _)) => bytes,
+        Err(crate::fsio::ReadError::NotFound) => return Ok(Kept::default()),
+        Err(err) => return Err(bad(err.to_string())),
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| bad("it is not text".into()))?;
+    toml::from_str(text).map_err(|e| bad(e.message().to_owned()))
 }
 
 // ---- the worker -------------------------------------------------------------

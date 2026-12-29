@@ -135,6 +135,12 @@ struct Index {
     /// operating-system store) or `private-file`; empty before first use.
     #[serde(default)]
     backend: String,
+    /// What the person is told when the file could not be read.
+    #[serde(skip)]
+    damage: Option<String>,
+    /// The damaged file has no copy yet, so it is not replaced.
+    #[serde(skip)]
+    not_kept: bool,
 }
 
 const BACKEND_SYSTEM: &str = "system";
@@ -757,6 +763,10 @@ impl crate::Ide {
     }
 }
 
+fn is_profile(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The worker: opens the store, loads and migrates, then applies changes
 /// in order.
 struct Worker {
@@ -868,7 +878,7 @@ impl Worker {
         index: &mut Index,
     ) -> Arc<dyn SecretStore> {
         let mut values = BTreeMap::new();
-        let mut problem = None;
+        let mut problem = index.damage.clone();
         let mut kept = Vec::new();
         for account in &index.accounts {
             match store.get(&format!("{}/{account}", index.profile)) {
@@ -979,7 +989,8 @@ impl Worker {
                 // provider) may be replaced, and only for a profile that has
                 // not kept secrets in one. Locked, refused or failing now
                 // (a stalled bus, a restarting daemon) never downgrades.
-                let used_before = index.backend == BACKEND_SYSTEM && !index.accounts.is_empty();
+                let used_before = index.backend == BACKEND_SYSTEM
+                    && (!index.accounts.is_empty() || index.damage.is_some());
                 if used_before || !matches!(error, StoreError::Unavailable(_)) {
                     log::warn!(
                         "the credential store cannot be used now ({error}); not falling back"
@@ -1064,14 +1075,18 @@ impl Worker {
     }
 
     fn read_index(&self) -> Index {
-        let mut index: Index = crate::fsio::read_bounded(&self.index_path, 256 * 1024)
-            .ok()
-            .and_then(|(bytes, _)| String::from_utf8(bytes).ok())
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default();
-        let valid_profile =
-            index.profile.len() == 16 && index.profile.bytes().all(|b| b.is_ascii_hexdigit());
-        if !valid_profile {
+        let read = crate::fsio::read_bounded(&self.index_path, 256 * 1024);
+        let mut index = match read {
+            Err(crate::fsio::ReadError::NotFound) => Index::default(),
+            // It is there: Sorite never writes one without a profile.
+            Ok((bytes, _)) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| toml::from_str(text).ok())
+                .filter(|index: &Index| is_profile(&index.profile))
+                .unwrap_or_else(|| self.salvage(&bytes)),
+            Err(_) => self.salvage(&[]),
+        };
+        if !is_profile(&index.profile) {
             index.profile = new_profile_id();
             index.accounts.clear();
         }
@@ -1084,7 +1099,58 @@ impl Worker {
         index
     }
 
+    /// What a damaged names file still tells. The profile is part of every
+    /// secret's name in the store: with another one none would be found.
+    /// The damaged file is copied before anything replaces it.
+    fn salvage(&self, bytes: &[u8]) -> Index {
+        let text = String::from_utf8_lossy(bytes);
+        let quoted = |from: &str| -> Vec<String> {
+            let part = text.split_once(from).map_or("", |(_, rest)| rest);
+            let part = part.split(['\n', ']']).next().unwrap_or_default();
+            part.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        };
+        let first = |from| quoted(from).into_iter().next().unwrap_or_default();
+        let mut index = Index {
+            profile: first("profile = "),
+            // One that is damaged itself names nothing in the store.
+            accounts: quoted("accounts = "),
+            backend: first("backend = "),
+            ..Index::default()
+        };
+        if index.backend != BACKEND_SYSTEM && index.backend != BACKEND_FILE {
+            // Never the weaker store because of a damaged file.
+            index.backend = if self.fallback_path.exists() {
+                BACKEND_FILE.to_owned()
+            } else {
+                BACKEND_SYSTEM.to_owned()
+            };
+        }
+        let what = if is_profile(&index.profile) {
+            "Secrets whose names were lost have to be entered again"
+        } else {
+            "Saved secrets have to be entered again"
+        };
+        index.damage = Some(match crate::config::keep_damaged(&self.index_path) {
+            Ok(aside) => format!(
+                "the list of saved secrets was damaged; a copy is {}. {what}",
+                aside.display()
+            ),
+            Err(e) => {
+                index.not_kept = true;
+                format!("the list of saved secrets cannot be read and is not changed ({e}). {what}")
+            }
+        });
+        index
+    }
+
     fn write_index(&self, index: &Index) {
+        if index.not_kept {
+            return;
+        }
         let text = match toml::to_string(index) {
             Ok(text) => text,
             Err(e) => {
@@ -1690,6 +1756,62 @@ mod tests {
         drop(a);
         let a = state(one.path(), store);
         assert_eq!(a.value("run/db").unwrap().expose(), "a");
+    }
+
+    /// The names file is what leads to the secrets in the store (P4H-014).
+    #[test]
+    fn a_damaged_names_file_does_not_cost_the_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        s.set("ai/a", secret("one")).unwrap();
+        s.set("run/db", secret("two")).unwrap();
+        settle(&mut s);
+        drop(s);
+        let path = dir.path().join("credentials.toml");
+        let whole = std::fs::read_to_string(&path).unwrap();
+        // One name is unreadable, and the end is missing.
+        let at = whole.find("run/db").unwrap();
+        let mut damaged = whole.clone().into_bytes();
+        damaged[at] = 0xff;
+        damaged.truncate(at + 9);
+        std::fs::write(&path, &damaged).unwrap();
+        let mut s = state(dir.path(), store.clone());
+        assert_eq!(s.value("ai/a").unwrap().expose(), "one");
+        assert_eq!(s.value("run/db"), None);
+        let said = s.status().problem.unwrap();
+        let copy = dir.path().join("credentials.toml.damaged");
+        assert!(said.contains(&copy.display().to_string()), "{said}");
+        assert_eq!(std::fs::read(&copy).unwrap(), damaged);
+        s.set("run/db", secret("three")).unwrap();
+        settle(&mut s);
+        drop(s);
+        let s = state(dir.path(), store);
+        assert_eq!(s.value("run/db").unwrap().expose(), "three");
+        assert_eq!(s.status().problem, None);
+    }
+
+    /// A store that is away now is not replaced by a file because the note
+    /// that it was used is lost.
+    #[test]
+    fn a_damaged_names_file_never_leads_to_the_weaker_store() {
+        for damage in [&b""[..], &[0; 200], b"profile = \"0123"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("credentials.toml"), damage).unwrap();
+            let mut s = state_with(
+                dir.path(),
+                opener(|| Err(StoreError::Unavailable("no session bus".into()))),
+            );
+            until(&mut s, "opened", |s| {
+                s.backend != CredentialBackend::Opening
+            });
+            assert!(
+                matches!(s.backend, CredentialBackend::Inaccessible { .. }),
+                "{:?}",
+                s.backend
+            );
+            assert!(!dir.path().join("credentials-private.toml").exists());
+        }
     }
 
     #[cfg(unix)]

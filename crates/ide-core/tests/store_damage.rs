@@ -7,12 +7,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ide_core::ai_workbench::ActivationCause;
 use ide_core::config::ConfigPaths;
+use ide_core::credentials::{CredentialChoice, MemoryStore};
 use ide_core::recovery::RecoveryLimits;
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+use ide_core::services::synthetic::KIND;
 use ide_core::text::{EditCommand, Selection};
 use ide_core::workspace_session::{EditorSession, GroupSession, TabSession};
 use ide_core::{Ide, IdeEvent, IdeOptions};
@@ -21,12 +24,12 @@ const AI: &str = "[ai]\n\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nba
 
 fn settle(ide: &mut Ide, said: &mut Vec<String>) {
     for _ in 0..2 {
-        for event in ide.poll(Instant::now()) {
-            if let IdeEvent::Notice(n) = event {
-                said.push(n.text().to_owned());
-            }
-        }
-        ide.wait_for_background(Duration::from_secs(10));
+        let mut events = ide.poll(Instant::now());
+        events.extend(ide.wait_for_background(Duration::from_secs(10)));
+        said.extend(events.into_iter().filter_map(|e| match e {
+            IdeEvent::Notice(n) => Some(n.text().to_owned()),
+            _ => None,
+        }));
     }
 }
 
@@ -146,6 +149,20 @@ fn put(all: &BTreeMap<PathBuf, Vec<u8>>, base: &Path) {
     }
 }
 
+/// `bytes` as a crash, a bad disk or a wrong tool leaves them.
+fn damages(bytes: &[u8]) -> [(&'static str, Vec<u8>); 5] {
+    let mut flipped = bytes.to_vec();
+    flipped[bytes.len() / 2] ^= 0x80;
+    let noise = (0..5000u32).map(|i| (i * 7919 % 251) as u8).collect();
+    [
+        ("empty", Vec::new()),
+        ("half", bytes[..bytes.len() / 2].to_vec()),
+        ("noise", noise),
+        ("zeros", vec![0; bytes.len()]),
+        ("one bit", flipped),
+    ]
+}
+
 #[test]
 fn no_damaged_store_stops_the_work_or_is_written_over() {
     let dir = tempfile::tempdir().unwrap();
@@ -169,19 +186,7 @@ fn no_damaged_store_stops_the_work_or_is_written_over() {
         let name = path.strip_prefix(base.join("config")).unwrap();
         let name = name.to_string_lossy().replace('\\', "/");
         tried.push(name.split('/').next().unwrap().to_owned());
-        let mut flipped = bytes.clone();
-        let middle = flipped.len() / 2;
-        flipped[middle] ^= 0x80;
-        for (how, damaged) in [
-            ("empty", Vec::new()),
-            ("half", bytes[..bytes.len() / 2].to_vec()),
-            (
-                "noise",
-                (0..5000u32).map(|i| (i * 7919 % 251) as u8).collect(),
-            ),
-            ("zeros", vec![0; bytes.len()]),
-            ("one bit", flipped),
-        ] {
+        for (how, damaged) in damages(bytes) {
             put(&whole, &base);
             fs::write(path, &damaged).unwrap();
             // Opens, edits and saves whatever is damaged.
@@ -219,6 +224,140 @@ fn no_damaged_store_stops_the_work_or_is_written_over() {
             "sessions",
             "settings.toml",
             "trust.toml"
+        ]
+    );
+}
+
+const EXTENSION: &str = r#"
+manifest_version = 4
+id = "example.fakelang"
+name = "Fakelang"
+version = "1.0.0"
+publisher = "example"
+permissions = [
+  { name = "process.languageServer", reason = "Runs the server you installed" },
+]
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "fakelang"
+name = "Fakelang"
+extensions = ["fakelang"]
+
+[[contributes.adapters]]
+id = "server"
+kind = "language-server"
+languages = ["fakelang"]
+tool = "fake-ls"
+"#;
+
+/// Use what is kept for services, passwords, extensions and tools once.
+/// Everything Sorite said.
+fn work_with_services(base: &Path, turn: u32) -> Vec<String> {
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.credentials = CredentialChoice::Store(Arc::new(MemoryStore::default()));
+    let mut ide = Ide::new(options);
+    ide.register_synthetic_service();
+    let mut said = Vec::new();
+    // Shown with the list at the start; opening a folder begins it anew.
+    said.extend(ide.recent_projects_problem().map(str::to_owned));
+    ide.open_workspace(&base.join("project")).unwrap();
+    settle(&mut ide, &mut said);
+    ide.open_credentials();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ide.credential_status().loaded {
+        assert!(Instant::now() < deadline, "the saved secrets never loaded");
+        settle(&mut ide, &mut said);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut tell = |what: &str, done: Result<(), String>| {
+        if let Err(e) = done {
+            said.push(format!("{what}: {e}"));
+        }
+    };
+    tell(
+        "a service",
+        ide.add_service_connection(KIND, "local", &format!("Farm {turn}"), BTreeMap::new())
+            .map(|_| ()),
+    );
+    tell(
+        "an override",
+        ide.set_tool_override("cargo", Some(&std::env::current_exe().unwrap())),
+    );
+    tell(
+        "a suggestion",
+        ide.never_suggest_extension(&format!("example.x{turn}")),
+    );
+    if ide
+        .extensions()
+        .get("example.fakelang")
+        .is_some_and(|r| !r.is_enabled())
+    {
+        tell("a grant", ide.grant_extension("example.fakelang", true));
+    }
+    tell(
+        "a secret",
+        ide.set_run_secret(&format!("s{turn}"), Some("kiwi".into())),
+    );
+    settle(&mut ide, &mut said);
+    said.extend(ide.service_connections_problem().map(str::to_owned));
+    said.extend(ide.credential_status().problem.clone());
+    said.extend(ide.take_notices().iter().map(|n| format!("{n:?}")));
+    ide.shutdown();
+    said
+}
+
+/// The same for what is kept outside the editor's own stores (P4H-014).
+#[test]
+fn no_damaged_choice_of_services_or_extensions_is_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let extension = base.join("config/extensions/fakelang");
+    fs::create_dir_all(&extension).unwrap();
+    fs::create_dir_all(base.join("project")).unwrap();
+    fs::write(extension.join("extension.toml"), EXTENSION).unwrap();
+    work_with_services(&base, 1);
+    assert_eq!(work_with_services(&base, 2), Vec::<String>::new());
+    let mut whole = files(&base);
+    whole.retain(|p, _| p.extension().is_none_or(|e| e != "lock"));
+    let mut tried = Vec::new();
+    let mut wrong = Vec::new();
+    for (path, bytes) in &whole {
+        let name = path.strip_prefix(base.join("config")).unwrap();
+        let name = name.to_string_lossy().replace('\\', "/");
+        if name.contains('/') || bytes.is_empty() {
+            continue;
+        }
+        tried.push(name.clone());
+        for (how, damaged) in damages(bytes) {
+            put(&whole, &base);
+            fs::write(path, &damaged).unwrap();
+            let said = work_with_services(&base, 3);
+            // An empty file is a valid one with nothing in it.
+            if how == "empty" {
+                continue;
+            }
+            if said.is_empty() {
+                wrong.push(format!("{name}, {how}: nothing was said"));
+            }
+            if !files(&base).values().any(|b| *b == damaged) {
+                wrong.push(format!("{name}, {how}: the damaged file is gone: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(
+        tried,
+        [
+            "credentials.toml",
+            "extension-grants.toml",
+            "extension-installs.toml",
+            "extension-suggestions.toml",
+            "recent-projects.toml",
+            "service-connections.toml",
+            "toolchains.toml"
         ]
     );
 }

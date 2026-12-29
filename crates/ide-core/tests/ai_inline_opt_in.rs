@@ -67,3 +67,34 @@ fn the_inline_opt_in_is_saved_for_its_folder_and_destination_only() {
     let mut ide = inline_ide(&config, &root, local);
     assert!(!inline_allowed(&mut ide));
 }
+
+/// What a crash or a bad disk leaves of the saved opt-in never allows
+/// anything, and asking again works (P4H-014).
+#[test]
+fn a_damaged_opt_in_allows_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let (config, root) = (base.join("config"), base.join("p"));
+    std::fs::create_dir_all(&root).unwrap();
+    let local = "http://127.0.0.1:9/v1";
+    let mut ide = inline_ide(&config, &root, local);
+    assert!(!inline_allowed(&mut ide));
+    ide.with_ai(|ai, ide| ai.allow_inline(ide)).unwrap();
+    let file = config.join("ai-inline.toml");
+    let whole = std::fs::read(&file).unwrap();
+    let mut flipped = whole.clone();
+    flipped[whole.len() / 2] ^= 0x80;
+    for damaged in [
+        Vec::new(),
+        whole[..whole.len() / 2].to_vec(),
+        vec![0; whole.len()],
+        flipped,
+    ] {
+        std::fs::write(&file, &damaged).unwrap();
+        let mut ide = inline_ide(&config, &root, local);
+        assert!(!inline_allowed(&mut ide));
+        ide.with_ai(|ai, ide| ai.allow_inline(ide)).unwrap();
+        let mut ide = inline_ide(&config, &root, local);
+        assert!(inline_allowed(&mut ide));
+    }
+}

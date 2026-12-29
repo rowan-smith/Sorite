@@ -4,8 +4,8 @@
 Runs `sorite --perf-workload soakMINUTES` over a folder made for it: large
 files switched and edited, many files opened and closed, a search, terminal
 output, another folder and back, then a pause. After each round the process
-is looked at from outside: memory in use and its highest value, threads, the
-processor time of the allocator's own threads, and how often threads waited.
+is looked at from outside: memory in use and its highest value, threads, open
+files, programs it started, the processor time of the allocator's own threads, and how often threads waited.
 Between rounds some files of the other folder change, so that its index has
 work to do.
 
@@ -43,6 +43,24 @@ def folders():
     return module
 
 
+def programs(pid: int) -> int:
+    """How many programs run below `pid`."""
+    parents: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            parents.setdefault(int(fields[1]), []).append(int(entry.name))
+    below, todo = 0, [pid]
+    while todo:
+        children = parents.get(todo.pop(), [])
+        below += len(children)
+        todo += children
+    return below
+
+
 def look(pid: int) -> dict:
     """One process as Linux shows it."""
     out: dict = {}
@@ -56,6 +74,8 @@ def look(pid: int) -> dict:
             out["highest_mib"] = round(int(rest.split()[0]) / 1024, 1)
         elif key == "Threads":
             out["threads"] = int(rest)
+    out["open_files"] = len(os.listdir(f"/proc/{pid}/fd"))
+    out["programs"] = programs(pid)
     tick = os.sysconf("SC_CLK_TCK")
     allocator = total = switches = 0
     for task in Path(f"/proc/{pid}/task").iterdir():
@@ -135,7 +155,9 @@ def summary(path: Path) -> str:
     lines = [f"{path.name}: {len(rows)} rounds in {rows[-1]['seconds'] / 60:.0f} min, end {end}"]
     # The first rounds fill caches.
     first, last = rows[part : 2 * part] or rows, rows[-part:]
-    for key in ("pss_mib", "anonymous_mib", "highest_mib", "threads"):
+    for key in ("pss_mib", "anonymous_mib", "highest_mib", "threads", "open_files", "programs"):
+        if key not in rows[-1]:
+            continue
         a, b = (statistics.median(r[key] for r in x) for x in (first, last))
         lines.append(f"  {key}: {a:g} early, {b:g} at the end")
     lines.append(f"  processor {rows[-1]['cpu_s']:.0f} s, allocator threads {rows[-1]['allocator_cpu_s']:.1f} s")

@@ -10,7 +10,7 @@
 //! size, time and number of referenced schemas; JSON only. Results go to
 //! a cache folder, one file per URL, written atomically.
 
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,7 +159,10 @@ pub fn download(
         let bytes = serde_json::to_vec(&value).map_err(|e| FetchError::NotJson(e.to_string()))?;
         let path = cache_path(cache, &next);
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &bytes)
+        // On the disk before it has the name: a power cut never leaves an
+        // empty schema.
+        std::fs::File::create(&tmp)
+            .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()))
             .and_then(|()| std::fs::rename(&tmp, &path))
             .map_err(|e| FetchError::Network(format!("cache: {e}")))?;
         done.push(next);

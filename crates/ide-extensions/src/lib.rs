@@ -332,7 +332,8 @@ impl ExtensionRegistry {
 
     /// A registry over the host's installation records and grants, reading
     /// grants for `workspace`.
-    pub fn with_identity(installs: Installations, grants: Grants, workspace: &str) -> Self {
+    pub fn with_identity(mut installs: Installations, grants: Grants, workspace: &str) -> Self {
+        installs.number_after(&grants);
         Self {
             installs,
             grants,

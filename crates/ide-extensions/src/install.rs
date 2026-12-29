@@ -14,6 +14,7 @@
 //! record keeps room for a signer.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,17 @@ impl Installations {
         save_toml(path, &*self)?;
         self.changed = false;
         Ok(())
+    }
+
+    /// Number new installations after every key a record or a grant has.
+    /// The two are files of their own: when this one was lost, the first
+    /// extension found must not get what another one was granted.
+    pub(crate) fn number_after(&mut self, grants: &Grants) {
+        let used = (self.records.iter().map(|r| &r.key))
+            .chain(grants.entries.keys().map(|(install, _)| install))
+            .filter_map(|key| key.strip_prefix("local-")?.parse::<u32>().ok())
+            .max();
+        self.next = self.next.max(used.unwrap_or_default().into());
     }
 
     pub fn records(&self) -> &[InstallRecord] {
@@ -420,13 +432,33 @@ fn save_toml<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let temporary = path.with_extension("toml.tmp");
-    std::fs::write(&temporary, text)?;
+    // On the disk before it has the name, so that a power cut leaves the
+    // old file or the new one.
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&temporary, path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P4H-014: each file can be lost without the other.
+    #[test]
+    fn a_new_installation_never_gets_the_grant_of_a_lost_one() {
+        let mut grants = Grants::default();
+        grants.grant("local-1", "/w", set(&["process.languageServer"]));
+        grants.grant("local-7", "/w", set(&["process.debugAdapter"]));
+        let mut installs = Installations::default();
+        installs.number_after(&grants);
+        for i in 0..3 {
+            let found = installs.identify(Path::new(&format!("/e{i}")), "e", "d", &set(&[]));
+            assert_eq!(found.key, format!("local-{}", 8 + i));
+            assert_eq!(grants.granted(&found.key, "/w"), None);
+        }
+    }
 
     fn set(items: &[&str]) -> BTreeSet<String> {
         items.iter().map(|s| (*s).to_owned()).collect()

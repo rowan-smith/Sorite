@@ -920,7 +920,14 @@ impl Ide {
         let (installs, installs_error) =
             ide_extensions::Installations::load(&paths.extension_installs());
         let (grants, grants_error) = ide_extensions::Grants::load(&paths.extension_grants());
-        for error in [installs_error, grants_error].into_iter().flatten() {
+        for (path, error) in [
+            (paths.extension_installs(), installs_error),
+            (paths.extension_grants(), grants_error),
+        ] {
+            let Some(error) = error else { continue };
+            if let Err(e) = crate::config::keep_damaged(&path) {
+                log::warn!("no copy of a damaged file: {e}");
+            }
             notices.push(Notice::Warning(format!(
                 "Extension permissions were reset: {error}"
             )));

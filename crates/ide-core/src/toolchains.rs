@@ -188,6 +188,10 @@ pub(crate) fn save(
         overrides: overrides.to_vec(),
     };
     let text = toml::to_string(&file).map_err(|e| e.to_string())?;
+    // Choices that could not be read are not lost with the first new one.
+    if load(path).1.is_some() {
+        crate::config::keep_damaged(path).map_err(|e| e.to_string())?;
+    }
     crate::fsio::replace_owned_file(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
