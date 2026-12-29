@@ -209,10 +209,8 @@ impl Ide {
             },
             _ => Some(NOT_CHECKED),
         };
-        if cache.len() >= MAX_DYNAMIC_CACHE {
-            cache.clear();
-        }
-        cache.insert(path.to_path_buf(), (stamp, reason));
+        let entry = (stamp, reason);
+        crate::bounded::insert(&mut cache, MAX_DYNAMIC_CACHE, path.to_path_buf(), entry);
         reason
     }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ide_index_store::*;
 
@@ -696,4 +696,41 @@ fn a_store_full_of_free_pages_shrinks_when_it_is_opened() {
     // Nothing is left to do the next time.
     drop(open(dir.path()));
     assert_eq!(size(), shrunk);
+}
+
+/// Indexes of folders nobody opens any more do not pile up.
+#[test]
+fn stores_unused_for_long_are_deleted() {
+    let base = tempfile::tempdir().unwrap();
+    let old = SystemTime::now() - UNUSED_AFTER - Duration::from_secs(3600);
+    let store = |name: &str, unused: bool| {
+        let roots = [PathBuf::from(name)];
+        let dir = store_dir(base.path(), &roots);
+        let open = IndexStore::open(&dir, &Options::default());
+        record_roots(&dir, &roots).unwrap();
+        if unused {
+            let file = fs::File::options()
+                .write(true)
+                .open(dir.join(ROOTS_FILE))
+                .unwrap();
+            file.set_modified(old).unwrap();
+        }
+        (dir, open)
+    };
+    let (mine, _mine) = store("/mine", true);
+    let (recent, closed) = store("/recent", false);
+    drop(closed);
+    let (left, closed) = store("/left", true);
+    drop(closed);
+    // Open in another window since it was marked.
+    let (other, _other) = store("/other", true);
+    // Not a store Sorite listed: no roots file.
+    let foreign = stores_dir(base.path()).join("notes");
+    fs::create_dir_all(&foreign).unwrap();
+
+    assert_eq!(delete_unused(base.path(), &mine, SystemTime::now()), 1);
+    assert!(!left.exists());
+    for kept in [&mine, &recent, &other, &foreign] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
 }

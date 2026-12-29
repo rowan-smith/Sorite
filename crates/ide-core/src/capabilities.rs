@@ -682,6 +682,17 @@ impl CapabilityState {
         session.map_or_else(Vec::new, |s| s.shared(root))
     }
 
+    /// `caller` calls no more (its run ended): what was kept for it goes.
+    /// Its calls are cancelled before.
+    pub(crate) fn caller_ended(&mut self, caller: &Caller) {
+        self.sessions.remove(&caller_key(caller));
+    }
+
+    /// Callers something is kept for.
+    pub fn callers(&self) -> usize {
+        self.sessions.len()
+    }
+
     /// Query calls in flight.
     pub fn in_flight(&self) -> usize {
         self.calls.len()
@@ -1028,6 +1039,12 @@ impl Ide {
 }
 
 impl Ide {
+    /// Callers whose reads and counts are kept (an external agent's until
+    /// its run ends).
+    pub fn capability_callers(&self) -> usize {
+        self.capabilities.callers()
+    }
+
     /// Query calls started and not yet finished.
     pub fn capabilities_in_flight(&self) -> usize {
         self.capabilities.in_flight()

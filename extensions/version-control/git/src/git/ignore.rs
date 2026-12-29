@@ -579,6 +579,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_is_remembered_of_folders_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".gitignore"), "f7/\n").unwrap();
+        let rules = GitIgnore::new(GlobalExcludes::None);
+        let ignored = |i: usize| {
+            let status = rules
+                .status(&root.join(format!("f{i}/a.rs")), false)
+                .unwrap();
+            status.ignored_by_rule
+        };
+        assert!(ignored(7));
+        for i in 8..MAX_CACHED_DIRS + 100 {
+            assert!(!ignored(i));
+        }
+        let state = rules.lock();
+        for kept in [
+            state.repos.len(),
+            state.gitignores.len(),
+            state.dir_ignored.len(),
+            state.generated.len(),
+        ] {
+            assert!(kept <= MAX_CACHED_DIRS, "{kept}");
+        }
+        drop(state);
+        // Forgotten and read again: the same answer.
+        assert!(ignored(7));
+    }
+
+    #[test]
     fn trailing_spaces_follow_the_matcher() {
         assert_eq!(trim_trailing_unescaped_spaces("a.txt   "), "a.txt");
         assert_eq!(trim_trailing_unescaped_spaces("a\\ "), "a\\ ");

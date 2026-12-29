@@ -312,13 +312,12 @@ impl Ide {
             return loaded.clone();
         }
         let loaded = self.read_schema(reference).map(Arc::new);
-        if self.supporting.schema_cache.sets.len() >= MAX_LOADED_SCHEMAS {
-            self.supporting.schema_cache.sets.clear();
-        }
-        self.supporting
-            .schema_cache
-            .sets
-            .insert(reference.clone(), (stamp, loaded.clone()));
+        crate::bounded::insert(
+            &mut self.supporting.schema_cache.sets,
+            MAX_LOADED_SCHEMAS,
+            reference.clone(),
+            (stamp, loaded.clone()),
+        );
         loaded
     }
 

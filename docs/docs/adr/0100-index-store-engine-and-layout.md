@@ -17,7 +17,7 @@ Phase 4 adds indexes (file names, symbols, facts) that must survive restarts, so
 5. **One writer per store.** The first process opens it as writer; another window opens it read-only and follows the writer's commits (`Mode::Reader`). Clearing or deleting is refused while another process holds it.
 6. **Never fatal.** The integrity check runs on every open (a plain open of an altered file can panic inside the engine); engine panics during use become `Damaged` and reset the family. A folder that cannot be used (read-only, no byte-range locks, as on some network file systems) runs the store in memory for the session, with a notice.
 7. **Off the startup path.** Opening a workspace checks only whether the store file exists. The store opens on a worker thread when an index first asks; the session owner thread only takes results. Closing the workspace drops the store.
-8. **Memory budget:** a 16 MiB engine cache per open store (the default), justified by the measurements below: lookups stayed near 1 µs on every corpus entry with it, and each open store cost about 17 MiB of resident memory on a 1-million-key store.
+8. **Memory budget** (changed to 4 MiB on 2026-12-29, see [P4H-011](../roadmap/phase-4h-validation.md#p4h-011-index)): a 16 MiB engine cache per open store (the default), justified by the measurements below: lookups stayed near 1 µs on every corpus entry with it, and each open store cost about 17 MiB of resident memory on a 1-million-key store.
 9. **Invalidate Caches** (application menu, shown only when the store exists) deletes the workspace's store after a confirmation, with progress and the outcome in a notification.
 
 ## Evaluation

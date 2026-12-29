@@ -1579,7 +1579,12 @@ pub struct TestFilter {
 }
 
 impl crate::Ide {
-    /// Projects with a tests provider, in id order.
+    /// Whether a project has a tests provider (asked for each picture).
+    pub fn has_test_projects(&self) -> bool {
+        self.test_explorer.project_ids().next().is_some()
+    }
+
+    /// Projects with a tests provider, in id order. Counts every test.
     pub fn test_projects(&self) -> Vec<TestProject> {
         self.test_explorer
             .project_ids()

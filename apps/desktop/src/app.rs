@@ -2674,7 +2674,7 @@ impl SoriteApp {
     fn run_start(&mut self) {
         self.discover_tasks();
         let targets = ide_workbench::model::run::targets(self.ide.task_configs());
-        let runs = self.ide.task_runs();
+        let runs = self.ide.active_task_runs();
         let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
         match controls.target {
             Some(target) => match self.ide.run_task(&target.task) {
@@ -2694,7 +2694,7 @@ impl SoriteApp {
     /// latest active one).
     fn run_stop(&mut self) {
         let targets = ide_workbench::model::run::targets(self.ide.task_configs());
-        let runs = self.ide.task_runs();
+        let runs = self.ide.active_task_runs();
         match self
             .run
             .controls(&targets, &runs, self.ide.debug_session())

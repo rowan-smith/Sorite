@@ -131,8 +131,6 @@ pub struct Budget {
     pub batch_files: usize,
     /// Bytes read per batch.
     pub batch_bytes: usize,
-    /// Store cache the coordinator asks for.
-    pub cache_bytes: usize,
 }
 
 impl Budget {
@@ -150,17 +148,12 @@ const MIB: usize = 1024 * 1024;
 
 fn budget(mode: Mode, reason: Reason, cores: usize) -> Budget {
     let cores = cores.max(1);
-    let (workers, batch_files, batch_bytes, cache_bytes) = match mode {
-        Mode::Paused => (0, 0, 0, 4 * MIB),
-        Mode::Typing => (1, 8, MIB, 8 * MIB),
-        Mode::Constrained => (1, 64, 4 * MIB, 8 * MIB),
-        Mode::Normal => ((cores / 2).clamp(1, 4), 256, 16 * MIB, 16 * MIB),
-        Mode::Idle => (
-            cores.saturating_sub(1).clamp(1, 6),
-            1024,
-            32 * MIB,
-            32 * MIB,
-        ),
+    let (workers, batch_files, batch_bytes) = match mode {
+        Mode::Paused => (0, 0, 0),
+        Mode::Typing => (1, 8, MIB),
+        Mode::Constrained => (1, 64, 4 * MIB),
+        Mode::Normal => ((cores / 2).clamp(1, 4), 256, 16 * MIB),
+        Mode::Idle => (cores.saturating_sub(1).clamp(1, 6), 1024, 32 * MIB),
     };
     Budget {
         mode,
@@ -168,7 +161,6 @@ fn budget(mode: Mode, reason: Reason, cores: usize) -> Budget {
         workers,
         batch_files,
         batch_bytes,
-        cache_bytes,
     }
 }
 

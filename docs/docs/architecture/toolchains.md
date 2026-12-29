@@ -147,7 +147,7 @@ With a chosen configuration folder (`SORITE_CONFIG_DIR`), everything stays in th
 - A kept download is taken over when a repair needs it, and checked against its hash as always.
 - An earlier Sorite does not look in the new folder. Going back to one means installing the tools again.
 
-**Kept downloads** let a tool be repaired without the network. They are never deleted on their own; the settings show their size and **Delete Downloads**. Files another window is downloading are spared.
+**Kept downloads** let a tool be repaired without the network. Those of an installed tool are never deleted on their own. One that no installed tool came from, such as that of a removed version or half a download, goes after 30 days, the next time a tool is installed or removed. The settings show their size and **Delete Downloads**. Files another window is downloading are spared.
 
 ## Launch environment
 

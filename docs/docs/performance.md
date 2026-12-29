@@ -37,6 +37,51 @@ Start and readiness after P4H-004, same machine: usable after 110 ms (before: 12
 
 Language servers and builds after P4H-010, same machine: rust-analyzer on Sorite's own source is ready after 13 s alone and 24 s beside four builds (before: 58 s), and takes 4.1 GiB, 2.1 GiB when it [reads less ahead](./languages/rust.md#less-memory). [All figures](./roadmap/phase-4h-validation.md#p4h-010).
 
+## What Sorite keeps {#kept}
+
+Every list and cache that lives as long as the window was read through on 2026-12-29 ([P4H-011](./roadmap/phase-4h-validation.md#p4h-011)). These are the ones that hold content. What is made again from files or settings is not in the table.
+
+| Kept | For each | Limit | When it is full |
+|---|---|---|---|
+| **Undo** | file | 10,000 steps, 64 MiB of text | The oldest steps go, never the newest |
+| Syntax trees | window | 256 KB of source, and always the four files used last | The one not used for longest; the colours stay |
+| Embedded code: colours | syntax worker | 256 pieces | The half not used for longest |
+| Embedded code: problems | file / window | 64 / 256 results | More are not kept |
+| Lines drawn | editor | What the last pictures showed | The rest goes after each picture |
+| Decorations: where a scan can go on | window | 128 | The one not used for longest |
+| Folding, meaning of a line | file | 4,096 / 1,024 lines | Emptied, made again |
+| **Index** | folder set | 4 MiB of pages | Older pages go |
+| Problems | window | 1,000 files, 1,000 each | More are not kept, and said |
+| Task runs | window | 20, each 1 MiB of output for a stream and 2,000 results | The oldest run goes; output keeps its end |
+| Terminals | window | 4, each 5,000 lines | The oldest lines go |
+| Output | window | 64 channels, 2,000 lines or 512 KiB each | The oldest lines go |
+| Notifications | window | 500 | The oldest go |
+| Coverage | window | 4 runs | The oldest goes |
+| Program history (resource monitor) | window | 900 points a program, 8 ended programs, 8 MiB | The oldest go |
+| HTTP exchanges | window | 50, 48 MiB | The oldest finished ones; older bodies are cut to 1 MiB |
+| Conversations read from disk | conversation / window | 4 / 16 MiB | The part not used for longest |
+| Agents & Skills | its page | 8 MiB | The rest is not listed, and said |
+| Version history | window | 4 lists of 5,000, 32 details, 8 annotations | The oldest goes |
+| Service trees | connection / window | 20,000 / 100,000 entries | Lists not shown go first |
+| Icon packs | window | 1 MiB of tables, 2 MiB of pictures | The picture not used for longest |
+| File icons | window | 4,096 paths | Emptied, made again |
+| Schemas | window | 32 | Emptied, read again |
+| Predictions, artifact listings | window | 8 each | The oldest goes |
+| Ignore rules | Git | 16,384 folders | Emptied, read again |
+
+**When it goes.** What belongs to a file goes when the file closes. What belongs to a folder goes when the folder closes. The page of Agents & Skills lets go when it closes, what was kept for an outside agent when its run ends, and icon packs when another one is chosen. On Linux freed memory is back with the system after about a second ([ADR 0119](./adr/0119-jemalloc-on-linux.md)).
+
+**When memory is short** (read on Linux only), indexing pauses and language servers of files that are not on show end ([limits elsewhere](./roadmap/phase-4h-validation.md#p4h-009-signals)). The lists above do not shrink: together they are small beside a language server.
+
+| Kept on disk | Limit | When it goes |
+|---|---|---|
+| Local history | 30 days, 50 copies a file, 256 MiB in all ([settings](./guides/settings.md)) | The oldest first |
+| Conversations | 2,000, 64 MiB each, 1 GiB in all | A new one is refused, and said |
+| Test history | 50 runs, 20 with coverage, 32 MiB | The oldest first |
+| Recorded profiles | 32, for 30 days unless set otherwise | The oldest first |
+| Downloads of tools | Those of installed tools | Others after 30 days, or **Delete Downloads** |
+| Index | One for each set of folders | After 60 days in which no window opened those folders, or **Invalidate Caches** |
+
 ## Results by class of machine {#hardware}
 
 **No result comes from a physical machine yet.** Everything else on this page is from one virtual machine without a graphics card. A result is only compared within its class, and one class never stands for another.

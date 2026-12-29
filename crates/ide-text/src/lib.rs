@@ -35,7 +35,7 @@ pub use document::{
     checked_utf16_offset_to_char, is_large_document,
 };
 pub use editing::{DETECT_INDENT_LINES, EditCommand, EditOptions, IndentUnit, detect_indent};
-pub use history::EditGroupHint;
+pub use history::{EditGroupHint, MAX_UNDO_BYTES};
 pub use movement::Movement;
 pub use position::{ByteTextPosition, TextPosition, Utf16Position};
 pub use ropey::Rope;

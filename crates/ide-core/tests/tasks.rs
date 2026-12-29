@@ -346,6 +346,8 @@ fn cancel_stops_the_whole_tree_and_queue_limits_hold() {
     assert!(err.contains("already waiting"), "{err}");
     let pid = grandchild(&mut ide, first);
     assert_eq!(state(&ide, second), RunState::Queued);
+    let expected = [(first, tree.clone()), (second, quick.clone())];
+    assert_eq!(ide.active_task_runs(), expected);
 
     ide.cancel_task(first);
     // SIGTERM may already have ended it on a busy machine.
@@ -379,6 +381,7 @@ fn cancel_stops_the_whole_tree_and_queue_limits_hold() {
     assert_eq!(state(&ide, b), RunState::Cancelled);
     ide.cancel_task(a);
     wait_finished(&mut ide, a);
+    assert_eq!(ide.active_task_runs(), []);
 }
 
 #[test]

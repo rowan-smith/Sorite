@@ -280,9 +280,9 @@ impl SoriteApp {
             "ai" | "localHistory" => true,
             // Offered where a project has a tests provider (Phase 3 026).
             // Also for an imported coverage report alone.
-            "tests" => !self.ide.test_projects().is_empty() || !self.ide.coverage_runs().is_empty(),
+            "tests" => self.ide.has_test_projects() || self.ide.has_coverage_runs(),
             // Where a project has a dependencies provider (Phase 3 028).
-            "dependencies" => !self.ide.dependency_projects().is_empty(),
+            "dependencies" => self.ide.has_dependency_projects(),
             _ => false,
         }
     }

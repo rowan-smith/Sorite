@@ -9,7 +9,7 @@
 
 use ide_core::debug::DebugSession;
 use ide_core::languages::provider::TaskAction;
-use ide_core::tasks::{RunId, RunView, TaskConfig, TaskId};
+use ide_core::tasks::{RunId, TaskConfig, TaskId};
 
 /// Targets listed in the selector, at most.
 pub const MAX_TARGETS: usize = 200;
@@ -80,11 +80,12 @@ pub enum Running {
 }
 
 impl RunControls {
-    /// The controls for `targets` and the core's runs and debug session.
+    /// The controls for `targets` and the core's runs that have not ended
+    /// ([`ide_core::Ide::active_task_runs`]) and debug session.
     pub fn controls(
         &self,
         targets: &[Target],
-        runs: &[RunView],
+        active: &[(RunId, TaskId)],
         debug: Option<&DebugSession>,
     ) -> Controls {
         let target = self
@@ -93,15 +94,14 @@ impl RunControls {
             .and_then(|id| targets.iter().find(|t| &t.task == id))
             .or_else(|| targets.first())
             .cloned();
-        let active = |id: RunId| runs.iter().find(|r| r.id == id && r.state.is_active());
         let running = if debug.is_some_and(|s| s.state().is_live()) {
             Some(Running::Debug)
         } else {
             // The run Run started, else the most recent active run.
             self.last
-                .and_then(active)
-                .or_else(|| runs.iter().rev().find(|r| r.state.is_active()))
-                .map(|r| Running::Task(r.id, r.task.clone()))
+                .and_then(|id| active.iter().find(|(run, _)| *run == id))
+                .or_else(|| active.last())
+                .map(|(run, task)| Running::Task(*run, task.clone()))
         };
         Controls {
             can_run: target.is_some(),

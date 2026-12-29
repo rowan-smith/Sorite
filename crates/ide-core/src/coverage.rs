@@ -872,6 +872,11 @@ impl crate::Ide {
         Some((run.id, report))
     }
 
+    /// Whether there is a coverage result (asked for each picture).
+    pub fn has_coverage_runs(&self) -> bool {
+        !self.coverage.entries.is_empty()
+    }
+
     /// Coverage results, oldest first.
     pub fn coverage_runs(&self) -> Vec<CoverageRun> {
         self.coverage

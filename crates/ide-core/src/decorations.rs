@@ -843,6 +843,24 @@ pub(crate) fn diagnostic_decorations(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_scan_least_recently_used_goes_first() {
+        let mut caches = Caches::default();
+        for i in 0..MAX_CACHES as u64 + 3 {
+            // The first document is used all the time.
+            let used = if i == 0 { u64::MAX } else { i };
+            let cache = Cache {
+                last_used: used,
+                ..Cache::default()
+            };
+            caches.entries.insert((i, "scan".into()), cache);
+            evict(&mut caches);
+            assert!(caches.entries.len() <= MAX_CACHES);
+        }
+        let first: Vec<u64> = caches.entries.keys().take(2).map(|(d, _)| *d).collect();
+        assert_eq!(first, [0, 4]);
+    }
+
     fn provider(pattern: &str, languages: &[&str]) -> PatternDecorationProvider {
         PatternDecorationProvider::from_contribution(&Contributed {
             extension_id: "ex.todo".into(),

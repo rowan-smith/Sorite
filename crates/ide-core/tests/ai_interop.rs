@@ -383,6 +383,12 @@ fn an_external_agent_reads_only_with_the_sharing_permission() {
     };
     assert!(why.contains("sharing"), "{why}");
     assert_eq!(state(&f, run), RunState::Running);
+
+    // What was kept for the run goes with it (P4H-011).
+    assert_eq!(f.ide.capability_callers(), 1);
+    f.ide
+        .with_ai(|ai, ide| ai.cancel_external_agent(ide, run, "enough"));
+    assert_eq!(f.ide.capability_callers(), 0);
 }
 
 #[test]

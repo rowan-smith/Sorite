@@ -314,7 +314,7 @@ enum Resolved {
     Open(DocumentId),
     Load {
         path: PathBuf,
-        text: ide_text::Document,
+        text: Box<ide_text::Document>,
         fingerprint: Fingerprint,
     },
     New(PathBuf),
@@ -541,7 +541,7 @@ impl Ide {
                     text,
                     fingerprint,
                 } => {
-                    let id = self.insert_document(path, text, Some(fingerprint));
+                    let id = self.insert_document(path, *text, Some(fingerprint));
                     opened.push(id);
                     id
                 }
@@ -928,7 +928,7 @@ impl Ide {
                         let doc = &self.documents[id];
                         (doc.path.clone(), &doc.text, false)
                     }
-                    Resolved::Load { path, text, .. } => (path.clone(), text, false),
+                    Resolved::Load { path, text, .. } => (path.clone(), &**text, false),
                     Resolved::New(path) => (path.clone(), &*EMPTY, true),
                 };
                 let edits = change
@@ -1092,7 +1092,7 @@ impl Ide {
                 Ok(PlannedChange {
                     resolved: Resolved::Load {
                         path: canonical,
-                        text,
+                        text: Box::new(text),
                         fingerprint,
                     },
                     edits: ranges,

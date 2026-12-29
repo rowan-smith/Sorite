@@ -1157,9 +1157,68 @@ Four tasks and four debug sessions at once **stay**. Four builds that give way n
 
 ### Not done, and where it goes {#p4h-010-open}
 
-- To [P4H-011](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/011-cache-sizing-eviction.md): clean-up of embedded regions, and what the resource monitor, profiling and extension recommendations cost.
+- To [P4H-011](#p4h-011): clean-up of embedded regions, and what the resource monitor, profiling and extension recommendations cost.
 - To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/017-performance-assessment-acceptance.md): native and provider answers on matched questions, further servers one setting at a time, modes such as Economy, and the references of other target frameworks that csharp-ls misses on Windows.
 
 ### With Sorite itself {#p4h-010-cli}
 
 Session 41 through the persistent CLI asked who starts programs for an agent: 5 calls, one refused, 90 s of waiting, 3 KiB of answers. *References* listed four places where two were known, and one of them, the conversion of profiles, still had its own pool. What failed: the first 80 s went to waiting for rust-analyzer in a copy that had never been built.
+
+### Checks on the three systems {#p4h-010-ci}
+
+Every local check passed on `7ac03751`, after two stored descriptions of the Agents window got its new line about programs. Extended run [52415963596](https://github.com/rowan-smith/Sorite/actions/runs/52415963596) on it: Linux passed, with every real tool; on macOS the WebView job passed and two jobs got no machine (not verified); the Windows tests were still running when this was written. The push run of `19936a58` and the second attempt on `647a9486` show red only because macOS jobs were cancelled before a machine was found: not verified.
+
+## P4H-011: what Sorite keeps {#p4h-011}
+
+Done on 2026-12-29. Development VM as in [P4H-001](#p4h-001-conditions).
+
+Every list and map that lives as long as the window was read through, 466 of them. [The table](../performance.md#kept) names those with content, their limits and when they go. Nearly all had a limit already.
+
+### Corrected {#p4h-011-fixed}
+
+| What | Before | Now |
+|---|---|---|
+| **Undo after 10,000 steps** | The oldest steps go. Undone as far as possible, a file that was never saved then **counted as saved**, so it could be closed without a question | The state before the oldest step has a number of its own |
+| Undo of large changes | No limit on size | 64 MiB for a file; the newest step always stays |
+| What an outside agent read | Kept until Sorite closed, for each run | Goes when its run ends |
+| Toolbar, with each picture | Copied all problems and test results of up to 20 runs, and every run target, sorted | Asks for the runs that have not ended; targets are kept until tasks change |
+| Tests and Dependencies views, with each picture | Every test counted, both lists copied, to know whether they are empty | Asks only that |
+| Downloads of removed tools | Stayed for good | Go after 30 days |
+| Indexes of folders nobody opens | Stayed for good, 22 MiB for 5,384 files | Go after 60 days |
+
+`undo_is_bounded_and_forgotten_edits_are_not_clean` fails without the first correction. What the pictures save was not timed. A setting of the indexing budget that named a cache size and changed nothing is gone.
+
+### The index's pages {#p4h-011-index}
+
+The engine keeps pages in memory for as long as a folder is open. Release build, two runs for each size, system allocator:
+
+| | 16 MiB | 4 MiB | 1 MiB |
+|---|---|---|---|
+| Build the index, 5,384 files | 3.6 to 3.8 s | 3.7 s | 3.6 to 3.8 s |
+| Look up a name, median of ten | 18 to 19 ms | 23 ms | 23 ms |
+| Memory after 200 lookups | 53 to 62 MiB | **42 to 45 MiB** | 44 MiB |
+
+With the text index on Sorite's own source (78 MiB of index) a build took 9.4 to 9.6 s with 16 MiB and 9.6 to 10.6 s with 4, and a search 33 to 71 ms and 35 to 74 ms.
+
+**Now 4 MiB.** A lookup takes 4 to 5 ms longer, on a worker, and the memory is saved the whole time. The system keeps the file's pages as well, and gives those back when memory is short. Opening the store again after a quiet time was not tried: another window could take it meanwhile.
+
+### Measured and left {#p4h-011-measured}
+
+- **An icon pack that was left** kept 4.9 MiB. With jemalloc all of it is back after three seconds: 53 MiB before the pack, 57 with it, 43 after (three runs).
+- **Conversations**: 10,000 kept messages left about 13 MiB behind when AI was turned off. Now 4 (two runs).
+- **The resource monitor** with 106 processes takes 0.45 % of a processor and 0.6 MiB while it is shown, nothing while hidden. One look takes 4.5 ms, on its own thread.
+- **Files** opened and closed again and again: [P4H-006](#p4h-006-integrated). **A folder** opened, indexed and closed: [49 to 50 MiB, not growing](#p4h-009-memory).
+- **Embedded code**: its results go when the file closes or the extension that reads it is turned off.
+- Project models read from tools (256 at most) are not kept across restarts.
+
+### Tests {#p4h-011-tests}
+
+New for limits without one: undo, embedded colours, decorations, folding, ignore rules, unused stores and downloads. Seven stores with the same code each now share one that is tested (`bounded.rs`). The page cache is the engine's own.
+
+### Not done, and where it goes {#p4h-011-open}
+
+To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/017-performance-assessment-acceptance.md): what a profiler or a counter collector adds to the program it watches, what the catalogue of recommended extensions costs, and the memory of the agents' and skills' pages. Figures from Windows and macOS: none.
+
+### With Sorite itself {#p4h-011-cli}
+
+Session 42 through the persistent CLI asked who copies whole lists: 10 calls, 5 refused, 14 s of waiting. A search and the references of `task_runs` led to the toolbar, which reading the state's fields had not shown. What failed: four calls used `text` where the tool wants `query`, and the answer named the right field. One question for references ran into its time limit while rust-analyzer still read the project; a little later it took 0.13 s.

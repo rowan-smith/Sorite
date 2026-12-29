@@ -539,6 +539,23 @@ mod tests {
     use ide_editor_view::testing::Lines;
 
     #[test]
+    fn what_is_remembered_of_lines_is_bounded() {
+        let text = "a:\n    b\n".repeat(CACHE_LINES);
+        let src = Lines::new(&text);
+        let folding = Folding::default();
+        for line in 0..src.len_lines() {
+            let end = folding.end(&src, line, 4);
+            assert_eq!(
+                end,
+                (line % 2 == 0 && line + 1 < src.len_lines()).then_some(line + 1)
+            );
+            folding.can_fold(&src, line, 4);
+            assert!(folding.ends.borrow().len() <= CACHE_LINES);
+            assert!(folding.foldable.borrow().len() <= CACHE_LINES);
+        }
+    }
+
+    #[test]
     fn remembered_indentation_answers_as_the_text_does() {
         let text = "fn a() {\n\tlet x = 1;\n\n    if x {\n        y();\n\n    }\n}\n\n  tail";
         let src = Lines::new(text);

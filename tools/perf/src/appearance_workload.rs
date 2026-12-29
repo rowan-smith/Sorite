@@ -77,6 +77,9 @@ pub fn run(n: usize) -> Result<Report, String> {
     memory.push(memory_json("a pack, 1000 icons asked for"));
     choose(&mut ide, "")?;
     memory.push(memory_json("built-in icons again"));
+    // Freed memory goes back after a second (ADR 0119).
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    memory.push(memory_json("built-in icons, 3 s later"));
     let after = ide.icon_images().stats();
     if ide.appearance().pack_bytes() != 0 || after.image_bytes != 0 {
         return Err(format!("a pack that was left holds {after:?}"));

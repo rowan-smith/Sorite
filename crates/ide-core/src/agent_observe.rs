@@ -248,6 +248,18 @@ pub(crate) struct ObserveState {
     pub(crate) artifacts: Vec<crate::agent_inspect::AgentArtifact>,
 }
 
+impl ObserveState {
+    /// Whether the loaded sources of `debug` are to be asked for at stop
+    /// `current`: once at each stop. Earlier stops are forgotten.
+    fn ask_for_sources(&mut self, debug: u64, current: u64) -> bool {
+        if self.sources_asked.contains(&(debug, current)) {
+            return false;
+        }
+        self.sources_asked.retain(|(d, _)| *d != debug);
+        self.sources_asked.insert((debug, current))
+    }
+}
+
 /// What an execution operation led to, as the agent is told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StopReport {
@@ -1188,7 +1200,7 @@ impl Ide {
                     && self
                         .with_agent_sessions(|a, _| {
                             a.observe_state_mut(session)
-                                .map(|o| o.sources_asked.insert((debug, current)))
+                                .map(|o| o.ask_for_sources(debug, current))
                         })
                         .flatten()
                         .unwrap_or(false);

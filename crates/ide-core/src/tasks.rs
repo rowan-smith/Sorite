@@ -1367,6 +1367,14 @@ impl Ide {
         self.tasks.runs.iter().map(|r| view(r)).collect()
     }
 
+    /// Runs that have not ended, oldest first: what the toolbar asks for
+    /// each picture. [`Ide::task_runs`] copies every problem and test.
+    pub fn active_task_runs(&self) -> Vec<(RunId, TaskId)> {
+        let active = |r: &&Arc<RunShared>| lock(&r.inner).state.is_active();
+        let runs = self.tasks.runs.iter().filter(active);
+        runs.map(|r| (r.id, r.config.id.clone())).collect()
+    }
+
     pub fn task_run(&self, run: RunId) -> Option<RunView> {
         self.tasks.run(run).map(|r| view(r))
     }

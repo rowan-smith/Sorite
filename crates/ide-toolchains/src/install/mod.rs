@@ -375,6 +375,7 @@ pub fn install(
     let _lock = take_lock(layout, key, control)?;
     // One of an earlier folder is moved first, or changed where it is.
     let former = relocate::home(layout, key)?;
+    let everything = layout;
     let layout = former.as_ref().map_or(layout, |(l, _)| l);
     recover_key(layout, key);
     let target = layout.install_dir(key);
@@ -527,6 +528,7 @@ pub fn install(
         let _ = store::remove_tree(prev);
     }
     store::clear(layout, key);
+    relocate::drop_old_downloads(everything, SystemTime::now());
     Ok(if repair {
         Outcome::Repaired { manifest, damaged }
     } else {
@@ -591,6 +593,7 @@ pub fn remove(
         LockAttempt::Busy => return Err(InstallError::Busy),
     };
     let former = relocate::home(layout, key)?;
+    let everything = layout;
     let layout = former.as_ref().map_or(layout, |(l, _)| l);
     recover_key(layout, key);
     let target = layout.install_dir(key);
@@ -628,6 +631,7 @@ pub fn remove(
     }
     store::remove_tree(&trash).map_err(io)?;
     store::clear(layout, key);
+    relocate::drop_old_downloads(everything, SystemTime::now());
     Ok(())
 }
 

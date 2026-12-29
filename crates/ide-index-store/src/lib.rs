@@ -29,6 +29,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
@@ -43,9 +44,10 @@ pub const ROOTS_FILE: &str = "roots.txt";
 /// The layout version of the whole store; a store of another layout is
 /// replaced.
 pub const STORE_LAYOUT: u32 = 1;
-/// Default engine page cache (ADR 0100: 16 MiB kept query memory under
-/// 3 MiB on every corpus entry measured).
-pub const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
+/// Default engine page cache (ADR 0100, P4H-011: 16 MiB made a symbol
+/// search 4 ms shorter and kept 10 to 18 MiB more; the system keeps the file's
+/// pages as well).
+pub const DEFAULT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 /// Most operations in one batch.
 pub const MAX_BATCH_OPS: usize = 200_000;
 /// Most key and value bytes in one batch.
@@ -1031,6 +1033,30 @@ pub fn list_stores(cache_base: &Path) -> Vec<StoreInfo> {
     }
     out.sort_by(|a, b| a.dir.cmp(&b.dir));
     out
+}
+
+/// How long a store stays that no window opened: making it again takes
+/// seconds, and the folder may be gone for good.
+pub const UNUSED_AFTER: Duration = Duration::from_secs(60 * 24 * 60 * 60);
+/// Most unused stores deleted in one go.
+const MAX_DELETED: usize = 16;
+
+/// Delete the stores that no window opened for [`UNUSED_AFTER`] before
+/// `now`, except `keep`. Opening one writes its [`ROOTS_FILE`], so that
+/// file's time says when; a folder without one is left alone. Returns how
+/// many went.
+pub fn delete_unused(cache_base: &Path, keep: &Path, now: SystemTime) -> usize {
+    let unused = |dir: &Path| {
+        fs::metadata(dir.join(ROOTS_FILE))
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > UNUSED_AFTER))
+    };
+    list_stores(cache_base)
+        .iter()
+        .filter(|s| s.dir != keep && unused(&s.dir))
+        .take(MAX_DELETED)
+        .filter(|s| delete_store(&s.dir).is_ok())
+        .count()
 }
 
 /// Delete a workspace's store. Refused while any process has it open.

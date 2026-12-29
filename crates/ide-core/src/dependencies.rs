@@ -1140,6 +1140,12 @@ impl Ide {
         dependencies.start_read(&mut cx, project, limits, formats);
     }
 
+    /// Whether a project has a dependencies provider (asked for each
+    /// picture).
+    pub fn has_dependency_projects(&self) -> bool {
+        !self.dependencies.projects.is_empty()
+    }
+
     /// Projects with a dependencies provider.
     pub fn dependency_projects(&self) -> Vec<DependencyProject> {
         self.dependencies

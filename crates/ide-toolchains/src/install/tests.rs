@@ -1348,3 +1348,42 @@ fn deleting_kept_downloads_spares_tools_other_files_and_running_downloads() {
         Vec::<String>::new()
     );
 }
+
+/// What was downloaded for a tool stays as long as the tool does, and a
+/// month at least; what no tool came from goes after that.
+#[test]
+fn old_downloads_of_no_installed_tool_go() {
+    let e = Earlier::installed();
+    relocate::relocate(&e.new);
+    let size = e.bytes.len() as u64;
+    std::fs::create_dir_all(&e.new.cache).unwrap();
+    let left = e.new.cached(&"c".repeat(64));
+    std::fs::write(&left, "whole").unwrap();
+    let half = e.new.partial(&"d".repeat(64));
+    std::fs::write(&half, "half").unwrap();
+    let other = e.new.cache.join("notes.txt");
+    std::fs::write(&other, "mine").unwrap();
+    let month = relocate::KEPT_WITHOUT_TOOL;
+    let old = SystemTime::now() - month - Duration::from_secs(60 * 60);
+    let age = |path: &Path| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(old).unwrap();
+    };
+    // The tool's own is still in the earlier folder.
+    let of_tool = e.old.cached(&e.plan.sha256);
+    age(&of_tool);
+    age(&other);
+    // Fresh ones stay.
+    assert_eq!(relocate::drop_old_downloads(&e.new, SystemTime::now()), 0);
+    age(&left);
+    age(&half);
+    assert_eq!(relocate::drop_old_downloads(&e.new, SystemTime::now()), 9);
+    assert!(!left.exists() && !half.exists());
+    assert!(of_tool.exists() && other.exists());
+
+    // Removing the tool lets go of its old download at once.
+    let cancel = AtomicBool::new(false);
+    assert_eq!(relocate::downloads_size(&e.new), size);
+    remove(&e.new, &e.plan.key, &[], &control(&cancel)).unwrap();
+    assert!(!of_tool.exists() && other.exists());
+}

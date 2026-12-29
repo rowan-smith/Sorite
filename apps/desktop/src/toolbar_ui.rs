@@ -8,6 +8,7 @@
 //! reaches it too; popups open from their command as well.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::commands::ids;
@@ -38,7 +39,7 @@ struct Frame {
     roots: Vec<(String, PathBuf)>,
     branch: Option<vcs_form::Branch>,
     repo_root: Option<PathBuf>,
-    targets: Vec<run::Target>,
+    targets: Rc<[run::Target]>,
     controls: Controls,
     /// The selected run configuration, when the workspace has any (then
     /// the selector, Run and Debug act on configurations).
@@ -80,10 +81,10 @@ impl SoriteApp {
             }
             None => (None, None),
         };
-        let targets = run::targets(self.ide.task_configs());
-        let runs = self.ide.task_runs();
-        let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
         self.run_cache.refresh(&self.ide);
+        let targets = Rc::clone(&self.run_cache.targets);
+        let runs = self.ide.active_task_runs();
+        let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
         Frame {
             configuration: self.run_cache.selection.clone(),
             configurations: self.run_cache.configurations,
@@ -500,7 +501,7 @@ impl SoriteApp {
                 egui::ScrollArea::vertical()
                     .max_height(style::sizes(ui.ctx()).list)
                     .show(ui, |ui| {
-                        for target in &f.targets {
+                        for target in f.targets.iter() {
                             let text = match &target.project {
                                 Some(p) => format!("{}  ·  {p}", target.label),
                                 None => target.label.clone(),

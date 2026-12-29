@@ -332,10 +332,8 @@ impl Ide {
         state.leases.retain(|path, lease| {
             lease.holders.retain(|holder| match ends(path, holder) {
                 Some(why) => {
-                    if ended.len() >= MAX_ENDED {
-                        ended.pop_front();
-                    }
-                    ended.push_back((holder.key.clone(), path.clone(), why));
+                    let entry = (holder.key.clone(), path.clone(), why);
+                    crate::bounded::push(ended, MAX_ENDED, entry);
                     false
                 }
                 None => true,

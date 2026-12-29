@@ -214,6 +214,36 @@ pub fn clear_downloads(layout: &Layout) -> u64 {
         .sum()
 }
 
+/// How long a download stays that no installed tool came from: long enough
+/// to resume it or to install the tool again.
+pub const KEPT_WITHOUT_TOOL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Delete downloads older than [`KEPT_WITHOUT_TOOL`] at `now` that belong
+/// to no installed tool. Those of installed tools stay for repairs. Runs
+/// after a tool was installed or removed. Returns the bytes freed.
+pub fn drop_old_downloads(layout: &Layout, now: SystemTime) -> u64 {
+    let installed = super::installed(layout);
+    let of_a_tool = |path: &Path| {
+        path.file_stem()
+            .and_then(|n| n.to_str())
+            .is_some_and(|sha| installed.iter().any(|(_, m)| m.sha256 == sha))
+    };
+    let old = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| {
+                now.duration_since(at)
+                    .is_ok_and(|age| age > KEPT_WITHOUT_TOOL)
+            })
+    };
+    downloads(layout)
+        .into_iter()
+        .filter(|(path, _)| old(path) && !of_a_tool(path))
+        .filter(|(path, _)| std::fs::remove_file(path).is_ok())
+        .map(|(_, size)| size)
+        .sum()
+}
+
 /// Running programs with files of `dir` mapped, whichever window or
 /// terminal started them (`node (1234)`). Linux tells through `/proc`; on
 /// Windows moving the folder fails instead; elsewhere nothing is known.

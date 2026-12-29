@@ -27,6 +27,7 @@ fn fake_proc() -> PathBuf {
     if !path.exists() {
         let status = Command::new(env!("CARGO"))
             .args(["build", "-p", "ide-process", "--bin", "ide-fake-proc"])
+            .args((!cfg!(debug_assertions)).then_some("--release"))
             .status()
             .unwrap();
         assert!(status.success());

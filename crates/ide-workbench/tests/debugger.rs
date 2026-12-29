@@ -100,7 +100,8 @@ fn agree(r: &Rig, dock: &mut Debugger, step: &str) {
     let ide = &r.ide;
     let view = dock.view(ide, Vec::new());
     let marks = debug::marks(ide, &r.program);
-    let controls = RunControls::default().controls(&[], &ide.task_runs(), ide.debug_session());
+    let controls =
+        RunControls::default().controls(&[], &ide.active_task_runs(), ide.debug_session());
     let live = debug::live(ide);
     assert_eq!(view.controls.live, live, "{step}: dock vs core");
     assert_eq!(

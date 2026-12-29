@@ -105,3 +105,8 @@ Include a separate EM-016 regression-disposition table: matched idle/large-file 
 - csharp-ls misses references of other target frameworks on Windows; compare a second server for more languages than C#.
 - csharp-ls starting beside builds on Windows, now that builds give way and a server at work may start for up to 300 s.
 - Default of `experiments.servers_load_less`: owner decision.
+
+## From P4H-011 (2026-12-29)
+
+- What a profiler or a counter collector adds to the program it watches, and what several shown monitor views cost.
+- What the catalogue of recommended extensions costs, and the memory of the agents' and skills' pages after they are closed.

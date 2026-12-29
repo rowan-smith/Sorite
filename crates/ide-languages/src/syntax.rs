@@ -1605,6 +1605,19 @@ mod tests {
     use super::*;
     use ide_text::{Document, EditCommand, Selection};
 
+    #[test]
+    fn remembered_regions_are_bounded_and_those_in_use_stay() {
+        let mut cache = InjectionCache::default();
+        let spans = Arc::new(Vec::new());
+        for key in 0..INJECTION_CACHE as u64 * 4 {
+            assert!(cache.get(key).is_none());
+            cache.put(key, Arc::clone(&spans));
+            assert!(cache.entries.len() <= INJECTION_CACHE);
+            // The first region is drawn in every picture.
+            assert!(cache.get(0).is_some(), "after {key}");
+        }
+    }
+
     fn classes_for(tree: &SyntaxTree, doc: &Document, needle: &str) -> Vec<HighlightClass> {
         let text = doc.text();
         let start = text.find(needle).expect("needle present");

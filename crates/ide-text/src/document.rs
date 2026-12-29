@@ -527,6 +527,12 @@ impl Document {
         self.history.seal();
     }
 
+    /// Bytes kept for undo and redo (at most [`crate::MAX_UNDO_BYTES`],
+    /// or the newest edit alone).
+    pub fn undo_bytes(&self) -> usize {
+        self.history.bytes()
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
@@ -813,6 +819,62 @@ mod tests {
         doc.undo().unwrap();
         assert_eq!(doc.text(), "hello ");
         assert!(!doc.is_dirty(), "undo back to the saved text is clean");
+    }
+
+    /// The oldest edits are forgotten beyond a number and beyond a size.
+    /// What is left after undoing all there is is not the loaded text, so
+    /// it must not count as saved.
+    #[test]
+    fn undo_is_bounded_and_forgotten_edits_are_not_clean() {
+        let mut doc = Document::from_text("");
+        for i in 0..crate::history::MAX_UNDO_ENTRIES + 1 {
+            insert(&mut doc, i, "x", EditGroupHint::Standalone);
+        }
+        while doc.undo().is_some() {}
+        assert_eq!(doc.text(), "x", "the first insertion cannot be undone");
+        assert!(doc.is_dirty(), "the file on disk is empty");
+        assert!(doc.redo().is_some());
+
+        let block = 1024 * 1024;
+        let mut doc = Document::from_text(&"a".repeat(block));
+        let replace = |doc: &mut Document, with: char| {
+            let text = with.to_string().repeat(block);
+            let edit = Edit {
+                range: 0..block,
+                text,
+            };
+            doc.apply(vec![edit], caret(0), caret(0), EditGroupHint::Standalone)
+                .unwrap();
+        };
+        for i in 0..40u8 {
+            replace(&mut doc, char::from(b'b' + i % 20));
+            if i == 4 {
+                doc.mark_saved();
+            }
+        }
+        // Two blocks for each step: what it took out and what it put in.
+        assert!(doc.undo_bytes() <= crate::MAX_UNDO_BYTES);
+        assert!(doc.undo_bytes() > crate::MAX_UNDO_BYTES - 3 * block);
+        let mut steps = 0;
+        while doc.undo().is_some() {
+            steps += 1;
+        }
+        assert_eq!(steps, 31);
+        assert!(doc.is_dirty(), "the saved text was forgotten");
+        while doc.redo().is_some() {}
+        assert!(doc.undo_bytes() <= crate::MAX_UNDO_BYTES);
+        // A new edit after an undo lets go of what could be redone.
+        while doc.undo().is_some() {}
+        insert(&mut doc, 0, "y", EditGroupHint::Standalone);
+        assert!(doc.undo_bytes() < 1024, "{}", doc.undo_bytes());
+
+        // One edit larger than the bound can still be undone.
+        let mut doc = Document::from_text("");
+        let huge = "z".repeat(crate::MAX_UNDO_BYTES + 1);
+        insert(&mut doc, 0, &huge, EditGroupHint::Standalone);
+        assert!(doc.undo().is_some());
+        assert_eq!(doc.text(), "");
+        assert!(!doc.is_dirty());
     }
 
     #[test]

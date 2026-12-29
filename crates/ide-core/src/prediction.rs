@@ -386,12 +386,9 @@ impl Ide {
             };
             if let Some(outcome) = outcome {
                 let job = self.prediction.agent.take().expect("checked");
-                self.prediction
-                    .agent_cache
-                    .push_back((job.key, outcome.map(|(r, i)| (Arc::new(r), Arc::new(i)))));
-                while self.prediction.agent_cache.len() > AGENT_CACHE_ENTRIES {
-                    self.prediction.agent_cache.pop_front();
-                }
+                let shown = (job.key, outcome.map(|(r, i)| (Arc::new(r), Arc::new(i))));
+                let cache = &mut self.prediction.agent_cache;
+                crate::bounded::push(cache, AGENT_CACHE_ENTRIES, shown);
             }
         }
         let (key, provider, input, check) = match self.prediction_context_for(id) {
@@ -469,15 +466,9 @@ impl Ide {
             Ok((result, insight)) => {
                 let result = Arc::new(result);
                 let insight = Arc::new(insight);
-                self.prediction.cache.push_back((
-                    job.key.clone(),
-                    Arc::clone(&result),
-                    Arc::clone(&insight),
-                ));
+                let kept = (job.key.clone(), Arc::clone(&result), Arc::clone(&insight));
+                crate::bounded::push(&mut self.prediction.cache, CACHE_ENTRIES, kept);
                 self.prediction.insight = Some(insight);
-                while self.prediction.cache.len() > CACHE_ENTRIES {
-                    self.prediction.cache.pop_front();
-                }
                 self.prediction.view = PredictionView::Ready {
                     path: job.key.path,
                     result,

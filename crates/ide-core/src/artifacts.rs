@@ -1028,10 +1028,8 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                     let inspection = Arc::new(inspection);
                     let mut cache = lock(&spec.cache);
                     cache.retain(|(k, _)| *k != key);
-                    cache.push_back((key, Arc::clone(&inspection)));
-                    while cache.len() > CACHE_ENTRIES {
-                        cache.pop_front();
-                    }
+                    let kept = (key, Arc::clone(&inspection));
+                    crate::bounded::push(&mut cache, CACHE_ENTRIES, kept);
                     inspection
                 }
             };

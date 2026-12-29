@@ -107,6 +107,7 @@ impl IndexStores {
         let options = self.options.clone();
         let fallback = options.clone();
         let work = dir.clone();
+        let base = self.cache_base.clone();
         let spawned = std::thread::Builder::new()
             .name("index-store".into())
             .spawn(move || {
@@ -123,6 +124,8 @@ impl IndexStores {
                 };
                 let _ = tx.send(outcome);
                 waker();
+                // The window has its store; nobody waits for this.
+                ide_index_store::delete_unused(&base, &work, std::time::SystemTime::now());
             });
         if spawned.is_err() {
             let (tx, rx) = mpsc::sync_channel(1);

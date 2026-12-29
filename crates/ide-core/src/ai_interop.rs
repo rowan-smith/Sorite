@@ -652,15 +652,12 @@ impl AiSession {
             return;
         };
         state.cx.cancel().cancel();
-        if self.interop.ended.len() >= MAX_ENDED {
-            self.interop.ended.pop_front();
-        }
-        self.interop
-            .ended
-            .push_back((run, std::mem::take(&mut state.activity)));
+        let ended = (run, std::mem::take(&mut state.activity));
+        crate::bounded::push(&mut self.interop.ended, MAX_ENDED, ended);
         for ticket in state.tickets.keys() {
             ide.cancel_capability(CallTicket(*ticket));
         }
+        ide.capabilities.caller_ended(state.cx.origin());
         if let Some((_, driver)) = self
             .interop
             .agents

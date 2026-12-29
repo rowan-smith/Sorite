@@ -1375,11 +1375,7 @@ impl Ide {
                 self.services.stop(key);
             }
             ResourceAction::CancelTask(run) => {
-                if !self
-                    .task_runs()
-                    .iter()
-                    .any(|r| r.id == *run && !r.state.is_finished())
-                {
+                if self.task_run(*run).is_none_or(|r| r.state.is_finished()) {
                     return Err("that task is no longer running".into());
                 }
                 self.cancel_task(*run);
@@ -1447,14 +1443,15 @@ impl Ide {
                 extensions,
             });
         }
-        let runs = self.task_runs();
         for (pid, owner) in self.task_supervisor().live() {
-            let run = runs.iter().find(|r| r.id.0 == owner.operation);
+            let run = self.task_run(RunId(owner.operation));
             out.push(OwnedProcess {
                 pid,
                 kind: ResourceKind::Task,
                 owner: format!("task:{}", owner.operation),
-                label: run.map_or_else(|| owner.provider.clone(), |r| r.label.clone()),
+                label: run
+                    .as_ref()
+                    .map_or_else(|| owner.provider.clone(), |r| r.label.clone()),
                 detail: owner.workspace.display().to_string(),
                 facts: Vec::new(),
                 actions: vec![ResourceAction::CancelTask(RunId(owner.operation))],

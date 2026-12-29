@@ -9,6 +9,8 @@
 //! Debug would start. Built from the shared setting rows and icon
 //! buttons; nothing here knows a language.
 
+use std::rc::Rc;
+
 use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::Ide;
 use ide_core::contracts::RunFieldKind;
@@ -19,6 +21,7 @@ use ide_core::runconfig::{
     Console, ProfileMeasure, Readiness, RunKind, Scope, ServiceRun, Severity, Until,
 };
 use ide_workbench::model::icons::Icon;
+use ide_workbench::model::run::{Target, targets};
 use ide_workbench::model::run_configs::{
     self as model, ComponentRow, Confirm, Editor, EnvRow, Field, ReadyChoice, Row, StatusItem,
 };
@@ -36,6 +39,8 @@ pub struct RunCache {
     pub selection: Option<RunSelection>,
     pub status: Option<StatusItem>,
     pub configurations: bool,
+    /// The target selector's entries (made again only when tasks change).
+    pub targets: Rc<[Target]>,
     fresh: bool,
 }
 
@@ -52,6 +57,7 @@ impl RunCache {
         self.configurations = !ide.run_configurations().is_empty();
         self.selection = ide.run_selection();
         self.status = model::status_item(ide);
+        self.targets = targets(ide.task_configs()).into();
     }
 }
 

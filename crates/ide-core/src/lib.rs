@@ -36,6 +36,7 @@ mod artifact_listings;
 pub mod artifacts;
 pub mod attach;
 mod background;
+mod bounded;
 pub mod breakpoints;
 pub mod build_fingerprint;
 mod build_outputs;

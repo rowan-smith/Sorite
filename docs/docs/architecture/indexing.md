@@ -35,6 +35,7 @@ The `index_store` subsystem in `ide-core` owns the workspace's store.
 | A workspace opens | One check whether the store file exists. Nothing is opened. |
 | An index first needs it | `Ide::request_index_store` opens it on a worker thread; `Ide::index_store` returns it once open. |
 | The folders change or the window closes | The store is dropped, which closes it cleanly and frees its cache. |
+| No window opened the folders for 60 days | The store is deleted, in the background, the next time any window opens one. It is made again when it is needed. |
 | The store reports something | A notification: damaged store replaced, family of another schema discarded, store running in memory, another window writing. |
 | Invalidate Caches | After a confirmation, the store folder is deleted on a worker thread; a notification shows progress and the space freed. |
 
@@ -152,7 +153,7 @@ Measured on the VM used for development (release build, warm file cache, `crates
 
 | Bound | Value | When reached |
 |---|---|---|
-| Engine cache per open store | 16 MiB | Older pages are evicted. |
+| Engine cache per open store | 4 MiB ([why](../roadmap/phase-4h-validation.md#p4h-011-index)) | Older pages are evicted. |
 | Batch | 200,000 operations, 64 MiB | The batch is refused (`Limit`). |
 | Key / value | 4 KiB / 1 MiB | The operation is refused. |
 | Prefix scan | 100,000 entries | The result says more were left. |
