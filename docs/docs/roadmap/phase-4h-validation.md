@@ -1307,7 +1307,7 @@ Session 45 through the persistent CLI asked what text the program embeds and who
 
 ### Checks on the three systems {#p4h-012-ci}
 
-The development builds of all systems were made this way in extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`; the two native macOS builds were still running when this was written. The ordered code and the digests in the archives came after that commit and are not built by CI yet.
+The development builds of all systems were made this way in extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`, and all of them were built and started. The measurement kit then failed on Linux and Windows: it found two archives where it expected one, the program and what a stack trace needs. It now takes the first. The ordered code and the digests in the archives came after that commit and are not built by CI yet.
 
 ## P4H-013: open security limits {#p4h-013}
 
@@ -1375,7 +1375,7 @@ Session 44 through the persistent CLI asked who reads the environment and who st
 
 ### Checks on the three systems {#p4h-013-ci}
 
-Push run [52446870267](https://github.com/rowan-smith/Sorite/actions/runs/52446870267) and extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`. In the extended run every real tool, the extension host and the preview host passed on their systems. "Rust (Linux)" ended with a full disk **after** every test had passed; that step now makes room. The Rust tests of Windows and macOS were still running when this was written.
+Extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`: the Rust tests passed on Windows and macOS, and every real tool, the WebView workbench, the extension host and the preview host on their systems. "Rust (Linux)" is **not** a pass of that run: its tests had all passed, then the disk was full and the machine was lost during the checks in a real window. That step now makes room first. The same tests and the checks in a window passed on Linux in push run [52446870267](https://github.com/rowan-smith/Sorite/actions/runs/52446870267), whose macOS job was cancelled without a machine.
 
 ## P4H-014: reliability and data integrity {#p4h-014}
 

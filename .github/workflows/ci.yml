@@ -2605,7 +2605,8 @@ jobs:
         run: |
           py="$(command -v python3 || command -v python)"
           mkdir -p "$RUNNER_TEMP/kit"
-          "$py" -c 'import pathlib, shutil, sys; [shutil.unpack_archive(str(p), sys.argv[2]) for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.endswith((".zip", ".tar.gz"))]' \
+          # Not the archive with what a stack trace needs (P4H-012).
+          "$py" -c 'import pathlib, shutil, sys; [shutil.unpack_archive(str(p), sys.argv[2]) for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.endswith((".zip", ".tar.gz")) and "-symbols." not in p.name]' \
             "$RUNNER_TEMP/dev-build" "$RUNNER_TEMP/kit"
           cd "$RUNNER_TEMP"/kit/sorite-native-*
           run=("$py" measure/kit.py measure --yes --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.target }}.json")
