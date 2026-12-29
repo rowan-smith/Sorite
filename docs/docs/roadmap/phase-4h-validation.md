@@ -1231,6 +1231,84 @@ To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/
 
 Session 42 through the persistent CLI asked who copies whole lists: 10 calls, 5 refused, 14 s of waiting. A search and the references of `task_runs` led to the toolbar, which reading the state's fields had not shown. What failed: four calls used `text` where the tool wants `query`, and the answer named the right field. One question for references ran into its time limit while rust-analyzer still read the project; a little later it took 0.13 s.
 
+### Checks on the three systems {#p4h-011-ci}
+
+Extended run [52425876386](https://github.com/rowan-smith/Sorite/actions/runs/52425876386) on `2c97fbc5`: the Rust tests and every real tool passed on Linux, Windows and macOS. In the first attempt "WebView candidate (macos-latest)" failed: after the window had closed, two of four WebKit helpers were still there. The second attempt passed. **The cause is not known.** [P4H-014](#p4h-014-once) repeats that check many times.
+
+## P4H-012: binary and archive size {#p4h-012}
+
+Done on 2026-12-29. Development VM as in [P4H-001](#p4h-001-conditions). How it is built: [packaging](../development/packaging.md).
+
+### What changed {#p4h-012-fixed}
+
+| Linux x86_64, native workbench | Before | Now |
+|---|---|---|
+| The program | 433.4 MB | **101.6 MB** |
+| Its archive (`.tar.gz`) | 116.2 MB | **37.5 MB** |
+| What a stack trace needs, in an archive of its own | in the program | 78.5 MB |
+| Folders of the building machine in the program | Yes | None |
+| Memory, one small file | 169.4 MiB | **135.7 MiB** |
+| Start until usable, nothing read before | 185.6 ms | **160.3 ms** |
+
+- `tools/packaging/release_build.py` builds the development archives of both workbenches on all systems.
+- A crash prints its version, commit and target, and addresses. `release_build.py trace` turns them into functions and lines. The build fails when that does not work ([how](../development/packaging.md#crash-traces)).
+
+### Code that lies together {#p4h-012-order}
+
+52 of the 62 MiB of code were in memory with one small file open. Recorded with `valgrind`, starting, typing, an idle folder, a terminal and a search need 12: 7,832 functions. They were spread over the whole program, and Linux reads 64 KiB around each page that is needed.
+
+The linker now puts them in one place: 13.6 MiB in 13.8 MiB of pages. Nine runs in turns, the same source, the same size to the byte:
+
+| | Without order | In order | Runs that agree |
+|---|---|---|---|
+| Memory, one small file, idle | 169.4 MiB | **135.7 MiB** | 9 of 9 |
+| of it, pages of the program | 64.1 MiB | 30.3 MiB | 9 of 9 |
+| of it, libraries / heap | 51.9 / 41.5 MiB | 51.9 / 41.5 MiB | the same |
+| Start until usable, cold | 185.6 ms | **160.3 ms** | 9 of 9 |
+| Start until usable, warm | 94.6 ms | 94.0 ms | 7 of 9 |
+| Typing in a 100 KB file: highest memory | 173.4 MiB | 139.4 MiB | 9 of 9 |
+| Typing: interface work for a key, median | 1.19 ms | 1.17 ms | 8 of 9 |
+
+Only Linux. The list is written down ([how it is made anew](../development/packaging.md#code-order)). `test_code_order.py` links a real program with it.
+
+### Two builds of one commit {#p4h-012-same}
+
+The same source, built in two folders with nothing reused between them: both programs have SHA-256 `b7f49401e43746f58b24aecc48cbb05002df5c110ccb1f00e07022c88f0535a7`, with the ordered code. Before the order was added the comparison held as well. The preview host is the same only when it is built in the same folder; [why](../development/packaging.md).
+
+The archives name the digest of each program. Two runners of CI: [below](#p4h-012-ci).
+
+### Tried and left {#p4h-012-measured}
+
+| What | Program | Why not |
+|---|---|---|
+| Less optimisation (`s`) for 26 crates that do not run while typing | 98.6 MB | 3 % smaller; the interface pass while typing took 2.6 % longer, nine of nine runs |
+| `O2` for the same | 100.9 MB | Under 1 % |
+| Optimising the whole program as one (`fat`) | not built | More than the 15 GB of the machine |
+| Joining equal functions (`--icf=all`) | 104 bytes smaller | Nothing to gain |
+| A build without AI | about 3 to 4 % smaller | 119 files refer to it; a second product to test for that |
+| `xz` instead of `gzip` | archive 25.2 MB | A third smaller. The development archives stay `gzip`, which every system opens; for [P4H-015](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/015-installers-updates-trust.md) |
+| Without the dictionaries for Thai, Khmer, Lao and Burmese | 3.1 MB smaller | Lines in these languages would break inside words |
+
+**What the program is made of**, as loaded: code 65.3 MB, constants 27.0, unwinding 7.1, relocations 2.2. The largest parts are the core (17.6 MB), the C# grammar (7.2), the window (6.6), the C++ grammar (3.4), extensions (3.4), line breaking (3.1), the TypeScript grammar (2.9). `tools/perf/size.py` prints this for a build. A grammar's table is read from disk only when a file of that language opens.
+
+### The WebView workbench grew {#p4h-012-webview}
+
+33.5 MB at the end of Phase 2.5H, 61.9 MB in Phase 4, both without debug information. It contains the same core: the core itself grew by 5.4 MB, new grammars added 4.7, toolchains, extensions and schemas 3.0, language crates 4.0, the interface 2.1, the credential store 1.9. No part of it is unused by accident; it follows what the core can do.
+
+### With Sorite itself {#p4h-012-cli}
+
+Session 45 through the persistent CLI asked what text the program embeds and who uses the line breaking tables: 8 calls, 1 refused, 107 s of waiting. The searches took 0.1 to 0.4 s and showed that embedded files are descriptions and queries, not pictures. That `icu_segmenter` has no user in our own code was right, and only `cargo tree` told who brings it. What failed: beside a release build rust-analyzer was not ready after two waits of 45 s. A question for references then ran out of time, and the next answered in 0.3 s and said that it may be incomplete.
+
+### Not done, and where it goes {#p4h-012-open}
+
+- **Installers and what is published**: P4H-015.
+- **Code order on Windows and macOS**: their linkers can do it too. Not tried, because there is no machine to measure it on.
+- **Start and memory of the smaller program on Windows and macOS**: not measured.
+
+### Checks on the three systems {#p4h-012-ci}
+
+The development builds of all systems were made this way in extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`; the two native macOS builds were still running when this was written. The ordered code and the digests in the archives came after that commit and are not built by CI yet.
+
 ## P4H-013: open security limits {#p4h-013}
 
 Done on 2026-12-29 on Linux (development VM as in [P4H-001](#p4h-001-conditions)). What Windows and macOS say comes from CI ([below](#p4h-013-ci)).
@@ -1297,4 +1375,48 @@ Session 44 through the persistent CLI asked who reads the environment and who st
 
 ### Checks on the three systems {#p4h-013-ci}
 
-Not yet run on this commit.
+Push run [52446870267](https://github.com/rowan-smith/Sorite/actions/runs/52446870267) and extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`. In the extended run every real tool, the extension host and the preview host passed on their systems. "Rust (Linux)" ended with a full disk **after** every test had passed; that step now makes room. The Rust tests of Windows and macOS were still running when this was written.
+
+## P4H-014: reliability and data integrity {#p4h-014}
+
+In work since 2026-12-29. Development VM as in [P4H-001](#p4h-001-conditions).
+
+### Damaged files {#p4h-014-stores}
+
+`store_damage.rs` works through a folder, then damages each file Sorite keeps in five ways: empty, half, noise, zeros, one bit. It covered the files of the editor. Now it also covers secrets, services, extensions, tools and what was put away. It found:
+
+| Found | What could happen | Now |
+|---|---|---|
+| A damaged `credentials.toml` was replaced by a new one, with a new number | The secrets stayed in the system's store but could not be found again, and nothing was said. Without a store, Sorite then used the weaker private file | The number and names that are still readable are used, a copy is kept, the person is told, and the weaker file is never chosen because of damage |
+| **A lost list of installed extensions** started its numbers again | The next extension found could get the permissions that another one had been given. Needs the list to be lost while the file of permissions is whole | Numbers continue after every one that a permission was given to |
+| `toolchains.toml` and `extension-suggestions.toml` were replaced by the next choice | All earlier choices gone; for suggestions without a word | A copy first, and it is said |
+| The two files of extensions, the note of the first start and downloaded schemas were not written to the disk before they got their name | A power cut could leave an empty file | Written first |
+
+What happens with each file: [damaged files](../architecture/lifecycle.md#damaged-stores).
+
+### What a run left when Sorite ended {#p4h-014-left}
+
+A command run in a service creates things there and removes them at its end. When Sorite was killed in between, they stayed and nobody knew. Each run now writes down what it is about to create, on the disk, before it creates it. The next start looks once, in the place the connection still leads to, and offers to remove what is still there, one line for each thing. Nothing is removed without the person. Password folders of a crash go by themselves.
+
+Tested with a real engine by killing a real process (`what_a_killed_sorite_left_is_offered_at_the_next_start`), and in the window (`what_an_earlier_run_left_is_removed_from_its_notification`).
+
+### Tests that failed once {#p4h-014-once}
+
+None of these was explained when it happened, and none has been seen since. No limit was changed. The manual job "Reliability" runs them many times over on each system ([`repeat.py`](https://github.com/rowan-smith/Sorite/blob/main/tools/ci/repeat.py)).
+
+| Test | Where | Repeated |
+|---|---|---|
+| `the_branch_selector_follows_the_repository` | Windows | 100 times |
+| `an_agents_build_is_approved_from_the_agents_window` | Windows | 60 times |
+| Hostile messages to the WebView host (limit 20 s) | macOS | 200 times |
+| Two of four WebKit helpers left after the window closed | macOS | 25 times |
+| WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
+| AI workbench first opened after 57.8 ms (limit 50) | Windows | Not repeated. The test says which part took how long |
+
+### Long sessions {#p4h-014-long}
+
+Not finished.
+
+### With Sorite itself {#p4h-014-cli}
+
+Session 46 through the persistent CLI asked which files are replaced without being flushed first: 6 calls, 1 refused, 101 s of waiting, 100 of it for rust-analyzer. Three text searches of 0.1 to 0.4 s gave the whole list, and two product files on it were wrong (the note of the first start, downloaded schemas). What failed: rust-analyzer was not ready after two waits of 45 s on 3,300 copied files, and the question for references was refused for that reason. The answers came from text search alone.

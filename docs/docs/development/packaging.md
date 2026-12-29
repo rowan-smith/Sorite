@@ -38,6 +38,25 @@ python3 tools/packaging/release_build.py compare ONE OTHER
 
 It names the parts that differ. What was compared, and what was found, is in the [ledger](../roadmap/phase-4h-validation.md#p4h-012-same). The preview host is the same only when it is built from the same folder, which `BUILD-INFO.json` names for builds of CI: Cargo mixes the full path of packages outside a workspace into their names.
 
+## Code that lies together {#code-order}
+
+Linux reads a program in pages, with several around each one that is needed. The code Sorite runs at start and while typing is a fifth of the program. Spread over all of it, it made the system read and keep nearly everything. On Linux `release_build.py` therefore has the linker put that code in one place. The program does the same and is as large as before; [what it saves](../roadmap/phase-4h-validation.md#p4h-012-order).
+
+- **The list** is `tools/packaging/code-order.txt`: names of functions, sorted, without the numbers that change with every dependency.
+- **It cannot make a build wrong.** A name that is gone is left out, and new code lies where it did before. The build ends with an error when the code is not together, and warns when fewer than four of five names are left.
+- **Make it anew** when it warns, or before a release. Take a build with its symbols and record what runs (Linux, `valgrind`, about ten minutes):
+
+```bash
+cargo build --release --locked -p sorite-desktop --bin sorite
+record() { xvfb-run -a valgrind --tool=callgrind --demangle=no --callgrind-out-file="$1" target/release/sorite "${@:2}"; }
+record start.cg --perf-startup small.rs
+record typing.cg --perf-typing 40 large.rs
+record folder.cg --perf-workload idle a-folder
+record terminal.cg --perf-workload terminal a-folder
+record search.cg --perf-workload everywhere a-folder
+python3 tools/packaging/code_order.py collect --program target/release/sorite *.cg
+```
+
 ## Reading a crash {#crash-traces}
 
 A published program has no names and lines of its own. When it crashes, it prints its version, commit and target, the place of the error, and `Calls:` with addresses. With the `-symbols` archive of the same build:

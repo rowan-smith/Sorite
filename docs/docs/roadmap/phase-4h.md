@@ -37,7 +37,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | 2 | Native WebView idle overhead (low priority) | P4H-008 |
 | 3 | Memory allocator evaluation (approved experiment) | P4H-006 |
 | 4 | Adaptive editor view lifecycle (approved) | P4H-007 |
-| 5 | Binary size (approved) | P4H-012 |
+| 5 | Binary size (approved) | P4H-012 ([done](./phase-4h-validation.md#p4h-012)) |
 | 6 | Production installers, signing, distribution (deferred; design only) | P4H-015 |
 | 7 | Rendering architecture reassessment (conditional; assessment only) | P4H-016 |
 | 8 | Full IDE performance assessment | P4H-001, P4H-017 |
@@ -60,7 +60,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | P4H-009 ([done](./phase-4h-validation.md#p4h-009)) | Background work, indexing and search at scale, watcher efficiency | P1 | Verify and tune scheduling, cancellation, indexing, search and file watching on large repositories and long sessions. |
 | P4H-010 ([done](./phase-4h-validation.md#p4h-010)) | Language-service, debugger and process-tree resource governance | P1 | Account for and govern the whole process tree: language servers, hosts, debug adapters, terminals and WebView processes, in multi-root and polyglot workspaces. |
 | P4H-011 ([done](./phase-4h-validation.md#p4h-011)) | Cache sizing and eviction audit | P1 | Inventory every cache and queue, confirm its bound and eviction policy, and size defaults from measurements. |
-| P4H-012 | Binary and archive size | P2 | Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes. |
+| P4H-012 ([done](./phase-4h-validation.md#p4h-012)) | Binary and archive size | P2 | Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes. |
 | P4H-013 ([done](./phase-4h-validation.md#p4h-013)) | Security hardening of outstanding limitations | P0 | Close or explicitly accept the outstanding security limitations in version control, trust, process isolation and credential handling. |
 | P4H-014 | Reliability and data integrity under stress **(checkpoint)** | P0 | Prove recovery and data integrity under long sessions and faults with the optimised build. |
 | P4H-015 | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |

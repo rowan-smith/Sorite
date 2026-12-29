@@ -37,6 +37,8 @@ Start and readiness after P4H-004, same machine: usable after 110 ms (before: 12
 
 Language servers and builds after P4H-010, same machine: rust-analyzer on Sorite's own source is ready after 13 s alone and 24 s beside four builds (before: 58 s), and takes 4.1 GiB, 2.1 GiB when it [reads less ahead](./languages/rust.md#less-memory). [All figures](./roadmap/phase-4h-validation.md#p4h-010).
 
+The smaller program after P4H-012, same machine: 102 MB (before: 433), 136 MiB of memory with one small file (before: 169), usable 160 ms after the system forgot every file (before: 186). [What changed](./roadmap/phase-4h-validation.md#p4h-012).
+
 ## What Sorite keeps {#kept}
 
 Every list and cache that lives as long as the window was read through on 2026-12-29 ([P4H-011](./roadmap/phase-4h-validation.md#p4h-011)). These are the ones that hold content. What is made again from files or settings is not in the table.

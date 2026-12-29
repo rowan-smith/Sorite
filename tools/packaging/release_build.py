@@ -12,7 +12,8 @@
 commit the same (the commit time, and neutral names for the folders of this
 machine), then puts what only a stack trace needs into files of their own
 under DIR and leaves the program without it. It prints the program's path.
-With --keep-names the functions' names stay in the program, for programs
+On Linux the code that Sorite runs at start and while typing is put together
+(code_order.py). With --keep-names the functions' names stay in the program, for programs
 that do not say after a failure where they were loaded (crash.rs).
 
 `trace` reads a stack trace of a program without that information (from a
@@ -35,6 +36,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import code_order  # noqa: E402
 import devarchive  # noqa: E402
 
 REPO = devarchive.REPO
@@ -83,6 +85,11 @@ def build_env(target: str, target_dir: Path, environ: dict, keep_names: bool = F
     return env
 
 
+def is_ordered(target: str, name: str) -> bool:
+    """Whether the program's code is put in order: there is a list for it."""
+    return "linux" in target and name == "sorite"
+
+
 def split(program: Path, target: str, symbols: Path, keep_names: bool = False) -> Path:
     """Move the trace information of `program` to `symbols`."""
     symbols.mkdir(parents=True, exist_ok=True)
@@ -114,10 +121,15 @@ def build(a) -> Path:
     name = a.bin or a.package
     cmd = ["cargo", "build", "--release", "--locked", "--manifest-path", str(manifest),
            "-p", a.package, "--target", a.target, *(["--bin", a.bin] if a.bin else [])]
-    subprocess.run(cmd, cwd=manifest.parent, check=True,
-                   env=build_env(a.target, target_dir, dict(os.environ), a.keep_names))
+    env = build_env(a.target, target_dir, dict(os.environ), a.keep_names)
+    if is_ordered(a.target, name):
+        env[f"CARGO_TARGET_{a.target.upper().replace('-', '_')}_LINKER"] = code_order.__file__
+        env["SORITE_CODE_ORDER"] = str(code_order.NAMES)
+    subprocess.run(cmd, cwd=manifest.parent, check=True, env=env)
     program = target_dir / a.target / "release" / (name + (".exe" if "windows" in a.target else ""))
-    split(program, a.target, Path(a.symbols), a.keep_names)
+    kept = split(program, a.target, Path(a.symbols), a.keep_names)
+    if is_ordered(a.target, name):
+        code_order.check(kept, code_order.NAMES)
     return program
 
 

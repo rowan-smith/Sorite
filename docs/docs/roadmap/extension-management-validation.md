@@ -1196,7 +1196,7 @@ Three extensions of ordinary kinds, in `apps/extension-host/samples`, with libra
 | Core: permissions, sharing, proposals, a program that is not held | 9 of 9 passed, and 2 for sizes |
 | Clippy of the program for Linux, Windows and macOS | Clean |
 | Licences and advisories of its lockfile | `cargo deny` passes, no exception added |
-| Windows and macOS runners | See the next extended run |
+| Windows and macOS runners | Passed, extended run [52432150348](https://github.com/rowan-smith/Sorite/actions/runs/52432150348) on `70be9824` |
 | Linux runner (extended run 52432150348) | 23 of 24. The runner's own launcher had left two pipes open, every program below it inherited them, and the test took them for Sorite's. Shown again here with a pipe left open on purpose: the old test fails, the corrected one tells what Sorite gives from what it was itself started with |
 
 What whoever starts Sorite leaves open therefore stays open in an extension's process too. It is of no use there: a call that names it ends the process (the test "read a file that was left open"). Closing it as well needs the registered call of [E-07](../development/unsafe-exceptions.md), approved for the agent supervisor only; a request to use it here goes with the other requests of P4H-013.
