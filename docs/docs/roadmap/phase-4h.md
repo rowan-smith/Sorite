@@ -62,7 +62,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | P4H-011 ([done](./phase-4h-validation.md#p4h-011)) | Cache sizing and eviction audit | P1 | Inventory every cache and queue, confirm its bound and eviction policy, and size defaults from measurements. |
 | P4H-012 ([done](./phase-4h-validation.md#p4h-012)) | Binary and archive size | P2 | Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes. |
 | P4H-013 ([done](./phase-4h-validation.md#p4h-013)) | Security hardening of outstanding limitations | P0 | Close or explicitly accept the outstanding security limitations in version control, trust, process isolation and credential handling. |
-| P4H-014 | Reliability and data integrity under stress **(checkpoint)** | P0 | Prove recovery and data integrity under long sessions and faults with the optimised build. |
+| P4H-014 ([done](./phase-4h-validation.md#p4h-014), in review) | Reliability and data integrity under stress **(checkpoint)** | P0 | Prove recovery and data integrity under long sessions and faults with the optimised build. |
 | P4H-015 | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |
 | P4H-016 | Evidence-based rendering architecture reassessment | P2 (assessment only) | Reassess the rendering architecture from Phase 4H evidence and give a recommendation, without starting any migration. |
 | P4H-017 | Full performance assessment and Phase 4H acceptance **(checkpoint)** | P0 | Produce the comprehensive performance assessment and stop for owner review. |

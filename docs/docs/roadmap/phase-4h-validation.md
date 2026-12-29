@@ -1379,7 +1379,7 @@ Extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52
 
 ## P4H-014: reliability and data integrity {#p4h-014}
 
-In work since 2026-12-29. Development VM as in [P4H-001](#p4h-001-conditions).
+**Done 2026-12-29, for the owner's review.** Development VM as in [P4H-001](#p4h-001-conditions).
 
 ### Damaged files {#p4h-014-stores}
 
@@ -1430,7 +1430,7 @@ Closing now starts nothing more and waits for starts in progress, for at most fi
 
 Before the correction, a second run ([52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711)) left one behind in 9 of 100 passes. **With it, the same 100 passes left nothing behind** (run [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970) on `cd52e6ee`, 1.3 to 2.0 s each; before, the slowest took 19.8 s).
 
-The same was seen once with another program: in run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659) a paused `clangd --version` stayed behind in 1 of 200 passes of the hostile messages on Windows. The WebView window ends its session before it exits, so the correction covers it. The test did not, and now does.
+The same was seen once with another program: in run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659) a paused `clangd --version` stayed behind in 1 of 200 passes of the hostile messages on Windows, and in none of 200 since (run 52533116970). The WebView window ends its session before it exits, so the correction covers it. The test did not, and now does.
 
 Whether this is also why `the_branch_selector_follows_the_repository` failed once before is not known: the branch selector's failure was another one, a `git checkout` that ended with an error.
 
@@ -1442,14 +1442,70 @@ On Linux the program is now started by a thread that has the lower priority, and
 
 ### Long sessions {#p4h-014-long}
 
-The figures of the long sessions follow when the last of them has ended.
+**The core, four hours, optimised, with a language server.** Files opened, edited, saved and closed, searches, a terminal and a task, Git, a conversation, settings, the server stopped and started (`soak.rs`, CI runners). Private memory in MiB, the middle value of each half hour; macOS counts what the process holds in all, because it tells nothing about private memory.
+
+| System, run | Rounds | Half hours 1 to 8 | Files, threads, programs |
+|---|---|---|---|
+| Linux, [52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711) | 153,115 | 16.8, 16.9, 17.0, 17.1, 17.1, 17.1, 17.1, 17.4 | The same early and late |
+| Linux, [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970) | 214,439 | 16.8, 17.0, 17.1, 17.1, 17.2, 17.2, 17.2, 17.2 | The same |
+| Windows, 52511729711 | 74,794 | 15.2, 16.2, 16.8, 16.8, 17.5, 17.5, 18.0, 18.0 | The same |
+| Windows, 52533116970 | 62,411 | 17.5, 17.8, 18.0, 18.4, 18.8, 18.9, 19.0, 19.2 | The same |
+| macOS, 52533116970 | 183,396 | 39.8, 39.8, 39.9, 39.9, 39.9, 39.9, 40.0, 40.0 (in all) | The same |
+
+**On Windows it still rises a little, and that is not explained:** by 1.7 and 2.8 MiB in four hours, about 30 to 40 bytes for each round, slower towards the end. The same work is level on Linux and macOS, which speaks for the system's allocator and against something Sorite keeps, but nobody looked inside. The very first sessions of this kind (run 52460844812) do not count: they ran without the server, and the test now refuses to start without it.
+
+**In a real window, eight hours, Linux.** The scripted session `soak` on the development VM with software drawing: large files switched and edited, 36 files opened and closed in each round, a search, terminal output, another folder and back (`tools/perf/soak.py`).
+
+| Program | Time | Rounds | Private memory in MiB, middle value of each 250 rounds |
+|---|---|---|---|
+| Before the correction below | 8 h 10 min | 2,055 | 85.4, 87.7, 89.2, 90.7, 91.0, 93.7, 94.5, 94.9, 95.1 |
+| With the first correction | 8 h 10 min | 2,035 | 85.2, 86.0, 86.5, 87.1, 87.6, 87.9, 88.2, 88.4, 88.6 |
+| With both | 3 h | 770 | 85.1, 86.0, 86.4, 86.3 |
+
+All three ended without an error, with 16 open files, 27 threads and no program left, early and late. What is left of the rise is 3.4 MiB in eight hours, 1.5 of them in the second half. Logs that fill up to their limit explain part of the first half, the popups [below](#p4h-014-second), which the first corrected program still had, about half of the second. The rest was not broken down. Three hours are too short to show what the second correction alone saves. Times at the end of the first session cannot be compared with its start: other sessions and builds ran on the machine by then.
 
 **What grew.** Private memory rose the whole time: by about 4 MiB in the first hour, 5.5 MiB in three. A second session recorded every allocation (heaptrack, a build with the C library's allocator) and was stopped after 15 rounds and again, in a twin, after 76. Memory really in use was 72.8 and 73.5 MB. Most of the difference were logs that keep their latest lines up to a limit, and the audit list. The first reading of it, "no leak", was wrong: the largest single entry, 0.2 MB, was a table of the window toolkit that never gets smaller.
 
 **The leak.** egui keeps the id and place of every control that could ever take the keyboard, and drops the old ones only when an arrow key moves the focus. An editor and its tab have ids of their own for each document, so every opened file left six entries behind for as long as the program ran. In a test, 72 files opened and closed made the table grow from 270 entries after the first 12 to 630. Sorite now tells egui after each pass which controls are gone (`apps/desktop/src/focus_ids.rs`; egui itself is unchanged). The same test, `closed_files_leave_nothing_behind_in_the_window`, now finds the same number after every round, for this table, the areas and the toolkit's table of states.
 
-**A second, small one.** Two more recordings of the corrected program, of 40 and 66 minutes, compared what is in use at 60 moments. Within the longer one it rose by 0.4 MB. 0.3 MB of that is the output log, which keeps at most 2,000 lines of each channel and was not full yet. The rest came mostly from the popups at the caret (suggestions, a hover asked for with the keyboard, help with parameters). Each had an identity of its own for every file, and egui keeps an area and a layer for ever: about 0.6 to 0.9 KB for each file with such a popup. They now have one identity each. `suggestions_leave_nothing_behind_in_the_window` finds the same number of layers and areas after every file; with the old identity it counts one more each time.
+#### A second, small one {#p4h-014-second}
+
+Two more recordings of the corrected program, of 40 and 66 minutes, compared what is in use at 60 moments. Within the longer one it rose by 0.4 MB. 0.3 MB of that is the output log, which keeps at most 2,000 lines of each channel and was not full yet. The rest came mostly from the popups at the caret (suggestions, a hover asked for with the keyboard, help with parameters). Each had an identity of its own for every file, and egui keeps an area and a layer for ever: about 0.6 to 0.9 KB for each file with such a popup. They now have one identity each. `suggestions_leave_nothing_behind_in_the_window` finds the same number of layers and areas after every file; with the old identity it counts one more each time.
 
 ### With Sorite itself {#p4h-014-cli}
 
 Session 46 through the persistent CLI asked which files are replaced without being flushed first: 6 calls, 1 refused, 101 s of waiting, 100 of it for rust-analyzer. Three text searches of 0.1 to 0.4 s gave the whole list, and two product files on it were wrong (the note of the first start, downloaded schemas). What failed: rust-analyzer was not ready after two waits of 45 s on 3,300 copied files, and the question for references was refused for that reason. The answers came from text search alone.
+
+### Requirements {#p4h-014-requirements}
+
+| Requirement | Evidence |
+|---|---|
+| Fault injection on the optimised build, each system | The job "Reliability" on Linux, Windows and macOS (runs [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659), [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970)): damaged files, interrupted saves, crash recovery, hardened paths, runs in a service |
+| Sessions of eight hours with memory, handles and processes | [Long sessions](#p4h-014-long): eight hours in a real window on Linux, four hours of the core on Linux, Windows and macOS |
+| Recovery from damaged configuration and stores | [Damaged files](#p4h-014-stores) and [what happens with each](../architecture/lifecycle.md#damaged-stores) |
+| Left over in a service after a crash; password files | [What a run left](#p4h-014-left) |
+| Failures seen once | [Repeated](#p4h-014-once). A cause is named only where one was found |
+| No unbounded growth | Two leaks [found and corrected](#p4h-014-long). Level on Linux and macOS; on Windows a small rise is left |
+| Functional, security and accessibility regression | Extended runs: Rust tests, the window's accessibility tree, hostile extensions, `unsafe` check, licences and advisories |
+
+### Not covered {#p4h-014-open}
+
+- **No window session of hours on Windows or macOS.** The session program reads Linux figures; there the hours were spent by the core without a window.
+- **The small rise on Windows** in the core sessions has no explanation yet ([figures](#p4h-014-long)).
+- All figures come from virtual machines and CI runners, none from a physical machine.
+- What failed once and did not come back stays unexplained ([list](#p4h-014-once)); two of them were not repeated.
+- What happens when the power fails was not tried. Files are written to the disk before they get their name, and that order is tested.
+
+Extended run [52570328156](https://github.com/rowan-smith/Sorite/actions/runs/52570328156) on `f1fe3b2b`, the code of this report: everything passed on Linux and Windows, with all real tools. On macOS the Rust tests and the extension host got no machine, twice: **not verified there for this code**. The Rust tests had passed there on `d113dd7d`, one change earlier (the priority of builds), the extension host on `f0b850f7`.
+
+### Asked of the owner {#p4h-014-owner}
+
+**This is a stop for the owner**, together with [extension management](./extension-management-validation.md#em-018).
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | Accept P4H-014 with [what it does not cover](#p4h-014-open), and continue with P4H-015 to P4H-018 (model runs of 018 need their own approval) | Accept |
+| 2 | Accept code of extensions as built, off everywhere ([EM-018](./extension-management-validation.md#em-018-owner)) | Accept |
+| 3 | Search index on by default ([measured](#p4h-009-text-index)): searches 4 to 5 times faster, for 1.1 to 1.6 times the size of the source on disk | On |
+
+Nothing below changes without a word from the owner, and nothing waits for it: language servers that load less ahead stay an experiment ([P4H-010](#p4h-010)); the readings of memory and battery on Windows and macOS stay missing ([P4H-009](#p4h-009-signals)); the [five requests of P4H-013](#p4h-013-owner).
