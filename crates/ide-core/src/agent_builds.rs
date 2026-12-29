@@ -20,10 +20,10 @@
 //! - **The person's work comes first.** No build with unsaved files, none
 //!   beside a build, test or program of the person in the same folder.
 //!
-//! In test builds only until the owner turns it on
-//! ([`crate::access::AGENT_TEST_BUILD`]). The same comparison holds agent
-//! test runs (AG-013) to the build definition of the charter's approval, in
-//! every build.
+//! On Linux and Windows since the owner's decision of 2026-12-29
+//! ([`crate::access::AGENT_DEBUG_PLATFORM`]), never in macOS product builds.
+//! The same comparison holds agent test runs (AG-013) to the build
+//! definition of the charter's approval.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

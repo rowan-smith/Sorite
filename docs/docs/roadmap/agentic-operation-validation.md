@@ -34,7 +34,7 @@ Evidence for the [agentic operation queue](./agentic-operation.md) (`/next-impl/
 | AG-017 | HTTP client | Done ([below](#ag-017)) |
 | AG-018 | Database tooling | **Not built**: database tooling is not approved ([deferral](#ag-019-deferred)) |
 | AG-019 | Final checkpoint (STOP) | Accepted by the owner 2026-12-26 ([below](#ag-019-owner)) |
-| AG-020 | Agents rebuild an approved program | Built 2026-12-26 for Cargo, **test builds only**; the independent review is done and its findings are fixed ([review](#ag-020-review)), the owner's decision to turn it on is open ([record](#ag-020-built)) |
+| AG-020 | Agents rebuild an approved program | **Done.** Cargo, on in product builds for Linux and Windows since 2026-12-29 ([decision](#ag-020-on)), not on macOS. Clean test runs are a package of their own (AG-021) |
 
 ## AG-001: Reconcile the baseline {#ag-001}
 
@@ -1380,7 +1380,7 @@ The revised design, its measured costs and an independent review go to the owner
 
 ### The revised design {#ag-020-reuse}
 
-2026-12-28, off in product builds. What was wrong, the design, its costs and what stays open: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse). The figures are in `data/ag-020-reuse.json`.
+2026-12-28, off in product builds then. What was wrong, the design, its costs and what stays open: [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md#reuse). The figures are in `data/ag-020-reuse.json`.
 
 | Request of the owner | Answer | Evidence |
 |---|---|---|
@@ -1391,7 +1391,7 @@ The revised design, its measured costs and an independent review go to the owner
 | Plan, origin, compilation and inclusion told apart | `plan`, `state`, and `program` with its own state, reason and `includes`, and `not_named` for changes with files the build tool did not name (called `unread` until the [fourth review](#ag-020-reuse-review-4)). The origin is the build itself, or *not known* | The same tests, `a_build_names_only_the_proposals_whose_files_it_read` |
 | Never "verified current" when it cannot be established | *Not known*, and no proposal is named. That holds for programs the person built too, when an agent asks | The same, `build_records` and `a_program_the_person_built_is_not_vouched_for_to_an_agent` |
 | The debugger uses what was built | It starts the program of the agent's folder, and refuses one that something else wrote | `the_agent_debugs_the_program_it_built` with a real lldb-dap; `the_tools_answer_once_and_refuse_a_replaced_program` |
-| The same for agent test runs | **Not done.** Each run would be a full build, which changes what product builds do today | For the owner to decide |
+| The same for agent test runs | **Not done.** Each run would be a full build, which changes what product builds do today | [Decided on 2026-12-29](#ag-020-on): ordinary test runs stay as they are |
 
 Run on Linux, with Cargo 1.97 and 1.101 (`SORITE_TEST_TOOLCHAIN=1.97.0`, which has the test projects name it). **Correction:** runs before 2026-12-28 10:00 UTC that were said to use 1.97 only started the tests with it. Sorite took the newest installed Cargo for the builds since the program path is worked out, so they tested 1.101 twice. Windows compares by content; its results are recorded [below](#ag-020-reuse-ci), run by run.
 
@@ -1646,9 +1646,24 @@ It did not run anything on Windows or macOS. The Windows result is in the [CI re
 - `c87fe33b`, extended run [52316938744](https://github.com/rowan-smith/Sorite/actions/runs/52316938744): all agent build tests passed on Linux and 65 of 66 on Windows. The one that failed was a real gap there ([twelfth review](#ag-020-reuse-review-12)). Rust passed on macOS.
 - `efec9a5b`, extended run [52345180452](https://github.com/rowan-smith/Sorite/actions/runs/52345180452): **all agent build tests passed on Windows and Linux**, the corrected case and its new variant among them. Rust passed on macOS.
 
+- `f0b850f7`, extended run [52505149275](https://github.com/rowan-smith/Sorite/actions/runs/52505149275) of 2026-12-29: `agent_builds` passed on Windows (67 tests) and Linux (87), two more on each only run when asked for. The other Rust tests passed on both and on macOS. The run as a whole is red because three macOS jobs got no machine.
+
+### Turned on (2026-12-29) {#ag-020-on}
+
+**The owner approved agent-controlled Rust builds in product builds**, once the extended tests on Windows and Linux had passed. They had, on the approved design (`efec9a5b`) and again on the code of that day (`f0b850f7`, both above). What the decision says:
+
+- The design stays as accepted: every build from nothing, folders of its own, approvals, limits, stopping, checks of the results, and the documented limits.
+- macOS stays restricted.
+- No general shell, no authority to build that follows from something else, no unrestricted installation of dependencies.
+- The person is told that a build runs with their rights and is neither sandboxed nor hermetic.
+- **An independent security review by a person comes before the public release.** The thirteen reviews above were made by AI models and do not replace it.
+- Ordinary agent test runs keep reusing earlier results. Their results are told apart from verified evidence that a reviewed correction is in the program and passed its tests. A clean mode that can be chosen separately is examined in a bounded follow-up, AG-021, which does not delay Phase 4H.
+
+What changed: `build.run` is allowed where agentic debugging is (`access.rs`), so the three tools exist in product builds for Linux and Windows. **The check of the product build now builds a real Cargo project**: an agent that may only debug is refused; one that may build is offered the tools, waits for the approval while nothing runs, builds once with `--frozen` in a folder of its own, gets a program that is up to date, and must ask again for the next. On macOS the same check requires that nothing is offered. It passes on Linux (8 of 8); CI runs it on all three systems.
+
 ### What was built {#ag-020-built}
 
-`build.run` with three tools (`sorite.build_run`, `sorite.build_approval`, `sorite.build_result`), the approval on the session card, and the same protections for agent test runs in all six languages. How it works: [agent builds](../architecture/platform/agentic-operation.md#agent-builds). What differs from the design: [as built](../adr/0118-agent-builds-of-an-approved-program.md#as-built). A product build has neither the class nor the tools (`agent_product.py`).
+`build.run` with three tools (`sorite.build_run`, `sorite.build_approval`, `sorite.build_result`), the approval on the session card, and the same protections for agent test runs in all six languages. How it works: [agent builds](../architecture/platform/agentic-operation.md#agent-builds). What differs from the design: [as built](../adr/0118-agent-builds-of-an-approved-program.md#as-built). A product build has them on Linux and Windows since [2026-12-29](#ag-020-on), and none on macOS (`agent_product.py`).
 
 | Requirement of the owner | How it is met | Shown by |
 |---|---|---|

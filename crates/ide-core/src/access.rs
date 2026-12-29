@@ -250,9 +250,9 @@ pub const fn agent_class_allowed_in(class: OperationClass, available: bool) -> b
         | OperationClass::ArtifactsInspect => available,
         // AG-017: approved saved HTTP requests to loopback destinations.
         OperationClass::HttpSend => available,
-        // AG-020: builds of an approved program, in test builds until the
-        // owner turns them on (ADR 0118).
-        OperationClass::BuildRun => available && AGENT_TEST_BUILD,
+        // AG-020: builds of an approved program (ADR 0118; owner decision
+        // 2026-12-29).
+        OperationClass::BuildRun => available,
         // A class added later is denied until it is decided.
         _ => false,
     }

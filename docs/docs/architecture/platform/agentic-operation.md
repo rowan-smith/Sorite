@@ -187,7 +187,7 @@ The audit trail is the same mechanism as `ide_core::access::AuditEntry`, extende
 | `artifacts.inspect` | Inspect an approved configuration's program read-only; make compiler listings of its project's sources through the installed listing provider (AG-014) | Off | Charter |
 | `http.send` | Send a saved request of a saved `.http` file to a loopback destination while the agent's own launch runs; each request needs the person's approval, bound to destination, method, content, credentials and environment (AG-017) | Off | Charter plus per-request approval |
 
-| `build.run` | Build the program an approved configuration launches, in a form in which the build tool downloads nothing; each build plan needs the person's approval (AG-020, [below](#agent-builds)). **Test builds only** | Off | Charter plus an approval of the build plan |
+| `build.run` | Build the program an approved configuration launches, in a form in which the build tool downloads nothing; each build plan needs the person's approval (AG-020, [below](#agent-builds)). Cargo, on Linux and Windows | Off | Charter plus an approval of the build plan |
 
 Separately considered, **not part of this proposal**, each needing its own ADR and the owner's approval before any agent may use it:
 
@@ -374,7 +374,7 @@ External clients are drivers of the same run/session and capability dispatch, no
 
 ## Agent builds {#agent-builds}
 
-[ADR 0118](../../adr/0118-agent-builds-of-an-approved-program.md). Cargo only, on Linux and Windows, and **not in product builds** until the owner turns it on.
+[ADR 0118](../../adr/0118-agent-builds-of-an-approved-program.md). Cargo only, on Linux and Windows, in product builds [since 2026-12-29](../../roadmap/agentic-operation-validation.md#ag-020-on). macOS product builds refuse it. A build runs with the person's rights: it is neither sandboxed nor hermetic.
 
 ![A build waiting on the session card: the command, the build script it runs, what offline does not mean, how many builds, and Approve Build and Decline](/img/docs/guides/ai/agent-build-dark.png)
 

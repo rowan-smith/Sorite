@@ -1,6 +1,6 @@
 # 0118: An agent rebuilds an approved program
 
-- Status: **Accepted** by the owner on 2026-12-26 ([decision](../roadmap/agentic-operation-validation.md#ag-020-owner)), Rust first and in test builds only. **On 2026-12-27 the owner kept it out of product builds** and asked for a revised design about reused build results ([record](../roadmap/agentic-operation-validation.md#ag-020-activation)). A product build refuses it until the mandatory tests, an independent review and a separate decision of the owner.
+- Status: **Accepted** by the owner on 2026-12-26 ([decision](../roadmap/agentic-operation-validation.md#ag-020-owner)), Rust first and in test builds only. **On 2026-12-27 the owner kept it out of product builds** and asked for a revised design about reused build results ([record](../roadmap/agentic-operation-validation.md#ag-020-activation)). **On 2026-12-29 the owner turned it on in product builds for Linux and Windows** ([decision](../roadmap/agentic-operation-validation.md#ag-020-on)). macOS product builds refuse it. An independent security review by a person is still required before the public release.
 - Date: 2026-12-26
 - Amends [0076](./0076-bounded-agent-sessions.md) and [0077](./0077-controlled-agentic-debugging.md), and builds on [0012](./0012-process-supervision.md), [0063](./0063-run-configurations.md) and [0102](./0102-agent-process-containment.md). Threat model: [additions](../roadmap/agentic-operation-security.md#proposed-builds). Owner request: [AG-019](../roadmap/agentic-operation-validation.md#ag-019-owner).
 
@@ -114,7 +114,7 @@ The approval says what a build runs as far as files show it. These cases it does
 
 ## Amendment: every build starts from nothing {#reuse}
 
-- Status: **Proposed** on 2026-12-28 and built the same day for test builds. It answers the first three [limits](#limits), which the owner asked for before another decision about activation. **Product builds still refuse agent builds.**
+- Status: **Accepted** by the owner on 2026-12-29, proposed and built on 2026-12-28. It answers the first three [limits](#limits), which the owner asked for before another decision about activation.
 
 ### What went wrong {#reuse-cases}
 
@@ -195,7 +195,7 @@ What the rejected designs would have saved was measured while the computer was b
 - **Projects whose build, or anything else, writes into the project itself**, a log file for example, or beside Cargo's own files in the output folder: their program is never *current*. That includes `-Csave-temps` together with `--emit=asm`, whose files Cargo 1.97 does not name.
 - **A debug session that the person takes over** keeps running after the agent's session ends, and the folder goes. On Linux the program goes on; a library it would load only later is no longer there.
 - **Only the debugger** starts the program the agent built. Its read-only inspection takes programs in the open folders only, and says so.
-- Agent **test runs** take over the person's results, in product builds as well, so a test run says nothing about where they come from. Building from nothing would protect them, at the price of a full build for each run (232 s for `ide-core`), and would change what product builds do today. **That is a decision of the owner.**
+- Agent **test runs** take over the person's results, in product builds as well, so a test run says nothing about where they come from. Building from nothing would protect them, at the price of a full build for each run (232 s for `ide-core`), and would change what product builds do today. The owner decided on 2026-12-29 to keep that for ordinary runs; a separate clean mode is examined in AG-021.
 
 ## Finding: agent test runs {#finding-test-runs}
 
@@ -247,4 +247,6 @@ After the [independent review](../roadmap/agentic-operation-validation.md#ag-020
 
 ## Before it could be enabled
 
-The [tests 19 to 30](../roadmap/agentic-operation-security.md#proposed-build-tests) pass on Linux and Windows, with a real Cargo project that has a build script and a procedural macro; an independent review of the change; and the owner's separate decision to turn it on. Until then the class exists in test builds only, as debugging did before AG-012.
+Met on 2026-12-29 ([record](../roadmap/agentic-operation-validation.md#ag-020-on)):
+
+The [tests 19 to 30](../roadmap/agentic-operation-security.md#proposed-build-tests) pass on Linux and Windows, with a real Cargo project that has a build script and a procedural macro; an independent review of the change; and the owner's separate decision to turn it on. Until then the class existed in test builds only, as debugging did before AG-012.

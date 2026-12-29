@@ -345,11 +345,34 @@ On Linux and Windows an agent can debug a program to gather evidence: it launche
 3. While the session runs, the status bar shows "Agent session N" with **Interrupt**, **Take Over** and **End**. The agent's breakpoints are diamonds in the gutter, and its debug session is labelled "(agent session N)". Your own breakpoints and sessions are never touched.
 4. **Take Over** hands the debug session to you. **End** stops what the agent started and removes its breakpoints.
 
-**What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. The program must be built already: a configuration that builds first is refused, so build it yourself after you accept a change. See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
+**What it can debug.** Rust, C and C++ with lldb-dap: version 18 on Linux, version 22 on Windows. Any other adapter or version is refused with the reason. The program must be built already: a configuration that builds first is refused. After you accept a change, build it yourself, or let the agent ask for [a build](#agent-builds). See the [agentic debugging matrix](../roadmap/language-compatibility.md#agentic-debugging).
 
 **Limits.** Each session has limits on minutes, operations, breakpoints, launches and stops, which you can narrow in the dialog. The agent's processes run under process limits set under `[ai.agent.limits]` (`memory_mib`, `processes`, `cpu_cores`, `cpu_minutes`). They hold for everything the session starts together: debugged programs, tests and what else it runs. The session card says whether each limit is enforced by the kernel, monitored by Sorite or unavailable. This is resource containment, not a security sandbox: approve only configurations you would run yourself.
 
 **Turning it off.** With AI off, no agent session can start, and running ones end.
+
+### Builds by an agent {#agent-builds}
+
+On Linux and Windows an agent can ask to build a Rust program, to check that a fix you applied works. It asks for **Build the programs of the run configurations listed below** (`build.run`) in its session request, and then for each build plan on its own.
+
+![A build waiting on the session card: the command, where it writes, the build script it runs, what offline does not mean, how many builds, and Approve Build and Decline](/img/docs/guides/ai/agent-build-dark.png)
+
+1. The session card in the **Agents** window shows what would run: the command, the folder it writes to, and the build scripts and procedural macros that run while it builds. **Tools it starts** lists the compiler and linker.
+2. Choose how many **Builds** the approval allows (5 unless you change it, 10 at most) and the **Minutes each** may take. Then press **Approve Build** or **Decline**.
+3. If something that decides how the program is built changes, such as `Cargo.toml` or a build script, Sorite asks again and says what changed.
+
+:::warning[A build is not sandboxed]
+
+Building runs code of your project and its dependencies **with your rights**. Sorite limits how long it runs and how much it uses. It does not limit what it can read, change or reach, the network included. The build is not hermetic either: it uses the compiler, libraries and programs of your computer. Approve only what you would build yourself.
+
+:::
+
+- Cargo downloads nothing and leaves `Cargo.lock` as it is. If a dependency is missing, the build ends and says so: fetch it yourself.
+- Every build starts from nothing, in a folder of its own below Sorite's cache. That takes as long as a clean build. Your `target` folder is not touched, and the folder goes when the session ends.
+- One agent build runs at a time, and none while you have unsaved files. **Stop Build** ends it.
+- The result says whether the program is up to date and which applied proposals are in it. When Sorite cannot tell, it says *not known* and names none.
+
+What is not covered is listed in the [design](../adr/0118-agent-builds-of-an-approved-program.md#reuse-open).
 
 ### Verification test runs
 
@@ -361,6 +384,7 @@ On Linux and Windows an agent can also run tests to check a fix you applied. It 
 - It runs one test run at a time, with or without coverage, and can cancel only its own runs. Your runs in the Tests window are never touched.
 - The run installs and downloads nothing: restore packages yourself first. Code that runs while the tests are built can still use the network.
 - If a file that decides how the tests are built changed since you approved the session (a manifest, lock file, build script or test configuration), the run is refused and the session card asks you to approve it again.
+- Such a run reuses what was built before in your output folder, as your own test runs do. It is a test result, not proof of where every compiled part came from.
 - C and C++ tests run the programs you built last, so such a run does not count as a check of a fix.
 - It reads the counts, the failing test names (up to 32) and coverage totals, not the output. A finished run becomes evidence it can cite; a run started after you applied its proposed fix says which proposal it verifies.
 - It can wait for a run to finish in one request instead of asking again and again, so a long run does not use up the session's operations budget. The same goes for the debugger's next stop, profiles, saved requests and problems.

@@ -109,9 +109,9 @@ Each may be revisited only with its own ADR, threat model update and the owner's
 
 ## Builds by an agent {#proposed-builds}
 
-:::warning[Test builds only]
+:::warning[Not sandboxed]
 
-These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md), accepted on 2026-12-26. No product build lets an agent build until the owner turns it on.
+These threats and tests belong to [ADR 0118](../adr/0118-agent-builds-of-an-approved-program.md), accepted on 2026-12-26 and on in product builds for Linux and Windows [since 2026-12-29](./agentic-operation-validation.md#ag-020-on). A build runs with the person's rights. A security review by a person comes before the public release.
 
 :::
 

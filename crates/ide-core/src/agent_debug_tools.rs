@@ -1782,13 +1782,7 @@ impl Ide {
             return;
         }
         if want {
-            let builds =
-                crate::access::agent_class_allowed(ide_contracts::wire::OperationClass::BuildRun);
             for capability in tools::capabilities() {
-                // Not offered where the owner has not turned it on.
-                if !builds && capability.descriptor.id.starts_with("sorite.build_") {
-                    continue;
-                }
                 // Built in and checked by tests: registration cannot fail
                 // unless an entry of the same id exists, which then stays.
                 let _ = self.register_capability(capability);

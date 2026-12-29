@@ -4823,7 +4823,7 @@ Four packages were described as a whole and not as a list:
 
 | Queue | State |
 |---|---|
-| Agentic operation | Done. Agent builds (AG-020) are in test builds only. AG-016 (Docker) and AG-018 (databases) come later |
+| Agentic operation | Done. Agent builds (AG-020) were in test builds only then, and are [on since 2026-12-29](./agentic-operation-validation.md#ag-020-on). AG-016 (Docker) and AG-018 (databases) come later |
 | Agentic workbench | Done. Chosen files in agent runs (AW-015) were in test builds only when this was written |
 | Extension management | Stages A to C done. Stage D (code from extensions) needs a plan (EM-016A) and the owner's exceptions for licences and unsafe code |
 | Docker services | DS-001 to DS-008 done. DS-009 to DS-023 are open and move behind this checkpoint. They never block Phase 4. The provider is compiled in; that is a way to deliver it, not containment |
@@ -4933,7 +4933,7 @@ The six open questions were answered together:
 | Other editors' extensions (P4-036A) | Converters for colour themes and keymaps, and a shared snippet engine: [P5-022 and P5-023](#p4-036a-owner) |
 | Docker (DS-010) | Accepted; DS-011 to DS-015 go on, stop at DS-016 ([requirements](./docker-services-validation.md#ds-010-owner)) |
 | Chosen files in agent runs (AW-015) | On in product builds ([decision](./agentic-workbench-validation.md#aw-015-activation)) |
-| Agent builds (AG-020) | **Not** in product builds. A revised design comes back ([decision](./agentic-operation-validation.md#ag-020-activation)) |
+| Agent builds (AG-020) | **Not** in product builds. A revised design comes back ([decision](./agentic-operation-validation.md#ag-020-activation)). It did, and was [turned on](./agentic-operation-validation.md#ag-020-on) on 2026-12-29 |
 
 #### Where every open requirement goes {#p4-043-assigned}
 

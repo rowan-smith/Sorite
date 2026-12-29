@@ -1,4 +1,4 @@
-# Agentic operation queue (AG-001 to AG-019) — approved; done except AG-016 and AG-018, which wait for work outside this queue. AG-019 accepted 2026-12-26
+# Agentic operation queue (AG-001 to AG-019) — approved; done except AG-016 and AG-018, which wait for work outside this queue, and AG-021, a bounded follow-up. AG-019 accepted 2026-12-26
 
 Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 and security amendments 1 to 7 (/docs/docs/roadmap/agentic-operation.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (see `../phase-4/README.md`, points marked "AG"). AI control of the debugger stays excluded until the AG-006 access-policy decision, and agentic debugging is not available in normal sessions until AG-011 validation and the owner's acceptance at AG-012; before then, agent debugger access exists only in controlled implementation and test paths that release builds cannot enable.
 
@@ -23,7 +23,7 @@ Stage B — agentic debugging
 Stage C — broader orchestration (each after its subsystem exists)
 - 016 Docker Services (after DS checkpoint C and P4-043)
 - 018 Database tooling (gated on the database approval; after P4-043)
-- 020 An agent rebuilds an approved program (`020-agent-builds.md`; ADR 0118 accepted 2026-12-26; Rust, test builds only; not activated by the owner on 2026-12-27: revised design about reused build results, then STOP again)
+- 021 A clean verification mode for agent test runs (`021-clean-test-verification.md`; requested by the owner on 2026-12-29 with the activation of AG-020; after the Phase 4H checkpoint at P4H-017, or in a gap while one waits; never delays Phase 4H; design first, then STOP)
 
 ## Placement (approved, D1)
 

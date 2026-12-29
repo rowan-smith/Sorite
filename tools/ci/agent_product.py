@@ -5,7 +5,7 @@
 released application does. In a workspace-wide test run Cargo unifies
 features and the checks only report that they were skipped, so CI runs the
 crate alone here and fails unless the checks really ran: the output must
-say `product checks: N passed on <os>` with the expected N (7 with
+say `product checks: N passed on <os>` with the expected N (8 with
 `--real`, which adds a real lldb-dap agent session).
 """
 
@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-CHECKS = 7
+CHECKS = 8
 
 
 def main() -> int:
