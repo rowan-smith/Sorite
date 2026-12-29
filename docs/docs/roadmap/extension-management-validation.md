@@ -1234,7 +1234,7 @@ Details: [code of an extension](../architecture/platform/extension-platform.md#c
 | A secret file's name is not told | The same test, with `.env` active |
 | Only the installed file runs | `code_is_named_exactly_and_needs_a_sorite_that_runs_it`, `without_a_program_or_code_there_is_nothing` |
 
-Linux VM: 15 of 15 core tests, 25 of 25 in the hostile suite. **Not verified yet:** Windows and macOS runners.
+Linux VM: 15 of 15 core tests, 25 of 25 in the hostile suite. Extended run [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433) on `b5b01626` passed them on Linux and Windows, the hostile suite included. **Not verified yet:** macOS, whose two jobs got no machine.
 
 **Not done, on purpose:** nothing opens a path from an answer, and the person cannot cancel one call by itself (a call ends after 5 s at the latest). No screenshot, because no product build shows any of it.
 
@@ -1279,4 +1279,4 @@ Reported 2026-12-29. **This is a stop for the owner.** Nothing here switches any
 
 ### Runners {#em-018-ci}
 
-Extended run [52466009156](https://github.com/rowan-smith/Sorite/actions/runs/52466009156) on `e6a7170e`: not finished.
+Extended run [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433) on `b5b01626`: every job that ran passed, on Linux and Windows all tests and all real toolchains among them. Five macOS jobs were cancelled because GitHub had no machine for them, among them the Rust tests and the extension host. They count as not verified.

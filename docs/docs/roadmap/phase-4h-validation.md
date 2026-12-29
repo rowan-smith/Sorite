@@ -1307,7 +1307,7 @@ Session 45 through the persistent CLI asked what text the program embeds and who
 
 ### Checks on the three systems {#p4h-012-ci}
 
-The development builds of all systems were made this way in extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`, and all of them were built and started. The measurement kit then failed on Linux and Windows: it found two archives where it expected one, the program and what a stack trace needs. It now takes the first. The ordered code and the digests in the archives came after that commit and are not built by CI yet.
+The development builds of all systems were made this way in extended run [52447463161](https://github.com/rowan-smith/Sorite/actions/runs/52447463161) on `f8f7abec`, and all of them were built and started. The measurement kit then failed on Linux and Windows: it found two archives where it expected one, the program and what a stack trace needs. It now takes the first. With the ordered code, extended run [52461041497](https://github.com/rowan-smith/Sorite/actions/runs/52461041497) on `e542720b` built and started the programs for Linux and Windows. **The Linux program was then built again on the development VM, in another folder and on another machine, and is the same byte for byte**: 101,626,920 bytes, SHA-256 `cca28609243b9e1f2d4ec9262227b61fc95437d72cae69d0c6e37e85c84c2e8a`. Both use Ubuntu 24.04 with the same compilers; another system was not tried. The Windows program has 107,737,600 bytes and was built once. The two macOS builds got no machine in time in that run; the one for Apple processors was built in [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433), the one for Intel processors again got no machine.
 
 ## P4H-013: open security limits {#p4h-013}
 
@@ -1419,7 +1419,11 @@ In the same run the Windows job passed every test and was then cut off at its li
 
 ### Long sessions {#p4h-014-long}
 
-Not finished.
+Not finished: sessions of eight hours before and after the correction below are running.
+
+**What grew.** Private memory rose the whole time: by about 4 MiB in the first hour, 5.5 MiB in three. A second session recorded every allocation (heaptrack, a build with the C library's allocator) and was stopped after 15 rounds and again, in a twin, after 76. Memory really in use was 72.8 and 73.5 MB. Most of the difference were logs that keep their latest lines up to a limit, and the audit list. The first reading of it, "no leak", was wrong: the largest single entry, 0.2 MB, was a table of the window toolkit that never gets smaller.
+
+**The leak.** egui keeps the id and place of every control that could ever take the keyboard, and drops the old ones only when an arrow key moves the focus. An editor and its tab have ids of their own for each document, so every opened file left six entries behind for as long as the program ran. In a test, 72 files opened and closed made the table grow from 270 entries after the first 12 to 630. Sorite now tells egui after each pass which controls are gone (`apps/desktop/src/focus_ids.rs`; egui itself is unchanged). The same test, `closed_files_leave_nothing_behind_in_the_window`, now finds the same number after every round, for this table, the areas and the toolkit's table of states.
 
 ### With Sorite itself {#p4h-014-cli}
 
