@@ -404,11 +404,12 @@ fn handle(state: &mut State, command: Command, fds: Vec<OwnedFd>) -> io::Result<
             args,
             cwd,
             env,
+            gives_way,
         } => {
             if state.root.is_some() {
                 return Err(io::Error::other("second start"));
             }
-            match start_in_cgroup(state, &program, &args, &cwd, &env, fds) {
+            match start_in_cgroup(state, &program, &args, &cwd, &env, gives_way, fds) {
                 Ok(pid) => {
                     let raw = pid.as_raw_nonzero().get() as u32;
                     state.root = Some(Root { pid, reaped: false });
@@ -505,6 +506,7 @@ fn start_in_cgroup(
     args: &[Vec<u8>],
     cwd: &[u8],
     env: &[(Vec<u8>, Vec<u8>)],
+    gives_way: bool,
     fds: Vec<OwnedFd>,
 ) -> io::Result<Pid> {
     // Verified before every start: nothing Sorite inherited may reach the
@@ -520,7 +522,7 @@ fn start_in_cgroup(
     if let Some(cg) = state.cgroup.clone() {
         let me = std::process::id();
         cg.enter_workload(me).map_err(io::Error::other)?;
-        let started = start(program, args, cwd, env, fds);
+        let started = start(program, args, cwd, env, gives_way, fds);
         let left = cg.leave_workload(me);
         let root = std::path::Path::new(CGROUP_ROOT);
         let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
@@ -538,7 +540,7 @@ fn start_in_cgroup(
         return Ok(pid);
     }
     let _ = &state;
-    start(program, args, cwd, env, fds)
+    start(program, args, cwd, env, gives_way, fds)
 }
 
 fn start(
@@ -546,6 +548,7 @@ fn start(
     args: &[Vec<u8>],
     cwd: &[u8],
     env: &[(Vec<u8>, Vec<u8>)],
+    gives_way: bool,
     fds: Vec<OwnedFd>,
 ) -> io::Result<Pid> {
     if fds.len() != 3 || !fds.iter().all(wire::is_pipe_or_null) {
@@ -572,7 +575,11 @@ fn start(
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr))
         .process_group(0);
-    let child = command.spawn()?;
+    let child = if gives_way {
+        crate::platform::yielding(|| command.spawn())?
+    } else {
+        command.spawn()?
+    };
     // The supervisor's copies of the descriptors close with `command`.
     drop(command);
     let pid = Pid::from_child(&child);

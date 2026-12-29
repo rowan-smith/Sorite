@@ -856,7 +856,15 @@ impl Supervisor {
         let (mut child, tree) = match owned {
             Some(pair) => pair,
             None => {
-                let mut child = spawn_retrying_busy(&mut command).map_err(not_started)?;
+                #[cfg(unix)]
+                let started = if spec.gives_way {
+                    platform::yielding(|| spawn_retrying_busy(&mut command))
+                } else {
+                    spawn_retrying_busy(&mut command)
+                };
+                #[cfg(not(unix))]
+                let started = spawn_retrying_busy(&mut command);
+                let mut child = started.map_err(not_started)?;
                 match platform::Tree::adopt(&child) {
                     Ok(tree) => {
                         #[cfg(unix)]
@@ -1017,6 +1025,7 @@ impl Supervisor {
             args: spec.args.clone(),
             cwd: spec.cwd.clone(),
             env,
+            gives_way: spec.gives_way,
         };
         let stdio = contained::Stdio3 {
             stdin: child_stdin,

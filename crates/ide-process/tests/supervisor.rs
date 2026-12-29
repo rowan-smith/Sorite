@@ -650,3 +650,26 @@ fn a_tree_that_gives_way_does_so_with_its_descendants() {
     let lower = if cfg!(windows) { "BelowNormal" } else { "10" };
     assert_eq!(started(true), [lower, lower]);
 }
+
+/// What a program starts at once has the lower priority as well. It was
+/// lowered only after the program ran, and missed what was just starting.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tree_gives_way_from_its_first_instant() {
+    let supervisor = Supervisor::new();
+    // Each prints its own nice value; the first ones as early as they can.
+    let script = "nice & nice & nice & nice & nice & nice & nice & nice & wait";
+    for _ in 0..200 {
+        let mut s = ProcessSpec::new("/bin/sh", std::env::temp_dir(), owner())
+            .args(["-c", script])
+            .giving_way(true);
+        s.stdout = OutputMode::Piped;
+        let mut handle = supervisor.spawn(s, None).unwrap();
+        let lines: Vec<String> = BufReader::new(handle.take_stdout().unwrap())
+            .lines()
+            .map(Result::unwrap)
+            .collect();
+        assert!(handle.wait_timeout(WAIT).is_some());
+        assert_eq!(lines, ["10"; 8]);
+    }
+}

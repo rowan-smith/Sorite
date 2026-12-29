@@ -621,6 +621,7 @@ fn the_supervisor_refuses_stale_generations() {
         args: vec![b"sleep".to_vec()],
         cwd: b"/".to_vec(),
         env: Vec::new(),
+        gives_way: false,
     });
     assert!(matches!(recv(), Reply::StartFailed { .. }));
     let _ = child.wait();
@@ -714,6 +715,7 @@ fn supervisor_round_trip(ours: &std::os::unix::net::UnixStream) -> u32 {
         args: vec![b"sleep".to_vec()],
         cwd: b"/".to_vec(),
         env: Vec::new(),
+        gives_way: false,
     }
     .encode()
     .unwrap();
@@ -982,4 +984,27 @@ fn the_spawner_thread_ends_after_the_last_supervisor() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("spawner gone"), "{text}");
+}
+
+/// The same as `a_tree_gives_way_from_its_first_instant`, for an agent's.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agents_tree_gives_way_from_its_first_instant() {
+    configure();
+    let supervisor = Supervisor::new();
+    let script = "nice & nice & nice & nice & nice & nice & nice & nice & wait";
+    for _ in 0..30 {
+        let mut s = ProcessSpec::new("/bin/sh", std::env::temp_dir(), owner())
+            .args(["-c", script])
+            .held_by(AGENT)
+            .giving_way(true);
+        s.stdout = OutputMode::Piped;
+        let mut handle = supervisor.spawn(s, None).unwrap();
+        let lines: Vec<String> = BufReader::new(handle.take_stdout().unwrap())
+            .lines()
+            .map(Result::unwrap)
+            .collect();
+        assert!(handle.wait_timeout(Duration::from_secs(10)).is_some());
+        assert_eq!(lines, ["10"; 8]);
+    }
 }

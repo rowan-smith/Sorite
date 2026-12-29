@@ -50,6 +50,37 @@ mod imp {
         }
     }
 
+    /// Run `start`, which starts a program, so that the program has the
+    /// lower priority from its first instant. [`give_way`] comes after it
+    /// runs and misses what it is just starting. Linux only, where a thread
+    /// has a priority of its own that a program started from it inherits:
+    /// it cannot be raised again, so the thread is for this alone.
+    pub(crate) fn yielding<T: Send>(start: impl FnOnce() -> T + Send) -> T {
+        let mut start = Some(start);
+        #[cfg(target_os = "linux")]
+        {
+            let started = std::thread::scope(|scope| {
+                let start = &mut start;
+                std::thread::Builder::new()
+                    .name("sorite-yielding-start".into())
+                    .spawn_scoped(scope, move || {
+                        let _ = rustix::process::setpriority_process(None, YIELDING);
+                        start.take().map(|start| start())
+                    })
+                    .ok()
+                    .and_then(|thread| match thread.join() {
+                        Ok(started) => started,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    })
+            });
+            if let Some(started) = started {
+                return started;
+            }
+        }
+        // No thread to be had: `give_way` does what it can.
+        start.take().expect("not started")()
+    }
+
     impl Tree {
         pub(crate) fn adopt(child: &Child) -> std::io::Result<Self> {
             if cfg!(target_os = "openbsd") {
@@ -382,8 +413,8 @@ mod imp {
     }
 }
 
-#[cfg(unix)]
-pub(crate) use imp::give_way;
 #[cfg(windows)]
 pub(crate) use imp::spawn_suspended_in_job;
 pub(crate) use imp::{Tree, describe, prepare, wait_then_reap};
+#[cfg(unix)]
+pub(crate) use imp::{give_way, yielding};

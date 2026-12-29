@@ -77,6 +77,7 @@ pub(crate) struct StartRequest {
     pub args: Vec<OsString>,
     pub cwd: PathBuf,
     pub env: Vec<(OsString, OsString)>,
+    pub gives_way: bool,
 }
 
 #[derive(Debug, Default)]
@@ -522,6 +523,7 @@ impl Launch {
                 .iter()
                 .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                 .collect(),
+            gives_way: request.gives_way,
         };
         let fds = [
             stdio.stdin.as_fd(),

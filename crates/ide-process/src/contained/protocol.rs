@@ -8,7 +8,7 @@
 use std::fmt;
 
 /// Protocol version; both sides refuse another.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Largest message body.
 pub const MAX_MESSAGE: usize = 64 * 1024;
 /// Commands Sorite may have outstanding without an acknowledgement.
@@ -46,6 +46,10 @@ pub enum Command {
         args: Vec<Vec<u8>>,
         cwd: Vec<u8>,
         env: Vec<(Vec<u8>, Vec<u8>)>,
+        /// Lower its priority before it runs ([`ProcessSpec::gives_way`]).
+        ///
+        /// [`ProcessSpec::gives_way`]: crate::ProcessSpec::gives_way
+        gives_way: bool,
     },
     /// Stop the tree: polite signal, then kill after `grace_ms`.
     Terminate {
@@ -288,11 +292,13 @@ impl Command {
                 args,
                 cwd,
                 env,
+                gives_way,
             } => {
                 if args.len() > MAX_LIST || env.len() > MAX_LIST {
                     return None;
                 }
                 let mut w = Writer::new(2);
+                w.0.push(u8::from(*gives_way));
                 w.bytes(program);
                 w.list(args);
                 w.bytes(cwd);
@@ -345,6 +351,11 @@ impl Command {
                 sample_ms: r.u32()?,
             },
             2 => {
+                let gives_way = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(DecodeError("not a flag")),
+                };
                 let program = r.bytes()?;
                 let args = r.list()?;
                 let cwd = r.bytes()?;
@@ -357,6 +368,7 @@ impl Command {
                     args,
                     cwd,
                     env,
+                    gives_way,
                 }
             }
             3 => Command::Terminate {
@@ -546,6 +558,7 @@ mod tests {
             args: vec![b"a".to_vec(), Vec::new()],
             cwd: b"/tmp".to_vec(),
             env: vec![(b"K".to_vec(), b"V".to_vec())],
+            gives_way: true,
         });
         round_command(Command::Terminate {
             seq: 1,
@@ -597,6 +610,7 @@ mod tests {
             args: Vec::new(),
             cwd: Vec::new(),
             env: Vec::new(),
+            gives_way: false,
         };
         assert!(big.encode().is_none());
         assert!(body_len([0, 0, 0, 0]).is_err());
@@ -613,7 +627,7 @@ mod tests {
         assert!(Command::decode(&trailing).is_err());
         assert!(Command::decode(&[200]).is_err());
         // A list longer than the bound is refused before it is read.
-        let mut body = vec![2u8];
+        let mut body = vec![2u8, 0];
         body.extend_from_slice(&0u32.to_le_bytes());
         body.extend_from_slice(&(MAX_LIST as u32 + 1).to_le_bytes());
         assert_eq!(Command::decode(&body), Err(DecodeError("list too long")));

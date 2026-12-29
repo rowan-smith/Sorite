@@ -1402,7 +1402,7 @@ Tested with a real engine by killing a real process (`what_a_killed_sorite_left_
 
 ### Tests that failed once {#p4h-014-once}
 
-None of these was explained when it happened, and none has been seen since. No limit was changed. The manual job "Reliability" runs them many times over on each system ([`repeat.py`](https://github.com/rowan-smith/Sorite/blob/main/tools/ci/repeat.py)).
+None of these was explained when it happened. No limit was changed. **What did not fail again stays unexplained**: hundreds of passes make it rare, not solved. The manual job "Reliability" runs them many times over on each system ([`repeat.py`](https://github.com/rowan-smith/Sorite/blob/main/tools/ci/repeat.py)).
 
 | Test | Where | Repeated |
 |---|---|---|
@@ -1410,6 +1410,7 @@ None of these was explained when it happened, and none has been seen since. No l
 | `an_agents_build_is_approved_from_the_agents_window` | Windows | 0 of 60 failed on Windows, Linux and macOS (run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)), and again on Windows after the correction below |
 | Hostile messages to the WebView host (limit 20 s) | macOS | 0 of 200 failed (2.0 to 5.7 s each, run [52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711)). Linux and Windows 0 of 200 as well (run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812)) |
 | Two of four WebKit helpers left after the window closed | macOS | 0 of 25 failed (4.1 to 7.0 s each, same run). Linux and Windows 0 of 25 |
+| The WebView window check ended with status 1 at its last step ([before](./phase-4-validation.md#p4-041)) | Linux | 0 of 25 failed twice (12.8 to 31.5 s each, runs [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812) and [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)) |
 | WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
 | AI workbench first opened after 57.8 ms (limit 50) | Windows | Not repeated. The test says which part took how long |
 
@@ -1427,17 +1428,21 @@ On Windows Sorite starts a program paused, puts it into its job and then lets it
 
 Closing now starts nothing more and waits for starts in progress, for at most five seconds (`Supervisor::close`). Programs that run already are treated as before. The test `a_program_that_ends_while_it_starts_others_leaves_none_behind` ends a program 20 times while eight threads start others. A crash can still leave one paused program behind, which has run nothing.
 
-**On Windows the same 100 passes then left nothing behind** (run [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970) on `cd52e6ee`, 1.3 to 2.0 s each; before, the slowest took 19.8 s).
+Before the correction, a second run ([52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711)) left one behind in 9 of 100 passes. **With it, the same 100 passes left nothing behind** (run [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970) on `cd52e6ee`, 1.3 to 2.0 s each; before, the slowest took 19.8 s).
 
 The same was seen once with another program: in run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659) a paused `clangd --version` stayed behind in 1 of 200 passes of the hostile messages on Windows. The WebView window ends its session before it exits, so the correction covers it. The test did not, and now does.
 
 Whether this is also why `the_branch_selector_follows_the_repository` failed once before is not known: the branch selector's failure was another one, a `git checkout` that ended with an error.
 
+### Giving way from the first instant {#p4h-014-priority}
+
+`a_tree_that_gives_way_does_so_with_its_descendants` failed once on Linux (run [52559239977](https://github.com/rowan-smith/Sorite/actions/runs/52559239977)): the program had the lower priority, one it had started had not. **A fault of Sorite.** A build gives way to the editor ([P4H-010](#p4h-010)), and its priority was lowered just after it ran; what it was starting at that moment was missed and kept normal priority. The old test did not fail in 1,232 passes here. The new one starts eight programs at once, and without the correction failed at its first try, three times of three.
+
+On Linux the program is now started by a thread that has the lower priority, and inherits it (`platform::yielding`); the same for the programs of agents, `an_agents_tree_gives_way_from_its_first_instant`. On macOS a thread has no such priority of its own: the short gap stays there. Windows sets it before the program runs.
+
 ### Long sessions {#p4h-014-long}
 
-**The first four-hour sessions of the core do not count.** They ran in the same job, so without a language server, and ended red with "the language server was given up". What they did show, on Linux, over 192,399 rounds: private memory 15.2 MiB early and 15.5 late, 16 open files and 17 threads throughout, no program left. The test now refuses to start without the server. Repeated sessions are running.
-
-Not finished: sessions of eight hours before and after the correction below are running.
+The figures of the long sessions follow when the last of them has ended.
 
 **What grew.** Private memory rose the whole time: by about 4 MiB in the first hour, 5.5 MiB in three. A second session recorded every allocation (heaptrack, a build with the C library's allocator) and was stopped after 15 rounds and again, in a twin, after 76. Memory really in use was 72.8 and 73.5 MB. Most of the difference were logs that keep their latest lines up to a limit, and the audit list. The first reading of it, "no leak", was wrong: the largest single entry, 0.2 MB, was a table of the window toolkit that never gets smaller.
 
