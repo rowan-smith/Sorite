@@ -1851,3 +1851,59 @@ fn the_minimap_is_off_by_default_and_scrolls_when_on() {
     frames(&mut h, 3);
     assert!(top(&h) > 100, "scrolled to the clicked part: {}", top(&h));
 }
+
+/// What the window toolkit remembers: the controls that could take the
+/// keyboard, the areas, and the entries of its table.
+fn remembered(h: &Harness<'static, SoriteApp>) -> (usize, usize, usize) {
+    let (text, entries) = h.ctx.memory(|m| (format!("{m:?}"), m.data.len()));
+    let within = |name: &str| {
+        let rest = &text[text.find(name).expect("egui names it so")..];
+        let mut depth = 0i32;
+        let mut keys = 0;
+        for c in rest[name.len() - 1..].chars() {
+            match c {
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                ':' if depth == 1 => keys += 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        keys
+    };
+    (
+        within("focus_widgets_cache: {"),
+        within("areas: {"),
+        entries,
+    )
+}
+
+#[test]
+fn closed_files_leave_nothing_behind_in_the_window() {
+    let (dir, mut h) = editor_with("one\ntwo\n", "");
+    let root = dir.path().join("project");
+    let files: Vec<PathBuf> = (0..12).map(|i| root.join(format!("f{i:02}.rs"))).collect();
+    for file in &files {
+        fs::write(file, "fn main() {}\n").unwrap();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        for file in &files {
+            h.state_mut().open_file(file);
+            let ending = file.file_name().unwrap().to_owned();
+            wait_until(&mut h, "the file to open", |app| {
+                active_path(app).is_some_and(|p| p.file_name() == Some(&ending))
+            });
+        }
+        for _ in &files {
+            let id = doc_id(&h);
+            h.state_mut().close_document(id, true);
+            frames(&mut h, 2);
+        }
+        seen.push(remembered(&h));
+    }
+    // The first round may still add what is made once.
+    assert!(seen[1..].iter().all(|r| *r == seen[1]), "{seen:?}");
+}

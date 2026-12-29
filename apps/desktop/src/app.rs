@@ -483,6 +483,7 @@ fn project_folder(id: &str) -> String {
 impl SoriteApp {
     pub fn new(cc: &eframe::CreationContext<'_>, mut args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
+        crate::focus_ids::install(&ctx);
         let mut installed_fonts = style::InstalledFonts::default();
         match crate::symbol_font() {
             Some((font, bytes)) => {

@@ -12,6 +12,7 @@ mod crash;
 mod debug_ui;
 mod editor_host;
 mod explorer;
+mod focus_ids;
 mod frameworks_ui;
 mod gallery;
 mod hierarchy_ui;
