@@ -82,7 +82,7 @@ flowchart LR
 | Waiting calls for each extension | 16 | The new call is refused as busy; nobody waits |
 | Length of a call | 5 s, or less if the caller says so | The process is ended; it cannot be trusted to stop itself |
 | Requests to Sorite during one call | 1,000 | The extension is ended |
-| Memory of the extension | 128 MiB; a manifest may ask for up to 256 | The runtime refuses more; the whole process is watched as well |
+| Memory of the extension | 128 MiB; a manifest may ask for less | The runtime refuses more; the whole process is watched as well |
 | Processor time | One core, and 10 s in any minute | Told once, then stopped until the next start |
 | Items in an answer | 10,000 | Cut, and the answer says so |
 | Text about its own faults | 64 KiB, the latest | Older text goes |
@@ -164,7 +164,7 @@ A fifth would come with Windows: calls that put the process into an AppContainer
 ## Order of work, once a route is chosen {#order}
 
 1. Host program and worker in the product, behind a switch that release builds do not have; the hostile suite in required CI on all three systems. **Built with EM-016B.**
-2. The four first calls, bound to permissions (**built with EM-016B**); accounting for each extension in the manager (EM-017).
+2. The four first calls, bound to permissions (**built with EM-016B**); accounting for each extension in the manager (**built with EM-017**).
 3. The second layer: Linux first (**built with EM-016C**), then the request for Windows, then macOS with signing.
 4. An independent security review (**for Linux with EM-016C**).
 5. **Owner decision** to switch it on, for each platform.

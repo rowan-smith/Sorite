@@ -79,7 +79,7 @@ const MAX_WHY: usize = 4 * 1024;
 
 /// Text from outside, to be shown: nothing in it may act on what shows it,
 /// or make it read in another order than it is written.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let end = text.floor_char_boundary(text.len().min(MAX_WHY));
     let shown = text[..end].chars().map(|c| match c {
         '\n' | '\t' => c,
@@ -276,6 +276,8 @@ pub struct Status {
     pub starts: u64,
     pub calls: u64,
     pub last_failure: Option<Failure>,
+    /// Why it is not started again until it is turned off and on.
+    pub off: Option<String>,
 }
 
 /// A line of an extension's record.
@@ -410,6 +412,12 @@ impl Extension {
             drop(active.jobs);
             let _ = active.thread.join();
         }
+    }
+
+    /// Whether nothing of it is left after [`Self::turn_off`]: its thread
+    /// ends last, after the process.
+    pub fn is_gone(&self) -> bool {
+        self.active.is_none() && Arc::strong_count(&self.start) == 1
     }
 
     pub fn status(&self) -> Status {

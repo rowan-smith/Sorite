@@ -555,6 +555,43 @@ fn faults_without_an_end_are_stopped() {
     c.works();
 }
 
+/// EM-017: turned off in the middle of anything it can do, it is gone, and
+/// the memory it had with it.
+#[test]
+fn turned_off_in_the_middle_of_anything_it_is_gone() {
+    let id = json!({"id": 1, "answer": false, "path": "a"});
+    for what in [
+        "loop",
+        "memory",
+        "flood",
+        "flood-log",
+        "flood-faults",
+        "deaf",
+        "read",
+    ] {
+        for wait in [0, 3, 30] {
+            let mut c = case(limits());
+            c.works();
+            let pid = c.extension.status().process.unwrap();
+            c.ask(what, id.clone(), SOON);
+            c.ask("echo", json!({"text": "x".repeat(900_000)}), SOON);
+            std::thread::sleep(Duration::from_millis(wait));
+            assert!(!c.extension.is_gone());
+            c.extension.turn_off();
+            let until = Instant::now() + SOON;
+            while !c.extension.is_gone() {
+                assert!(Instant::now() < until, "{what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(c.supervisor.live().is_empty(), "{what}");
+            assert_eq!(c.extension.status().process, None, "{what}");
+            #[cfg(target_os = "linux")]
+            assert!(!Path::new(&format!("/proc/{pid}")).exists(), "{what}");
+            let _ = pid;
+        }
+    }
+}
+
 /// What it says about itself is text and nothing else.
 #[test]
 fn its_words_cannot_act_or_pass_for_sorites() {

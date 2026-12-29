@@ -50,6 +50,8 @@ pub enum OperationKind {
     AiRequest,
     /// An operation on a service it declares (DS-002).
     Service,
+    /// A call of its own code (EM-017).
+    Code,
 }
 
 impl OperationKind {
@@ -61,6 +63,7 @@ impl OperationKind {
             Self::Vcs => "version control operation",
             Self::AiRequest => "AI request",
             Self::Service => "service operation",
+            Self::Code => "call of its code",
         }
     }
 }
@@ -241,6 +244,7 @@ impl Ide {
                 self.close_refactoring();
             }
         }
+        self.end_outdated_modules();
         // 3. Unregister, stop unused servers, release, invalidate.
         self.persist_settings();
         self.extensions_changed();
@@ -384,6 +388,16 @@ impl Ide {
                     extension: extension.to_owned(),
                 }),
         );
+        out.extend(
+            self.module_calls(extension)
+                .into_iter()
+                .map(|(id, title)| OwnedOperation {
+                    kind: OperationKind::Code,
+                    id,
+                    title,
+                    extension: extension.to_owned(),
+                }),
+        );
         if let Some(service) = self.ai.as_deref().and_then(|ai| ai.service()) {
             for kind in self.ai_kinds_of(extension) {
                 out.extend(
@@ -453,6 +467,9 @@ impl Ide {
                 "{sessions} debug session{}",
                 if sessions == 1 { "" } else { "s" }
             ));
+        }
+        if self.module_live(extension) {
+            parts.push("its code".to_owned());
         }
         parts.join(", ")
     }

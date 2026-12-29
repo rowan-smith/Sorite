@@ -7,7 +7,9 @@
 //! - `network` holds one line per outbound request (PF-012): purpose,
 //!   caller, host, bytes and outcome, never a body or a credential;
 //! - `services/<connection>/<number>` holds a stream of a service's
-//!   resource (DS-003), as it is followed. It goes with its connection.
+//!   resource (DS-003), as it is followed. It goes with its connection;
+//! - `extension/<id>` holds what commands that call an extension's code
+//!   answered (EM-017).
 //!
 //! An [`OutputLine`] is one message with one level and time; a message that
 //! spans several lines (a compiler error with context) stays one entry, so
@@ -53,6 +55,8 @@ pub enum OutputKind {
     Network,
     /// A stream of a service's resource (DS-003).
     Service,
+    /// What the code of an extension answered (EM-017).
+    Extension,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,6 +381,24 @@ impl Ide {
             level,
             notice.text(),
         );
+    }
+
+    /// What the code of extension `id` answered, below a line that says
+    /// that these are its words (EM-017).
+    #[cfg(feature = "extension-modules")]
+    pub(crate) fn log_extension(&mut self, id: &str, name: &str, words: &[String], more: usize) {
+        let channel = format!("extension/{id}");
+        let mut line = |level, text: &str| {
+            self.log_output(&channel, name, OutputKind::Extension, level, text);
+        };
+        line(OutputLevel::Log, "Sorite: the extension says:");
+        for text in words {
+            line(OutputLevel::Info, text);
+        }
+        if more > 0 {
+            let text = format!("Sorite: {more} more results are not shown");
+            line(OutputLevel::Log, &text);
+        }
     }
 
     /// A language server's log line, in `language/<server id>`.

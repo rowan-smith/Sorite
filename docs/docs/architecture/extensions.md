@@ -58,7 +58,7 @@ Tier 0 extensions run no code, so today a grant only decides whether the extensi
 ## Manifest reference {#manifest-reference}
 
 ```toml
-manifest_version = 5                # required: 1 to 6
+manifest_version = 5                # required: 1 to 7
 id = "example.todo"                 # required, publisher.name
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
@@ -88,6 +88,11 @@ platforms = ["linux", "macos"]      # omit for all; elsewhere: Incompatible
 api = "^0.1"                        # required: semver range of the extension API (0.1.0)
 runs_on = "ui"                      # ui | workspace (with a remote workspace)
 
+[code]                              # format 7, experimental: no released Sorite runs any
+kind = "module"                     # a WebAssembly module that answers calls
+file = "todo.wasm"                  # beside this manifest
+sha256 = "…"                        # of that file, 64 lower-case hexadecimal digits
+
 [limits]                            # requested; the host lowers them to its maximum
 memory_mib = 128                    # host maximum 512
 call_timeout_ms = 2000              # host maximum 30 000
@@ -101,7 +106,7 @@ languages = ["*"]                   # language ids or "*"
 [[contributes.commands]]            # appear in the command palette
 id = "insert-todo"
 title = "Insert TODO Comment"
-action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }
+action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }, { call = "count" } (format 7)
 description = "Insert a TODO marker"
 category = "Edit"
 icon = "edit"

@@ -236,11 +236,11 @@ fn a_newer_package_or_manifest_format_is_named() {
     assert!(why(read(&path)).contains("package format 2"));
     // Whatever shape a later format gives a key this build knows.
     let newer = MANIFEST
-        .replace("manifest_version = 5", "manifest_version = 7")
+        .replace("manifest_version = 5", "manifest_version = 8")
         .replace("name = \"Lines\"", "name = { en = \"Lines\" }");
     let path = f.archive(&[("extension.toml", newer.as_bytes())]);
     let message = why(read(&path));
-    assert!(message.contains("versions 1 to 6"), "{message}");
+    assert!(message.contains("versions 1 to 7"), "{message}");
 }
 
 #[test]

@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["manifest_version", "id", "name", "version"],
   "properties": {
-    "manifest_version": {"type": "integer", "enum": [1, 2, 3, 4, 5, 6], "description": "Manifest format version; 6 is current, 5 is enough without icon packs."},
+    "manifest_version": {"type": "integer", "enum": [1, 2, 3, 4, 5, 6, 7], "description": "Manifest format version; 7 is current, 6 is enough without code, 5 without icon packs."},
     "id": {"$ref": "#/definitions/extensionId", "description": "`publisher.name`, such as `acme.todo-marks`. `sorite.*` is reserved for Sorite's own extensions."},
     "name": {"type": "string", "minLength": 1, "maxLength": 1024},
     "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "description": "Semantic version of the extension."},
@@ -86,6 +86,17 @@
     "license": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Format 5: SPDX licence expression, such as `MIT OR Apache-2.0`; `NOASSERTION` and `LicenseRef-` are allowed."},
     "repository": {"$ref": "#/definitions/httpsUrl", "description": "Format 5: source repository, shown and never fetched."},
     "homepage": {"$ref": "#/definitions/httpsUrl", "description": "Format 5: home page, shown and never fetched."},
+    "code": {
+      "type": "object",
+      "description": "Format 7, experimental: code of the extension's own. No released Sorite runs any.",
+      "additionalProperties": false,
+      "required": ["kind", "file", "sha256"],
+      "properties": {
+        "kind": {"enum": ["module"], "description": "A WebAssembly module that answers calls."},
+        "file": {"type": "string", "pattern": "^[^/\\\\]+$", "description": "The file, beside this manifest."},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The file's SHA-256 in lower-case hexadecimal digits."}
+      }
+    },
     "compatibility": {
       "type": "object",
       "additionalProperties": false,
@@ -186,7 +197,7 @@
             "properties": {
               "id": {"$ref": "#/definitions/localId"},
               "title": {"type": "string", "minLength": 1, "maxLength": 300},
-              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}, "open_view": {"$ref": "#/definitions/localId", "description": "Format 6: show a view of this extension."}, "open_tab": {"$ref": "#/definitions/localId", "description": "Format 6: open a tab of this extension."}}},
+              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}, "open_view": {"$ref": "#/definitions/localId", "description": "Format 6: show a view of this extension."}, "open_tab": {"$ref": "#/definitions/localId", "description": "Format 6: open a tab of this extension."}, "call": {"$ref": "#/definitions/localId", "description": "Format 7: call the code of this extension by this name."}}},
               "description": {"type": "string", "maxLength": 300},
               "category": {"type": "string", "maxLength": 32},
               "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
@@ -295,7 +306,11 @@
               "editor": {"$ref": "#/definitions/colours"},
               "syntax": {"$ref": "#/definitions/colours"},
               "workbench": {
-                "allOf": [{"$ref": "#/definitions/colours"}],
+                "allOf": [
+    {
+      "if": {"properties": {"manifest_version": {"maximum": 6}}},
+      "then": {"properties": {"code": {"not": {}}, "contributes": {"properties": {"commands": {"items": {"properties": {"action": {"properties": {"call": {"not": {}}}}}}}}}}}
+    },{"$ref": "#/definitions/colours"}],
                 "description": "Colours of the window by role. Trust, permission and approval prompts always keep Sorite's own colours. Only `hover` may be translucent.",
                 "propertyNames": {"enum": ["panel", "toolbar", "rail", "status", "border", "text", "text_muted", "text_strong", "accent", "on_accent", "selection", "success", "warning", "error", "hover", "pressed", "focus_ring", "disabled", "badge", "input", "tone_green", "tone_blue", "tone_yellow", "tone_orange", "tone_purple", "tone_red", "tone_teal"]}
               }

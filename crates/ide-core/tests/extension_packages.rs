@@ -352,7 +352,7 @@ fn every_supported_manifest_format_installs() {
         };
         let source = f.source(&format!("f{format}"), &text);
         let (report, passed) = pack_report(&source, f.dir.path());
-        assert_eq!(passed, (1..=6).contains(&format), "{format}: {report}");
+        assert_eq!(passed, (1..=7).contains(&format), "{format}: {report}");
         if passed {
             let path = f
                 .dir
@@ -366,7 +366,7 @@ fn every_supported_manifest_format_installs() {
                     .is_enabled()
             );
         } else {
-            assert!(report.contains("versions 1 to 6"), "{report}");
+            assert!(report.contains("versions 1 to 7"), "{report}");
         }
     }
 }

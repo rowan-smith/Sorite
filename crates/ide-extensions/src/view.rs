@@ -228,6 +228,8 @@ pub struct ExtensionDetails {
     pub conflicts: Vec<String>,
     /// `(kind, count)` for each contribution kind it has.
     pub contributions: Vec<(&'static str, usize)>,
+    /// It has code of its own.
+    pub has_code: bool,
     /// Requested permissions with the reasons the manifest gives.
     pub permissions: Vec<(String, String)>,
     /// What is granted, per workspace key (the open workspace first).
@@ -344,6 +346,7 @@ impl ExtensionDetails {
             dependents,
             conflicts: manifest.map_or_else(Vec::new, |m| m.conflicts.clone()),
             contributions,
+            has_code: manifest.is_some_and(|m| m.code.is_some()),
             permissions,
             granted,
             origin,

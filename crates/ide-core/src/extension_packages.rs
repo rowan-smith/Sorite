@@ -43,6 +43,8 @@ pub struct PackageReview {
     pub permissions: Vec<PermissionRequest>,
     /// Programs on this computer it would start, by tool name.
     pub programs: Vec<String>,
+    /// It has code of its own (EM-017).
+    pub has_code: bool,
     /// Extensions it needs that are not enabled now, with the versions.
     pub missing: Vec<String>,
     /// Problems accepted in its manifest.
@@ -541,6 +543,7 @@ impl Ide {
             contributions: contributed(m),
             permissions: m.permissions.clone(),
             programs: programs.into_iter().collect(),
+            has_code: m.code.is_some(),
             missing,
             notes: package.notes.clone(),
             replaces: None,

@@ -240,6 +240,7 @@ impl Worker {
             == Decision::GiveUp
         {
             self.off = Some(why.to_string());
+            lock(&self.shared).status.off = Some(why.to_string());
         }
     }
 

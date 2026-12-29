@@ -10,9 +10,13 @@ use std::time::{Duration, Instant};
 use ide_core::access::CancelToken;
 use ide_core::config::ConfigPaths;
 use ide_core::contracts::wire::CallerRecord;
-use ide_core::extension_disable::DisableChoice;
+use ide_core::documents::DocumentId;
+use ide_core::extension_diagnostics::ExtensionCode;
+use ide_core::extension_disable::{DisableChoice, DisableOutcome, OperationKind};
 use ide_core::extension_modules::{Answer, Limits, ModuleCall};
-use ide_core::extensions::package;
+use ide_core::extensions::history::EventKind;
+use ide_core::extensions::{ExtensionSource, ExtensionState, package};
+use ide_core::resource_monitor::ResourceKind;
 use ide_core::transaction::ProposalSource;
 use ide_core::{Ide, IdeOptions};
 use serde_json::{Value, json};
@@ -59,17 +63,17 @@ fn fixture(permissions: &[&str]) -> Fixture {
     ide.set_workspace_trust(true).unwrap();
     ide.set_workspace_sharing(true).unwrap();
     let mut f = Fixture { dir, root, ide };
-    f.install(permissions);
-    let module = base.join("module");
-    std::fs::write(&module, "code").unwrap();
     f.ide.set_extension_program(stand_in(), Limits::default());
-    f.ide
-        .set_extension_module(ID, module, Sha256::digest("code").into());
+    f.install(permissions);
     f
 }
 
 impl Fixture {
     fn install(&mut self, permissions: &[&str]) {
+        self.install_code("code", permissions, "");
+    }
+
+    fn install_code(&mut self, code: &str, permissions: &[&str], limits: &str) {
         let folder = self.dir.path().join("package");
         std::fs::create_dir_all(&folder).unwrap();
         let asked: String = permissions
@@ -79,10 +83,34 @@ impl Fixture {
         std::fs::write(
             folder.join("extension.toml"),
             format!(
-                "manifest_version = 6\nid = \"{ID}\"\nname = \"With Code\"\nversion = \"1.0.0\"\npublisher = \"example\"\ndescription = \"A test.\"\nlicense = \"MIT\"\n\n[host]\napi = \"^0.1\"\n{asked}\n[[contributes.commands]]\nid = \"x\"\ntitle = \"X\"\naction = {{ insert_text = \"x\" }}\n"
+                r#"manifest_version = 7
+id = "{ID}"
+name = "With Code"
+version = "1.0.0"
+publisher = "example"
+description = "A test."
+license = "MIT"
+
+[host]
+api = "^0.1"
+
+[code]
+kind = "module"
+file = "module"
+sha256 = "{:x}"
+{limits}
+{asked}
+{}"#,
+                Sha256::digest(code),
+                ["echo", "ask", "fails", "wait"]
+                    .map(|name| format!(
+                        "[[contributes.commands]]\nid = \"{name}\"\ntitle = \"Call {name}\"\naction = {{ call = \"{name}\" }}\n"
+                    ))
+                    .concat(),
             ),
         )
         .unwrap();
+        std::fs::write(folder.join("module"), code).unwrap();
         let out = tempfile::tempdir_in(self.dir.path()).unwrap();
         let (path, _) = package::build(&folder, out.path()).unwrap();
         self.ide.check_extension_package(&path).unwrap();
@@ -140,6 +168,26 @@ impl Fixture {
         self.ask(json!({"what": "read", "path": path}))
     }
 
+    fn code(&self) -> ExtensionCode {
+        self.ide.extension_diagnostics(ID).unwrap().code.unwrap()
+    }
+
+    /// What its channel in Output got from the command `name`.
+    fn command(&mut self, name: &str, active: Option<DocumentId>) -> Vec<String> {
+        let channel = format!("extension/{ID}");
+        let lines = |ide: &Ide, after| ide.output_since(&channel, after, 100).map(|p| p.lines);
+        let before = lines(&self.ide, 0).and_then(|l| l.last().map(|l| l.seq));
+        let before = before.unwrap_or(0);
+        let id = format!("{ID}/{name}");
+        self.ide.execute_command(&id, active).unwrap();
+        let mut said = Vec::new();
+        self.until("its words", |ide| {
+            said = lines(ide, before).unwrap_or_default();
+            !said.is_empty()
+        });
+        said.into_iter().map(|l| l.text).collect()
+    }
+
     fn gone(&mut self) {
         self.until("its process ends", |ide| ide.extension_processes() == 0);
     }
@@ -181,10 +229,7 @@ fn it_gets_what_its_permissions_allow() {
 #[test]
 fn nothing_runs_where_the_system_does_not_hold_it() {
     let mut f = fixture(ALL);
-    let module = f.dir.path().join("module");
-    std::fs::write(&module, "not held").unwrap();
-    let digest = Sha256::digest("not held").into();
-    f.ide.set_extension_module(ID, module, digest);
+    f.install_code("not held", ALL, "");
     let why = f.read("src/a.rs").unwrap_err();
     assert!(why.contains("cannot run on this system"), "{why}");
     f.gone();
@@ -369,9 +414,181 @@ fn without_a_program_or_code_there_is_nothing() {
             .is_err()
     );
     // Another file in its place does not start.
-    std::fs::write(f.dir.path().join("module"), "other code").unwrap();
+    let record = f.ide.extensions().get(ID).unwrap();
+    let ExtensionSource::User(folder) = &record.source else {
+        panic!("{:?}", record.source);
+    };
+    std::fs::write(folder.join("module"), "other code").unwrap();
     let call = f.start("echo", Value::Null).unwrap();
     let why = f.end(call).unwrap_err();
     assert!(why.contains("changed since it was installed"), "{why}");
     assert_eq!(f.ide.extension_processes(), 0);
+}
+
+/// EM-017: a disabled extension holds no memory in the runtime. It is
+/// shown as stopping until its process is gone.
+#[test]
+fn turned_off_it_is_gone() {
+    let mut f = fixture(ALL);
+    let call = f.start("wait", Value::Null).unwrap();
+    f.until("its process", |ide| ide.extension_processes() == 1);
+    let plan = f.ide.extension_disable_plan(ID).unwrap();
+    assert_eq!(plan.operations.len(), 1, "{plan:?}");
+    assert_eq!(plan.operations[0].kind, OperationKind::Code);
+    assert_eq!(plan.operations[0].title, "wait");
+    let choice = DisableChoice {
+        disable_dependents: false,
+        stop_operations: true,
+    };
+    match f.ide.disable_extension(ID, choice).unwrap() {
+        DisableOutcome::Stopping(what) => {
+            assert!(what.contains("its code"), "{what}");
+            let on = f.ide.set_extension_enabled(ID, true);
+            assert!(on.is_err(), "while it stops");
+        }
+        // It ended while the settings were written.
+        DisableOutcome::Disabled => assert_eq!(f.ide.extension_processes(), 0),
+        other => panic!("{other:?}"),
+    }
+    f.end(call).unwrap_err();
+    f.until("the end of it", |ide| {
+        ide.extensions().get(ID).unwrap().teardown.is_none()
+    });
+    assert_eq!(f.ide.extension_processes(), 0);
+    // On again, it starts with a call and not before.
+    f.ide.set_extension_enabled(ID, true).unwrap();
+    let code = |ide: &Ide| ide.extension_diagnostics(ID).unwrap().code.unwrap();
+    assert_eq!(code(&f.ide), ExtensionCode::default());
+    f.read("src/a.rs").unwrap();
+    assert!(code(&f.ide).running);
+    // Removed, nothing of it stays either.
+    f.ide.remove_extension(ID, choice).unwrap();
+    f.until("its removal", |ide| ide.extensions().get(ID).is_none());
+    f.gone();
+}
+
+/// Its process, calls and failures are its own in the manager, and its
+/// words are never taken for Sorite's.
+#[test]
+fn the_manager_shows_what_it_does() {
+    let mut f = fixture(ALL);
+    f.read("src/a.rs").unwrap();
+    let d = f.ide.extension_diagnostics(ID).unwrap();
+    assert_eq!(d.processes_running, 1);
+    assert_eq!(d.processes[0].kind, ResourceKind::Extension);
+    assert_eq!(d.processes[0].label, "With Code");
+    assert!(d.processes[0].shared_with.is_empty());
+    let code = d.code.unwrap();
+    assert_eq!((code.running, code.starts, code.calls), (true, 1, 1));
+    let call = f.start("no such", Value::Null).unwrap();
+    f.end(call).unwrap_err();
+    let d = f.ide.extension_diagnostics(ID).unwrap();
+    let last = &d.history[0];
+    assert_eq!(last.kind, EventKind::Error);
+    assert_eq!(
+        last.reason,
+        "its code: the extension answered with an error"
+    );
+}
+
+/// Failing again and again it stays off, and says so, until the person
+/// turns it off and on.
+#[test]
+fn what_cannot_start_stays_off() {
+    let mut f = fixture(ALL);
+    f.install_code("not held", ALL, "");
+    let mut why = String::new();
+    for _ in 0..12 {
+        why = f.read("src/a.rs").unwrap_err();
+        if f.code().stays_off.is_some() {
+            break;
+        }
+    }
+    let code = f.code();
+    let off = code.stays_off.expect(&why);
+    assert!(off.contains("cannot run on this system"), "{off}");
+    assert!(!code.running);
+    assert!(code.record.iter().any(|(sorite, _)| *sorite));
+    f.ide
+        .disable_extension(ID, DisableChoice::default())
+        .unwrap();
+    f.until("the end of it", |ide| {
+        ide.extensions().get(ID).unwrap().teardown.is_none()
+    });
+    f.ide.set_extension_enabled(ID, true).unwrap();
+    assert_eq!(f.code().stays_off, None);
+}
+
+#[test]
+fn a_command_calls_its_code_and_shows_its_words() {
+    let mut f = fixture(ALL);
+    let doc = f.ide.open_file(&f.root.join("src/a.rs")).unwrap();
+    f.until("the document", |ide| ide.document(doc).is_some());
+    let secret = f.ide.open_file(&f.root.join(".env")).unwrap();
+    f.until("the document", |ide| ide.document(secret).is_some());
+    for (active, told) in [
+        (Some(doc), r#"{"line":1,"path":"src/a.rs"}"#),
+        // The name of a file that may not leave is not told either.
+        (Some(secret), "null"),
+        (None, "null"),
+    ] {
+        assert_eq!(
+            f.command("echo", active),
+            ["Sorite: the extension says:", told]
+        );
+    }
+    let said = f.command("fails", None);
+    assert_eq!(said[0], "Sorite: the extension says:");
+    assert!(said[1].contains("no such call"), "{said:?}");
+    f.until("the notice", |ide| {
+        let notices = ide.output_since("notices", 0, 100).unwrap();
+        notices
+            .lines
+            .last()
+            .is_some_and(|l| l.text == "With Code: the extension answered with an error")
+    });
+
+    // Without the permission it is told no place.
+    let mut f = fixture(&[]);
+    let doc = f.ide.open_file(&f.root.join("src/a.rs")).unwrap();
+    f.until("the document", |ide| ide.document(doc).is_some());
+    assert_eq!(f.command("echo", Some(doc))[1], "null");
+}
+
+/// A manifest lowers the limits and never raises them.
+#[test]
+fn its_manifest_can_only_ask_for_less() {
+    let mut f = fixture(ALL);
+    f.install_code("code", ALL, "[limits]\ncall_timeout_ms = 300\n");
+    let asked = Instant::now();
+    let call = f.start("wait", Value::Null).unwrap();
+    let why = f.end(call).unwrap_err();
+    assert!(why.contains("took too long"), "{why}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
+    f.install_code("code", ALL, "[limits]\nmemory_mib = 512\n");
+    f.read("src/a.rs").unwrap();
+}
+
+#[test]
+fn where_no_code_runs_it_is_incompatible() {
+    let mut f = fixture(ALL);
+    let config = f.dir.path().join("config");
+    let config = ide_core::workspace::canonicalize(&config).unwrap();
+    f.ide.shutdown();
+    let mut plain = Ide::new(IdeOptions::new(ConfigPaths::at(config)));
+    plain.open_workspace(&f.root).unwrap();
+    let record = plain.extensions().get(ID).unwrap();
+    assert!(
+        matches!(&record.state, ExtensionState::Incompatible(why) if why.contains("code")),
+        "{:?}",
+        record.state
+    );
+    let echo = format!("{ID}/echo");
+    plain.execute_command(&echo, None).unwrap_err();
+    plain.set_extension_program(stand_in(), Limits::default());
+    assert!(plain.extensions().get(ID).unwrap().is_enabled());
 }

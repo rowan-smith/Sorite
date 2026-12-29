@@ -105,6 +105,12 @@ fn install_text(review: &PackageReview, plan: Option<&DisablePlan>) -> PackagePr
             review.programs.clone(),
         ));
     }
+    if review.has_code {
+        sections.push((
+            "Code of its own".into(),
+            vec![super::extensions::HAS_CODE.to_owned()],
+        ));
+    }
     if !review.missing.is_empty() {
         sections.push(("Needs, but not enabled here".into(), review.missing.clone()));
     }

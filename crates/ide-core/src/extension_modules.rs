@@ -22,12 +22,15 @@ use ide_contracts::{
 };
 use ide_extension_channel::Ask;
 pub use ide_extension_channel::{Answer, Item};
-use ide_extension_worker::{Event, Extension, Failure, Question, Slots, Start, Ticket, Usage};
+use ide_extension_worker::{
+    Event, Extension, Failure, Question, Slots, Start, Ticket, Usage, plain,
+};
 pub use ide_extension_worker::{Limits, Line, Status};
 use serde_json::{Value, json};
 
 use super::Ide;
 use crate::documents::DocumentId;
+use crate::extension_diagnostics::{ExtensionCode, MAX_CODE_LINES};
 use crate::shared_ids::CallTicket;
 use crate::trust::Permission;
 
@@ -43,6 +46,24 @@ const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
 const ASK_LIMIT: Duration = Duration::from_secs(5);
 /// Lines of a file for one request.
 const MAX_LINES: u32 = 2_000;
+
+/// Results of one answer in the Output view.
+const MAX_SHOWN: usize = 1_000;
+
+/// One result as a line. A path is shown only when it names a place in a
+/// folder; nothing here opens it.
+fn shown_item(item: &Item) -> String {
+    let text = plain(&item.text).replace('\n', " ");
+    let path = item.path.as_deref().filter(|p| {
+        ide_contracts::RelPath::parse(p).is_ok_and(|r| !r.is_root()) && plain(p) == **p
+    });
+    match (path, item.line) {
+        (Some(path), Some(line)) => format!("{path}:{line}: {text}"),
+        (Some(path), None) => format!("{path}: {text}"),
+        (None, _) if item.path.is_some() => format!("(not a path of this folder) {text}"),
+        (None, _) => text,
+    }
+}
 
 /// Why an extension gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,18 +107,14 @@ pub(crate) struct ModuleState {
     limits: Limits,
     slots: Slots,
     supervisor: ide_process::Supervisor,
-    files: BTreeMap<String, File>,
     running: BTreeMap<String, Running>,
+    /// Turned off, and not gone yet.
+    ending: Vec<(String, Extension)>,
+    /// Calls whose answer goes to the Output view.
+    shown: BTreeMap<ModuleCall, String>,
     /// With its size.
     answers: BTreeMap<ModuleCall, (usize, Result<Answer, ModuleFailure>)>,
     next: u64,
-}
-
-/// An extension's file and the SHA-256 it was installed with.
-#[derive(Debug, Clone)]
-struct File {
-    path: PathBuf,
-    digest: [u8; 32],
 }
 
 #[derive(Debug)]
@@ -123,6 +140,7 @@ struct Basis {
 #[derive(Debug)]
 struct Call {
     id: ModuleCall,
+    name: String,
     /// The document it is about, as it was when it was made.
     about: Option<(DocumentId, u64)>,
 }
@@ -190,26 +208,22 @@ fn kernel_kib(pid: u32) -> u64 {
 impl crate::subsystem::Subsystem for ModuleState {
     fn shutdown(&mut self) {
         self.running.clear();
+        self.ending.clear();
         self.supervisor.shutdown(Duration::from_secs(2));
     }
 }
 
 impl Ide {
     /// The program that runs extensions with code. Without one there are
-    /// none.
+    /// none, and extensions that have code are incompatible.
     pub fn set_extension_program(&mut self, program: PathBuf, limits: Limits) {
-        self.modules.running.clear();
+        for id in self.modules.running.keys().cloned().collect::<Vec<_>>() {
+            self.end_module(&id, "Sorite set up the program for extensions anew");
+        }
         self.modules.program = Some(program);
         self.modules.limits = limits;
-    }
-
-    /// The code of the installed extension `id`, and its SHA-256. The
-    /// manifest does not name one yet (EM-017).
-    pub fn set_extension_module(&mut self, id: &str, path: PathBuf, digest: [u8; 32]) {
-        self.modules.running.remove(id);
-        self.modules
-            .files
-            .insert(id.to_owned(), File { path, digest });
+        self.extensions.set_runs_code(true);
+        self.extensions_changed();
     }
 
     /// Ask an extension for something. Starts it if it does not run. With
@@ -243,7 +257,15 @@ impl Ide {
             .map_err(|e| e.to_string())?;
         self.modules.next += 1;
         let call = ModuleCall(self.modules.next);
-        running.calls.insert(ticket, Call { id: call, about });
+        let name = name.to_owned();
+        running.calls.insert(
+            ticket,
+            Call {
+                id: call,
+                name,
+                about,
+            },
+        );
         Ok(call)
     }
 
@@ -295,10 +317,26 @@ impl Ide {
             .program
             .clone()
             .ok_or("Extensions with code are not available in this Sorite")?;
-        let file = state
-            .files
+        let record = self
+            .extensions
             .get(id)
-            .ok_or_else(|| format!("{id} has no code"))?;
+            .ok_or_else(|| format!("{id} is not installed"))?;
+        let no_code = || format!("{id} has no code");
+        let manifest = record.manifest.as_ref().ok_or_else(no_code)?;
+        let code = manifest.code.as_ref().ok_or_else(no_code)?;
+        // The manifest and this file are what was installed; the digest is
+        // compared with what is read just before it starts.
+        let ide_extensions::ExtensionSource::User(folder) = &record.source else {
+            return Err(no_code());
+        };
+        // A manifest can only lower what Sorite gives.
+        let mut limits = state.limits.clone();
+        if let Some(mib) = manifest.limits.memory_mib {
+            limits.memory = limits.memory.min(u64::from(mib) * 1024 * 1024);
+        }
+        if let Some(ms) = manifest.limits.call_timeout_ms {
+            limits.call = limits.call.min(Duration::from_millis(ms.into()));
+        }
         let install = self
             .extensions
             .install_of(id)
@@ -307,9 +345,9 @@ impl Ide {
             id: id.to_owned(),
             supervisor: state.supervisor.clone(),
             program,
-            module: file.path.clone(),
-            digest: file.digest,
-            limits: state.limits.clone(),
+            module: folder.join(&code.file),
+            digest: code.digest().ok_or_else(no_code)?,
+            limits,
             // No product code of Sorite's own is an extension with code.
             unheld: false,
             meter: Arc::new(usage),
@@ -326,7 +364,7 @@ impl Ide {
     }
 
     /// End extensions that were turned off or whose permissions changed.
-    fn end_outdated_modules(&mut self) {
+    pub(crate) fn end_outdated_modules(&mut self) {
         let outdated: Vec<String> = self
             .modules
             .running
@@ -335,20 +373,143 @@ impl Ide {
             .map(|(id, _)| id.clone())
             .collect();
         for id in outdated {
-            let Some(running) = self.modules.running.remove(&id) else {
-                continue;
-            };
-            for (_, ticket) in running.questions {
-                self.cancel_capability(ticket);
-            }
-            for call in running.calls.into_values() {
-                let why = format!("{id} was ended: it was turned off or a permission changed");
-                self.module_answered(call.id, Err(why.into()));
-            }
+            self.end_module(&id, "it was turned off or a permission changed");
         }
     }
 
+    /// End what runs of `id`. Its thread ends the process, and nothing it
+    /// says after this is heard.
+    fn end_module(&mut self, id: &str, why: &str) {
+        let Some(mut running) = self.modules.running.remove(id) else {
+            return;
+        };
+        running.extension.turn_off();
+        self.modules.ending.push((id.to_owned(), running.extension));
+        for (_, ticket) in running.questions {
+            self.cancel_capability(ticket);
+        }
+        for call in running.calls.into_values() {
+            self.module_answered(call.id, Err(format!("{id} was ended: {why}").into()));
+        }
+    }
+
+    /// Calls of `extension` that have no answer yet, with their names.
+    pub(crate) fn module_calls(&self, extension: &str) -> Vec<(u64, String)> {
+        let running = self.modules.running.get(extension);
+        let calls = running.into_iter().flat_map(|r| r.calls.values());
+        calls.map(|c| (c.id.0, c.name.clone())).collect()
+    }
+
+    /// Whether anything of its code is still there: a thread that may
+    /// start a process, or the process.
+    pub(crate) fn module_live(&self, extension: &str) -> bool {
+        let state = &self.modules;
+        state.running.contains_key(extension)
+            || state
+                .ending
+                .iter()
+                .any(|(id, e)| id == extension && !e.is_gone())
+    }
+
+    pub(crate) fn module_supervisor(&self) -> Option<ide_process::Supervisor> {
+        Some(self.modules.supervisor.clone())
+    }
+
+    pub(crate) fn module_code(&self, extension: &str) -> Option<ExtensionCode> {
+        let manifest = self.extensions.get(extension)?.manifest.as_ref()?;
+        if manifest.code.is_none() || self.modules.program.is_none() {
+            return None;
+        }
+        let Some((status, record)) = self.extension_module_status(extension) else {
+            return Some(ExtensionCode::default());
+        };
+        let from = record.len().saturating_sub(MAX_CODE_LINES);
+        Some(ExtensionCode {
+            running: status.process.is_some(),
+            starts: status.starts,
+            calls: status.calls,
+            stays_off: status.off,
+            record: record[from..]
+                .iter()
+                .map(|l| (l.from_sorite, l.text.clone()))
+                .collect(),
+        })
+    }
+
+    /// A command of `extension` that calls its code. It is told the place
+    /// of the active file where it may know the folder's structure, and
+    /// never the text: that it has to ask for.
+    pub(crate) fn call_module_command(
+        &mut self,
+        extension: &str,
+        name: &str,
+        active: Option<DocumentId>,
+    ) -> Result<(), String> {
+        let structure = AccessClass::Query(Sensitivity::Structure);
+        let install = self.extensions.install_of(extension);
+        let may = install.is_some_and(|i| self.extensions.permits(i, structure));
+        let place = active
+            .filter(|_| may)
+            .and_then(|doc| self.document(doc))
+            .filter(|d| !d.untitled && self.share_path(&d.path).is_ok())
+            .and_then(|d| {
+                let line = d.text.char_to_line(d.selection.head) + 1;
+                Some(json!({"path": self.relative_display(&d.path)?, "line": line}))
+            });
+        let about = active.filter(|_| place.is_some());
+        let input = place.unwrap_or(Value::Null);
+        let call = self.call_extension(extension, name, input, about, &CancelToken::new())?;
+        self.modules.shown.insert(call, extension.to_owned());
+        Ok(())
+    }
+
+    /// The answer of a command, in the Output view. What the extension
+    /// says stands below a line that says so.
+    fn show_module_answer(&mut self, id: &str, result: Result<Answer, ModuleFailure>) {
+        let name = self
+            .extensions
+            .get(id)
+            .and_then(|r| r.manifest.as_ref())
+            .map_or_else(|| id.to_owned(), |m| m.name.clone());
+        let mut more = 0;
+        let (notice, words) = match result {
+            Ok(Answer::Nothing) => (
+                crate::Notice::Info(format!("{name} is done; it had nothing to say")),
+                Vec::new(),
+            ),
+            Ok(Answer::Text { text }) => (
+                crate::Notice::Info(format!("{name} answered; see Output")),
+                vec![plain(&text)],
+            ),
+            Ok(Answer::Items { items, cut }) => {
+                more = items.len().saturating_sub(MAX_SHOWN);
+                let words = items.iter().take(MAX_SHOWN).map(shown_item).collect();
+                let count = items.len();
+                let most = if cut { "more than " } else { "" };
+                let s = if count == 1 { "" } else { "s" };
+                (
+                    crate::Notice::Info(format!(
+                        "{name} answered with {most}{count} result{s}; see Output"
+                    )),
+                    words,
+                )
+            }
+            Err(why) => (
+                crate::Notice::Error(format!("{name}: {}", why.why)),
+                why.words.iter().map(|w| plain(w)).collect(),
+            ),
+        };
+        if !words.is_empty() {
+            self.log_extension(id, &name, &words, more);
+        }
+        self.pending_events.push(crate::IdeEvent::Notice(notice));
+    }
+
     fn module_answered(&mut self, call: ModuleCall, result: Result<Answer, ModuleFailure>) {
+        if let Some(id) = self.modules.shown.remove(&call) {
+            self.show_module_answer(&id, result);
+            return;
+        }
         let size = match &result {
             Ok(Answer::Text { text }) => text.len(),
             Err(why) => why.why.len() + why.words.as_ref().map_or(0, String::len),
@@ -370,6 +531,7 @@ impl Ide {
     /// Once per turn of the owner: take what extensions said and answer
     /// what they asked.
     pub(crate) fn extension_modules_tick(&mut self, now: Instant) {
+        self.modules.ending.retain(|(_, e)| !e.is_gone());
         if self.modules.running.is_empty() {
             return;
         }
@@ -393,7 +555,10 @@ impl Ide {
                             let result = if changed {
                                 Err("the document changed meanwhile".to_owned().into())
                             } else {
-                                result.map_err(ModuleFailure::from)
+                                result.map_err(|failure| {
+                                    self.note_module_failure(&id, &failure);
+                                    ModuleFailure::from(failure)
+                                })
                             };
                             self.module_answered(call.id, result);
                         }
@@ -403,6 +568,15 @@ impl Ide {
             }
             self.answer_module(&mut running);
             self.modules.running.insert(id, running);
+        }
+    }
+
+    /// In the extension's history, in Sorite's words only.
+    fn note_module_failure(&mut self, id: &str, failure: &Failure) {
+        if !matches!(failure, Failure::Cancelled | Failure::Busy) {
+            self.extensions
+                .note_error(id, &format!("its code: {failure}"));
+            self.mark(crate::invalidations::Invalidation::Extensions);
         }
     }
 

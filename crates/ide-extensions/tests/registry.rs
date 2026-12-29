@@ -1025,3 +1025,61 @@ fn a_file_name_ends_in_a_star_or_has_none() {
         assert_ne!(ide_extensions::validate(&language(bad)), [], "{bad}");
     }
 }
+
+/// EM-017: code is named with its digest, and an extension that has some
+/// is used only where code runs.
+#[test]
+fn code_is_named_exactly_and_needs_a_sorite_that_runs_it() {
+    let digest = "0a".repeat(32);
+    let text = |code: &str, commands: &str| {
+        format!(
+            "manifest_version = 7\nid = \"a.farm\"\nname = \"Farm\"\nversion = \"1.0.0\"\n\
+             [host]\napi = \"^0.1\"\n{code}\n{commands}"
+        )
+    };
+    let code = format!("[code]\nkind = \"module\"\nfile = \"farm.wasm\"\nsha256 = \"{digest}\"");
+    let call = "[[contributes.commands]]\nid = \"count\"\ntitle = \"Count\"\naction = { call = \"count\" }\n";
+    let good = text(&code, call);
+    let manifest = Manifest::parse(&good).unwrap();
+    assert_eq!(manifest.code.as_ref().unwrap().digest(), Some([10; 32]));
+    for (wrong, why) in [
+        (good.replace("= 7", "= 6"), "needs manifest_version 7"),
+        (text("", call), "no code to call"),
+        (
+            good.replace("farm.wasm", "../farm.wasm"),
+            "beside the manifest",
+        ),
+        (
+            good.replace("farm.wasm", "sub/farm.wasm"),
+            "beside the manifest",
+        ),
+        (good.replace(&digest, "0a"), "64 lower-case"),
+        (good.replace(&digest, &"0A".repeat(32)), "64 lower-case"),
+        (good.replace("\"module\"", "\"library\""), "library"),
+        (
+            good.replace("call = \"count\"", "call = \"a b\""),
+            "a call's name",
+        ),
+    ] {
+        let err = Manifest::parse(&wrong).unwrap_err().to_string();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = ExtensionRegistry::new();
+    let none = BTreeSet::new();
+    registry.add(
+        ExtensionSource::User(dir.path().to_path_buf()),
+        &good,
+        &none,
+    );
+    let state = |r: &ExtensionRegistry| r.get("a.farm").unwrap().state.clone();
+    assert!(matches!(state(&registry), ExtensionState::Incompatible(why) if why.contains("code")));
+    registry.set_runs_code(true);
+    assert_eq!(state(&registry), ExtensionState::Enabled);
+    registry.set_runs_code(false);
+    assert!(matches!(state(&registry), ExtensionState::Incompatible(_)));
+    let mut registry = ExtensionRegistry::new();
+    registry.set_runs_code(true);
+    registry.add(ExtensionSource::Bundled, &good, &none);
+    assert!(matches!(state(&registry), ExtensionState::Invalid(_)));
+}

@@ -63,6 +63,25 @@ pub struct ExtensionUsage {
     pub limitations: Vec<String>,
 }
 
+/// Lines of an extension's record in its diagnostics.
+pub const MAX_CODE_LINES: usize = 100;
+
+/// How the code of an extension is (EM-017).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtensionCode {
+    /// Its process runs now. It starts with a call and ends when unused.
+    pub running: bool,
+    /// Since it was last turned on.
+    pub starts: u64,
+    pub calls: u64,
+    /// It failed too often and is not started again until the extension is
+    /// turned off and on. Why, as Sorite says it.
+    pub stays_off: Option<String>,
+    /// What was noted last, oldest first, at most [`MAX_CODE_LINES`]. The
+    /// flag: Sorite says it; everything else is the extension's own words.
+    pub record: Vec<(bool, String)>,
+}
+
 /// One extension's diagnostics, read now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExtensionDiagnostics {
@@ -84,6 +103,8 @@ pub struct ExtensionDiagnostics {
     /// ([`Ide::set_extension_resources_visible`]) and before the first
     /// sample.
     pub usage: Option<ExtensionUsage>,
+    /// `None` without code of its own, and where none can run.
+    pub code: Option<ExtensionCode>,
 }
 
 /// Who owns what, from the enabled extensions: built once for a pass over
@@ -193,6 +214,7 @@ impl Ide {
                 .collect(),
             launches,
             usage: self.extension_usage(id),
+            code: self.module_code(id),
         })
     }
 

@@ -326,7 +326,7 @@ Try a pack by packing and installing it. A folder copied into Sorite's configura
 
 ## Versions
 
-- `manifest_version` is the shape of the file. Sorite reads formats 1 to 6. Format 5 is enough for everything except tool windows, tabs, status items, menu groups, schemas, run configurations, icon packs, colour themes of the whole window, font profiles and bundles, which need 6. An older Sorite refuses a newer format and says so.
+- `manifest_version` is the shape of the file. Sorite reads formats 1 to 7. Format 5 is enough for everything except tool windows, tabs, status items, menu groups, schemas, run configurations, icon packs, colour themes of the whole window, font profiles and bundles, which need 6. Format 7 is for code, which no released Sorite runs yet. An older Sorite refuses a newer format and says so.
 - `host.api` says which versions of Sorite's extension interface you support. `^0.1` means 0.1 and its fixes. Another range is refused with a message that names both.
 - `version` is yours. Extensions that need yours can ask for a range, such as `requires = [{ id = "example.release-notes", version = "^1" }]`.
 

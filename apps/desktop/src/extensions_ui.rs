@@ -980,6 +980,20 @@ fn diagnostics_section(ui: &mut egui::Ui, d: &Diagnostics) {
     for line in ext::usage_lines(d) {
         ui.weak(line);
     }
+    let code = ext::code_lines(d);
+    for (problem, line) in code.ours {
+        if problem {
+            ui.colored_label(c.warning, line);
+        } else {
+            ui.label(line);
+        }
+    }
+    if !code.theirs.is_empty() {
+        ui.weak("What the extension itself noted, in its own words:");
+        for line in code.theirs {
+            ui.monospace(line);
+        }
+    }
     let now = std::time::SystemTime::now();
     ui.weak(if d.history.is_empty() {
         "Nothing has happened to it since Sorite started."

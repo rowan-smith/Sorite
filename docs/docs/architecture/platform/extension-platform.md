@@ -117,7 +117,23 @@ dock = "left"
 content = { query = "sorite.toolchain_snapshot" }   # drawn by host components
 ```
 
-Reserved and rejected until the runtime is decided: a `[runtime]` table naming an entry point. Because unknown or unsupported fields fail loudly (Existing rule), a manifest written for a later runtime cannot load with weaker semantics.
+### Code of an extension (experimental) {#code}
+
+Format 7 names it in a `[code]` table, with its SHA-256. It is built and tested, and **no product build runs any** (EM-016B, EM-017). An extension that has code is *Incompatible* as a whole wherever none can run: half of it would mislead.
+
+| Moment | What happens |
+|---|---|
+| Installing | The review says that it has code of its own. An extension built into Sorite cannot have any this way |
+| Turning it on | Nothing starts |
+| First call, for example by a command with `action = { call = "count" }` | The file is compared with its SHA-256, and its process starts. It ends when unused for 30 seconds |
+| The command's input | The active file's path and line, where the extension may know the folder's structure and the file may be shared. Never the text |
+| The answer | In the Output view, below a line that says whose words they are. A path is shown only if it is one of the folder; nothing opens it |
+| A failure | In the extension's history, in Sorite's words. After too many it stays off until the person turns it off and on |
+| Turning it off, removing it, or changing a permission | Its calls and questions are dropped and its process ends. After turning it off, the manager says *stopping* until the process is gone |
+
+The [Resources window](../resource-monitor.md) and the details page list the process as the extension's own, with memory and processor time. A `[limits]` table can lower what it gets, never raise it.
+
+Rejected: a `[runtime]` table naming an entry point. Because unknown or unsupported fields fail loudly (Existing rule), a manifest written for a later runtime cannot load with weaker semantics.
 
 ### Identity
 

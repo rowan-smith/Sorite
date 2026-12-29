@@ -1103,7 +1103,7 @@ The program is 2.0 MB stripped. The eight were copies of the same extension with
 ### What is still missing {#em-016b-open}
 
 - **The second layer** and **the independent security review**: done for Linux in [EM-016C](#em-016c).
-- **The manifest names no module.** The core is told the file and its digest; EM-017 connects them with the manager.
+- **The manifest names no module.** The core is told the file and its digest. Done in [EM-017](#em-017).
 - **The approval for each platform** (EM-018).
 
 ### Sorite used on itself {#em-016b-dogfood}
@@ -1207,3 +1207,40 @@ Session 43 through the command line client, on a copy of this checkout: is an ex
 
 - *Helped.* Nothing outside the core and its tests asks for an answer or a record. So the rules for showing them could go to EM-017 and need no correction now. The folder made each answer complete, apart from one large file it named.
 - *Did not work at first.* The client did not start with a build of Sorite that lacks the bridge, and said only that Sorite had exited.
+
+## EM-017: extensions with code in the manager {#em-017}
+
+2026-12-29. Experimental, behind the feature `extension-modules`; `release_features.py` still refuses it in all three products. No new process, permission, dependency or `unsafe`.
+
+- **The manifest names its code** (format 7): a WebAssembly module beside it, with its SHA-256. An extension with code is *Incompatible* as a whole where none can run, and one built into Sorite cannot have any this way.
+- **Turning it off is real.** Its calls and questions are dropped at once, its process ends, and the manager says *stopping* until the process and its thread are gone. Until then it cannot be turned on again. Removing and replacing it go the same way.
+- **What it uses is its own.** The process is listed as the extension's in the Resources window and on the details page, with memory, processor time, starts and calls.
+- **Failures** are in its history, in Sorite's words. After too many it stays off, says why, and goes on only when the person turns it off and on.
+- **A command can call it** (`action = { call = "name" }`). It is told the active file's path and line where it may know them, never the text. The answer goes to the Output view, below a line that says whose words follow.
+- **The person is told** in the installation review and in the permission prompt that it has code of its own which Sorite did not check.
+- **A manifest lowers limits and never raises them.** The plan had allowed up to 256 MiB; the Linux limit for the whole process is sized for 128, so more is not offered.
+
+Details: [code of an extension](../architecture/platform/extension-platform.md#code).
+
+### Checks {#em-017-checks}
+
+| Requirement | Evidence |
+|---|---|
+| A disabled extension holds no memory in the runtime | `turned_off_it_is_gone` (core); `turned_off_in_the_middle_of_anything_it_is_gone` (real program): 7 hostile behaviours, 3 moments each, the process no longer exists in the system |
+| Memory and processor time of each extension | `the_manager_shows_what_it_does`; the figures come from the existing monitor |
+| Calls in flight are cancelled | `losing_a_permission_ends_it`, `turned_off_it_is_gone` |
+| Faults and the restart policy are shown | `what_cannot_start_stays_off`, `words_of_an_extension_stay_apart_from_sorites` |
+| Its words are never taken for Sorite's | `a_command_calls_its_code_and_shows_its_words` |
+| A secret file's name is not told | The same test, with `.env` active |
+| Only the installed file runs | `code_is_named_exactly_and_needs_a_sorite_that_runs_it`, `without_a_program_or_code_there_is_nothing` |
+
+Linux VM: 15 of 15 core tests, 25 of 25 in the hostile suite. **Not verified yet:** Windows and macOS runners.
+
+**Not done, on purpose:** nothing opens a path from an answer, and the person cannot cancel one call by itself (a call ends after 5 s at the latest). No screenshot, because no product build shows any of it.
+
+### Sorite used on itself {#em-017-dogfood}
+
+Session 47 through the command line client, on a copy of this checkout: who sets the state *stopping*, and who reads an extension's answers? 11 calls, 1 refused, 130 s of waiting, 22 KiB of answers. No tokens are visible to this session.
+
+- *Helped.* Only turning off sets *stopping*; withdrawing a permission does not. The draft of the documentation had claimed both and was corrected.
+- *Did not help.* The references of one function took 115 s until rust-analyzer had read the project. A text search would have answered the same in 0.3 s.

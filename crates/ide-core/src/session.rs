@@ -235,6 +235,9 @@ pub mod debug;
 #[cfg(feature = "remote-experiment")]
 #[path = "elsewhere.rs"]
 mod elsewhere;
+#[cfg(not(feature = "extension-modules"))]
+#[path = "extension_code_off.rs"]
+mod extension_code_off;
 #[cfg(feature = "extension-modules")]
 #[path = "extension_modules.rs"]
 pub mod extension_modules;
@@ -4830,6 +4833,12 @@ impl Ide {
             CommandAction::OpenView(_) | CommandAction::OpenTab(_) => {
                 return Ok(CommandOutcome::NotHandledByCore);
             }
+            CommandAction::Call(name) => match source {
+                crate::commands::CommandSource::Extension(extension) => {
+                    self.call_module_command(extension, &name, active)?;
+                }
+                _ => return Err("only an extension has code to call".into()),
+            },
         }
         Ok(CommandOutcome::Done)
     }

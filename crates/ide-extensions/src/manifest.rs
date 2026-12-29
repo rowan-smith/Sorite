@@ -38,7 +38,7 @@ use crate::permissions::{MAX_PERMISSION_REASON, MAX_PERMISSIONS, Permission};
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
 /// The newest manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 6;
+pub const MANIFEST_FORMAT: u32 = 7;
 /// The oldest manifest format still accepted.
 pub const MIN_MANIFEST_FORMAT: u32 = 1;
 /// Upper bound on `requires` entries.
@@ -79,6 +79,10 @@ pub enum ManifestError {
     NeedsFormat5(&'static str),
     #[error("`{0}` needs manifest_version 6")]
     NeedsFormat6(&'static str),
+    #[error("`{0}` needs manifest_version 7")]
+    NeedsFormat7(&'static str),
+    #[error("code: {0}")]
+    InvalidCode(&'static str),
     #[error("{0}")]
     InvalidMetadata(String),
     #[error("{0}")]
@@ -160,6 +164,46 @@ pub struct PermissionRequest {
     pub reason: String,
 }
 
+/// `[code]` (format 7, ADR 0116): code of the extension's own. Whether a
+/// build runs any is the host's to say ([`crate::ExtensionRegistry::set_runs_code`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Code {
+    pub kind: CodeKind,
+    /// The file, in the extension's folder.
+    pub file: String,
+    /// The file's SHA-256 in lower-case hexadecimal digits, so that this
+    /// manifest's own digest stands for the code too.
+    pub sha256: String,
+}
+
+/// How the code is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodeKind {
+    /// A WebAssembly module that answers calls.
+    Module,
+}
+
+impl Code {
+    pub fn digest(&self) -> Option<[u8; 32]> {
+        let text = self.sha256.as_bytes();
+        if text.len() != 64 {
+            return None;
+        }
+        let digit = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        };
+        let mut digest = [0; 32];
+        for (to, pair) in digest.iter_mut().zip(text.chunks(2)) {
+            *to = digit(pair[0])? << 4 | digit(pair[1])?;
+        }
+        Some(digest)
+    }
+}
+
 /// `[limits]` (format 4): ceilings the extension asks for. The host
 /// applies its own maximum ([`HOST_LIMITS`]) and may lower them further.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -216,6 +260,8 @@ pub struct Manifest {
     pub activation: Vec<ActivationEvent>,
     pub limits: Limits,
     pub contributes: Contributes,
+    /// Code of its own (format 7).
+    pub code: Option<Code>,
     /// Discovery metadata (format 5; empty for older formats).
     pub metadata: crate::metadata::Metadata,
 }
@@ -247,6 +293,8 @@ struct RawManifest {
     limits: Option<Limits>,
     #[serde(default)]
     contributes: Contributes,
+    #[serde(default)]
+    code: Option<Code>,
     // Format 5 discovery metadata.
     #[serde(default)]
     authors: Vec<crate::metadata::RawAuthor>,
@@ -1172,6 +1220,9 @@ pub enum CommandAction {
     /// Open a tab of the same extension, or show it where it is open
     /// (format 6).
     OpenTab(String),
+    /// Call the extension's own code by this name (format 7). What it
+    /// answers is shown as its own words.
+    Call(String),
 }
 
 pub(crate) fn valid_local_id(id: &str) -> bool {
@@ -1499,6 +1550,19 @@ impl RawManifest {
                 }
             }
         }
+        if format < 7 {
+            if self.code.is_some() {
+                p.error("code", ManifestError::NeedsFormat7("code"));
+            }
+            for (i, command) in self.contributes.commands.iter().enumerate() {
+                if matches!(command.action, CommandAction::Call(_)) {
+                    p.error(
+                        format!("contributes.commands.{i}"),
+                        ManifestError::NeedsFormat7("call"),
+                    );
+                }
+            }
+        }
         let metadata = metadata.validate(p);
 
         let host = match (format, self.host, self.engine) {
@@ -1596,6 +1660,7 @@ impl RawManifest {
             activation,
             limits: self.limits.unwrap_or_default(),
             contributes,
+            code: self.code,
             metadata,
         })
     }
@@ -2225,6 +2290,20 @@ impl Manifest {
                 );
             }
         }
+        if let Some(code) = &self.code {
+            if !crate::package::is_package_path(&code.file) || code.file.contains('/') {
+                p.error(
+                    "code.file",
+                    ManifestError::InvalidCode("`file` names a file beside the manifest"),
+                );
+            }
+            if code.digest().is_none() {
+                p.error(
+                    "code.sha256",
+                    ManifestError::InvalidCode("`sha256` is 64 lower-case hexadecimal digits"),
+                );
+            }
+        }
         for (i, command) in c.commands.iter().enumerate() {
             let path = format!("contributes.commands.{i}");
             let mut bad = |field: &str, message: &str| {
@@ -2242,8 +2321,9 @@ impl Manifest {
             {
                 bad("title", "title, description or category is too long");
             }
-            if let CommandAction::InsertText(text) | CommandAction::SetEditorTheme(text) =
-                &command.action
+            if let CommandAction::InsertText(text)
+            | CommandAction::SetEditorTheme(text)
+            | CommandAction::Call(text) = &command.action
                 && text.len() > MAX_SETTING_STRING
             {
                 bad("action", "the action's text is too long");
@@ -2254,6 +2334,15 @@ impl Manifest {
                 }
                 CommandAction::OpenTab(id) if !c.tabs.iter().any(|t| t.id == *id) => {
                     bad("action", &format!("this extension has no tab `{id}`"));
+                }
+                CommandAction::Call(_) if self.code.is_none() => {
+                    bad("action", "this extension has no code to call");
+                }
+                CommandAction::Call(name) if !valid_local_id(name) => {
+                    bad(
+                        "action",
+                        "a call's name is lower-case letters, digits, `-` and `_`",
+                    );
                 }
                 _ => {}
             }

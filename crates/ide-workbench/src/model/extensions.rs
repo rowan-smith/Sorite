@@ -153,8 +153,19 @@ fn prompt_for(
         extension: request.extension.clone(),
         title: format!("Allow {}?", request.name),
         intro: format!(
-            "{} ({}) asks for these permissions in this workspace.",
-            request.name, request.extension
+            "{} ({}) asks for these permissions in this workspace.{}",
+            request.name,
+            request.extension,
+            if ide
+                .extensions()
+                .get(&request.extension)
+                .and_then(|r| r.manifest.as_ref())
+                .is_some_and(|m| m.code.is_some())
+            {
+                " It has code of its own, which Sorite did not check."
+            } else {
+                ""
+            }
         ),
         permissions: request
             .permissions
@@ -1229,6 +1240,60 @@ pub fn activity_lines(d: &ExtensionDiagnostics) -> Vec<String> {
     out
 }
 
+/// What is said of an extension that has code of its own.
+pub const HAS_CODE: &str = "It runs in a process apart and gets only what you allow. \
+     Sorite did not check what it does.";
+
+/// Its code: what Sorite says of it, and what it says itself. `true`:
+/// something is wrong.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeLines {
+    pub ours: Vec<(bool, String)>,
+    pub theirs: Vec<String>,
+}
+
+pub fn code_lines(d: &ExtensionDiagnostics) -> CodeLines {
+    let Some(code) = &d.code else {
+        return CodeLines::default();
+    };
+    let mut ours = vec![(false, HAS_CODE.to_owned())];
+    ours.push(if let Some(why) = &code.stays_off {
+        (
+            true,
+            format!(
+                "Its code failed too often and stays off: {why}. Turn it off and on to try again."
+            ),
+        )
+    } else {
+        let count = |n: u64, one: &str| match n {
+            1 => format!("1 {one}"),
+            n => format!("{n} {one}s"),
+        };
+        let state = if code.running {
+            "Its code runs"
+        } else {
+            "Its code does not run now; it starts when it is called"
+        };
+        (
+            false,
+            format!(
+                "{state}. {}, {}.",
+                count(code.starts, "start"),
+                count(code.calls, "call")
+            ),
+        )
+    });
+    let mut theirs = Vec::new();
+    for (sorite, line) in &code.record {
+        if *sorite {
+            ours.push((true, line.clone()));
+        } else {
+            theirs.push(line.clone());
+        }
+    }
+    CodeLines { ours, theirs }
+}
+
 /// What the system measures of an extension's processes, as lines. Its
 /// share of the Sorite process is said to be unmeasured, never guessed.
 pub fn usage_lines(d: &ExtensionDiagnostics) -> Vec<String> {
@@ -1300,6 +1365,30 @@ mod tests {
         );
         assert!(contrast_note("#101010", black).unwrap().ends_with("(low)"));
         assert!(contrast_note("red", black).is_none());
+    }
+
+    #[test]
+    fn words_of_an_extension_stay_apart_from_sorites() {
+        use ide_core::extension_diagnostics::ExtensionCode;
+        let mut d = ExtensionDiagnostics::default();
+        assert_eq!(code_lines(&d), CodeLines::default());
+        d.code = Some(ExtensionCode {
+            running: true,
+            starts: 1,
+            calls: 2,
+            stays_off: None,
+            record: vec![(false, "Sorite: all is well".into())],
+        });
+        let lines = code_lines(&d);
+        assert_eq!(lines.ours.len(), 2);
+        assert_eq!(lines.ours[1].1, "Its code runs. 1 start, 2 calls.");
+        assert_eq!(lines.theirs, ["Sorite: all is well"]);
+        let code = d.code.as_mut().unwrap();
+        code.stays_off = Some("it took too long".into());
+        code.record.push((true, "it took too long".into()));
+        let lines = code_lines(&d);
+        assert!(lines.ours[1].0 && lines.ours[1].1.contains("stays off: it took too long"));
+        assert_eq!(lines.ours[2], (true, "it took too long".into()));
     }
 
     #[test]

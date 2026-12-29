@@ -58,7 +58,7 @@ pub use install::{
 };
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
-    AppearanceBundleContribution, COMMAND_ICONS, CapabilityContribution, Checked,
+    AppearanceBundleContribution, COMMAND_ICONS, CapabilityContribution, Checked, Code, CodeKind,
     ColorThemeContribution, ColorThemeKind, CommandAction, CommandContext, CommandContribution,
     Contributes, DecorationContribution, DecorationStyle, Dependency, EDITOR_SIZES,
     EXTENSION_API_VERSION, EditorFont, HOST_LIMITS, Host, INTERFACE_SIZES, IconPackContribution,
@@ -323,7 +323,12 @@ pub struct ExtensionRegistry {
     /// Activations wait for the host to say how long registering them
     /// took.
     untimed: bool,
+    /// Whether this build can run an extension's own code.
+    runs_code: bool,
 }
+
+/// Why an extension with code is not used where none can run.
+const NO_CODE: &str = "it has code of its own, and this Sorite does not run any";
 
 impl ExtensionRegistry {
     pub fn new() -> Self {
@@ -344,6 +349,15 @@ impl ExtensionRegistry {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Say whether code of extensions can run. Without it, an extension
+    /// that has some is incompatible as a whole: half of it would mislead.
+    pub fn set_runs_code(&mut self, runs: bool) {
+        if self.runs_code != runs {
+            self.runs_code = runs;
+            self.resolve();
+        }
     }
 
     pub fn records(&self) -> &[ExtensionRecord] {
@@ -511,6 +525,10 @@ impl ExtensionRegistry {
             Some(ExtensionState::Invalid(format!(
                 "an extension with id `{id}` is already installed"
             )))
+        } else if matches!(source, ExtensionSource::Bundled) && manifest.code.is_some() {
+            Some(ExtensionState::Invalid(
+                "only an installed extension has code of its own".into(),
+            ))
         } else if let Err(reason) = manifest.is_compatible() {
             Some(ExtensionState::Incompatible(reason))
         } else {
@@ -551,6 +569,9 @@ impl ExtensionRegistry {
         for (i, record) in self.records.iter().enumerate() {
             target[i] = if let Some(fixed) = &record.fixed {
                 Some(fixed.clone())
+            } else if !self.runs_code && record.manifest.as_ref().is_some_and(|m| m.code.is_some())
+            {
+                Some(ExtensionState::Incompatible(NO_CODE.into()))
             } else if !record.wanted {
                 Some(ExtensionState::Disabled)
             } else if let Some(others) = users_by_id.get(record.id.as_str())

@@ -1521,6 +1521,31 @@ impl Ide {
             ),
             (ResourceKind::Toolchains, self.probe_supervisor().live()),
         ];
+        // Code of extensions (EM-017), a process for each.
+        for (pid, owner) in self.module_supervisor().into_iter().flat_map(|s| s.live()) {
+            let id = owner.provider.strip_prefix("extension ");
+            let id = id.unwrap_or(&owner.provider).to_owned();
+            let facts = self.module_code(&id).map_or_else(Vec::new, |code| {
+                vec![
+                    ("Started".to_owned(), code.starts.to_string()),
+                    ("Calls".to_owned(), code.calls.to_string()),
+                ]
+            });
+            out.push(OwnedProcess {
+                pid,
+                kind: ResourceKind::Extension,
+                owner: format!("extension:{id}:{pid}"),
+                label: self
+                    .extensions
+                    .get(&id)
+                    .and_then(|r| r.manifest.as_ref())
+                    .map_or_else(|| id.clone(), |m| m.name.clone()),
+                detail: "Code of the extension, in a process of its own".into(),
+                facts,
+                actions: Vec::new(),
+                extensions: vec![id],
+            });
+        }
         // What service providers run (DS-005), each for one call.
         for (pid, owner) in self.service_supervisor().live() {
             let kind = owner.provider.strip_prefix("service:").unwrap_or_default();
@@ -1580,7 +1605,7 @@ impl Ide {
 
     /// Every supervisor whose processes the monitor attributes.
     fn process_supervisors(&self) -> Vec<ide_process::Supervisor> {
-        vec![
+        let mut all = vec![
             self.services.supervisor().clone(),
             self.task_supervisor(),
             self.debug_supervisor(),
@@ -1590,7 +1615,9 @@ impl Ide {
             self.requirement_supervisor(),
             self.probe_supervisor(),
             self.service_supervisor(),
-        ]
+        ];
+        all.extend(self.module_supervisor());
+        all
     }
 
     /// Stores whose disk use is reported.
