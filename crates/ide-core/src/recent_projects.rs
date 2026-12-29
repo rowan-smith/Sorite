@@ -350,7 +350,7 @@ pub(crate) struct RecentProjectsState {
     problem: Option<String>,
     /// File-manager openers still running ([`Ide::reveal_in_os`]).
     openers: Vec<ide_process::ProcessHandle>,
-    supervisor: ide_process::Supervisor,
+    pub(crate) supervisor: ide_process::Supervisor,
 }
 
 /// File-manager openers that may run at once.

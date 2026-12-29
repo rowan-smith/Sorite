@@ -615,10 +615,27 @@ fn spawn_retrying_busy(command: &mut Command) -> std::io::Result<std::process::C
     }
 }
 
+/// The longest [`Supervisor::close`] waits for starts in progress.
+const START_WAIT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Default)]
 struct Registry {
     live: HashMap<u64, Arc<Shared>>,
+    /// Starts in progress. On Windows a program is paused until it is in
+    /// its job: if this process ended before that, it would stay behind,
+    /// paused for ever, with the files and folders it holds.
+    starting: usize,
     closed: bool,
+}
+
+/// One start in progress.
+struct Starting<'a>(&'a Supervisor);
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.registry).starting -= 1;
+        self.0.started.notify_all();
+    }
 }
 
 /// Starts processes and keeps track of every live one, so the application
@@ -626,6 +643,8 @@ struct Registry {
 #[derive(Debug, Clone, Default)]
 pub struct Supervisor {
     registry: Arc<Mutex<Registry>>,
+    /// A start ended, either way.
+    started: Arc<Condvar>,
     next_id: Arc<AtomicU64>,
     /// The budget pool every agent-held tree this supervisor starts
     /// reserves its share from (one per workbench).
@@ -690,9 +709,14 @@ impl Supervisor {
         mut spec: ProcessSpec,
         waker: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<ProcessHandle, SpawnError> {
-        if lock(&self.registry).closed {
-            return Err(SpawnError::ShuttingDown);
-        }
+        let _starting = {
+            let mut registry = lock(&self.registry);
+            if registry.closed {
+                return Err(SpawnError::ShuttingDown);
+            }
+            registry.starting += 1;
+            Starting(self)
+        };
         let program = spec.program.display().to_string();
         // A caller that names no target gets that of the folder it works
         // in, or works for.
@@ -1319,14 +1343,35 @@ impl Supervisor {
             .collect()
     }
 
+    /// Start nothing more, and wait for starts in progress, which take
+    /// milliseconds unless the system holds them up ([`START_WAIT`]). What
+    /// runs is left alone. Called before the program ends.
+    pub fn close(&self) {
+        let deadline = Instant::now() + START_WAIT;
+        let mut registry = lock(&self.registry);
+        registry.closed = true;
+        while registry.starting > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                log::warn!(
+                    "{} program(s) still being started at the end",
+                    registry.starting
+                );
+                return;
+            }
+            registry = self
+                .started
+                .wait_timeout(registry, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+    }
+
     /// Refuse new processes, kill every live tree and wait up to `timeout`
     /// for them to be reaped. Returns how many were still unreaped.
     pub fn shutdown(&self, timeout: Duration) -> usize {
-        let live: Vec<_> = {
-            let mut registry = lock(&self.registry);
-            registry.closed = true;
-            registry.live.values().cloned().collect()
-        };
+        self.close();
+        let live: Vec<_> = lock(&self.registry).live.values().cloned().collect();
         for shared in &live {
             shared.kill(ExitReason::Killed);
         }

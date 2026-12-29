@@ -52,7 +52,7 @@ pub(crate) struct ProjectTemplatesState {
     pending: Vec<(GeneratorRunId, Arc<Mutex<Option<Finished>>>)>,
     cancels: Vec<(GeneratorRunId, ide_languages::provider::CancelToken)>,
     next_run: u64,
-    supervisor: ide_process::Supervisor,
+    pub(crate) supervisor: ide_process::Supervisor,
 }
 
 /// Generator runs kept for the person to see (oldest finished go first).

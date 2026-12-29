@@ -1406,8 +1406,8 @@ None of these was explained when it happened, and none has been seen since. No l
 
 | Test | Where | Repeated |
 |---|---|---|
-| `the_branch_selector_follows_the_repository` | Windows | 100 times |
-| `an_agents_build_is_approved_from_the_agents_window` | Windows | 60 times |
+| `the_branch_selector_follows_the_repository` | Windows | 100 times: a program left behind in 6, **a fault of Sorite**, [below](#p4h-014-paused) |
+| `an_agents_build_is_approved_from_the_agents_window` | Windows | 0 of 60 failed (1.8 to 14.1 s each, run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)) |
 | Hostile messages to the WebView host (limit 20 s) | macOS | 200 times |
 | Two of four WebKit helpers left after the window closed | macOS | 25 times |
 | WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
@@ -1418,6 +1418,16 @@ None of these was explained when it happened, and none has been seen since. No l
 In the same run the Windows job passed every test and was then cut off at its limit of 60 minutes, in the check after them. That was the third time (also 52415963596 and 52432150348). The limit stays; the code checks and the product build of agentic debugging are now a job of their own.
 
 **The optimised crash tests found nothing to run with.** Run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812) is the first that ran them optimised in CI. The tests of the hardened paths and of service runs failed there, on Linux and macOS alike, because two helper programs (a stand-in language server and a program for tasks) were missing: the tests build them when they are absent, but unoptimised, into another folder. The other optimised tests of damaged files, transactions and stores passed. The job now builds both first. On the Linux VM the two suites then pass optimised, 2 of 2 and 28 of 28.
+
+### A program left behind, paused {#p4h-014-paused}
+
+In run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812) the repeated branch selector test did not end for five hours on Windows. The repeat tool now ends such a pass, counts it as failed and lists the programs that run. In run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659) the test itself passed all 100 times, and in 6 of them **a `git.exe` started by Sorite was still there after Sorite had ended**: always the last one it had started, and it never went away. It held the output of the program that ran the tests, which therefore waited for ever.
+
+On Windows Sorite starts a program paused, puts it into its job and then lets it run ([ADR 0102](../adr/0102-agent-process-containment.md)). When Sorite ended between the first and the last step, the paused program stayed, with the folder it was started in. That was known for a crash. **It also happened when Sorite was closed normally** while a background thread was starting Git.
+
+Closing now starts nothing more and waits for starts in progress, for at most five seconds (`Supervisor::close`). Programs that run already are treated as before. The test `a_program_that_ends_while_it_starts_others_leaves_none_behind` ends a program 20 times while eight threads start others. A crash can still leave one paused program behind, which has run nothing.
+
+Whether this is also why the test failed once before is not known: that failure was another one, a `git checkout` that ended with an error.
 
 ### Long sessions {#p4h-014-long}
 

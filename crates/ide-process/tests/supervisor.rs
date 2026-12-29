@@ -285,6 +285,46 @@ fn shutdown_reaps_everything_and_refuses_new_work() {
     ));
 }
 
+/// The program of the test below: it ends while eight threads start others.
+#[test]
+#[ignore = "started by a_program_that_ends_while_it_starts_others_leaves_none_behind"]
+fn ends_while_it_starts_others() {
+    let supervisor = Supervisor::new();
+    for _ in 0..8 {
+        let supervisor = supervisor.clone();
+        std::thread::spawn(move || {
+            while !matches!(
+                supervisor.spawn(spec(&["exit", "0"]), None),
+                Err(SpawnError::ShuttingDown)
+            ) {}
+        });
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    supervisor.close();
+    std::process::exit(0);
+}
+
+/// On Windows a program starts paused, and one that Sorite did not get to
+/// resume stayed for ever. It holds this program's output, which is how it
+/// was found: whoever read that waited for ever too.
+#[test]
+fn a_program_that_ends_while_it_starts_others_leaves_none_behind() {
+    for _ in 0..20 {
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "ends_while_it_starts_others"])
+                .output();
+            let _ = done.send(out.map(|o| o.status.success()));
+        });
+        let ended = ended.recv_timeout(Duration::from_secs(30));
+        assert!(
+            matches!(ended, Ok(Ok(true))),
+            "a program was left behind: {ended:?}"
+        );
+    }
+}
+
 #[test]
 fn only_the_local_target_launches() {
     let supervisor = Supervisor::new();

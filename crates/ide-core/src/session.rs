@@ -5738,6 +5738,7 @@ impl Ide {
         }
         self.subsystems_shutdown();
         self.services.shutdown_all(Duration::from_secs(2));
+        self.close_supervisors();
     }
 
     /// Caret position for display (one-based line and column).
@@ -6114,6 +6115,18 @@ impl Ide {
         events.push(IdeEvent::Changed);
     }
 
+    /// No program is left half started when this process ends. Those of
+    /// these supervisors that run are not stopped: one of them may be a
+    /// commit or a push.
+    fn close_supervisors(&self) {
+        self.services.supervisor().close();
+        self.vcs_supervisor().close();
+        self.requirement_supervisor().close();
+        self.probe_supervisor().close();
+        self.recent.supervisor.close();
+        self.scaffolds.supervisor.close();
+    }
+
     fn subsystems_shutdown(&mut self) {
         self.each_subsystem(Instant::now(), |s, _| s.shutdown());
     }
@@ -6127,6 +6140,7 @@ impl Drop for Ide {
         self.prediction.shutdown();
         self.shutdown_tasks(Duration::from_millis(500));
         self.services.shutdown_all(Duration::from_millis(500));
+        self.close_supervisors();
     }
 }
 
