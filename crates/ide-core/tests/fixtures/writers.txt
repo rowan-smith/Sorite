@@ -95,10 +95,6 @@ search.rs text
 # the person picked (035); it never replaces a file and is not an agent
 # or extension operation.
 settings_transfer.rs disk
-# startup.rs writes <config>/first-launch.toml when the person finishes or
-# skips first launch (038); it never writes a project and is not an agent
-# or extension operation.
-startup.rs disk
 # tasks.rs makes the folders and the empty CMake question file a task's
 # program expects (TaskPlan::prepare), right before that task starts, inside
 # the workspace or Sorite's private temporary folder (P4-037); not an agent operation of
