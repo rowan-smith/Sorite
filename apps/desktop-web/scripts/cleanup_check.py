@@ -79,6 +79,22 @@ def webkit_services(table: dict[int, tuple[int, str, int]]) -> dict[int, str]:
     return {p: n for p, (_, n, _) in table.items() if "com.apple.WebKit." in n}
 
 
+def owners(app: int, left: dict[int, str]) -> None:
+    """Whose the processes are that stayed: launchd owns every WebKit
+    service, so its record of the responsible program is what tells the
+    app's from those of another program on the same machine."""
+    print(f"the app was {app}", file=sys.stderr)
+    for pid in left:
+        for command in (["ps", "-o", "pid=,lstart=,user=,command=", "-p", str(pid)],
+                        ["sudo", "-n", "launchctl", "procinfo", str(pid)]):
+            try:
+                said = subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
+            except (OSError, subprocess.TimeoutExpired) as e:
+                said = str(e)
+            lines = [x for x in said.splitlines() if command[0] == "ps" or "responsible" in x]
+            print("\n".join(lines) or f"{command[0]}: nothing about {pid}", file=sys.stderr)
+
+
 def show(output: Path) -> None:
     """The end of what the app printed: which check failed, and why."""
     text = output.read_bytes()[-64 * 1024:].decode("utf-8", errors="replace")
@@ -126,6 +142,8 @@ def main() -> int:
             if not left:
                 break
             time.sleep(0.5)
+        if left and sys.platform == "darwin":
+            owners(proc.pid, left)
         if status != 0:
             show(output)
     # The process listing must at least have shown the app itself, or the

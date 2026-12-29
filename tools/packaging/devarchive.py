@@ -23,6 +23,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -152,6 +153,23 @@ def write_checksum(archive: Path) -> Path:
     return target
 
 
+def write_symbols(program_root: Path, symbols: Path, out_dir: Path, zip_format: bool) -> Path:
+    """The symbol files of a build, as an archive of their own beside the
+    program's (`program_root` is that one's folder), with its checksum."""
+    root = program_root.with_name(program_root.name + "-symbols")
+    root.mkdir()
+    for name in REQUIRED:
+        shutil.copy2(program_root / name, root / name)
+    info = json.loads((root / "BUILD-INFO.json").read_text(encoding="utf-8"))
+    info.pop("executable")
+    info["symbols_of"] = program_root.name
+    (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+    shutil.copytree(symbols, root / "symbols")
+    archive = write_archive(root, out_dir, zip_format, ())
+    write_checksum(archive)
+    return archive
+
+
 def _members(archive: Path) -> dict[str, bytes | None]:
     """Top-level-relative names and, for the required files, contents."""
     out: dict[str, bytes | None] = {}
@@ -197,7 +215,10 @@ def verify(archive: Path) -> list[str]:
         if not info.get("reproducibility", {}).get("lockfiles"):
             problems.append("BUILD-INFO.json has no lockfile digests")
         executable = info.get("executable")
-        if not executable or executable not in members:
+        if info.get("symbols_of"):
+            if not any(name.startswith("symbols/") for name in members):
+                problems.append("there is no symbol file in the archive")
+        elif not executable or executable not in members:
             problems.append(f"the executable {executable!r} is not in the archive")
     return problems
 

@@ -7,6 +7,7 @@ Windows, .tar.gz elsewhere (keeps the executable bit, which CI artifacts
 lose). Nothing is signed; the archive name and BUILD-INFO say so.
 
 Usage: package_dev_build.py --binary PATH --target TRIPLE --out DIR
+                            [--symbols DIR]
                             [--smoke passed|failed|not-run] [--smoke-note TEXT]
 Writes DIR/sorite-web-<version>-<short sha>-<target>-experimental.(zip|tar.gz)
 and its .sha256 (reproducible: tools/packaging/devarchive.py), and prints
@@ -47,6 +48,7 @@ def main() -> int:
     ap.add_argument("--binary", required=True)
     ap.add_argument("--target", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--symbols", help="folder of the symbol files (tools/packaging/release_build.py); makes a second archive")
     ap.add_argument("--smoke", choices=["passed", "failed", "not-run"], default="not-run")
     ap.add_argument("--smoke-note", default="")
     a = ap.parse_args()
@@ -64,7 +66,7 @@ def main() -> int:
         "commit": sha,
         "ref": os.environ.get("GITHUB_REF_NAME") or run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "target": a.target,
-        "profile": "release (thin LTO, codegen-units 1, line tables)",
+        "profile": "release (thin LTO, codegen-units 1; stack trace lines in the -symbols archive)",
         "reproducibility": devarchive.reproducibility([
             HERE / "src-tauri/Cargo.lock", HERE / "session-host/Cargo.lock", HERE / "package-lock.json"]),
         "ci_run": run_url,
@@ -97,6 +99,8 @@ def main() -> int:
         (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         archive = devarchive.write_archive(root, out, a.target.endswith("windows-msvc"), exe)
         devarchive.write_checksum(archive)
+        if a.symbols:
+            print(devarchive.write_symbols(root, Path(a.symbols), out, a.target.endswith("windows-msvc")))
     print(archive)
     return 0
 

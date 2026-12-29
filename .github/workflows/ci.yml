@@ -2236,7 +2236,10 @@ jobs:
         # from the commit too (reproducible packaging, 038).
         env:
           SORITE_COMMIT: ${{ github.sha }}
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/tools/packaging/release_build.py" build --package sorite-desktop-web --bin sorite-web --keep-names \
+            --manifest apps/desktop-web/src-tauri/Cargo.toml --target ${{ matrix.target }} --symbols "$RUNNER_TEMP/symbols"
       - name: Version check (no window, no session)
         if: matrix.target != 'x86_64-apple-darwin'
         run: |
@@ -2276,7 +2279,7 @@ jobs:
         run: |
           py="$(command -v python3 || command -v python)"
           "$py" scripts/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
-            --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
+            --symbols "$RUNNER_TEMP/symbols" --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
       - name: Verify the archive (SHA-256, licence, notices, honest build info)
         run: |
@@ -2343,12 +2346,22 @@ jobs:
         env:
           SORITE_COMMIT: ${{ github.sha }}
         run: |
-          cargo build --release --locked -p sorite-desktop --target ${{ matrix.target }}
-          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
+          py="$(command -v python3 || command -v python)"
+          build() { "$py" tools/packaging/release_build.py build --target ${{ matrix.target }} --symbols "$RUNNER_TEMP/symbols" "$@"; }
+          build --package sorite-desktop --bin sorite
+          build --package sorite-preview-host --manifest apps/preview-host/Cargo.toml --keep-names
           # The measurement kit's programs (P4H-003), each built alone: in
           # one build Cargo would join their features to the workbench's.
-          cargo build --release --locked -p sorite-perf --target ${{ matrix.target }}
-          cargo build --release --locked -p ide-languages --bin ide-fake-lsp --target ${{ matrix.target }}
+          build --package sorite-perf --keep-names
+          build --package ide-languages --bin ide-fake-lsp --keep-names
+      - name: A crash of this build can be read (P4H-012)
+        # From the program alone it is addresses; with the symbol file of
+        # the same build it is functions and lines. On Windows the symbol
+        # file goes beside the program instead.
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" tools/packaging/release_build.py check --program "$BIN" --symbols "$RUNNER_TEMP/symbols"
       - name: Smoke test (first frame presented)
         id: smoke
         env:
@@ -2378,7 +2391,7 @@ jobs:
             --preview-host "$host" \
             --perf "target/${{ matrix.target }}/release/sorite-perf${{ contains(matrix.target, 'windows') && '.exe' || '' }}" \
             --fake-lsp "target/${{ matrix.target }}/release/ide-fake-lsp${{ contains(matrix.target, 'windows') && '.exe' || '' }}" \
-            --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
+            --symbols "$RUNNER_TEMP/symbols" --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
       - name: Verify the archive (SHA-256, licence, notices, honest build info)
         run: |

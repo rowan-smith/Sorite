@@ -13,7 +13,7 @@ as `sorite-preview-host`, where the workbench looks for it, and its crates
 join the notices.
 
 Usage: package_dev_build.py --binary PATH --target TRIPLE --out DIR
-                            [--preview-host PATH]
+                            [--preview-host PATH] [--symbols DIR]
                             [--smoke passed|failed|not-run] [--smoke-note TEXT]
 """
 import argparse
@@ -37,7 +37,6 @@ README = """# Sorite native workbench: experimental development build
 
 This is an **unsigned, experimental** build of the native workbench
 (ADR 0044), made by CI for testing on real hardware. It is not a release.
-The WebView workbench (`sorite-web`) stays the default application.
 
 Run `sorite-native` (or `sorite-native.exe`) with a folder or file. Set
 `SORITE_CONFIG_DIR` to choose a separate configuration folder when testing.
@@ -67,6 +66,10 @@ your files and sends nothing. On macOS, clear the quarantine flag of the
 programs in `measure/` too. The native benchmarks page of the
 documentation says how to send the file. BUILD-INFO.json says which commit
 this is.
+
+If it crashes, the last lines it prints in the terminal say which build it
+was and where it happened. Please send them with a description: the
+`-symbols` archive of the same build turns them into functions and lines.
 
 Check the archive first with its `.sha256` file: `sha256sum -c` (Linux),
 `shasum -a 256 -c` (macOS) or `Get-FileHash` (Windows). A matching checksum
@@ -146,9 +149,7 @@ def notices(target: str, preview_host: bool) -> str:
 
 def add_kit(root: Path, perf: str, fake_lsp: str, windows: bool) -> list[str]:
     """The measurement kit (P4H-003): the script, the driver whose made-up
-    project it uses, and the two programs. The programs' line tables are
-    left out where they are inside the file (Linux): they are four fifths
-    of it, and a figure does not need them."""
+    project it uses, and the two programs."""
     folder = root / "measure"
     folder.mkdir()
     shutil.copy2(ROOT / "tools/native-frontend/kit.py", folder / "kit.py")
@@ -157,8 +158,6 @@ def add_kit(root: Path, perf: str, fake_lsp: str, windows: bool) -> list[str]:
     for name, path in (("sorite-perf", perf), ("ide-fake-lsp", fake_lsp)):
         target = folder / (name + (".exe" if windows else ""))
         shutil.copy2(path, target)
-        if platform.system() == "Linux":
-            subprocess.run(["strip", "--strip-debug", str(target)], check=True)
         names.append(target.name)
     return names
 
@@ -171,6 +170,7 @@ def main() -> int:
     ap.add_argument("--preview-host", help="the release sorite-preview-host for the same target")
     ap.add_argument("--perf", help="the release sorite-perf for the same target; with --fake-lsp, adds the measurement kit")
     ap.add_argument("--fake-lsp", help="the release ide-fake-lsp for the same target")
+    ap.add_argument("--symbols", help="folder of the symbol files (tools/packaging/release_build.py); makes a second archive")
     ap.add_argument("--smoke", choices=["passed", "failed", "not-run"], default="not-run")
     ap.add_argument("--smoke-note", default="")
     a = ap.parse_args()
@@ -194,7 +194,7 @@ def main() -> int:
         "commit": sha,
         "ref": os.environ.get("GITHUB_REF_NAME") or run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "target": a.target,
-        "profile": "release",
+        "profile": "release (thin LTO, codegen-units 1; stack trace information in the -symbols archive)",
         "reproducibility": devarchive.reproducibility([ROOT / "Cargo.lock"]),
         "ci_run": run_url,
         "build_host": f"{platform.system()} {platform.machine()}",
@@ -228,6 +228,8 @@ def main() -> int:
             executables += add_kit(root, a.perf, a.fake_lsp, "windows" in a.target)
         archive = devarchive.write_archive(root, out, "windows" in a.target, executables)
         devarchive.write_checksum(archive)
+        if a.symbols:
+            print(devarchive.write_symbols(root, Path(a.symbols), out, "windows" in a.target))
     print(archive)
     return 0
 

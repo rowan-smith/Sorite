@@ -8,6 +8,7 @@ mod app;
 mod caret;
 mod clipboard;
 mod components;
+mod crash;
 mod debug_ui;
 mod editor_host;
 mod explorer;
@@ -119,6 +120,7 @@ Open PATH (a folder, or a file whose folder becomes the workspace).
 
 Options:
   --profile <ID>            Use an application profile (generic, rust, or a user profile)
+  --check-crash-trace       Fail on purpose, to check that a trace can be read
   --perf-startup            Print startup timing as JSON once usable, then exit
   --splash, --no-splash     Show or hide the splash for this start (wins over startup.splash)
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
@@ -157,6 +159,11 @@ fn parse_args() -> Result<Args, String> {
                 // What a tester unpacked, without a window or a session.
                 println!("Sorite {}", ide_core::startup::build_info().summary());
                 std::process::exit(0);
+            }
+            // Whether this build's stack traces can be read (P4H-012).
+            Some("--check-crash-trace") => {
+                crash::install();
+                crash::fail_on_purpose();
             }
             // What extension authors run (P4-035): no window, no session,
             // and nothing from the extension runs.
@@ -339,26 +346,6 @@ pub(crate) fn start_again(workspace: Option<&std::path::Path>) -> std::io::Resul
         .map(|_| ())
 }
 
-/// Windowing libraries load some system libraries at runtime and panic if
-/// they are missing. Add an actionable hint to those panics.
-fn install_panic_hint() {
-    let default = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        default(info);
-        let message = info.to_string();
-        if message.contains("xkbcommon")
-            || message.contains("libX11")
-            || message.contains("EGL")
-            || message.contains("libGL")
-        {
-            eprintln!(
-                "\nsorite: a system graphics library is missing. On Debian/Ubuntu install \
-                 libxkbcommon-x11-0 libx11-6 libgl1 (see the Getting started documentation)."
-            );
-        }
-    }));
-}
-
 fn main() -> std::process::ExitCode {
     let process_start = Instant::now();
     // The agent process supervisor (ADR 0102) is this executable started
@@ -390,7 +377,7 @@ fn main() -> std::process::ExitCode {
         }
     };
 
-    install_panic_hint();
+    crash::install();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     // `[native]` in settings.toml, read before the window. A file that does
     // not parse is reported by the app later; here it means defaults.

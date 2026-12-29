@@ -1,6 +1,7 @@
 """Phase 3 038: development archives are reproducible and verified."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -60,6 +61,19 @@ class DevArchiveTests(unittest.TestCase):
             self.assertIn("SHA-256 does not match", problems)
             self.assertIn("THIRD_PARTY_NOTICES.md is missing", problems)
             self.assertIn("signed: false", problems)
+
+    def test_symbols_are_an_archive_of_their_own_that_names_its_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_tree(Path(tmp))
+            symbols = Path(tmp) / "kept"
+            (symbols / "sorite.dSYM/Contents").mkdir(parents=True)
+            archive = devarchive.write_symbols(root, symbols, Path(tmp) / "out", False)
+            self.assertIn("there is no symbol file in the archive", devarchive.verify(archive))
+            (symbols / "sorite.dSYM/Contents/lines").write_bytes(b"dwarf")
+            shutil.rmtree(root.with_name(root.name + "-symbols"))
+            archive = devarchive.write_symbols(root, symbols, Path(tmp) / "out", True)
+            self.assertEqual(devarchive.verify(archive), [])
+            self.assertEqual(archive.name, root.name + "-symbols.zip")
 
     def test_the_executable_keeps_its_mode_and_nothing_else_is_executable(self):
         import tarfile
