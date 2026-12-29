@@ -1293,7 +1293,7 @@ All of it was used with a real engine **on Linux only**. On Windows and macOS a 
 - **Engines on Windows and macOS, Docker Desktop and Windows containers** have not been tried.
 - **Docker Hub and other public registries** have not been tried, only a registry on the same computer that asks for a password.
 - **Drivers other than `local` and `bridge`** are treated with caution but were not tried. Traffic between containers was not tried either: this engine has no network of its own.
-- **What a run leaves when Sorite crashes** stays, with its label.
+- **What a run leaves when Sorite crashes** stays, with its label. Since [P4H-014](./phase-4h-validation.md#p4h-014-left) the next start offers to remove it.
 - **While Docker signs in**, the password is in a file that only the person can open, until the call ends.
 - **`docker info`** starts plugins that are installed for all users.
 - **Not offered:** a run configuration in a container that is already there, one with a terminal, options for new volumes and networks, build secrets and SSH, builders other than the engine's own.
@@ -1347,7 +1347,7 @@ The open findings go on in these packages:
 |---|---|
 | An engine is known by its address and the id it gives itself, and a program that takes its place can give the same | DS-019 for engines elsewhere, DS-021 for this computer |
 | `docker info` starts plugins that are installed for all users | [P4H-013](./phase-4h-validation.md#p4h-013-docker): not from a folder everyone can write to |
-| What a run leaves when Sorite crashes, and the password file of a sign-in that a crash interrupts | P4H-014 |
+| What a run leaves when Sorite crashes, and the password file of a sign-in that a crash interrupts | [P4H-014](./phase-4h-validation.md#p4h-014-left): done |
 | Traffic between containers, drivers other than `local` and `bridge`, public registries | DS-021 |
 | Engines on Windows and macOS, Docker Desktop | DS-021, and FINAL-000 for physical machines |
 

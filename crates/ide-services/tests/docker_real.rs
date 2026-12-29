@@ -2597,6 +2597,109 @@ fn a_command_runs_in_a_container_as_its_preview_said() {
     assert!(output_of(&ide, "waits").contains("ends well"));
 }
 
+/// The folder of the Sorite that [`what_a_killed_sorite_left_is_offered_at_the_next_start`]
+/// kills.
+const KILLED: &str = "SORITE_TEST_KILLED_IN";
+
+/// Not a test by itself: the process that is killed in the middle of a run.
+#[test]
+#[ignore = "started by another test"]
+fn a_sorite_that_runs_something_until_it_is_killed() {
+    let Some(base) = std::env::var_os(KILLED).map(PathBuf::from) else {
+        return;
+    };
+    let mut ide = session(&base);
+    ide.open_workspace(&base.join("shop")).unwrap();
+    previewed(&mut ide, "waits");
+    started_run(&mut ide, "waits");
+    loop {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Sorite is killed while a container runs for it (P4H-014). The next one
+/// finds the container by its mark without its project being open, says so,
+/// and removes it only when asked.
+#[test]
+#[ignore = "needs a Docker engine"]
+fn what_a_killed_sorite_left_is_offered_at_the_next_start() {
+    let Some(_engine) = engine_alone() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let made = Made::new("killed");
+    let image = made.shell_image(&base);
+    let root = base.join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    let text = starts(
+        "waits",
+        "container",
+        "",
+        &format!(
+            "image = \"{image}\", command = \"/bin/sh\\n-c\\nwhile :; do sleep 0.1; done\", network = \"none\""
+        ),
+    );
+    let mut ide = session(&base);
+    let other = made.runs(&image, "other", &[], "sleep 600");
+    open(&mut ide, &other);
+    configured(&mut ide, &root, &text);
+    drop(ide);
+
+    let mut killed = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "a_sorite_that_runs_something_until_it_is_killed",
+        ])
+        .env(KILLED, &base)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let running = || {
+        let filter = "label=dev.sorite.run";
+        docker(&["container", "ls", "-q", "--filter", filter])
+    };
+    let since = Instant::now();
+    while running().trim().is_empty() {
+        assert!(since.elapsed() < Duration::from_secs(60), "it never ran");
+        assert!(killed.try_wait().unwrap().is_none(), "it ended by itself");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+
+    let mut ide = session(&base);
+    ide.services_shown(false);
+    wait(&mut ide, "the offer", |ide| !ide.services_left().is_empty());
+    let left = ide.services_left();
+    println!("left: {left:?}");
+    assert_eq!((left.len(), left[0].0.as_str()), (1, "waits"));
+    assert_eq!(left[0].1.len(), 1);
+    assert!(!running().trim().is_empty(), "nothing goes by itself");
+
+    ide.services_remove_left();
+    let folder = ide.config_paths().service_runs();
+    wait(&mut ide, "the record to go", |_| {
+        std::fs::read_dir(&folder).unwrap().count() == 0
+    });
+    assert_eq!(marks(), Vec::<String>::new());
+    assert!(
+        docker(&[
+            "container",
+            "ls",
+            "-q",
+            "--filter",
+            &format!("label={}", made.label())
+        ])
+        .split_whitespace()
+        .count()
+            == 1,
+        "the container that is not Sorite's runs on"
+    );
+}
+
 /// An image is built for a run and goes with it; one that does not build
 /// starts nothing, and a run that is stopped meanwhile leaves nothing.
 #[test]

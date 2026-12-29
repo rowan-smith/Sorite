@@ -6,9 +6,7 @@
 //!
 //! `SORITE_SOAK_MINUTES` (2 by default) says how long, `SORITE_SOAK_LOG`
 //! where the table goes. Memory is written down and not judged here;
-//! open files, threads and processes must not grow. Linux only: the
-//! figures come from `/proc`.
-#![cfg(target_os = "linux")]
+//! open files, threads and processes must not grow.
 
 use std::fs;
 use std::io::Write;
@@ -37,7 +35,7 @@ const OPEN: usize = 8;
 fn fake_server() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap().parent().unwrap();
-    let path = dir.join("ide-fake-lsp");
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
     if !path.exists() {
         let status = Command::new(env!("CARGO"))
             .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
@@ -82,7 +80,7 @@ fn hours_of_work_hold_no_more_than_minutes() {
     let minutes: f64 =
         std::env::var("SORITE_SOAK_MINUTES").map_or(2.0, |m| m.parse().expect("a number"));
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("project");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(base.join("config")).unwrap();
@@ -121,13 +119,11 @@ fn hours_of_work_hold_no_more_than_minutes() {
     ide.set_workspace_trust(true).unwrap();
     ide.activate_ai_workbench(ActivationCause::ConversationTab)
         .unwrap();
-    let task = ide
-        .add_custom_task(TaskConfig::custom(
-            "say",
-            ide_core::languages::provider::TaskAction::Run,
-            "echo",
-        ))
-        .unwrap();
+    let run = ide_core::languages::provider::TaskAction::Run;
+    let mut say = TaskConfig::custom("say", run, "git");
+    // A program that ends at once on every system.
+    say.extra_args = vec!["--version".into()];
+    let task = ide.add_custom_task(say).unwrap();
 
     let started = Instant::now();
     let long = Duration::from_secs_f64(minutes * 60.0);

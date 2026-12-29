@@ -227,7 +227,7 @@ sequenceDiagram
 ```
 
 - **The provider sees places and users**, never a password. It asks for a sign-in by the place's name.
-- **The folder ends with the call**, whatever happened. One that a crash left behind is deleted by a later start.
+- **The folder ends with the call**, whatever happened. While a call runs, Sorite holds a file in its folder locked, and the system gives the lock back however Sorite ends. So a folder that a crash left behind is deleted at the next start, whatever project is opened then, and one that another window uses stays.
 - **Nothing is contacted when the person saves it.** A wrong password shows with the first action that uses it.
 - **The person's own settings** can be used instead by a command with `own_settings = true`. It gets no folder of Sorite and reads what the program always reads, which may start further programs. The provider has to say so in the question.
 - **Asking for a plan every time** (`plans = true`): an action whose effect depends on what is there, without needing further permissions.
@@ -284,6 +284,34 @@ sequenceDiagram
 - **Input and folders.** A plan can give the command its input, and say which folder inside is which here, for paths in its output.
 - **When cleaning up is not possible**, because the permission ended or the service does not answer, a notification says that something may be left.
 - **Agents** cannot start one, nor a configuration with such a step before it.
+
+#### What a run leaves when Sorite ends {#left}
+
+A container outlives Sorite when Sorite is closed or crashes before it could clean up.
+
+```mermaid
+sequenceDiagram
+  participant A as Sorite
+  participant D as service-runs/
+  participant P as Service
+  participant B as The next Sorite
+  A->>D: a record of the run, held locked
+  A->>P: start it, with its mark
+  Note over A: ends before cleaning up
+  B->>D: which records does nobody hold?
+  B->>P: created_by(mark), once
+  B->>B: offers to remove what is there
+  Note over B: only when the person says so
+  B->>P: created_by(mark), then clean_up(those)
+  B->>D: the record goes
+```
+
+- **The record is on disk before anything is created.** It is one small file in the configuration folder: the mark, the name of the configuration, the connection, where it led and what was started. No settings, variables or secrets.
+- **Another window's runs are not touched.** Their records are locked.
+- **The project does not have to be open.** The service is asked once, and only where the connection still leads to the same place and may still be used. Otherwise the record waits until that is so.
+- **Nothing in a record says what may be done.** The mark has a fixed form, and the permissions come from the connection and the kind, as for every run.
+- **Remove** is an operation like the usual clean-up. When it fails, the offer comes back with the reason. **Keep** forgets the record.
+- **No service, no cost.** Without records it is one look for a folder.
 
 ### What the core does with each call
 

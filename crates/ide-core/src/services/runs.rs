@@ -29,6 +29,7 @@ use ide_contracts::{
 };
 use ide_languages::provider::TaskAction;
 
+use super::left::{Held, Record};
 use super::{
     Call, Invoked, MAX_OPERATIONS, Operation, OperationSink, OperationState, OperationView,
     ServicesState, exec,
@@ -108,6 +109,9 @@ enum What {
         /// once more: whether that was done.
         ended: Option<bool>,
         cleaning: Option<u64>,
+        /// The record of it, for a later Sorite when this one cannot clean
+        /// up.
+        kept: Option<Held>,
     },
     Act {
         action: String,
@@ -343,7 +347,7 @@ impl ServicesState {
         format!("{:?}", (id, place, &config.service, &config.root, names))
     }
 
-    fn secrets_wait(&self, id: ServiceConnectionId) -> bool {
+    pub(super) fn secrets_wait(&self, id: ServiceConnectionId) -> bool {
         !self.secrets_ready
             && self
                 .connections
@@ -419,6 +423,9 @@ impl ServicesState {
         run: u64,
         nodes: Result<Vec<ResourceNode>, ContractError>,
     ) {
+        if self.left_looked(run, &nodes) {
+            return;
+        }
         cx.mark(Invalidation::RunConfigurations);
         let Some(r) = self.runs.all.get_mut(&run) else {
             return;
@@ -642,7 +649,7 @@ impl ServicesState {
     }
 
     /// An operation of a run, listed like every other one.
-    fn run_operation(
+    pub(super) fn run_operation(
         &mut self,
         cx: &mut Cx<'_>,
         id: ServiceConnectionId,
@@ -716,7 +723,7 @@ impl ServicesState {
     }
 
     /// How an operation stands, and what it is about.
-    fn operation_now(&self, operation: u64) -> Option<(OperationState, Vec<String>)> {
+    pub(super) fn operation_now(&self, operation: u64) -> Option<(OperationState, Vec<String>)> {
         let view = &self.operation(operation)?.view;
         Some((view.state.clone(), view.targets.clone()))
     }
@@ -815,6 +822,7 @@ impl Ide {
                 started: false,
                 ended: None,
                 cleaning: None,
+                kept: None,
             }
         };
         let run = Run {
@@ -971,6 +979,7 @@ impl Ide {
             Step::Wait => {}
             Step::Begin => {
                 let begun = self.service_run_agreed(id).and_then(|()| {
+                    self.service_run_keep(id);
                     self.with_services(|state, cx| state.begin_run(cx, id))
                         .map_err(|e| service_line(&e.to_string()))
                 });
@@ -982,19 +991,24 @@ impl Ide {
                         *begun = Some(op);
                         *started = true;
                     }
-                    (Err(why), _) => r.state = ServiceRunState::Failed(why),
+                    (Err(why), _) => {
+                        r.state = ServiceRunState::Failed(why);
+                        self.service_run_forget(id);
+                    }
                     _ => {}
                 }
             }
             Step::Begun(op) => self.service_run_begun(id, op),
             Step::Launch => {
-                let launched = self
-                    .service_run_agreed(id)
-                    .and_then(|()| self.service_run_launch(id));
-                if let Err(why) = launched
-                    && let Some(r) = self.service_connections.runs.all.get_mut(&id)
-                {
-                    r.state = ServiceRunState::Failed(why);
+                let launched = self.service_run_agreed(id).and_then(|()| {
+                    self.service_run_keep(id);
+                    self.service_run_launch(id)
+                });
+                if let Err(why) = launched {
+                    if let Some(r) = self.service_connections.runs.all.get_mut(&id) {
+                        r.state = ServiceRunState::Failed(why);
+                    }
+                    self.service_run_forget(id);
                 }
             }
             Step::Follow(task) => self.service_run_follow(id, task),
@@ -1016,8 +1030,9 @@ impl Ide {
                         *cleaning = None;
                     }
                 }
-                if let Some(why) = left {
-                    self.service_run_left(id, &why);
+                match left {
+                    Some(why) => self.service_run_left(id, &why),
+                    None => self.service_run_forget(id),
                 }
             }
             Step::Operation(op) => {
@@ -1042,6 +1057,39 @@ impl Ide {
                     }
                 }
             }
+        }
+    }
+
+    /// Keep a record of a run before it creates anything. Without one it
+    /// runs all the same: only a crash would leave something nobody offers
+    /// to remove.
+    fn service_run_keep(&mut self, id: u64) {
+        let state = &mut self.service_connections;
+        let Some(r) = state.runs.all.get_mut(&id) else {
+            return;
+        };
+        let (Some(c), What::Start { request, kept, .. }) =
+            (state.connections.get(&r.connection), &mut r.what)
+        else {
+            return;
+        };
+        let record = Record::new(
+            &r.name,
+            r.connection,
+            &c.kind,
+            c.allowed_place(),
+            &request.run,
+        );
+        *kept = Held::write(&state.left.folder, &request.mark, &record).ok();
+    }
+
+    /// What a run created is gone, or nothing was created.
+    fn service_run_forget(&mut self, id: u64) {
+        if let Some(r) = self.service_connections.runs.all.get_mut(&id)
+            && let What::Start { kept, .. } = &mut r.what
+            && let Some(kept) = kept.take()
+        {
+            kept.forget();
         }
     }
 
@@ -1260,6 +1308,31 @@ impl Ide {
             super::SERVICES_VIEW.into(),
         ));
         self.notify(spec);
+    }
+
+    /// Lose what is going on, as a crash would: what runs created is found
+    /// again by its record.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn services_lose_runs_for_test(&mut self) {
+        let state = &mut self.service_connections;
+        for (id, run) in std::mem::take(&mut state.runs.all) {
+            if let What::Start {
+                kept: Some(held),
+                request,
+                ..
+            } = run.what
+            {
+                let record = &state.connections[&run.connection];
+                let record = Record::new(
+                    &run.name,
+                    run.connection,
+                    &record.kind,
+                    record.allowed_place(),
+                    &request.run,
+                );
+                state.left.found(id, request.mark, record, held);
+            }
+        }
     }
 
     // ---- preview ----------------------------------------------------------

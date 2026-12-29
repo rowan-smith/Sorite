@@ -328,6 +328,18 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Workspace],
         ),
         (
+            "services.removeLeftovers",
+            "Remove What Earlier Runs Left in Services",
+            "Run",
+            &[],
+        ),
+        (
+            "services.keepLeftovers",
+            "Keep What Earlier Runs Left in Services",
+            "Run",
+            &[],
+        ),
+        (
             "app.createProblemReport",
             "Create Problem Report",
             "File",

@@ -316,6 +316,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
             "services/mod.rs",
             "services/connections.rs",
             "services/exec.rs",
+            "services/left.rs",
             "services/runs.rs",
             "services/streams.rs",
             "services/synthetic.rs",

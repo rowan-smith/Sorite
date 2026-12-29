@@ -84,11 +84,16 @@ fn variables(env: Vec<(String, String)>) -> Vec<(String, String)> {
 /// with it: what a program would read of the person's own settings could
 /// name plugins to run and other places to go.
 #[derive(Debug)]
-pub(crate) struct SettingsFolder(tempfile::TempDir);
+pub(crate) struct SettingsFolder {
+    /// Held while this process uses the folder. Closed before the folder
+    /// goes.
+    _in_use: Option<std::fs::File>,
+    dir: tempfile::TempDir,
+}
 
 impl PartialEq for SettingsFolder {
     fn eq(&self, other: &Self) -> bool {
-        self.0.path() == other.0.path()
+        self.dir.path() == other.dir.path()
     }
 }
 
@@ -96,34 +101,75 @@ impl Eq for SettingsFolder {}
 
 /// How the folders of calls that signed in are called.
 const SIGNED_IN: &str = "sorite-signed-in-";
-/// What a crash left of one is deleted after this long.
+/// The file in such a folder that its Sorite holds locked.
+const IN_USE: &str = ".sorite-in-use";
+/// A folder without that file is deleted after this long: it is an earlier
+/// version's, or just being made.
 const LEFT_OVER: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl SettingsFolder {
     fn new() -> std::io::Result<Self> {
         crate::tool_runs::owner_only(tempfile::Builder::new().prefix("sorite-service-"))
             .tempdir()
-            .map(Self)
+            .map(|dir| Self { _in_use: None, dir })
     }
 
     /// For one call that signs in: what the program writes there can hold
     /// the secret. In the person's runtime folder, where there is one: it
     /// is memory, and ends with their session.
     fn for_one_call() -> std::io::Result<Self> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| cfg!(unix) && p.is_absolute() && p.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
+        let base = folders_of_calls();
         remove_left_over(&base);
-        crate::tool_runs::owner_only(tempfile::Builder::new().prefix(SIGNED_IN))
-            .tempdir_in(base)
-            .map(Self)
+        Self::for_one_call_in(&base)
     }
+
+    fn for_one_call_in(base: &Path) -> std::io::Result<Self> {
+        let dir = crate::tool_runs::owner_only(tempfile::Builder::new().prefix(SIGNED_IN))
+            .tempdir_in(base)?;
+        let in_use = std::fs::File::create_new(dir.path().join(IN_USE))?;
+        in_use.try_lock()?;
+        Ok(Self {
+            _in_use: Some(in_use),
+            dir,
+        })
+    }
+}
+
+/// Where the folders of calls that sign in are.
+fn folders_of_calls() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| cfg!(unix) && p.is_absolute() && p.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// Delete what calls of a Sorite that crashed left, away from the owner of
+/// the session: the folder they are in can be a large one.
+pub(super) fn remove_left_over_of_calls() {
+    let _ = std::thread::Builder::new()
+        .name("services-left".into())
+        .spawn(|| remove_left_over(&folders_of_calls()));
 }
 
 /// The folders of calls that signed in and still run, so that the end of
 /// the session deletes them too.
 pub(super) type CallFolders = Arc<Mutex<Vec<Weak<SettingsFolder>>>>;
+
+/// Whether the Sorite that made `folder` has ended; `None` when that
+/// cannot be told.
+fn nobody_uses(folder: &Path) -> Option<bool> {
+    let lock = folder.join(IN_USE);
+    // Everybody can make a folder with this name in a shared one: only a
+    // plain file is opened.
+    std::fs::symlink_metadata(&lock)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    match std::fs::File::open(lock).ok()?.try_lock() {
+        Ok(()) => Some(true),
+        Err(std::fs::TryLockError::WouldBlock) => Some(false),
+        Err(std::fs::TryLockError::Error(_)) => None,
+    }
+}
 
 /// Delete what calls of a Sorite that crashed left in `base`.
 fn remove_left_over(base: &Path) {
@@ -131,13 +177,19 @@ fn remove_left_over(base: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        let old = entry.file_name().to_string_lossy().starts_with(SIGNED_IN)
-            && entry.metadata().is_ok_and(|m| {
-                m.is_dir()
-                    && m.modified()
-                        .is_ok_and(|at| at.elapsed().is_ok_and(|a| a > LEFT_OVER))
-            });
-        if old {
+        if !entry.file_name().to_string_lossy().starts_with(SIGNED_IN) {
+            continue;
+        }
+        let Some(made) = entry.metadata().ok().filter(std::fs::Metadata::is_dir) else {
+            continue;
+        };
+        let over = match nobody_uses(&entry.path()) {
+            Some(over) => over,
+            None => made
+                .modified()
+                .is_ok_and(|at| at.elapsed().is_ok_and(|a| a > LEFT_OVER)),
+        };
+        if over {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -267,7 +319,7 @@ impl Tools {
             .into_values()
             .chain(calls.drain(..).filter_map(|f| f.upgrade()))
         {
-            let _ = std::fs::remove_dir_all(folder.0.path());
+            let _ = std::fs::remove_dir_all(folder.dir.path());
         }
     }
 
@@ -387,7 +439,7 @@ pub(super) fn line(
     let tool = tools.of(declared, &call.command);
     let settings = tool.as_ref().ok().and_then(|t| t.settings.as_ref());
     let settings = own.or(settings.map(|s| &**s));
-    let settings = settings.map(|s| s.0.path().to_string_lossy());
+    let settings = settings.map(|s| s.dir.path().to_string_lossy());
     let args = declared.arguments(endpoint, settings.as_deref(), call, classes);
     let env = declared.variables(&call.command, endpoint, settings.as_deref());
     let tool = match (&tool, &args) {
@@ -874,12 +926,33 @@ mod tests {
         assert!(!old.exists() && new.exists() && other.exists());
     }
 
+    /// The system gives the lock back however a process ends, so what a
+    /// crash left can go at once, and what another window uses stays.
+    #[test]
+    fn what_a_crash_left_of_a_signed_in_call_goes_at_the_next_start() {
+        let base = tempfile::tempdir().unwrap();
+        let used = SettingsFolder::for_one_call_in(base.path()).unwrap();
+        let crashed = SettingsFolder::for_one_call_in(base.path()).unwrap();
+        std::fs::write(crashed.dir.path().join("config.json"), "{}").unwrap();
+        let SettingsFolder { _in_use: lock, dir } = crashed;
+        let left = dir.keep();
+        remove_left_over(base.path());
+        assert!(left.exists(), "it is in use until its process has ended");
+        drop(lock);
+        remove_left_over(base.path());
+        assert!(!left.exists());
+        let path = used.dir.path().to_path_buf();
+        assert!(path.exists());
+        drop(used);
+        assert!(!path.exists());
+    }
+
     #[test]
     fn a_settings_folder_is_empty_private_and_goes_with_the_session() {
         let mut tools = Tools::default();
         let folder = tools.settings_of("example").unwrap();
         assert_eq!(tools.settings_of("example"), Some(Arc::clone(&folder)));
-        let path = folder.0.path().to_path_buf();
+        let path = folder.dir.path().to_path_buf();
         assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0);
         #[cfg(unix)]
         {

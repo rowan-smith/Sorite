@@ -233,6 +233,12 @@ impl ConfigPaths {
         self.dir.join("service-files.toml")
     }
 
+    /// One small file for each run in a service that is not cleaned up
+    /// yet (P4H-014).
+    pub fn service_runs(&self) -> PathBuf {
+        self.dir.join("service-runs")
+    }
+
     /// The credential profile id and the names of the secrets kept in the
     /// operating system's store (no values).
     pub fn credentials_index(&self) -> PathBuf {

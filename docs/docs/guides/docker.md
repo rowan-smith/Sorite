@@ -275,7 +275,10 @@ Below the fields, **What Run starts** shows the exact command and everything tha
 - **Stopping removes only what this run created.** A container that ran before runs on, in the same network. One that existed but was stopped is started, and then runs on too.
 - **Volumes and images stay**, so your data is there next time.
 - **Nothing is replaced.** When a container is there but its description changed, the run refuses and says so. Start it once in **Services**, where you see what would be lost.
+- **When Sorite crashes or is closed** while something runs, it stays in Docker. The next time Sorite starts, it says what is still there. **Remove** deletes exactly that, **Keep** leaves it and does not ask again.
 - **The database is asked to end** and gets the time its container allows, so it can finish what it is writing.
+
+![A notification: Left in a service by earlier runs. It names the container and the network of the database, with the buttons Remove and Keep.](/img/docs/guides/services/run-left-dark.png)
 
 :::tip[Files that belong to somebody else]
 

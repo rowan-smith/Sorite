@@ -1055,3 +1055,56 @@ fn something_in_a_service_is_set_up_in_the_run_configuration_editor() {
     frames(&mut h, 3);
     assert!(h.query_by_label(&agree).is_none());
 }
+
+/// What a run of an earlier Sorite left is said in a notification, with
+/// the names; its button removes exactly that.
+#[test]
+fn what_an_earlier_run_left_is_removed_from_its_notification() {
+    let ws = Workspace::new().file("a.txt", "a\n").file(
+        ".sorite/run.toml",
+        &format!(
+            "version = 1\n[[configuration]]\nid = \"mail\"\nname = \"Mail\"\ntype = \"service\"\n\
+             [configuration.service]\nservice = \"{}\"\nrun = \"worker\"\nsettings = {{ queue = \"queue-1\", size = \"large\" }}\n",
+            ide_core::services::synthetic::KIND
+        ),
+    );
+    let mut h = ws.open();
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let (control, id) = connect(&mut h);
+    let ide = &mut h.state_mut().ide;
+    ide.service_program_for_test(ide_core::services::synthetic::KIND, super::fake_proc());
+    for class in [ServiceClass::Operate, ServiceClass::Execute] {
+        ide.service_allow_for_test(id, class);
+    }
+    let call = ide_core::contracts::ProgramCall::new("run", ["sleep:600000"]);
+    *control.plan.lock().unwrap() = Some(ide_core::contracts::RunPlan::new(call));
+    ide.start_run_configuration("mail", ide_core::run_sessions::RunMode::Run)
+        .unwrap();
+    wait_until(&mut h, "the run", |app| !app.ide.task_runs().is_empty());
+    h.state_mut().ide.services_lose_runs_for_test();
+    wait_until(&mut h, "the offer", |app| {
+        !app.ide.services_left().is_empty()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("view.toggleNotifications", &ctx);
+    frames(&mut h, 3);
+    let said = h
+        .query_all_by_role(egui::accesskit::Role::ListItem)
+        .filter_map(|n| n.accesskit_node().label())
+        .find(|l| l.contains("Left in a service by earlier runs"));
+    assert!(
+        said.as_ref()
+            .is_some_and(|l| l.contains("temporary worker (Mail)")),
+        "{said:?}"
+    );
+    assert_every_control_named(h.root().accesskit_node());
+    assert!(control.cleaned.lock().unwrap().is_empty());
+    h.get_by_label("Remove").click();
+    wait_until(&mut h, "it to go", |_| {
+        control.cleaned.lock().unwrap().len() == 1
+    });
+    wait_until(&mut h, "the offer to go", |app| {
+        let all = app.ide.notifications_since(0).changed;
+        !all.iter().any(|n| n.title.starts_with("Left in a service"))
+    });
+}

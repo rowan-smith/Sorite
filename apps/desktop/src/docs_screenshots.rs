@@ -4363,7 +4363,35 @@ fn engine_runs(theme: &str) {
     });
     settle(&mut h);
     shoot(&mut h, "guides/services/run-compound", theme);
-    h.state_mut().ide.stop_run_session(&session).unwrap();
+    // What the next start says when Sorite ends now.
+    h.state_mut().ide.services_lose_runs_for_test();
+    wait_until(&mut h, "the offer", |app| {
+        !app.ide.services_left().is_empty()
+    });
+    let ide = &mut h.state_mut().ide;
+    for run in ide.task_runs() {
+        ide.cancel_task(run.id);
+    }
+    wait_until(&mut h, "the programs to end", |app| {
+        app.ide.task_runs().iter().all(|r| r.state.is_finished())
+    });
+    settle(&mut h);
+    let ide = &mut h.state_mut().ide;
+    for n in ide.notifications_since(0).changed {
+        if !n.title.starts_with("Left in a service") {
+            ide.dismiss_notification(n.id);
+        }
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("view.toggleNotifications", &ctx);
+    settle(&mut h);
+    shoot(&mut h, "guides/services/run-left", theme);
+    h.state_mut().ide.services_remove_left();
+    wait_until(&mut h, "it to go", |app| {
+        let all = app.ide.notifications_since(0).changed;
+        !all.iter().any(|n| n.title.starts_with("Left in a service"))
+    });
+    let _ = h.state_mut().ide.stop_run_session(&session);
     wait_until(&mut h, "the end", |app| {
         app.ide.run_session(&session).unwrap().is_finished()
     });

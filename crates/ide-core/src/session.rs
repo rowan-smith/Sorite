@@ -1076,6 +1076,7 @@ impl Ide {
             service_connections: services::ServicesState::load(
                 paths.service_connections(),
                 paths.service_files(),
+                paths.service_runs(),
             ),
             analysis: analysis::AnalysisState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),

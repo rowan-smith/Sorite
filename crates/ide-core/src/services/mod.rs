@@ -22,6 +22,7 @@
 mod connections;
 mod exec;
 mod files;
+mod left;
 pub(crate) use exec::Tool;
 mod runs;
 mod streams;
@@ -56,6 +57,7 @@ pub use connections::{
     RETRY_FIRST, RETRY_MOST, SUGGESTIONS_FILE, ServiceSuggestion,
 };
 pub use files::{MAX_SERVICE_FILES, ServiceFileView};
+pub use left::{KEEP_LEFT, REMOVE_LEFT};
 pub(crate) use runs::ServicePreview;
 pub use runs::{MAX_SERVICE_RUNS, ServiceRunState, ServiceRunTerms, ServiceRunView};
 pub use streams::{
@@ -646,6 +648,7 @@ pub(crate) struct ServicesState {
     /// Terminals the owner of the session opens next.
     opening: Vec<Opening>,
     runs: runs::Runs,
+    left: left::Leftovers,
     files: files::Files,
 }
 
@@ -691,6 +694,7 @@ impl Default for ServicesState {
             slots: Arc::default(),
             opening: Vec::new(),
             runs: runs::Runs::default(),
+            left: left::Leftovers::default(),
             files: files::Files::default(),
         }
     }
@@ -2993,6 +2997,7 @@ impl Ide {
         self.services_end_unallowed();
         self.services_open_terminals();
         self.services_runs_tick();
+        self.services_left_tick();
         let reported = std::mem::take(&mut self.service_connections.newly_reported);
         if !reported.is_empty() {
             self.extensions_services_found(&reported);

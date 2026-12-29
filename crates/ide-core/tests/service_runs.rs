@@ -699,6 +699,177 @@ fn what_could_not_be_removed_is_said() {
     });
 }
 
+/// The folder of the records of runs that are not cleaned up.
+fn records(f: &Fixture) -> Vec<PathBuf> {
+    let folder = f.ide.config_paths().service_runs();
+    std::fs::read_dir(folder)
+        .map(|all| all.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+/// Sorite ends in the middle of a run, and starts again.
+fn again(f: &mut Fixture) {
+    let mut options = IdeOptions::new(ConfigPaths::at(f.ide.config_paths().dir.clone()));
+    options.credentials = CredentialChoice::Store(Arc::new(MemoryStore::default()));
+    // The old session goes without cleaning up, as when it crashed: its
+    // files are closed.
+    let other = tempfile::tempdir().unwrap();
+    let none = Ide::new(IdeOptions::new(ConfigPaths::at(
+        other.path().join("config"),
+    )));
+    drop(std::mem::replace(&mut f.ide, none));
+    f.ide = Ide::new(options);
+    f.control = f.ide.register_synthetic_service();
+    f.ide.service_program_for_test(KIND, fake_proc());
+}
+
+fn offer(ide: &Ide) -> Option<ide_core::notifications::Notification> {
+    ide.notifications_since(0)
+        .changed
+        .into_iter()
+        .rfind(|n| n.title == "Left in a service by earlier runs")
+}
+
+/// A run whose Sorite ends before it could clean up: the next one offers to
+/// remove exactly what carries its mark, and removes nothing before.
+#[test]
+fn what_a_run_left_is_offered_for_removal_at_the_next_start() {
+    let mut f = runs(WORKER);
+    start(&mut f, "worker");
+    wait(&mut f.ide, "the worker to run", |ide| {
+        !ide.task_runs().is_empty()
+    });
+    let mark = f.control.planned.lock().unwrap()[0].mark.clone();
+    assert_eq!(records(&f).len(), 1, "kept before anything is created");
+    let text = std::fs::read_to_string(&records(&f)[0]).unwrap_or_default();
+    assert!(!text.contains("hunter2") && !text.contains("queue-1"));
+
+    again(&mut f);
+    // Without the project open, and without looking at Services.
+    wait(&mut f.ide, "the offer", |ide| offer(ide).is_some());
+    let said = offer(&f.ide).unwrap();
+    assert!(
+        said.text.contains("temporary worker (Worker)"),
+        "{}",
+        said.text
+    );
+    let commands: Vec<_> = said.actions.iter().map(|a| a.command.as_str()).collect();
+    assert_eq!(
+        commands,
+        ["services.removeLeftovers", "services.keepLeftovers"]
+    );
+    assert!(f.control.cleaned.lock().unwrap().is_empty());
+
+    f.ide.services_remove_left();
+    let made = format!("made/{mark}");
+    assert_eq!(cleaned(&mut f), [(mark, vec![made])]);
+    wait(&mut f.ide, "the offer to go", |ide| offer(ide).is_none());
+    assert!(records(&f).is_empty());
+    assert!(f.ide.services_left().is_empty());
+
+    again(&mut f);
+    f.ide.poll(Instant::now());
+    nothing_left(&mut f);
+    assert!(offer(&f.ide).is_none(), "it is not asked twice");
+}
+
+#[test]
+fn what_another_window_runs_is_not_offered() {
+    let mut f = runs(WORKER);
+    let session = start(&mut f, "worker");
+    wait(&mut f.ide, "the worker to run", |ide| {
+        !ide.task_runs().is_empty()
+    });
+    let mut options = IdeOptions::new(ConfigPaths::at(f.ide.config_paths().dir.clone()));
+    options.credentials = CredentialChoice::Store(Arc::new(MemoryStore::default()));
+    let mut other = Ide::new(options);
+    let control = other.register_synthetic_service();
+    for _ in 0..20 {
+        other.poll(Instant::now());
+        other.wait_for_background(Duration::from_millis(10));
+    }
+    assert!(offer(&other).is_none() && other.services_left().is_empty());
+    assert!(control.cleaned.lock().unwrap().is_empty());
+    // A run that is cleaned up as always leaves no record.
+    f.ide.stop_run_session(&session).unwrap();
+    finished(&mut f, &session);
+    nothing_left(&mut f);
+    let folder = f.ide.config_paths().service_runs();
+    wait(&mut f.ide, "the record to go", |_| {
+        std::fs::read_dir(&folder).unwrap().count() == 0
+    });
+}
+
+/// What could not be removed is offered again, with why; what the person
+/// keeps is not asked about again; and a service that may not be reached is
+/// not asked.
+#[test]
+fn what_is_left_is_kept_only_when_the_person_says_so() {
+    let mut f = runs(WORKER);
+    start(&mut f, "worker");
+    wait(&mut f.ide, "the worker to run", |ide| {
+        !ide.task_runs().is_empty()
+    });
+    again(&mut f);
+    wait(&mut f.ide, "the offer", |ide| offer(ide).is_some());
+    *f.control.outcome.lock().unwrap() = Some(Err(ContractError::Unavailable {
+        reason: "the service is busy".into(),
+    }));
+    f.ide.services_remove_left();
+    cleaned(&mut f);
+    wait(&mut f.ide, "why", |ide| {
+        offer(ide).is_some_and(|n| n.text.contains("the service is busy"))
+    });
+    assert_eq!(records(&f).len(), 1);
+
+    // Without the permission nothing is asked of the service.
+    f.ide.service_withdraw_access(f.farm);
+    again(&mut f);
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(10));
+    }
+    assert!(offer(&f.ide).is_none());
+    assert_eq!(records(&f).len(), 1, "it waits until that is possible");
+
+    for class in WORKER {
+        f.ide.service_allow_for_test(f.farm, *class);
+    }
+    wait(&mut f.ide, "the offer", |ide| offer(ide).is_some());
+    f.ide.services_keep_left();
+    assert!(offer(&f.ide).is_none() && records(&f).is_empty());
+    assert!(f.control.cleaned.lock().unwrap().is_empty());
+}
+
+/// Nothing of what lies in the folder of the records is trusted.
+#[test]
+fn records_that_are_no_records_do_nothing() {
+    let mut f = runs(WORKER);
+    let folder = f.ide.config_paths().service_runs();
+    std::fs::create_dir_all(&folder).unwrap();
+    let mark = format!("sorite-{}", "a".repeat(32));
+    let other = format!("sorite-{}", "b".repeat(32));
+    let newer =
+        "version = 9\nname = \"x\"\nconnection = 1\nservice = \"x\"\nplace = \"\"\nrun = \"x\"";
+    for (name, text) in [
+        (format!("{mark}.toml"), "version = "),
+        (format!("{other}.toml"), newer),
+        ("notes.txt".into(), "mine"),
+        ("sorite-short.toml".into(), "mine"),
+    ] {
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    again(&mut f);
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(10));
+    }
+    assert!(offer(&f.ide).is_none());
+    // Only what was cut off while it was written goes.
+    assert!(!folder.join(format!("{mark}.toml")).exists());
+    assert_eq!(records(&f).len(), 3);
+}
+
 #[test]
 fn nothing_starts_without_permission_or_trust() {
     let mut f = runs(&[ServiceClass::Inspect, ServiceClass::Operate]);

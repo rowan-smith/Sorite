@@ -1832,6 +1832,8 @@ impl SoriteApp {
                 let id = self.ide.open_problem_report(&host);
                 self.show_document(id);
             }
+            ide_core::services::REMOVE_LEFT => self.ide.services_remove_left(),
+            ide_core::services::KEEP_LEFT => self.ide.services_keep_left(),
             "app.invalidateCaches" => self.dialog = Some(Dialog::ConfirmInvalidateCaches),
             ids::PROJECT_EVALUATE_MODEL => {
                 let path = self

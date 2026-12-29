@@ -351,7 +351,7 @@ impl Connection {
 }
 
 impl ServicesState {
-    pub(crate) fn load(path: PathBuf, files: PathBuf) -> Self {
+    pub(crate) fn load(path: PathBuf, files: PathBuf, runs: PathBuf) -> Self {
         let mut state = Self::default();
         state.files = super::files::Files::new(files);
         state.store = Store::new(path);
@@ -362,6 +362,12 @@ impl ServicesState {
                     .insert(ServiceConnectionId(s.id), Connection::of(s));
             }
         }
+        if !state.connections.is_empty() {
+            super::exec::remove_left_over_of_calls();
+        }
+        let mut left = std::mem::take(&mut state.left);
+        left.load(runs, || state.id());
+        state.left = left;
         state
     }
 
