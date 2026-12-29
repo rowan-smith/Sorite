@@ -1234,7 +1234,7 @@ Details: [code of an extension](../architecture/platform/extension-platform.md#c
 | A secret file's name is not told | The same test, with `.env` active |
 | Only the installed file runs | `code_is_named_exactly_and_needs_a_sorite_that_runs_it`, `without_a_program_or_code_there_is_nothing` |
 
-Linux VM: 15 of 15 core tests, 25 of 25 in the hostile suite. Extended run [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433) on `b5b01626` passed them on Linux and Windows, the hostile suite included. **Not verified yet:** macOS, whose two jobs got no machine.
+Linux VM: 15 of 15 core tests, 25 of 25 in the hostile suite. Extended run [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433) on `b5b01626` passed them on Linux and Windows, the hostile suite included. macOS had no machine in that run and passed them in run [52505149275](https://github.com/rowan-smith/Sorite/actions/runs/52505149275) on `f0b850f7`.
 
 **Not done, on purpose:** nothing opens a path from an answer, and the person cannot cancel one call by itself (a call ends after 5 s at the latest). No screenshot, because no product build shows any of it.
 
@@ -1260,7 +1260,7 @@ Reported 2026-12-29. **This is a stop for the owner.** Nothing here switches any
 |---|---|---|---|
 | The interpreter gives no way out | [Hostile suite](#em-016b) passed | The same suite passed | The same suite passed |
 | The system holds the process as well | [Yes](#em-016c-linux), tried without the first layer | **No.** Needs an `unsafe` exception | **No.** Needs a signed program |
-| Limits, ending, use shown for each extension | [Yes](#em-017) | Built, runner result in [checks](#em-018-ci) | As Windows |
+| Limits, ending, use shown for each extension | [Yes](#em-017) | [Yes, on a CI runner](#em-018-ci) | [Yes, on a CI runner](#em-018-ci) |
 | Independent review | [Yes, by an AI reviewer](#em-016c-review), before EM-017 | Not of a second layer, there is none | As Windows |
 | May run there | Only when the owner says so | No | No |
 
@@ -1280,3 +1280,5 @@ Reported 2026-12-29. **This is a stop for the owner.** Nothing here switches any
 ### Runners {#em-018-ci}
 
 Extended run [52488421433](https://github.com/rowan-smith/Sorite/actions/runs/52488421433) on `b5b01626`: every job that ran passed, on Linux and Windows all tests and all real toolchains among them. Five macOS jobs were cancelled because GitHub had no machine for them, among them the Rust tests and the extension host. They count as not verified.
+
+Extended run [52505149275](https://github.com/rowan-smith/Sorite/actions/runs/52505149275) on `f0b850f7`, which has the same extension code: **the extension host with its hostile extensions passed on Linux, Windows and macOS**, and so did the Rust tests on all three. The run is red because three macOS jobs that have nothing to do with extensions got no machine.

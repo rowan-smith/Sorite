@@ -408,14 +408,17 @@ jobs:
       # process-metrics sample costs here. Never a gate.
       - name: Process metric costs (advisory, printed)
         if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
+        shell: bash
         run: |
           # Tests run in parallel, so a figure can follow another test's
           # "test name ... " on the same line: match it anywhere.
-          # `--workspace` runs what "Test" built. With `-p` Cargo chooses
-          # other features and builds the core again, which on a cold cache
-          # ran into the job's limit after every test had passed.
-          cargo test --locked --workspace --test process_metrics -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
-          cargo test --locked --workspace --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
+          # The programs that "Test" built, started without Cargo: asked for
+          # one test, it built the core again with other features, which
+          # twice ran into the job's limit after every test had passed.
+          newest() { ls -t "$PWD/target/debug/deps/$1"-* | grep -vE '\.(d|pdb|o|lib|exp|rcgu.*)$' | head -1 || true; }
+          metrics="$(newest process_metrics)"; monitor="$(newest resource_monitor)"
+          (cd crates/ide-sys && "$metrics" --nocapture 2>&1) | grep -oE '\{"metric"[^}]*\}|test result.*' || true
+          (cd crates/ide-core && "$monitor" sample_cost --nocapture 2>&1) | grep -oE '\{"metric"[^}]*\}|test result.*' || true
 
   # Split into independent legs (owner, NF-027): each installs only what
   # its tests need, keeps its own cache, and can be re-run alone. Every leg

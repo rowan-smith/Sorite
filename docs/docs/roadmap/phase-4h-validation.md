@@ -1406,8 +1406,8 @@ None of these was explained when it happened, and none has been seen since. No l
 
 | Test | Where | Repeated |
 |---|---|---|
-| `the_branch_selector_follows_the_repository` | Windows | 100 times: a program left behind in 6, **a fault of Sorite**, [below](#p4h-014-paused) |
-| `an_agents_build_is_approved_from_the_agents_window` | Windows | 0 of 60 failed (1.8 to 14.1 s each, run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)) |
+| `the_branch_selector_follows_the_repository` | Windows | 100 times: a program left behind in 6, **a fault of Sorite**, corrected [below](#p4h-014-paused). None of 100 since. Linux and macOS 0 of 100 |
+| `an_agents_build_is_approved_from_the_agents_window` | Windows | 0 of 60 failed on Windows, Linux and macOS (run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)), and again on Windows after the correction below |
 | Hostile messages to the WebView host (limit 20 s) | macOS | 0 of 200 failed (2.0 to 5.7 s each, run [52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711)). Linux and Windows 0 of 200 as well (run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812)) |
 | Two of four WebKit helpers left after the window closed | macOS | 0 of 25 failed (4.1 to 7.0 s each, same run). Linux and Windows 0 of 25 |
 | WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
@@ -1426,6 +1426,8 @@ In run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844
 On Windows Sorite starts a program paused, puts it into its job and then lets it run ([ADR 0102](../adr/0102-agent-process-containment.md)). When Sorite ended between the first and the last step, the paused program stayed, with the folder it was started in. That was known for a crash. **It also happened when Sorite was closed normally** while a background thread was starting Git.
 
 Closing now starts nothing more and waits for starts in progress, for at most five seconds (`Supervisor::close`). Programs that run already are treated as before. The test `a_program_that_ends_while_it_starts_others_leaves_none_behind` ends a program 20 times while eight threads start others. A crash can still leave one paused program behind, which has run nothing.
+
+**On Windows the same 100 passes then left nothing behind** (run [52533116970](https://github.com/rowan-smith/Sorite/actions/runs/52533116970) on `cd52e6ee`, 1.3 to 2.0 s each; before, the slowest took 19.8 s).
 
 The same was seen once with another program: in run [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659) a paused `clangd --version` stayed behind in 1 of 200 passes of the hostile messages on Windows. The WebView window ends its session before it exits, so the correction covers it. The test did not, and now does.
 
