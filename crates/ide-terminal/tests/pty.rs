@@ -303,3 +303,81 @@ fn noisy_or_blocked_terminals_close_and_leave_no_threads() {
         .collect();
     assert!(threads() <= before + 1, "{before} before, now {names:?}");
 }
+
+/// Programs that wait in a new pseudo-terminal, opened while others end
+/// beside them. Returns how those ended that should still be there.
+#[cfg(unix)]
+fn ended_beside_others(rounds: usize, hold: bool) -> Vec<String> {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let open = |script: &str| {
+        let pty = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", script]);
+        let child = pty.slave.spawn_command(command).unwrap();
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        // As a terminal does: the pseudo-terminal goes when nobody writes.
+        let reading = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut reader, &mut said);
+            String::from_utf8_lossy(&said).into_owned()
+        });
+        (child, pty.master, reading)
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut early = Vec::new();
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    let (mut child, master, reading) = open("exit 0");
+                    if hold {
+                        child.wait().unwrap();
+                        drop(master);
+                    } else {
+                        drop(master);
+                        child.wait().unwrap();
+                    }
+                    reading.join().unwrap();
+                }
+            });
+        }
+        for _ in 0..rounds {
+            let (mut child, master, reading) = open("read line; echo got; exit 7");
+            std::thread::sleep(Duration::from_millis(30));
+            if let Some(status) = child.try_wait().unwrap() {
+                drop(master);
+                early.push(format!("{status:?}, said {:?}", reading.join().unwrap()));
+                continue;
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+            drop(master);
+            reading.join().unwrap();
+        }
+        stop.store(true, Ordering::SeqCst);
+    });
+    early
+}
+
+/// macOS (P4H-019): when a session ends, the kernel takes its terminal away
+/// from everybody. Should a new terminal have got the same number by then,
+/// its program loses it. Prints how often, with the old one's master closed
+/// at once and with it held until its program is gone.
+#[cfg(unix)]
+#[test]
+#[ignore = "measures"]
+fn measure_terminals_that_end_beside_new_ones() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    const ROUNDS: usize = 500;
+    for hold in [false, true, false, true] {
+        let since = Instant::now();
+        let early = ended_beside_others(ROUNDS, hold);
+        println!(
+            "master held: {hold}; {} of {ROUNDS} ended early in {:.1?}; {:?}",
+            early.len(),
+            since.elapsed(),
+            early.iter().take(3).collect::<Vec<_>>()
+        );
+    }
+}

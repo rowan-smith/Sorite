@@ -1444,6 +1444,13 @@ jobs:
           python3 tools/ci/repeat.py --times 100 --minutes 15 --expect "5 passed" -- \
             cargo test --locked -q -p ide-core --features testing --test resource_monitor \
             | tee -a "$RUNNER_TEMP/repeated.txt"
+      # What ended there was the terminal's own program. This says how, beside
+      # terminals that end, and whether it matters when those are closed.
+      - name: Terminals that end beside new ones, measured (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          cargo test --locked -q -p ide-terminal --test pty -- --ignored --nocapture \
+            | tee -a "$RUNNER_TEMP/repeated.txt"
       - name: Failed once, a passed test that read as unknown (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
