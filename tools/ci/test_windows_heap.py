@@ -47,6 +47,14 @@ class Heap(unittest.TestCase):
 """
         got = self.heap.sizes(text)
         self.assertEqual(got, {0x40: 2, 0x20: 1})
+        groups = """
+ heap @ 000001c2a5f50000
+    size     #blocks     total     ( %) (percent of total busy bytes)
+    40 1a - 680  (50.00)
+    1000 2 - 2000  (12.34)
+"""
+        self.assertEqual(self.heap.sizes(text + groups), got, "every block is better than groups, and not both")
+        self.assertEqual(self.heap.sizes(groups), {0x40: 26, 0x1000: 2})
         self.assertEqual(self.heap.sizes("Access is denied"), {})
 
     def test_the_sizes_that_became_more_come_first(self):

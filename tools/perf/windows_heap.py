@@ -8,8 +8,8 @@ program and, again and again, writes down
 - its private memory, as the task manager shows it;
 - what its heaps have taken from the system, and what of that is free
   (`cdb`, `!heap -s`);
-- what of it is in use, by the size of the blocks (`!heap -p -h`, every block
-  of every heap), and at the end which sizes became more. Blocks that the heap
+- what of it is in use, by the size of the blocks (`!ext.heap -p -h`, every
+  block of every heap), and at the end which sizes became more. Blocks that the heap
   keeps ready for one size do not count as in use here, and do not count as
   free above.
 
@@ -17,7 +17,8 @@ The debugger is Microsoft's (Debugging Tools for Windows); it only looks, and
 nothing is added to the program. `umdh`, which names the calls behind every
 allocation, was tried first: on the runners' Windows it listed 778 of some
 ten thousand blocks and no call at all, so it is not used. `!heap -stat` was
-second: there it prints the table of `!heap -s` once more.
+second: there it prints the table of `!heap -s` once more, unless it is asked of
+`ext.dll` by name, which also has what `!heap -p` used to be.
 
 Usage (Windows):
   windows_heap.py --out FOLDER --every SECONDS -- PROGRAM [ARG...]
@@ -49,14 +50,21 @@ def heaps(text: str) -> dict[str, tuple[int, int]]:
 
 
 def sizes(text: str) -> dict[int, int]:
-    """Blocks in use by their size, from `!heap -p -h`: address, two sizes in
-    units, flags, address and size for the program, state. A line with a star
-    is a larger block that the ones below it are cut from."""
-    out: dict[int, int] = {}
-    for size in re.findall(
+    """Blocks in use by their size. From `-p -h`: address, two sizes in units,
+    flags, address and size for the program, state; a line with a star is a
+    larger block that the ones below it are cut from. Without such lines from
+    `-stat -h`: size, blocks, all bytes."""
+    each = re.findall(
         r"^\s+[0-9a-f]{8,16} [0-9a-f]{4,} [0-9a-f]{4,}\s+\[\w+\]\s+[0-9a-f]{8,16}\s+([0-9a-f]+) - \(busy", text, re.M
-    ):
-        out[int(size, 16)] = out.get(int(size, 16), 0) + 1
+    )
+    found = [(int(size, 16), 1) for size in each] or [
+        (int(size, 16), int(blocks, 16))
+        for size, blocks, total in re.findall(r"^\s+([0-9a-f]+)\s+([0-9a-f]+)\s+-\s+([0-9a-f]+)\s+\([\d.]+\)", text, re.M)
+        if int(size, 16) * int(blocks, 16) == int(total, 16)
+    ]
+    out: dict[int, int] = {}
+    for size, blocks in found:
+        out[size] = out.get(size, 0) + blocks
     return out
 
 
@@ -97,7 +105,8 @@ def watch(command: list[str], out: Path, every: float) -> int:
             look = lambda *what: ask(str(TOOLS / "cdb.exe"), "-pv", "-p", str(program.pid), "-c", ";".join([*what, "qd"]))
             text = look("!heap -s")
             found = heaps(text)
-            listed = look(*(f"!heap -p -h {at}" for at in found)) if found else ""
+            ways = [f"!ext.heap {how}" for at in found for how in (f"-p -h {at}", f"-stat -h {at} -grp S 4000")]
+            listed = look(*ways) if ways else ""
             # As it was printed, should this script read it wrongly. Every
             # block is a line, so only the first list is kept.
             (out / f"heaps-{len(seen):03}.txt").write_text(text)
