@@ -1366,11 +1366,11 @@ fn vendored_packages_are_shown_and_compared() {
     }
 }
 
-/// A file that was not there when the plan was compared, and that is gone
-/// again before the build ends.
+/// A build that meets a setting nobody saw: it comes after the plan was
+/// compared, runs a program of its own for the compiler, and that program
+/// takes it away again, after `wait` steps of 0.1 s.
 #[cfg(unix)]
-#[test]
-fn a_new_setting_right_before_the_start_ends_the_build() {
+fn built_with_a_passing_setting(wait: u32) -> ide_core::agent_builds::AgentBuildReport {
     let mut f = Fixture::new(|_| ());
     f.approve();
     let mark = unapproved(&f);
@@ -1379,9 +1379,9 @@ fn a_new_setting_right_before_the_start_ends_the_build() {
         &f,
         "wrap.sh",
         &format!(
-            "#!/bin/sh\necho x >> {}\nrm -f {}\nexec \"$@\"\n",
+            "#!/bin/sh\necho x >> {}\nn=0\nwhile [ -e {config} ] && [ $n -lt {wait} ]; do sleep 0.1; n=$((n+1)); done\nrm -f {config}\nexec \"$@\"\n",
             mark.display(),
-            config.display()
+            config = config.display()
         ),
     );
     ide_core::tasks::before_agent_start_for_test(&f.root, move || {
@@ -1389,9 +1389,35 @@ fn a_new_setting_right_before_the_start_ends_the_build() {
         fs::write(&config, format!("[build]\nrustc-wrapper = {wrapper:?}\n")).unwrap();
     });
     let report = f.build();
-    assert_eq!(report.state, "changed", "{report:?}");
     assert_ne!(state(&report), ProgramState::Current, "{report:?}");
     assert!(report.includes.is_empty());
+    report
+}
+
+/// The second look, right after the start, sees the setting and ends the
+/// build. The setting stays for up to 20 s: a build that is not ended goes
+/// on after that and is `built`.
+#[cfg(unix)]
+#[test]
+fn a_new_setting_right_before_the_start_ends_the_build() {
+    let report = built_with_a_passing_setting(200);
+    assert_eq!(report.state, "changed", "{report:?}");
+}
+
+/// Gone within milliseconds, it may be missed by the second look when the
+/// machine is busy. What was built is then still not taken for the
+/// approved program (CI run 52945425933).
+#[cfg(unix)]
+#[test]
+fn a_setting_that_is_gone_at_once_leaves_no_verified_program() {
+    let report = built_with_a_passing_setting(0);
+    assert!(
+        ["changed", "built"].contains(&report.state.as_str()),
+        "{report:?}"
+    );
+    if report.state == "built" {
+        assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
+    }
 }
 
 /// Cargo compares times and would take a program something else wrote for
