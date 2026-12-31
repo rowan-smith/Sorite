@@ -1022,6 +1022,8 @@ What came up:
 
 Not done: the free space of the disk is not read on Windows, which needs a system call without an approved exception; there the failed write is what stops indexing. Windows and macOS were compiled here, and are tested by the extended run.
 
+Two advisories came out while this was checked, RUSTSEC-2026-0740 (`zbus`) and RUSTSEC-2026-0741 (`zvariant`): one message on D-Bus can end the connection or use up memory. Both are fixed by a patch release, which every program Sorite builds now has (`zbus` 5.19.2, `zvariant` 5.15.2). No exception was needed.
+
 Session 48 through the command line client asked who else decides by file ending whether an index takes a file. The text search answered in 0.3 s; the language server was still loading after two waits of 45 s, so both questions about references were refused and plain search answered them. 6 calls, 2 refused, 106 s of waiting. Seen on the way: the search tool for agents spends its limit of 32 MiB on pictures too, and does not use the text index.
 
 ### Symbol search in very large projects {#p4h-009-symbols}
