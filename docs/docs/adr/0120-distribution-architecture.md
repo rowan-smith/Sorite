@@ -2,6 +2,7 @@
 
 - Status: **Proposed** (P4H-015, 2026-12-31). Design only. Nothing here is signed, published, bought or registered, and each [decision](#decisions) waits for the owner on its own.
 - Date: 2026-12-31
+- Amended the same day at the owner's request: Linux from [glibc 2.34](#linux-floor) instead of 2.35. Still proposed.
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) (installers, signing and releases are gated), [0097](./0097-distribution-and-first-launch.md) (versions, channels, archives), [0061](./0061-managed-tool-installations.md) (downloaded tools). Steps and duties: [Releasing (draft)](../development/releasing.md).
 
 Prices and rules were read on 2026-12-31; each has its [source](#sources). They change, so read them again before buying anything.
@@ -36,7 +37,7 @@ flowchart LR
 | D2 | Signing on **Windows** | Azure Artifact Signing if the owner is eligible, otherwise an OV certificate | About 120 USD, or 150 to 300 USD |
 | D3 | Form and signing on **macOS** | `Sorite.app` in a disk image, signed with a Developer ID and notarised | 99 USD |
 | D4 | **Intel Macs** | Build for them until Apple's security updates for macOS 26 end | None |
-| D5 | Form on **Linux** | `.deb` and `.tar.xz`, built against an older system. No Flathub | None |
+| D5 | Form on **Linux** | `.deb` and `.tar.xz`, for systems with [glibc 2.34](#linux-floor) or newer. No Flathub | None |
 | D6 | **Channels** | `dev` and `preview` as approved. `stable` only after FINAL-000 | None |
 | D7 | **Updates** | A notice, off until the person turns it on. Installing stays with the person or the package manager | Hosting of one small file |
 | D8 | **Crash reports** | A file on the person's computer and a button that copies it. No server | None |
@@ -88,7 +89,43 @@ A disk image with `Sorite.app`, signed with a **Developer ID**, with the hardene
 | AppImage | One file | Another way to start for the same people. WebKitGTK and bubblewrap would have to come from the system or make the file much larger |
 | Flathub | Many people look there | It generally does not take IDEs, the sandbox hides the person's tools, and its manifests must not be made with AI |
 
-**What must change first:** a build of today needs **glibc 2.39** (Ubuntu 24.04). It does not start on Debian 12, Ubuntu 22.04 or RHEL 9. The only functions behind it are `pidfd_spawnp` and `pidfd_getpid`, which Rust uses when they exist, and `hypot` from 2.35. Building on the oldest supported system avoids it. Recommended floor: Ubuntu 22.04 (glibc 2.35).
+### From which system on {#linux-floor}
+
+A build of today needs **glibc 2.39** (Ubuntu 24.04) and does not start on Debian 12, Ubuntu 22.04 or RHEL 9. **Recommended floor: glibc 2.34.** Tried with real builds; measurements in the [ledger](../roadmap/phase-4h-validation.md#p4h-019-glibc).
+
+| System | glibc | Its security support | Sorite | Preview window |
+|---|---|---|---|---|
+| RHEL 9 and relatives | 2.34 | 2032 (AlmaLinux 9) | Runs | **No**: the system has WebKitGTK without the 4.1 interface |
+| Ubuntu 22.04 | 2.35 | 2027 | Runs | Runs |
+| Debian 12 | 2.36 | 2028 | Runs | Runs |
+| Ubuntu 24.04 | 2.39 | 2029 | Runs | As today |
+
+**How.** Sorite and the extension host are built on AlmaLinux 9, the preview host on Ubuntu 22.04, the oldest system that has what it links to. All three then ask for glibc 2.34 at most. `tools/packaging/linux` holds both systems, the build, and a check that fails when a program asks for a newer glibc or an unexpected library.
+
+**Against a floor of 2.35:** the same work, and RHEL 9 is lost. Ubuntu 22.04 as the only build system would also end in 2027 instead of 2032.
+
+| Cost | |
+|---|---|
+| Two build systems | The preview host's moves to Debian 12 when Ubuntu 22.04 ends in 2027 |
+| Security updates | From the makers of both systems, by building the image anew. Rust, the crates and the advisory check are the same as today. glibc is not brought along, so its fixes come from the person's system |
+| An older C compiler (GCC 11) | Compiles jemalloc and the grammars. No change to the sources was needed |
+| Functions newer than 2.34 | Rust looks for them at the start only when they exist. A new C dependency could ask for one; the check finds it |
+
+No static or musl build is needed, and glibc is not bundled.
+
+**Kernel and libraries, apart from glibc:**
+
+| Needs | For | Without it |
+|---|---|---|
+| Linux **5.14** (RHEL 9), the oldest kernel of the systems above | What is supported. The programs' own note says 3.2 | Not tested on older ones |
+| 5.11, `close_range` with `CLOEXEC` | Programs Sorite starts inherit no open files | Sorite reports it |
+| 5.13 with Landlock, seccomp, user namespaces | The extension host, which no product build enables | It refuses to start |
+| User namespaces and `bubblewrap` | The preview window's sandbox | It refuses to start and says why |
+| `libxkbcommon-x11`, `libX11`, `libGL`, `libEGL` | The window | Named at the start |
+| WebKitGTK 4.1 and GTK 3 | The preview window only | Everything else runs |
+| A font | Editor, tabs, file names | Sorite's own fixed-width font is used |
+
+A `.deb` names these libraries: the window's as required, those of the preview window as recommended. HTTPS needs nothing from the system: rustls and its list of roots are part of the program.
 
 ## Updates and the way back {#updates}
 
@@ -150,6 +187,6 @@ Sorite stays small and brings no tool. It finds what is installed and offers dow
 
 - Windows: [signing options, prices and eligibility](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options), [460 days](https://my-ssl.com/learn/code-signing-certificate-validity), [SignPath Foundation terms](https://signpath.org/terms), [WiX fee](https://github.com/wixtoolset/issues/issues/8974), [Inno Setup](https://en.wikipedia.org/wiki/Inno_Setup)
 - macOS: [Developer ID](https://developer.apple.com/support/developer-id), [membership](https://developer.apple.com/programs/whats-included/), [notarisation](https://developer.apple.com/forums/thread/710738), [Homebrew](https://workbrew.com/blog/homebrew-5-0-0)
-- Linux: [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements)
+- Linux: [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements); support of [AlmaLinux 9](https://endoflife.date/almalinux), [Debian 12](https://www.debian.org/News/2026/20260712), [Ubuntu](https://ubuntu.com/about/release-cycle)
 - Origin: [GitHub attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations), [The Update Framework](https://theupdateframework.io/specification)
 - Law: [Cyber Resilience Act and open source](https://cms.law/en/hun/legal-updates/eu-commission-clarifies-how-cyber-resilience-act-applies-to-software-open-source-and-cloud)

@@ -126,4 +126,16 @@ A first preview of Sorite, a free, modern IDE with a shared Rust core.
 - **Breaking: one name everywhere.** The executable is `sorite`, settings live in a `sorite` folder and are overridden by `SORITE_CONFIG_DIR`, and extension, provider and tool ids are `sorite.*`. Folders, variables and ids of the earlier working name are not read any more; nothing is deleted. To keep settings from a pre-rename build, follow [Moving from a pre-rename build](naming.md#moving-from-a-pre-rename-build).
 - **Startup:** a Sorite splash for slow starts (`startup.splash`, `--no-splash`), and a one-time first-launch page.
 
+## Linux programs for older systems {#older-linux}
+
+An evaluation for [ADR 0120](../adr/0120-distribution-architecture.md#linux-floor); no workflow uses it. A program built on AlmaLinux 9 runs on every system with glibc 2.34 or newer.
+
+```sh
+docker build --tag sorite-linux-build:9 tools/packaging/linux
+python3 tools/packaging/linux/build.py --out DIR --program sorite
+python3 tools/packaging/linux/baseline.py --glibc 2.34 DIR/sorite
+```
+
+`baseline.py` lists the newest glibc functions and the libraries each program asks for, and fails on a newer glibc or an unexpected library. The preview host has its own system, `preview.Dockerfile`.
+
 Known limitations: unsigned, no installers or updates; performance not yet measured on physical hardware; screen reader and IME verification of the native workbench pending; Linux `perf` profiling needs a capable machine.

@@ -48,7 +48,7 @@ How archives are made today is in [Packaging](packaging.md).
 Each is a package of its own, and none starts before the decision it names.
 
 1. Actions named by commit; signing apart from building (D9).
-2. The Linux build against an older system, `.deb` and `.tar.xz`, tests on clean systems (D5).
+2. The Linux build for [glibc 2.34](../adr/0120-distribution-architecture.md#linux-floor) with `tools/packaging/linux`, `.deb` and `.tar.xz`, tests on clean systems (D5). Building and checking exist; no workflow uses them yet.
 3. The Roslyn extension file (D10).
 4. The crash file and its button (D8).
 5. Windows installer, then its signature (D1, D2).

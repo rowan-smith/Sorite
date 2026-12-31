@@ -22,6 +22,8 @@ Usage: a11y_tree_check.py BINARY
 Exit status: 0 passed, 1 failed, 3 not verified (macOS without the
 accessibility permission; the output says so).
 """
+from __future__ import annotations
+
 import json
 import os
 import subprocess

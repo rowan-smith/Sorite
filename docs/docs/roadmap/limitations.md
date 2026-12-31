@@ -130,7 +130,7 @@ Seen in the native app while taking the documentation's screenshots; not yet fix
 - On macOS, Next and Previous Editor are bound to ⌘⇥ and ⌘⇧⇥, which the system's app switcher takes first.
 - In the narrow HTTP Requests panel, the response's Preview tab is partly hidden behind Copy and Export.
 - In the Version Control window, the "Refreshing the status…" note appears above the change list and moves the rows down while a refresh runs, so a click aimed at a row can land beside it. Found by a test race in CI run 50169233574; a fixed place for the note is a follow-up.
-- Development builds for Linux need glibc 2.39 (Ubuntu 24.04 or as new). On Debian 12, Ubuntu 22.04 and RHEL 9 they do not start ([ADR 0120](../adr/0120-distribution-architecture.md#linux)).
+- Development builds for Linux need glibc 2.39 (Ubuntu 24.04 or as new). On Debian 12, Ubuntu 22.04 and RHEL 9 they do not start. Builds that need only glibc 2.34 work there and wait for the owner's decision ([ADR 0120](../adr/0120-distribution-architecture.md#linux-floor)). RHEL 9 would have no preview window: it lacks WebKitGTK 4.1.
 
 ## Tasks and terminal
 

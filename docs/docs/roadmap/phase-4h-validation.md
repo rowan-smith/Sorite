@@ -1838,3 +1838,74 @@ It is a preference. Nothing refuses a question to a language server, and text ma
 **Prepared measures** for the comparison of agents: files opened for analysis, those about which no answer by meaning followed, time spent waiting for a server, refusals, bytes of answers, with correct and other trials apart. They come from the adapter's log of its calls. No model has run, so there are no figures.
 
 Tests: `an_outline_and_the_project_summary_start_no_language_server`, `waiting_ends_when_the_server_is_ready_or_the_bound_is_reached`, `SemanticUse` in `tools/ci/test_agent_bench.py`.
+
+### Linux from glibc 2.34 {#p4h-019-glibc}
+
+The proposal said Ubuntu 22.04 (glibc 2.35). The owner asked for 2.34, so that RHEL 9 is included. It costs little more and [ADR 0120](../adr/0120-distribution-architecture.md#linux-floor) now recommends it.
+
+**What the programs ask for:**
+
+| Program | Built today | Built for old systems | Built on |
+|---|---|---|---|
+| `sorite`, with jemalloc | 2.39 (`pidfd_spawnp`, `pidfd_getpid`), 2.35 (`hypot`) | **2.34** | AlmaLinux 9 |
+| `sorite-extension-host` | not looked at | **2.34** | AlmaLinux 9 |
+| `sorite-preview-host` | not looked at | **2.34** | Ubuntu 22.04 |
+
+Besides glibc, Sorite and the extension host link only `libgcc_s`; the preview host also GTK 3, libsoup 3 and WebKitGTK 4.1. `sorite` is 102.0 MB, as before. The build takes 16 minutes with three processors.
+
+**Run on clean systems** (containers of AlmaLinux 9.9, Debian 12, Ubuntu 22.04.5 and 24.04.5):
+
+| | AlmaLinux 9 | Debian 12 | Ubuntu 22.04 | Ubuntu 24.04 |
+|---|---|---|---|---|
+| Starts; first frame with OpenGL and with wgpu asked for | yes | yes | yes | yes |
+| Accessibility tree | read; one check of ours needs a newer Python | yes, see fonts below | yes, see fonts below | yes |
+| Supervision, containment, outbound guard (118 tests) | pass | pass | pass | pass |
+| Tool discovery, shell settings, tool installation (78 tests) | pass | pass | pass | pass |
+| Preview host: starts, page shown, engine sandbox on | cannot start | yes | yes | not repeated |
+
+On AlmaLinux one installation test failed first. It copies `sleep` as a running program, and the container has a small script in its place. With the ordinary package `coreutils` all pass.
+
+**Found by this: no text without fonts.** Debian 12 and Ubuntu 22.04 had no font installed. Sorite opened, its own labels were there, but the code, tabs and file names were blank, without a message. The accessibility check noticed it, because characters had no place. Sorite now uses the fixed-width font it already carries when no installed font has letters. Test: `a_machine_without_fonts_writes_with_the_bundled_one`.
+
+**Not shown by this:**
+
+- Containers use this machine's kernel (6.18). The kernels of the four systems were not run. RHEL 9's settings were read from its kernel package only: Landlock, seccomp and user namespaces are on.
+- Real graphics drivers, a Wayland session, and a desktop with a screen reader.
+- An actual `.deb`: none is built before the decision.
+- The preview host ran in containers with more rights than usual, since WebKit's sandbox needs namespaces of its own. Without them it refused to start, as it should.
+- HTTPS was judged from the libraries (rustls, own roots), not by a connection from each system.
+
+### Windows: where the memory goes {#p4h-019-windows}
+
+The [four-hour sessions](#p4h-014-long) rose by 1.7 to 2.8 MiB in the core without an explanation. A first run of 30 minutes tried the instruments (run [52951947041](https://github.com/rowan-smith/Sorite/actions/runs/52951947041)):
+
+| | Start | Later |
+|---|---|---|
+| Core alone: taken by the heaps from the system | 14,432 KiB at 5 minutes | 14,952 KiB from minute 10 to 25, level |
+| Core alone: of that, free | | about 2.6 MiB |
+| Whole workload, 5,620 rounds: private memory, first and last half | 16,256 KiB | 15,940 KiB |
+| Files open, threads | 187, 18 | 187, 18 |
+
+**No rise in 30 minutes.** That says nothing about the four hours yet. `umdh`, which should name who asked for each block, recorded 778 blocks and no callers on the CI runner. `tools/ci/windows_heap.py` therefore asks the debugger for the blocks in use by size: blocks in use that grow are live memory, heaps that grow without them are kept by the allocator. The run of about four hours is started by hand (`long_sessions=windows-memory`).
+
+### Windows: the gap while a program starts paused {#p4h-019-gap}
+
+A program that Sorite starts is paused, put into its job and then let go. If Sorite is killed before the job has it, the paused program stays for ever. **From the assignment on, the end of Sorite takes it along**, because the job ends its programs when its last handle closes, and only Sorite holds one.
+
+In 300 starts on the CI runner a program was paused for 8.75 ms in the middle, 9.3 ms in 95 of 100 and 14.0 ms at most. That is longer than the gap that matters, which ends with the assignment. The next Windows run measures it apart (`measure_how_long_a_start_is_paused`).
+
+| Way to close it | New system call | For and against |
+|---|---|---|
+| Leave it, with the clean end of P4H-014 | None | Only a kill or crash within the gap leaves one program behind, which has run nothing |
+| Sorite puts itself into a job that ends with it | None | Works (`a_dying_parent_in_a_job_of_its_own_takes_the_paused_child_with_it`), but also ends what should outlive Sorite, such as a program the person detached. Not recommended |
+| The job is named when the program is created (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) | Yes: needs the owner's approval ([ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)) | Closes the gap. Rust's own way to set it is not stable yet ([tracking issue](https://github.com/rust-lang/rust/issues/114854)) |
+
+Recommended: leave it and look again when Rust's way is stable. **Nothing was changed.**
+
+### CI since P4H-016 {#p4h-019-ci}
+
+| Run | Commit | Result |
+|---|---|---|
+| [52945445748](https://github.com/rowan-smith/Sorite/actions/runs/52945445748), extended | `eeb380fd` | Passed on Linux, Windows and macOS, the window against WSL included. Covers P4H-015 and P4H-016 |
+| [52951768060](https://github.com/rowan-smith/Sorite/actions/runs/52951768060) | `bec3772a` | Only the [approval race](#p4h-019-race) failed |
+| [52952346526](https://github.com/rowan-smith/Sorite/actions/runs/52952346526) | `c91e00f6` | Passed |
