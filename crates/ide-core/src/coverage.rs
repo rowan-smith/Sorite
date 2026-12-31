@@ -1040,7 +1040,13 @@ impl crate::Ide {
                 Stage::Reading(_) => None,
             })
             .collect();
+        // The task can end between the test explorer's turn and this one. Its
+        // tests are taken first: no coverage is ready while they still run.
+        let not_taken = self.test_explorer.waiting();
         for (run, task, tests_stage) in waiting {
+            if tests_stage && not_taken.iter().any(|(_, t)| Some(*t) == task) {
+                continue;
+            }
             let Some(outcome) = task.and_then(|t| self.tasks.finished_tests(t)) else {
                 continue;
             };
