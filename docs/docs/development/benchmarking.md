@@ -50,6 +50,19 @@ python3 tools/perf/soak.py --summary soak.jsonl
 
 The file has a line for each round: memory, its highest value, threads, processor time in all and of the allocator, how often threads waited, and how long each kind of step took.
 
+The same script reads Windows and macOS through what those systems offer without a special right, so the columns are not the same everywhere: compare a system with itself. A session on a runner without a screen of its own says nothing about graphics drivers, sleep or a second screen.
+
+**When.** They take hours and are started by hand, for the assessment at the end of a phase and before a release:
+
+| What | How |
+|---|---|
+| Core, hours, Linux and Windows | `ci.yml` by hand with `reliability` and `soak_minutes` |
+| What memory of the core is made of, Windows | `ci.yml` by hand with `long_sessions` = `windows-memory`. The debugger's heap figures come with the round figures: live blocks apart from what the allocator keeps |
+| Window, hours, Windows and macOS | `ci.yml` by hand with `long_sessions` = `window`. A job ends after six hours at most, so the session is shorter; write down how long it was |
+| Window, eight hours, Linux | `soak.py --app … --minutes 490` on a machine |
+
+A session that was cut off is reported with the length it had. A rise is described, never rounded away, and "no growth" is not claimed: these figures show what was held in one workload for one length of time.
+
 ## Against the last milestone {#milestones}
 
 ```sh

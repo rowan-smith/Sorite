@@ -1443,8 +1443,8 @@ jobs:
 
   windows-memory:
     # Manual only (input long_sessions), never part of CI result (P4H-019):
-    # hours of work in the core, with what its heaps hold and what of that
-    # is free; beside it the same with the calls behind every allocation.
+    # hours of work in the core, with what its heaps have taken, what of
+    # that is free and what is in use, by the size of the blocks.
     name: Memory of a long session (Windows, manual)
     if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["windows-memory","all"]'), inputs.long_sessions)
     runs-on: windows-latest
@@ -1454,9 +1454,6 @@ jobs:
         shell: bash
     env:
       CARGO_PROFILE_RELEASE_LTO: "off"
-      # Names and lines for the calls.
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
@@ -1470,15 +1467,15 @@ jobs:
         shell: pwsh
         run: |
           $tools = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64"
-          if (-not (Test-Path "$tools\umdh.exe")) {
+          if (-not (Test-Path "$tools\cdb.exe")) {
             # The installer of the Windows SDK, with this one part of it.
             Invoke-WebRequest "https://go.microsoft.com/fwlink/?linkid=2272610" -OutFile "$env:RUNNER_TEMP\winsdksetup.exe"
             $signed = Get-AuthenticodeSignature "$env:RUNNER_TEMP\winsdksetup.exe"
             if ($signed.Status -ne "Valid" -or $signed.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "not signed by Microsoft" }
             Start-Process -Wait "$env:RUNNER_TEMP\winsdksetup.exe" "/features OptionId.WindowsDesktopDebuggers /quiet /norestart"
           }
-          Get-ChildItem $tools -Include cdb.exe, umdh.exe, gflags.exe -Recurse -Depth 0 | Select-Object Name, Length
-          if (-not (Test-Path "$tools\umdh.exe")) { throw "no umdh" }
+          Get-ChildItem $tools -Include cdb.exe -Recurse -Depth 0 | Select-Object Name, Length
+          if (-not (Test-Path "$tools\cdb.exe")) { throw "no cdb" }
       - name: Hours of work, looked at from outside
         env:
           SORITE_SOAK_MINUTES: ${{ inputs.soak_minutes }}
@@ -1486,22 +1483,14 @@ jobs:
           cargo build --locked --release -p ide-languages --bin ide-fake-lsp
           soak=$(cargo test --locked --release -p ide-core --features testing --test soak --no-run --message-format json \
             | python -c "import json,sys; print([m['executable'] for m in map(json.loads, sys.stdin) if m.get('executable') and m['target']['name'] == 'soak'][-1])")
-          # Two programs of different names: the calls are remembered by name.
-          cp "$soak" "$(dirname "$soak")/soak-calls.exe"
-          work=(hours_of_work --ignored --nocapture)
-          SORITE_SOAK_LOG="$RUNNER_TEMP/plain.txt" python tools/perf/windows_heap.py --out "$RUNNER_TEMP/plain" --every 300 -- "$soak" "${work[@]}" &
-          plain=$!
-          SORITE_SOAK_LOG="$RUNNER_TEMP/calls.txt" python tools/perf/windows_heap.py --out "$RUNNER_TEMP/calls" --every 600 --stacks -- "$(dirname "$soak")/soak-calls.exe" "${work[@]}"
-          wait $plain
+          SORITE_SOAK_LOG="$RUNNER_TEMP/plain.txt" python tools/perf/windows_heap.py --out "$RUNNER_TEMP/plain" --every 600 -- "$soak" hours_of_work --ignored --nocapture
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: windows-memory
           path: |
             ${{ runner.temp }}/plain.txt
-            ${{ runner.temp }}/calls.txt
             ${{ runner.temp }}/plain
-            ${{ runner.temp }}/calls
           retention-days: 30
 
   long-window:

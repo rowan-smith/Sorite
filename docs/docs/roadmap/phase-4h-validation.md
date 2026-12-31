@@ -1783,6 +1783,45 @@ On 2026-12-31 at 11:05 UTC the owner asked for four bounded corrections before t
 
 Tests: `a_new_setting_while_the_start_is_prepared_starts_nothing`, `a_new_setting_right_before_the_start_ends_the_build`, `a_setting_nobody_saw_leaves_no_verified_program`, `tests_whose_build_definition_changes_at_the_start_verify_nothing`. No assertion was relaxed and no time limit changed.
 
+### The agents' text search {#p4h-019-search}
+
+It uses the text index of Find in Files, and did so before: an earlier note that it did not was wrong. What was wrong is what it did with files that the index does not rule out, or rules out in vain.
+
+| Before | Now |
+|---|---|
+| A file that is no text was read whole. Pictures first used up the 32 MiB meant for text, then an allowance of their own of 64 MiB | It is left after its first 8 KiB, by the rule of Find in Files (a NUL in them). No allowance of its own; 32 MiB of text as ever |
+| Files that the index rules out counted towards the 5,000 a search may look at, so a large folder stayed incomplete **with** the index | They are not opened and do not count |
+| Text that is not UTF-8, and files that could not be read, were passed over in silence | Counted and named in the answer. The index lets such files through, so both ways of searching say the same (its data is built again once) |
+| Stopping at the file limit said "more files not searched" | It says where it stopped, and that `folder` searches the rest |
+
+Unchanged, and before anything is opened: sharing permission, exclusions, ignored and secret files, personal folders. Open documents are searched as edited. An index that is off, behind or damaged only costs time: the file is read. Internal agents, the command line client and MCP call the same function.
+
+**Measured** with `cargo run --example agent_search` (ide-core), release without link-time optimisation, Linux VM with 4 cores and other work beside it, median of 7. "Read" is what the process took from files, index pages included. "Before" is commit 2f92fdff.
+
+| Folder, word that occurs nowhere | | Time | Processor | Read | Complete |
+|---|---|---|---|---|---|
+| ripgrep, 900 files | without index | 10.8 ms | 12.3 ms | 3.2 MiB | yes |
+| | with index | 2.7 ms | 3.1 ms | under 1 KiB | yes |
+| Sorite, 292 pictures and fonts among its files | without | 106 ms | 117 ms | 32 MiB | no, says where it stopped |
+| | with | 47 ms | 48 ms | 34 MiB | yes |
+| Arrow, 5,400 files | without | 129 ms | 127 ms | 32 MiB | no, says so |
+| | with, **before** | 71 ms | 73 ms | 41 MiB | **no**, stopped at 5,000 files |
+| | with, now | 79 ms | 80 ms | 43 MiB | yes |
+| Arrow four times, 21,500 files | without, before | 108 ms | 123 ms | 32 MiB | no, says so |
+| | with, **before** | 61 ms | 64 ms | 41 MiB | **no** |
+| | with, now | 225 ms | 225 ms | 172 MiB | yes |
+| 293 files, nearly all pictures, 88 MB | before | 9.0 ms | 11.1 ms | 23 MiB | yes, after naming 160 "files larger than 256 KiB" |
+| | now | 6.4 ms | 8.1 ms | 2.4 MiB | yes |
+
+- **A common word** (`return`) ends at the 200 matches an answer holds, after 1 to 15 ms, with or without the index.
+- **An unsaved word** is found in both ways, at the cost of an absent one.
+- **A `.env`, a key file and `node_modules`** holding the word gave no match in either way.
+- **Memory:** 5 to 27 MiB more in the process with the index on, which it has on for the person's searches anyway. Building it took 1 s (ripgrep), 15 s (Sorite), 30 s (Arrow) and 100 s (four times Arrow), once.
+- **What the index costs:** nothing it rules out is read, but each file is looked up in it, and its cache is small on purpose. So a search of 21,500 files reads 172 MiB of index pages, nearly all from the system's memory. It is the price of being complete; when such folders matter, one pass over the index instead of a look for each file is the thing to try.
+- The first form of this correction read the first 8 KiB twice. That showed in these figures (44 instead of 32 MiB for Arrow) and was removed.
+
+Tests: `files_that_are_no_text_leave_room_for_text`, `text_that_is_not_utf_8_is_named_with_and_without_the_index`, `files_the_index_rules_out_do_not_count`, `the_index_changes_no_answer`, `a_large_workspace_is_searched_by_folder_or_with_the_text_index`.
+
 ### Cheap answers before a language server {#p4h-019-cheap}
 
 In several sessions through the command line client, 90 to 130 s went into waiting for rust-analyzer where the index had the answer at once.

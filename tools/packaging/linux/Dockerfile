@@ -16,8 +16,9 @@ FROM almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b
 RUN --mount=type=secret,id=ca,target=/run/ca.pem,required=false \
     if [ -s /run/ca.pem ]; then echo sslcacert=/run/ca.pem >> /etc/dnf/dnf.conf; fi; \
     sed -i -e 's|^mirrorlist=|#mirrorlist=|' -e 's|^# *baseurl=|baseurl=|' /etc/yum.repos.d/almalinux*.repo; \
-    dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make perl-interpreter git-core python3 binutils file diffutils \
-    && dnf clean all && sed -i '/sslcacert/d' /etc/dnf/dnf.conf && rpm -qa | sort > /packages.txt
+    dnf -y --setopt=install_weak_deps=False install gcc gcc-c++ make perl-interpreter git-core python3.12 binutils file diffutils \
+    && dnf clean all && sed -i '/sslcacert/d' /etc/dnf/dnf.conf && rpm -qa | sort > /packages.txt \
+    && ln -s /usr/bin/python3.12 /usr/local/bin/python3  # the tools need 3.11, the system has 3.9
 
 ARG RUST=1.97.0
 ARG RUSTUP=1.28.2
