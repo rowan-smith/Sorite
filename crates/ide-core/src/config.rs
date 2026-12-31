@@ -1120,7 +1120,7 @@ pub struct Settings {
     pub resources: crate::resource_monitor::ResourceSettings,
     /// Profiles (`[profiling]`): how long kept profiles stay.
     pub profiling: crate::profiling::ProfilingSettings,
-    /// Find in Files (`[search]`): the opt-in text index.
+    /// The indexes behind the searches (`[search]`).
     pub search: crate::search::SearchSettings,
     /// What opens when Sorite starts without a folder named (`[startup]`).
     pub startup: crate::recent_projects::StartupSettings,
@@ -1585,6 +1585,16 @@ impl Settings {
         Ok(settings)
     }
 
+    /// Whether Sorite wrote the whole `[search]` table when the text index
+    /// was off by default: its `false` is then no choice. A person who
+    /// writes the one line by hand does choose.
+    fn has_old_search_defaults(text: &str) -> bool {
+        text.parse::<toml::Table>()
+            .ok()
+            .and_then(|t| t.get("search").and_then(toml::Value::as_table).cloned())
+            .is_some_and(|s| !s.contains_key("defaults") && s.contains_key("symbol_index"))
+    }
+
     /// As they are written.
     fn table(&self, path: &Path) -> Result<toml::Table, ConfigError> {
         toml::Table::try_from(self).map_err(|err| ConfigError::Parse {
@@ -1596,10 +1606,14 @@ impl Settings {
     fn read(path: &Path) -> Result<Self, ConfigError> {
         match fs::read_to_string(path) {
             Ok(text) => {
-                let read: Self = toml::from_str(&text).map_err(|err| ConfigError::Parse {
+                let mut read: Self = toml::from_str(&text).map_err(|err| ConfigError::Parse {
                     path: path.to_path_buf(),
                     message: err.to_string(),
                 })?;
+                if Self::has_old_search_defaults(&text) {
+                    read.search.text_index = true;
+                }
+                read.search.defaults = crate::search_job::DEFAULTS;
                 // No task, tool or debugger gets the key of a model provider.
                 let keys = read.ai.iter().flat_map(AiSettings::key_variables);
                 ide_process::withhold_variables(keys.map(|(_, name)| name));
@@ -1656,6 +1670,7 @@ impl Settings {
                 [("ai", "enabled"), ("editor", "rainbow_brackets")]
                     .iter()
                     .any(|(part, key)| t.get(*part).and_then(|p| p.get(*key)).is_some())
+                    || t.get("search").is_some_and(|s| s.get("defaults").is_none())
             })
     }
 
@@ -2054,6 +2069,30 @@ mod tests {
         let old: WorkbenchLayout =
             toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
         assert!(old.options.is_empty());
+    }
+
+    /// Sorite writes every value. The `false` it wrote while the text index
+    /// was off for everyone is no choice; one written by hand, or since,
+    /// is.
+    #[test]
+    fn an_old_default_of_the_text_index_is_no_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let on = |text: &str| {
+            fs::write(&path, text).unwrap();
+            Settings::load(&path).unwrap().search.text_index
+        };
+        assert!(Settings::default().search.text_index);
+        assert!(on("[search]\ntext_index = false\nsymbol_index = true\n"));
+        assert!(on("font_size = 12.0\n"));
+        assert!(!on("[search]\ntext_index = false\n"));
+        assert!(!on(
+            "[search]\ntext_index = false\nsymbol_index = true\ndefaults = 2\n"
+        ));
+        let mut chosen = Settings::load(&path).unwrap();
+        chosen.font_size = 11.0;
+        chosen.save(&path).unwrap();
+        assert!(!Settings::load(&path).unwrap().search.text_index);
     }
 
     #[test]

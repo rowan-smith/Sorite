@@ -4,7 +4,7 @@
 //! folder (symbol references, the index, a stored session) names these
 //! types without reaching into the search subsystem ([`crate::search`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -206,20 +206,34 @@ impl SearchQuery {
 #[serde(deny_unknown_fields, default)]
 pub struct SearchSettings {
     /// Keep a trigram index of file text so Find in Files reads only the
-    /// files that can match. Off by default: the index takes disk space
-    /// about the size of the source (P4-005 measurements).
+    /// files that can match. On by default (the owner, 2026-12-31); it
+    /// takes 1.1 to 1.6 times the size of a larger project's source.
     pub text_index: bool,
+    /// Workspaces without it, by the key their extension preferences use.
+    /// Kept here, never read from workspace files. At most
+    /// [`crate::config::MAX_WORKSPACE_PREFERENCES`].
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub text_index_off: BTreeSet<String>,
     /// Keep an index of what source files declare, read from their syntax,
     /// so symbol search answers before any language server runs (P4-006).
     /// On by default.
     pub symbol_index: bool,
+    /// The defaults this table was written under ([`DEFAULTS`]). Sorite
+    /// writes every value, so without it a `false` from the time when the
+    /// text index was off for everyone would look like a choice.
+    pub defaults: u32,
 }
+
+/// 1: the text index was off for everyone; 2: it is on.
+pub const DEFAULTS: u32 = 2;
 
 impl Default for SearchSettings {
     fn default() -> Self {
         Self {
-            text_index: false,
+            text_index: true,
+            text_index_off: BTreeSet::new(),
             symbol_index: true,
+            defaults: DEFAULTS,
         }
     }
 }

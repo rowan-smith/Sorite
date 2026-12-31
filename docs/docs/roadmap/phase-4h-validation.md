@@ -988,16 +988,41 @@ It is off by default. With it on, a search was **slower** than one that reads ev
 
 **Approved by the owner on 2026-12-31**, with an opt-out for everywhere and for one workspace, and these requirements:
 
-| # | Required |
-|---|---|
-| 1 | Trust, exclusions, the protection of files with secrets and the limits of what AI may see stay as they are |
-| 2 | A stale, incomplete, missing or damaged index never changes what a search finds |
-| 3 | The person's work comes first; the start is not later; background work is bounded and can be stopped |
-| 4 | The size is shown, and space can be given back on request |
-| 5 | Off stops the work and removes the text index, and leaves the other indexes |
-| 6 | A full disk or a failed write harms neither editing nor search |
-| 7 | Versions of the format, and a safe new build after damage or an incompatible change |
-| 8 | P4H-017 measures it: built cold, searched warm, processor time, size, and the editor meanwhile |
+| # | Required | Done |
+|---|---|---|
+| 1 | Trust, exclusions, the protection of files with secrets and the limits of what AI may see stay as they are | Unchanged code: the index reads what search reads, starts no program, and never takes in a file made to hold secrets. AI tools search as before, without it |
+| 2 | A stale, incomplete, missing or damaged index never changes what a search finds | Unchanged, and tested against a full search (`random_files_and_queries_give_the_scan_s_results`). New: listings of folders are not used while indexing is held back |
+| 3 | The person's work comes first; the start is not later; background work is bounded and can be stopped | Table below. Limits: 4 workers, 2 GiB for the store |
+| 4 | The size is shown, and space can be given back on request | Settings, *Performance*: size of the text index, of the other indexes, unused, and of other workspaces, with two buttons ([picture](/img/docs/guides/settings/index-space-dark.png)). `unused_space_is_given_back_on_request` |
+| 5 | Off stops the work and removes the text index, and leaves the other indexes | Everywhere or for one workspace; the file shrinks at once. `it_is_on_by_default_and_off_for_one_workspace_removes_only_it`, `an_index_turned_off_elsewhere_goes_when_its_workspace_opens_or_on_request` |
+| 6 | A full disk or a failed write harms neither editing nor search | Below 1 GiB of free space indexing waits. A write that finds no room removes the text index, tells the person, and the rest goes on. Tested on a real file system that was filled during indexing, four of four runs (`a_file_system_that_fills_up_impairs_nothing`), and in every run with a simulated one |
+| 7 | Versions of the format, and a safe new build after damage or an incompatible change | Unchanged ([P4H-014](#p4h-014)): a damaged or newer store is put aside and built again |
+| 8 | P4H-017 measures it: built cold, searched warm, processor time, size, and the editor meanwhile | First figures below, the whole in P4H-017 |
+
+First figures, `polyglot-monorepo` (5,408 files, 64 MiB), release build without link-time optimisation, Linux VM with 4 cores, runs in turns, no window:
+
+| | Text index off | On |
+|---|---|---|
+| Opening the folder | 9 to 10 ms (the first run of the process, 812 ms, left out) | 9 ms |
+| All indexes built after | 3.6 to 5.6 s | 14.2 s |
+| Processor time for it | 8.1 to 8.4 s | 17.2 to 17.5 s |
+| On disk | 21 MiB | 104 MiB |
+| Longest turn of the main thread meanwhile | 0.3 to 1.1 ms | 0.2 ms |
+| A letter typed while there is work to index, longest | 0.06 ms | 0.07 ms (indexing waits) |
+| Search, four texts | 316 to 319 ms | 66 to 121 ms |
+
+In Sorite's own source (2,321 files, 36.5 MiB) a search takes 32 to 73 ms instead of 152 to 158. The file has 78 MiB after the first build, of which 37 are unused, and 41 MiB from the next session on.
+
+What came up:
+
+- **Every project with a text file over 2 MiB showed "Index incomplete".** Search reads such a file itself, so nothing is missing. The note now comes only when a symbol or a relation could be missing.
+- **An old `false` was no choice.** Sorite wrote the default of that time into the settings. Such a value counts as the default; one written by hand or chosen since counts as chosen.
+- **After a write error the store takes nothing more** until it is opened again. The indexer went on reading files for nothing. It now stops, and the store is opened again.
+- **The measurement of 2026-12-28 compared with a session without the index by its default.** It now turns it off by itself.
+
+Not done: the free space of the disk is not read on Windows, which needs a system call without an approved exception; there the failed write is what stops indexing. Windows and macOS were compiled here, and are tested by the extended run.
+
+Session 48 through the command line client asked who else decides by file ending whether an index takes a file. The text search answered in 0.3 s; the language server was still loading after two waits of 45 s, so both questions about references were refused and plain search answered them. 6 calls, 2 refused, 106 s of waiting. Seen on the way: the search tool for agents spends its limit of 32 MiB on pictures too, and does not use the text index.
 
 ### Symbol search in very large projects {#p4h-009-symbols}
 

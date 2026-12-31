@@ -52,6 +52,8 @@ pub(super) enum Act {
     Command(String),
     OpenFile(PathBuf),
     Key(ai_keys_ui::KeyAct),
+    ReclaimIndex,
+    RemoveOtherTextIndexes,
     Apply,
     Ok,
     Cancel,
@@ -109,6 +111,13 @@ impl SoriteApp {
         } else {
             None
         };
+        // Measured once when the page opens, and by the core after a change.
+        let space = (s.category == Category::Performance).then(|| {
+            if self.ide.index_usage().is_none() {
+                self.ide.request_index_usage();
+            }
+            model::index_space(&self.ide)
+        });
         let (keys, key_problem) = if s.category == Category::Ai {
             (self.ide.ai_keys(), self.ide.credential_status().problem)
         } else {
@@ -152,6 +161,9 @@ impl SoriteApp {
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 page_body(ui, s, &page, env.as_ref(), acts);
+                                if let Some(space) = &space {
+                                    index_space(ui, space.as_ref(), acts);
+                                }
                                 let (typed, problem) = (&mut self.ai_key, key_problem.as_deref());
                                 ai_keys_ui::section(ui, &keys, problem, typed, acts);
                             });
@@ -168,7 +180,12 @@ impl SoriteApp {
         for act in acts {
             match act {
                 Act::Query(q) => s.set_query(&self.ide, &q),
-                Act::Select(c) => s.select(c),
+                Act::Select(c) => {
+                    if c == Category::Performance {
+                        self.ide.request_index_usage();
+                    }
+                    s.select(c);
+                }
                 Act::Step(down) => s.step(&self.ide, down),
                 Act::Set(id, value) => s.set(&mut self.ide, id, value),
                 Act::RestoreDefaults => s.restore_defaults(&mut self.ide),
@@ -217,6 +234,15 @@ impl SoriteApp {
                 Act::Key(act) => {
                     s.errors.clear();
                     s.errors.extend(self.ai_key.act(&mut self.ide, act).err());
+                }
+                Act::ReclaimIndex => {
+                    s.errors.clear();
+                    s.errors.extend(self.ide.reclaim_index_space().err());
+                }
+                Act::RemoveOtherTextIndexes => {
+                    s.errors.clear();
+                    s.errors
+                        .extend(self.ide.remove_text_indexes_elsewhere().err());
                 }
                 Act::Scope(scope) => s.set_scope(&self.ide, scope),
                 Act::Command(id) => {
@@ -396,6 +422,34 @@ fn page_body(
         if ui.button("Restore Defaults").clicked() {
             acts.push(Act::RestoreDefaults);
         }
+    }
+}
+
+/// What the indexes take on disk, and what can be given back.
+fn index_space(ui: &mut egui::Ui, space: Option<&model::IndexSpace>, acts: &mut Vec<Act>) {
+    subheading(ui, "Index space on disk");
+    let Some(space) = space else {
+        ui.weak("Measuring…");
+        return;
+    };
+    for line in &space.lines {
+        ui.label(line);
+    }
+    ui.weak("Indexes are kept in Sorite's cache folder, never in your folders.");
+    ui.horizontal_wrapped(|ui| {
+        let reclaim = egui::Button::new("Give Back Unused Space");
+        if ui.add_enabled(space.unused, reclaim).clicked() {
+            acts.push(Act::ReclaimIndex);
+        }
+        let others = egui::Button::new("Remove Other Workspaces' Text Indexes");
+        if ui.add_enabled(space.elsewhere, others).clicked() {
+            acts.push(Act::RemoveOtherTextIndexes);
+        }
+    });
+    if space.elsewhere {
+        ui.weak(
+            "A removed text index is built again when its workspace opens, unless it is off there.",
+        );
     }
 }
 

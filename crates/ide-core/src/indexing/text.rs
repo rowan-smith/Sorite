@@ -24,9 +24,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ide_ai::context::holds_secrets;
-use ide_index_store::{FamilySpec, IndexStore, Snapshot};
+use ide_index_store::{FamilySpec, IndexStore, Snapshot, StoreError};
 use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::postings;
@@ -54,6 +55,8 @@ const MAX_QUERY_TRIGRAMS: usize = 24;
 #[derive(Debug)]
 pub struct TextIndexer {
     spec: IndexerSpec,
+    /// The store has reached its size limit: further files are only noted.
+    full: AtomicBool,
 }
 
 impl Default for TextIndexer {
@@ -67,6 +70,7 @@ impl Default for TextIndexer {
                 max_file_bytes: MAX_TEXT_FILE,
                 postings: Some(TEXT_POSTINGS),
             },
+            full: AtomicBool::new(false),
         }
     }
 }
@@ -126,9 +130,30 @@ pub fn trigrams(bytes: &[u8], max: usize) -> Option<Vec<[u8; 3]>> {
     )
 }
 
+/// Why the store that holds the text index is trimmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trim {
+    /// The text index was turned off here: it goes.
+    TurnedOff,
+    /// The person wants the unused space back; every index stays.
+    Asked,
+    /// The disk is full: the text index makes room.
+    NoRoom,
+    /// The store refused a write; it is opened again and everything stays.
+    Reopen,
+}
+
 impl Indexer for TextIndexer {
     fn spec(&self) -> &IndexerSpec {
         &self.spec
+    }
+
+    fn set_full(&self, full: bool) {
+        self.full.store(full, Ordering::Relaxed);
+    }
+
+    fn full(&self) -> bool {
+        self.full.load(Ordering::Relaxed)
     }
 
     fn index(
@@ -140,7 +165,8 @@ impl Indexer for TextIndexer {
         // The trigrams of a short text can be put together again, and the
         // index lies in the cache folder: such a file is read by each
         // search instead.
-        if holds_secrets(rel.rsplit('/').next().unwrap_or(rel)) {
+        // The same past the size limit: found by every search, never missed.
+        if holds_secrets(rel.rsplit('/').next().unwrap_or(rel)) || self.full() {
             out.push((postings::ALL.to_vec(), Vec::new()));
             return Ok(());
         }
@@ -154,6 +180,26 @@ impl Indexer for TextIndexer {
         }
         Ok(())
     }
+}
+
+/// Take the text index out of `store` and leave the others as they are;
+/// whether there was one. The stamps lose its name first: a session that
+/// ends in between leaves nothing that looks covered, and no file has to be
+/// read again for the other indexes.
+pub(crate) fn remove(store: &IndexStore) -> Result<bool, StoreError> {
+    let families = [TEXT_FAMILY, TEXT_POSTINGS];
+    let there = |f: &FamilySpec| {
+        let all = store.size().families;
+        all.iter().any(|(name, n)| name == f.name && *n > 0)
+    };
+    if !families.iter().any(there) {
+        return Ok(false);
+    }
+    super::worker::outdate(store, None, &[TEXT_ID.to_owned()].into())?;
+    for family in &families {
+        store.reset(family)?;
+    }
+    Ok(true)
 }
 
 /// The folded byte a class stands for, when it is one character or one
@@ -403,6 +449,16 @@ mod tests {
             assert_eq!(entries(rel), [postings::ALL.to_vec()], "{rel}");
         }
         assert!(entries("src/main.rs").contains(&b"hor".to_vec()));
+    }
+
+    /// Past the size limit a file is found by every search, not missed.
+    #[test]
+    fn a_full_index_only_notes_further_files() {
+        let ix = TextIndexer::default();
+        ix.set_full(true);
+        let mut out = Vec::new();
+        ix.index("a.rs", b"fn main() {}", &mut out).unwrap();
+        assert_eq!(out, [(postings::ALL.to_vec(), Vec::new())]);
     }
 
     fn t(s: &str) -> [u8; 3] {

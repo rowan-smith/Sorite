@@ -172,7 +172,9 @@
       "description": "Find in Files (`[search]`).",
       "additionalProperties": false,
       "properties": {
-        "text_index": {"type": "boolean", "default": false, "description": "Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background."},
+        "text_index": {"type": "boolean", "default": true, "description": "Keep an index of the text of files, so that Find in Files reads only the files that can match. It is built in the background, takes 1.1 to 1.6 times the size of a larger project's source in Sorite's cache folder, and is removed when this is turned off. Results are the same without it."},
+        "text_index_off": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "maxItems": 256, "description": "Workspaces without the text index, set with the switch for this workspace on the Performance page. Kept here, never read from workspace files."},
+        "defaults": {"type": "integer", "default": 2, "description": "Which defaults this table was written under. Sorite sets it."},
         "symbol_index": {"type": "boolean", "default": true, "description": "Keep an index of what source files declare, read from their syntax, so symbol search answers before any language server runs. Results from it are approximate and labelled."}
       }
     },

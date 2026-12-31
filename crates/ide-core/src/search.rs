@@ -640,15 +640,49 @@ impl Ide {
             .collect()
     }
 
-    /// Turn the text search index on or off (`search.text_index`) and
-    /// save it.
+    /// Turn the text index on or off for every workspace
+    /// (`search.text_index`) and save it. Off stops the work and removes
+    /// this workspace's text index.
     pub fn set_text_index(&mut self, on: bool) -> Result<(), String> {
         let mut next = self.settings.clone();
         next.search.text_index = on;
+        self.store_text_index_choice(next, on)
+    }
+
+    /// Turn the text index off, or on again, for the open workspace. It
+    /// stays off while it is off for every workspace.
+    pub fn set_text_index_here(&mut self, on: bool) -> Result<(), String> {
+        let key = self.extension_workspace_key();
+        if key.is_empty() {
+            return Err("Open a folder first: the choice is kept for each workspace.".into());
+        }
+        let mut next = self.settings.clone();
+        let off = &mut next.search.text_index_off;
+        if on {
+            off.remove(&key);
+        } else if !off.contains(&key) && off.len() >= crate::config::MAX_WORKSPACE_PREFERENCES {
+            return Err(format!(
+                "The choice is kept for at most {} workspaces.",
+                crate::config::MAX_WORKSPACE_PREFERENCES
+            ));
+        } else {
+            off.insert(key);
+        }
+        self.store_text_index_choice(next, on)
+    }
+
+    fn store_text_index_choice(
+        &mut self,
+        next: crate::config::Settings,
+        on: bool,
+    ) -> Result<(), String> {
         next.save(&self.config_paths().settings())
             .map_err(|e| e.to_string())?;
         self.settings = next;
-        self.text_index_sync(on);
+        self.text_index_choice_changed(on);
+        self.mark(crate::invalidations::Invalidation::Settings {
+            keys: vec!["search.text_index".into()],
+        });
         Ok(())
     }
 

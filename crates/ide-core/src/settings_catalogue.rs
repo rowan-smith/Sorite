@@ -549,6 +549,11 @@ const LEFT_OUT: &[(&str, &str)] = &[
         "experiments.language_servers",
         "one switch per server on the Experiments page",
     ),
+    (
+        "search.text_index_off",
+        "the switch for this workspace on the Performance page",
+    ),
+    ("search.defaults", "Sorite's own mark"),
 ];
 
 /// The settings of `[language.<id>]`, as the schema lists them: those that

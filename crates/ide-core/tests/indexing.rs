@@ -94,7 +94,10 @@ struct Fixture {
 }
 
 fn ide_with(base: &Path, indexer: &Arc<LineCounter>) -> Ide {
-    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    // Only this indexer reads text files here.
+    let config = base.join("config");
+    write(&config, "settings.toml", "[search]\ntext_index = false\n");
+    let mut options = IdeOptions::new(ConfigPaths::at(config));
     options.indexers = vec![Arc::clone(indexer) as Arc<dyn Indexer>];
     Ide::new(options)
 }
@@ -223,7 +226,11 @@ fn nothing_runs_without_an_indexer() {
     // it off so the session has none. Whether the store opened within the
     // polls below was a race before this setting (macOS lost it).
     let config = dir.path().join("config");
-    write(&config, "settings.toml", "[search]\nsymbol_index = false\n");
+    write(
+        &config,
+        "settings.toml",
+        "[search]\ntext_index = false\nsymbol_index = false\ndefaults = 2\n",
+    );
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(config)));
     ide.open_workspace(&root).unwrap();
     for _ in 0..20 {

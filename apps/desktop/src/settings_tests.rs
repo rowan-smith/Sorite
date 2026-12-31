@@ -922,3 +922,32 @@ fn a_development_container_is_explained_in_the_settings() {
         app.dialog.is_none() && app.ide.documents().next().is_some()
     });
 }
+
+/// The Performance page switches the text index off for this workspace and
+/// shows what the indexes take.
+#[test]
+fn the_text_index_is_switched_off_for_one_workspace() {
+    use ide_core::indexing::TextIndexState;
+    let (mut h, _ws) = launch();
+    wait_until(&mut h, "the index", |app| {
+        app.ide.indexing_idle() && app.ide.index_store().is_some()
+    });
+    assert_eq!(h.state().ide.text_index_state(), TextIndexState::On);
+    open(&mut h);
+    h.get_by_label("Performance").click();
+    frames(&mut h, 4);
+    wait_until(&mut h, "the sizes", |app| app.ide.index_usage().is_some());
+    frames(&mut h, 2);
+    h.get_by_label_contains("symbols and file lists");
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Text search index in this workspace")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("Apply").click();
+    wait_until(&mut h, "the index to go", |app| {
+        app.ide.text_index_state() == TextIndexState::OffHere
+            && app.ide.indexing_idle()
+            && app.ide.index_usage().is_some_and(|u| u.text == 0)
+    });
+    assert!(h.state().ide.settings().search.text_index);
+}

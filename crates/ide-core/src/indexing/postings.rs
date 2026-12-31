@@ -23,7 +23,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ide_index_store::{Batch, FamilySpec, IndexStore, Snapshot};
+use ide_index_store::{Batch, FamilySpec, IndexStore, Snapshot, StoreError};
 
 /// Files per posting block.
 pub const BLOCK: u32 = 4096;
@@ -251,13 +251,13 @@ impl Changes {
     }
 
     /// Write everything, in batches of at most [`OPS_PER_BATCH`].
-    pub fn apply(self, store: &IndexStore, family: &FamilySpec) -> Result<(), String> {
+    pub fn apply(self, store: &IndexStore, family: &FamilySpec) -> Result<(), StoreError> {
         let snap = store.read(family).ok();
         let mut batch = Batch::new();
         let mut ops = 0usize;
-        let flush = |batch: &mut Batch, ops: &mut usize| -> Result<(), String> {
+        let flush = |batch: &mut Batch, ops: &mut usize| -> Result<(), StoreError> {
             if *ops > 0 {
-                store.write(family, batch).map_err(|e| e.to_string())?;
+                store.write(family, batch)?;
                 *batch = Batch::new();
                 *ops = 0;
             }
@@ -273,11 +273,11 @@ impl Changes {
             // `LIST` and nothing after it: no file is left.
             if bytes.len() == 1 {
                 if stored.is_some() {
-                    batch.delete(&key).map_err(|e| e.to_string())?;
+                    batch.delete(&key)?;
                     ops += 1;
                 }
             } else if stored.as_ref() != Some(&bytes) {
-                batch.put(&key, &bytes).map_err(|e| e.to_string())?;
+                batch.put(&key, &bytes)?;
                 ops += 1;
             }
             if ops >= OPS_PER_BATCH {
@@ -288,17 +288,14 @@ impl Changes {
             match path {
                 Some(p) => batch.put(&key, &p),
                 None => batch.delete(&key),
-            }
-            .map_err(|e| e.to_string())?;
+            }?;
             ops += 1;
             if ops >= OPS_PER_BATCH {
                 flush(&mut batch, &mut ops)?;
             }
         }
         for (root, next) in self.counters {
-            batch
-                .put(&counter_key(&root), &next.to_be_bytes())
-                .map_err(|e| e.to_string())?;
+            batch.put(&counter_key(&root), &next.to_be_bytes())?;
             ops += 1;
         }
         flush(&mut batch, &mut ops)

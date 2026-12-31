@@ -229,6 +229,8 @@ pub struct Values {
     pub keymap: Option<String>,
     pub prediction: bool,
     pub continuous_tests: bool,
+    /// The text index in the open workspace, while it is on at all.
+    pub text_index_here: bool,
     /// Experimental language servers, by provider id: on or off.
     pub experimental_servers: std::collections::BTreeMap<&'static str, bool>,
 }
@@ -241,6 +243,7 @@ impl Values {
             keymap: ide.selected_keymap().map(str::to_owned),
             prediction: s.prediction.enabled,
             continuous_tests: s.tests.continuous,
+            text_index_here: !ide.text_index_off_here(),
             experimental_servers: ide
                 .experimental_servers()
                 .into_iter()
@@ -516,6 +519,8 @@ const HIGH_CONTRAST: &str = "appearance.highContrast";
 const KEYMAP: &str = "keymap";
 const PREDICTION: &str = "prediction.enabled";
 const CONTINUOUS: &str = "tests.continuous";
+const TEXT_INDEX: &str = "search.text_index";
+const TEXT_INDEX_HERE: &str = "search.text_index_off";
 
 fn icon_size_id(size: IconSize) -> &'static str {
     match size {
@@ -1058,6 +1063,25 @@ impl Settings {
                 name_owners(&mut field.value);
             }
             out.push(field);
+            if key == TEXT_INDEX && !ide.roots().is_empty() {
+                out.push(Field {
+                    id: TEXT_INDEX_HERE,
+                    category: Category::Performance,
+                    title: "Text search index in this workspace",
+                    description: "Off removes this workspace's text index and keeps its other indexes. It only counts while the text search index is on. The choice is kept in your settings, not in the workspace.".into(),
+                    value: Value::Toggle(self.draft.text_index_here),
+                    origin: if self.draft.text_index_here {
+                        "Default"
+                    } else {
+                        "Application settings"
+                    }
+                    .into(),
+                    changed: self.draft.text_index_here != self.original.text_index_here,
+                    live: false,
+                    restart: false,
+                    scoped: false,
+                });
+            }
         }
         out
     }
@@ -1237,6 +1261,7 @@ impl Settings {
             (KEYMAP, Set::Choice(k)) => d.keymap = (!k.is_empty()).then_some(k),
             (PREDICTION, Set::Toggle(on)) => d.prediction = on,
             (CONTINUOUS, Set::Toggle(on)) => d.continuous_tests = on,
+            (TEXT_INDEX_HERE, Set::Toggle(on)) => d.text_index_here = on,
             (server, Set::Toggle(on)) if d.experimental_servers.contains_key(server) => {
                 if let Some(value) = d.experimental_servers.get_mut(server) {
                     *value = on;
@@ -1278,6 +1303,7 @@ impl Settings {
             }
             Category::Keymap => self.draft.keymap = None,
             Category::Debugger => self.draft.prediction = true,
+            Category::Performance => self.draft.text_index_here = true,
             Category::Experiments => {
                 self.draft.continuous_tests = false;
                 for on in self.draft.experimental_servers.values_mut() {
@@ -1347,6 +1373,11 @@ impl Settings {
         if d.continuous_tests != self.original.continuous_tests {
             ide.set_continuous_tests(d.continuous_tests);
         }
+        if d.text_index_here != self.original.text_index_here
+            && let Err(e) = ide.set_text_index_here(d.text_index_here)
+        {
+            self.errors.push(e);
+        }
         for (server, on) in &d.experimental_servers {
             if self.original.experimental_servers.get(server) != Some(on)
                 && let Err(e) = ide.set_experimental_server(server, *on)
@@ -1395,6 +1426,62 @@ impl Settings {
         self.draft = self.original.clone();
         self.edits.clear();
     }
+}
+
+/// What the indexes take on disk, below the Performance page's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexSpace {
+    pub lines: Vec<String>,
+    /// This workspace's store has space that nothing uses.
+    pub unused: bool,
+    /// Other workspaces have stores, which can hold a text index.
+    pub elsewhere: bool,
+}
+
+/// Less than this is not offered back: a store always keeps a little.
+const UNUSED_FROM: u64 = 1024 * 1024;
+
+/// The sizes as last measured; `None` until they are.
+pub fn index_space(ide: &Ide) -> Option<IndexSpace> {
+    use ide_core::indexing::TextIndexState;
+    let u = ide.index_usage()?;
+    let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
+    let mut lines = Vec::new();
+    if u.here == 0 {
+        lines.push("This workspace: no index on disk.".to_owned());
+    } else {
+        lines.push(format!(
+            "This workspace: {}. Text index {}, symbols and file lists {}, unused {}.",
+            mib(u.here),
+            mib(u.text),
+            mib(u.others),
+            mib(u.unused)
+        ));
+    }
+    match ide.text_index_state() {
+        TextIndexState::NoRoom => lines.push(
+            "The disk was full, so this workspace has no text index in this session. Turn it off \
+             and on again to build it."
+                .into(),
+        ),
+        TextIndexState::NotOnDisk => lines.push(
+            "The cache folder cannot be used, so this workspace has no text index in this session."
+                .into(),
+        ),
+        _ => {}
+    }
+    if u.elsewhere_stores > 0 {
+        let stores = match u.elsewhere_stores {
+            1 => "1 index".to_owned(),
+            n => format!("{n} indexes"),
+        };
+        lines.push(format!("Other workspaces: {stores}, {}.", mib(u.elsewhere)));
+    }
+    Some(IndexSpace {
+        lines,
+        unused: u.unused >= UNUSED_FROM,
+        elsewhere: u.elsewhere_stores > 0,
+    })
 }
 
 /// A setting or page Search Everywhere found.

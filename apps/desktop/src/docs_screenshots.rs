@@ -1036,6 +1036,24 @@ fn settings(theme: &str) {
     shoot(&mut h, "guides/settings/settings-dialog", theme);
 }
 
+/// The Performance page: the text index's two switches and the index space.
+fn index_space(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_until(&mut h, "the index", |app| {
+        app.ide.indexing_idle() && app.ide.index_store().is_some()
+    });
+    command(&mut h, ide_workbench::model::toolbar::SETTINGS);
+    frames(&mut h, 4);
+    h.get_by_label("Performance").click();
+    frames(&mut h, 4);
+    wait_until(&mut h, "the sizes", |app| app.ide.index_usage().is_some());
+    h.get_by_label("Give Back Unused Space").scroll_to_me();
+    frames(&mut h, 4);
+    shoot(&mut h, "guides/settings/index-space", theme);
+}
+
 fn put(ws: &Workspace, file: &str, text: &str) {
     let path = ws.path(file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3394,7 +3412,6 @@ fn text_index(theme: &str) {
     let ws = example(theme, "rust");
     let mut h = launch_trusted(&ws);
     open_file(&mut h, &ws.path("src/lib.rs"));
-    h.state_mut().ide.set_text_index(true).unwrap();
     wait_until(&mut h, "the text index", |app| app.ide.indexing_idle());
     command(&mut h, ids::FIND_IN_FILES);
     frames(&mut h, 2);
@@ -5328,6 +5345,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/terminal/terminal", terminal, DARK),
     ("guides/settings/settings-dialog", settings, DARK),
+    ("guides/settings/index-space", index_space, DARK),
     ("guides/settings/language-features", language_features, BOTH),
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),

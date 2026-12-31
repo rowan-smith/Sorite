@@ -27,7 +27,7 @@ fn ide_in(base: &Path) -> Ide {
     fs::create_dir_all(&config).unwrap();
     fs::write(
         config.join("settings.toml"),
-        "[search]\nsymbol_index = false\n",
+        "[search]\ntext_index = false\nsymbol_index = false\ndefaults = 2\n",
     )
     .unwrap();
     Ide::new(IdeOptions::new(ConfigPaths::at(config)))

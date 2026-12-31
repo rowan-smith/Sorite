@@ -63,6 +63,9 @@ pub struct Signals {
     /// On battery power.
     pub on_battery: Option<bool>,
     pub thermal: Option<Thermal>,
+    /// The disk of the index has less than [`super::platform::LOW_DISK`]
+    /// left: what is there is for the person's own files.
+    pub disk_low: Option<bool>,
     /// Builds, test runs, debug sessions and language servers busy
     /// indexing that Sorite started and can see.
     pub competing: u32,
@@ -93,6 +96,7 @@ pub enum Reason {
     PowerSave,
     PausedByPerson,
     MemoryCritical,
+    DiskLow,
     Typing,
     Battery,
     Thermal,
@@ -109,6 +113,7 @@ impl Reason {
             Reason::PowerSave => "Power Save Mode is on",
             Reason::PausedByPerson => "paused",
             Reason::MemoryCritical => "memory is low",
+            Reason::DiskLow => "the disk is almost full",
             Reason::Typing => "you are typing",
             Reason::Battery => "on battery",
             Reason::Thermal => "the computer is hot",
@@ -174,6 +179,9 @@ fn wanted(signals: &Signals, now: Instant) -> (Mode, Reason) {
     }
     if signals.memory == Some(MemoryPressure::Critical) {
         return (Mode::Paused, Reason::MemoryCritical);
+    }
+    if signals.disk_low == Some(true) {
+        return (Mode::Paused, Reason::DiskLow);
     }
     let quiet = signals
         .last_input

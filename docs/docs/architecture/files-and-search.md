@@ -117,9 +117,9 @@ flowchart LR
 - **By meaning.** When the server advertises `experimental.ssr` (rust-analyzer), the rule `pattern ==>> template` is sent with `experimental/ssr` from the caret. A search sends the pattern as its own template and reads the places of the returned edits. A replace goes to the reviewed proposal path as a semantic change. Servers that do not advertise it are never asked.
 - **Saved queries** (patterns, implementations or callers of a symbol, symbols of kinds) and the last 20 patterns live in the per-roots session file beside search history, at most 32 queries.
 
-### The text index (opt-in)
+### The text index {#the-text-index}
 
-With **Text search index** on (`search.text_index`, off by default), the coordinator keeps a trigram index of file text, and Find in Files reads only the files that can match. The index only speeds the search up. The matcher still checks every file it reads, so results are always exactly those of a full scan.
+With **Text search index** on (`search.text_index`, on by default since 2026-12-31), the coordinator keeps a trigram index of file text, and Find in Files reads only the files that can match. The index only speeds the search up. The matcher still checks every file it reads, so results are always exactly those of a full scan.
 
 ```mermaid
 flowchart LR
@@ -134,7 +134,9 @@ flowchart LR
 - **Trigrams of a file.** A file of up to 2 MiB that is UTF-8 and has no NUL byte in its first 8 KiB is indexed, the same rules as search. A file with more than 40,000 distinct trigrams is a candidate for every query instead.
 - **When a file is skipped.** All of these must hold: the file is not a candidate; its stamp names the text indexer at its current schema; its forward entry and its posting slot agree with its path; its size and modification time on disk equal the stamp; and the stamp is not *racy* (written within 2 s of the file's last change). Unsaved buffers are always searched, and names that are not UTF-8 are always read.
 - **Racy files.** A file that changed moments before it was indexed could change again within the same timestamp. Its stamp is trusted only after the coordinator reads it again, after the 2 s window, and finds the same bytes (by hash). This does not run the indexers again.
-- **Switching it.** Turning the setting off or on restarts the coordinator. The new coordinator waits for the old one on its own thread, discards the text index and, when on, indexes again. A rebuilt index never vouches for an old stamp: the slot check above fails until a file is indexed again.
+- **Switching it.** It can be off everywhere (`search.text_index`) or for one workspace (`search.text_index_off`, in the person's settings only). Either way the coordinator stops, the store's worker takes the text index out and gives the space back, and a new coordinator goes on with the other indexes without reading a file again. Turned off while a workspace was closed, its text index goes when it is opened. Turned on, it starts clean.
+- **No room.** Below 1 GiB of free space the coordinator pauses (not on Windows, where the reading is missing). A write that finds the disk full ends all writing until the store is opened again; its worker then removes the text index, or the whole store if even that fails, and the session goes on without a text index. An index of all text is never kept in memory: a cache folder that cannot be used means no text index.
+- **Size.** From 2 GiB on, further files get the term *all*: every search reads them, none is missed.
 
 The postings are an inverted index in the coordinator: each root's files get dense slots; a posting is keyed by trigram, root and a block of 4096 slots, and holds a slot list or a bitset.
 
@@ -147,6 +149,6 @@ Measured on the corpus (release build, 4-core VM):
 | rust-large | 2,400 | 21 MiB | 26 MiB | 8.9 s | 134–147 ms vs 19–68 ms |
 | polyglot-monorepo | 5,384 | 64 MiB | 104 MiB | 35 s | 291–326 ms vs 42–89 ms |
 
-P4H-009 made the build three times as fast and a search with the index four to five times as fast as before it ([measured](../roadmap/phase-4h-validation.md#p4h-009-text-index)). The index file is 1.1 to 1.6 times the source of a larger project, and free space in it is given back when the folder is opened the next time. **It stays opt-in** until the owner decides otherwise.
+P4H-009 made the build three times as fast and a search with the index four to five times as fast as before it ([measured](../roadmap/phase-4h-validation.md#p4h-009-text-index)). The index file is 1.1 to 1.6 times the source of a larger project, and free space in it is given back when the folder is opened the next time.
 
 **Workspace symbols** (`#` in Go to File, or *Go to Symbol in Workspace…*) ask every **running** language server (`workspace/symbol`) and merge answers as they arrive. Nothing is started for it, so it reuses the servers' own indexes, including dependency symbols where a server offers them (shown as outside the workspace). A new query cancels the previous one; a permission change or server restart makes outstanding answers stale. Results are bounded (2000 per server, 5000 in all, 500 sent to the page).

@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use ide_core::config::ConfigPaths;
-use ide_core::indexing::Indexer;
 use ide_core::indexing::text::TextIndexer;
+use ide_core::indexing::{IndexLimits, Indexer, TextIndexState};
 use ide_core::search::{SearchLimits, SearchQuery, SearchResults, SearchState};
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
@@ -100,6 +100,9 @@ fn fixture() -> Fixture {
 }
 
 fn ide(f: &Fixture, indexed: bool, config: &str) -> Ide {
+    if !indexed {
+        without_index(f, config);
+    }
     let mut options = IdeOptions::new(ConfigPaths::at(f.base.join(config)));
     if indexed {
         options.indexers = vec![Arc::new(TextIndexer::default()) as Arc<dyn Indexer>];
@@ -262,6 +265,15 @@ fn changed_renamed_and_edited_files_are_searched_before_the_index_catches_up() {
     // After the coordinator catches up, the results still match.
     until(&mut indexed, "re-indexing", Ide::indexing_idle);
     same(&mut indexed, &mut scan, &q("freshneedle", false, false));
+}
+
+/// Settings that turn the text index off everywhere.
+fn without_index(f: &Fixture, config: &str) {
+    let settings = f.base.join(config).join("settings.toml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    if !settings.exists() {
+        fs::write(settings, "[search]\ntext_index = false\n").unwrap();
+    }
 }
 
 /// xorshift64*: deterministic, no dependency.
@@ -453,7 +465,7 @@ fn the_setting_turns_the_index_on_and_off_without_wrong_results() {
     let mut scan = ide(&f, false, "config-scan");
     let query = q("alpha1 beta", false, false);
     assert!(!toggled.text_index_enabled());
-    assert!(!search(&mut toggled, &query).index_used, "off by default");
+    assert!(!search(&mut toggled, &query).index_used);
 
     toggled.set_text_index(true).unwrap();
     assert!(toggled.text_index_enabled());
@@ -535,6 +547,9 @@ fn measure_text_index_on_a_corpus_entry() {
         .collect();
     let config = std::env::temp_dir().join("sorite-text-index-measure");
     let _ = fs::remove_dir_all(&config);
+    fs::create_dir_all(config.join("scan")).unwrap();
+    let off = "[search]\ntext_index = false\n";
+    fs::write(config.join("scan/settings.toml"), off).unwrap();
     let open = |indexed: bool, name: &str| {
         let mut options = IdeOptions::new(ConfigPaths::at(config.join(name)));
         if indexed {
@@ -629,4 +644,339 @@ fn measure_text_index_on_a_corpus_entry() {
         "P4H-009 on disk: {first:.1} MiB, after the next session {:.1} MiB",
         mib(&config)
     );
+}
+
+/// Titles and texts of what the index told.
+fn told(ide: &Ide) -> Vec<(String, String)> {
+    let all = ide.notifications_since(0).changed;
+    all.into_iter().map(|n| (n.title, n.text)).collect()
+}
+
+fn settled(ide: &mut Ide, what: &str) {
+    until(ide, what, |ide| {
+        ide.indexing_idle() && ide.index_store().is_some()
+    });
+}
+
+fn usage(ide: &mut Ide) -> ide_core::index_store::IndexUsage {
+    ide.request_index_usage();
+    until(ide, "the sizes", |ide| ide.index_usage().is_some());
+    // The first answer can be from before the last change.
+    ide.request_index_usage();
+    for _ in 0..20 {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ide.index_usage().unwrap().clone()
+}
+
+/// On without being asked for. Off for one workspace stops the work, takes
+/// the text index away and nothing else, and holds in the next session and
+/// for that workspace alone.
+#[test]
+fn it_is_on_by_default_and_off_for_one_workspace_removes_only_it() {
+    let f = fixture();
+    let query = q("alpha1 beta", false, false);
+    let mut first = ide_reopen(&f, "config");
+    settled(&mut first, "indexing");
+    assert_eq!(first.text_index_state(), TextIndexState::On);
+    assert!(search(&mut first, &query).files_skipped > 0);
+    let before = usage(&mut first);
+    assert!(before.text > 0 && before.others > 0, "{before:?}");
+
+    first.set_text_index_here(false).unwrap();
+    settled(&mut first, "the index to go");
+    assert_eq!(first.text_index_state(), TextIndexState::OffHere);
+    let after = usage(&mut first);
+    assert_eq!(after.text, 0, "{after:?}");
+    assert!(after.others > 0 && after.here < before.here, "{after:?}");
+    // Nothing had to be read again for the other indexes.
+    assert_eq!(first.indexing_status().unwrap().indexed, 0);
+    let r = search(&mut first, &query);
+    assert!(!r.index_used && r.hits.len() == 20, "{r:?}");
+    drop(first);
+
+    let mut again = ide_reopen(&f, "config");
+    settled(&mut again, "the next session");
+    assert_eq!(again.text_index_state(), TextIndexState::OffHere);
+    assert_eq!(usage(&mut again).text, 0);
+    drop(again);
+
+    // Another workspace of the same person still has one.
+    let other = f.base.join("other");
+    write(&other, "a.txt", b"some words\n");
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(f.base.join("config"))));
+    ide.open_workspace(&other).unwrap();
+    settled(&mut ide, "the other workspace");
+    assert_eq!(ide.text_index_state(), TextIndexState::On);
+    assert!(usage(&mut ide).text > 0);
+}
+
+/// Turned off while the workspace was closed: opening it takes the text
+/// index away. On request the others lose theirs as well.
+#[test]
+fn an_index_turned_off_elsewhere_goes_when_its_workspace_opens_or_on_request() {
+    let f = fixture();
+    let open = |root: &Path| {
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(f.base.join("config"))));
+        ide.open_workspace(root).unwrap();
+        settled(&mut ide, "indexing");
+        ide
+    };
+    let (second, third) = (f.base.join("second"), f.base.join("third"));
+    for root in [&second, &third] {
+        write(root, "a.rs", b"fn declared_here() {}\n");
+    }
+    drop(open(&second));
+    drop(open(&third));
+    let mut first = open(&f.root);
+    first.set_text_index(false).unwrap();
+    settled(&mut first, "the index to go");
+    assert_eq!(first.text_index_state(), TextIndexState::OffEverywhere);
+
+    drop(first);
+    let mut ide = open(&second);
+    let left = usage(&mut ide);
+    assert!(left.text == 0 && left.others > 0, "{left:?}");
+    assert_eq!(left.elsewhere_stores, 2);
+
+    ide.remove_text_indexes_elsewhere().unwrap();
+    let removed = |ide: &Ide| {
+        let mut all = told(ide).into_iter();
+        all.any(|(_, text)| text.starts_with("Removed 1 text index"))
+    };
+    until(&mut ide, "the third to go", removed);
+}
+
+/// The disk fills up while the index is built: the text index makes room,
+/// the person is told, and editing, saving and searching go on.
+#[test]
+fn a_full_disk_costs_the_text_index_and_nothing_else() {
+    let f = fixture();
+    let mut rng = Rng(7);
+    for i in 0..40 {
+        let text: String = (0..4000)
+            .map(|_| char::from(b'a' + (rng.next() % 26) as u8))
+            .collect();
+        write(&f.root, &format!("big/f{i}.txt"), text.as_bytes());
+    }
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(f.base.join("config"))));
+    ide.open_workspace(&f.root).unwrap();
+    let store = ide_index_store::IndexStore::with_room(3 << 20, &Default::default());
+    ide.set_index_store_for_test(Arc::new(store));
+    until(&mut ide, "the disk to be full", |ide| {
+        ide.text_index_state() == TextIndexState::NoRoom
+    });
+    settled(&mut ide, "the other indexes");
+    let status = ide.indexing_status().unwrap();
+    assert!(status.error.is_none(), "{status:?}");
+    let said = told(&ide);
+    assert_eq!(
+        said.iter().filter(|(t, _)| t == "The disk is full").count(),
+        1,
+        "{said:?}"
+    );
+    let sizes = usage(&mut ide);
+    assert!(sizes.text == 0 && sizes.others > 0, "{sizes:?}");
+
+    let id = ide.open_file(&f.root.join("src/other.rs")).unwrap();
+    ide.edit(id, EditCommand::Type("// typed\n".into()));
+    ide.save(id).unwrap();
+    let r = search(&mut ide, &q("typed", false, false));
+    assert!(!r.index_used && r.hits.len() == 1, "{r:?}");
+
+    // Asked for again, it is built.
+    ide.set_text_index(true).unwrap();
+    settled(&mut ide, "the index again");
+    assert_eq!(ide.text_index_state(), TextIndexState::On);
+    assert!(search(&mut ide, &q("alpha1 beta", false, false)).files_skipped > 0);
+}
+
+/// The same on a real file system, which another program fills while the
+/// index is built: indexing waits or gives way, whichever comes first, and
+/// goes on once there is room.
+#[cfg(unix)]
+#[test]
+#[ignore = "fills the file system named by SORITE_SMALL_DISK (1.2 GiB)"]
+fn a_file_system_that_fills_up_impairs_nothing() {
+    use std::io::Write;
+    let small = PathBuf::from(std::env::var_os("SORITE_SMALL_DISK").unwrap());
+    let cache = tempfile::tempdir_in(small).unwrap();
+    let f = fixture();
+    let mut rng = Rng(9);
+    for i in 0..4000 {
+        let text: String = (0..4000)
+            .map(|_| char::from(b'a' + (rng.next() % 26) as u8))
+            .collect();
+        write(&f.root, &format!("big/f{i}.txt"), text.as_bytes());
+    }
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(cache.path())));
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "a part of the index", |ide| {
+        ide.indexing_status().is_some_and(|s| s.indexed > 200)
+    });
+    let filler = cache.path().join("filler");
+    let mut file = fs::File::create(&filler).unwrap();
+    for size in [1 << 22, 1 << 12, 1] {
+        while file.write_all(&vec![0; size]).is_ok() {}
+    }
+    until(&mut ide, "the index to stop", |ide| {
+        ide.text_index_state() == TextIndexState::NoRoom
+            || ide
+                .indexing_status()
+                .is_some_and(|s| s.reason == ide_core::indexing::Reason::DiskLow)
+    });
+    println!("{:?}", ide.text_index_state());
+    let r = search(&mut ide, &q("alpha1 beta", false, false));
+    assert_eq!(r.hits.len(), 20);
+    let id = ide.open_file(&f.root.join("src/other.rs")).unwrap();
+    ide.edit(id, EditCommand::Type("// typed\n".into()));
+    ide.save(id).unwrap();
+    assert_eq!(search(&mut ide, &q("// typed", false, false)).hits.len(), 1);
+
+    drop(file);
+    fs::remove_file(&filler).unwrap();
+    ide.set_text_index(true).unwrap();
+    settled(&mut ide, "the index with room again");
+    assert_eq!(ide.text_index_state(), TextIndexState::On);
+    let r = search(&mut ide, &q("alpha1 beta", false, false));
+    assert!(r.files_skipped > 0 && r.hits.len() == 20, "{r:?}");
+}
+
+/// Past its size limit the index notes further files only; they are found.
+#[test]
+fn an_index_at_its_size_limit_still_finds_everything() {
+    let f = fixture();
+    let mut scan = ide(&f, false, "config-scan");
+    let mut full = Ide::new(IdeOptions::new(ConfigPaths::at(f.base.join("config"))));
+    full.set_index_limits_for_test(IndexLimits {
+        max_store_bytes: 0,
+        ..IndexLimits::default()
+    });
+    full.open_workspace(&f.root).unwrap();
+    settled(&mut full, "indexing");
+    let status = full.indexing_status().unwrap();
+    assert!(!status.incomplete(), "{:?}", status.limits);
+    assert!(status.limit_lines()[0].contains("size limit"));
+    for query in ["alpha1 beta", "needle", "nowhere at all"] {
+        let r = same(&mut full, &mut scan, &q(query, false, false));
+        assert_eq!(r.files_skipped, 0);
+    }
+}
+
+/// Without a cache folder the other indexes are kept in memory; one of all
+/// text would be too large for that.
+#[cfg(unix)]
+#[test]
+fn no_text_index_is_kept_in_memory() {
+    let f = fixture();
+    let config = f.base.join("config");
+    fs::create_dir_all(config.join("cache")).unwrap();
+    // A file where the folder of the stores should be.
+    fs::write(config.join("cache/index"), "").unwrap();
+    let mut ide = ide_reopen(&f, "config");
+    settled(&mut ide, "indexing");
+    assert_eq!(ide.text_index_state(), TextIndexState::NotOnDisk);
+    let r = search(&mut ide, &q("alpha1 beta", false, false));
+    assert!(!r.index_used && r.hits.len() == 20);
+    assert!(ide.symbol_index_enabled());
+}
+
+/// Unused space goes back on request, with every index kept.
+#[test]
+fn unused_space_is_given_back_on_request() {
+    let f = fixture();
+    let mut ide = ide_reopen(&f, "config");
+    settled(&mut ide, "indexing");
+    ide.reclaim_index_space().unwrap();
+    until(&mut ide, "the space", |ide| {
+        let mut all = told(ide).into_iter();
+        all.any(|(_, t)| t.starts_with("Gave ") || t.starts_with("There was no"))
+    });
+    settled(&mut ide, "indexing again");
+    let status = ide.indexing_status().unwrap();
+    assert_eq!(status.indexed, 0, "nothing is read again");
+    let r = search(&mut ide, &q("alpha1 beta", false, false));
+    assert!(r.files_skipped > 0 && r.hits.len() == 20, "{r:?}");
+}
+
+/// Processor time of this process so far, in seconds.
+#[cfg(target_os = "linux")]
+fn processor_seconds() -> f64 {
+    let stat = fs::read_to_string("/proc/self/stat").unwrap();
+    let fields: Vec<&str> = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .collect();
+    (fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap()) / 100.0
+}
+
+/// What the default costs a session on a corpus entry: opening the folder,
+/// each turn of the main thread and each typed letter while the index is
+/// built, processor time and disk. Run like the measurement above, with
+/// `measure_the_default`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "advisory measurement on a corpus entry"]
+fn measure_the_default_on_a_corpus_entry() {
+    let Some(corpus) = std::env::var_os("SORITE_INDEX_CORPUS") else {
+        eprintln!("set SORITE_INDEX_CORPUS");
+        return;
+    };
+    let root = ide_core::workspace::canonicalize(Path::new(&corpus)).unwrap();
+    for typing in [false, true] {
+        for on in [false, true, true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let own = tempfile::tempdir().unwrap();
+            let scratch = own.path().join("typed.txt");
+            fs::write(&scratch, "\n").unwrap();
+            if !on {
+                fs::write(
+                    dir.path().join("settings.toml"),
+                    "[search]\ntext_index = false\ndefaults = 2\n",
+                )
+                .unwrap();
+            }
+            let cpu = processor_seconds();
+            let t = Instant::now();
+            let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
+            ide.open_workspace(&root).unwrap();
+            let id = ide.open_file(&scratch).unwrap();
+            let open = t.elapsed();
+            let (mut turns, mut keys) = (Vec::new(), Vec::new());
+            let limit = Duration::from_secs(if typing { 5 } else { 120 });
+            while t.elapsed() < limit && (typing || !ide.indexing_idle()) {
+                let turn = Instant::now();
+                ide.poll(Instant::now());
+                turns.push(turn.elapsed().as_secs_f64() * 1000.0);
+                if typing && turns.len() % 6 == 0 {
+                    let key = Instant::now();
+                    ide.edit(id, EditCommand::Type("x".into()));
+                    keys.push(key.elapsed().as_secs_f64() * 1000.0);
+                }
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            let end = |mut v: Vec<f64>| {
+                v.sort_by(f64::total_cmp);
+                let at = |q: f64| v.get((v.len() as f64 * q) as usize).copied();
+                format!(
+                    "p95 {:.2} max {:.2} ms",
+                    at(0.95).unwrap_or(0.0),
+                    v.last().copied().unwrap_or(0.0)
+                )
+            };
+            eprintln!(
+                "text index {on}, typing {typing}: open {:.1} ms; idle after {:.1} s; turns {}; keys {}; processor {:.1} s; {:.1} MiB on disk",
+                open.as_secs_f64() * 1000.0,
+                t.elapsed().as_secs_f64(),
+                end(turns),
+                end(keys),
+                processor_seconds() - cpu,
+                dir_bytes(dir.path()) as f64 / 1048576.0
+            );
+            ide.shutdown();
+        }
+    }
 }

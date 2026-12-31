@@ -4,7 +4,7 @@ title: Indexing
 
 # Indexing
 
-Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003), the **indexing coordinator** that fills and updates indexes (P4-004), the opt-in **text index** with the file listings Quick Open reads (P4-005, [Files and search](./files-and-search.md#the-text-index-opt-in)), and the **symbol index** with provider-exported facts (P4-006, [below](#the-symbol-index)).
+Phase 4 gives Sorite persistent indexes, so that a reopened workspace can find files, symbols and facts at once instead of walking every folder again. This page describes the parts in place so far: the **index store** (P4-003), the **indexing coordinator** that fills and updates indexes (P4-004), the **text index** with the file listings Quick Open reads (P4-005, [Files and search](./files-and-search.md#the-text-index)), and the **symbol index** with provider-exported facts (P4-006, [below](#the-symbol-index)).
 
 Design: proposed [ADR 0100](../adr/0100-index-store-engine-and-layout.md) (store) and [ADR 0101](../adr/0101-indexing-coordinator-and-adaptive-budget.md) (coordinator). Facts an index holds follow [ADR 0099](../adr/0099-semantic-fact-model-and-provider-tiers.md).
 
@@ -37,6 +37,7 @@ The `index_store` subsystem in `ide-core` owns the workspace's store.
 | The folders change or the window closes | The store is dropped, which closes it cleanly and frees its cache. |
 | No window opened the folders for 60 days | The store is deleted, in the background, the next time any window opens one. It is made again when it is needed. |
 | The store reports something | A notification: damaged store replaced, family of another schema discarded, store running in memory, another window writing. |
+| The text index is turned off, the person wants space back, or a write failed | The store is trimmed on a worker: it waits up to 10 s for readers, removes the text index if asked to, compacts the file and hands it back. Until then there is no store, so searches read the files. |
 | Invalidate Caches | After a confirmation, the store folder is deleted on a worker thread; a notification shows progress and the space freed. |
 
 Only one open or clear runs at a time. The session owner thread only takes results.
@@ -73,7 +74,7 @@ The governor picks a mode from what the person and the computer are doing. Slowi
 
 | Mode | When | Work allowed |
 |---|---|---|
-| Paused | Power Save, paused by the person, critical memory pressure | Nothing |
+| Paused | Power Save, paused by the person, critical memory pressure, less than 1 GiB left on the disk (not read on Windows) | Nothing |
 | Typing | A key in the last 750 ms, then settling until 2 s | One worker, active and interactive work only, tiny batches |
 | Constrained | Serious thermal pressure, on battery, elevated memory pressure, a build, test or debug session running | One worker, small batches |
 | Normal | Quiet for 2 s | Half the cores (1 to 4), 256-file batches |
@@ -89,6 +90,7 @@ Keystrokes reach the governor as a counter, not a message. Memory and battery ar
 | Files per root | 500,000 | Further files are not indexed; the index is marked incomplete. Files it holds are still brought up to date. |
 | Folder depth | 64 | Deeper folders are skipped; incomplete. |
 | Entries per folder | 20,000 | The rest are skipped; incomplete. |
+| Size of the store | 2 GiB | The text index only notes further files; every search reads them. |
 | Entries per file | 50,000 | The rest are dropped; incomplete. |
 | Time per file | 2 s | Reported as slow. |
 | File size | per indexer | The file is skipped; incomplete. |
@@ -146,8 +148,9 @@ Measured on the VM used for development (release build, warm file cache, `crates
 | The file is damaged or truncated | Detected by the integrity check on open; the file is replaced with an empty store and a notice. |
 | A family's data is damaged in use | That family is discarded alone; its owner rebuilds it. |
 | A family's schema changed | That family is discarded alone on first use, with a notice. |
-| The disk is full | The batch fails as a whole; earlier commits are kept. |
-| The cache folder is read-only or cannot be locked | The store runs in memory for the session, with a notice. |
+| The disk is full | The batch fails as a whole; earlier commits are kept. The coordinator stops, the text index is removed to make room, and the store is opened again. |
+| Another write error | The coordinator stops instead of reading files for nothing; the store is opened again, at most every five minutes. |
+| The cache folder is read-only or cannot be locked | The store runs in memory for the session, with a notice, and without a text index. |
 
 ## Bounds
 

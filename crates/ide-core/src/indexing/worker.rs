@@ -93,6 +93,19 @@ impl IndexerSpec {
 /// starts no process.
 pub trait Indexer: Send + Sync + fmt::Debug {
     fn spec(&self) -> &IndexerSpec;
+
+    /// Whether this index takes anything from the file `rel`. The spec
+    /// goes by endings, so it may let more files through.
+    fn wants(&self, rel: &str) -> bool {
+        self.spec().reads(rel)
+    }
+    /// The store has reached [`IndexLimits::max_store_bytes`], or has room
+    /// again. For an indexer that can go on with less.
+    fn set_full(&self, _full: bool) {}
+    /// Whether it holds back because of that.
+    fn full(&self) -> bool {
+        false
+    }
     /// Entries for one file: `(key, value)` pairs, keys relative to the
     /// file (the coordinator prefixes them with the file's key).
     fn index(
@@ -116,6 +129,9 @@ pub struct IndexLimits {
     pub max_dir_entries: usize,
     /// Entries one indexer writes for one file.
     pub max_entries_per_file: usize,
+    /// Size of the store's file from which the text index only notes
+    /// further files, so that every search reads them.
+    pub max_store_bytes: u64,
     /// Time an indexer may take on one file before it is reported slow.
     pub slow_file: Duration,
 }
@@ -128,6 +144,7 @@ impl Default for IndexLimits {
             max_depth: 64,
             max_dir_entries: 20_000,
             max_entries_per_file: 50_000,
+            max_store_bytes: 2 * 1024 * 1024 * 1024,
             slow_file: Duration::from_secs(2),
         }
     }
@@ -144,6 +161,7 @@ pub enum LimitHit {
     Slow,
     Unreadable,
     IndexerFailed,
+    IndexFull,
 }
 
 impl LimitHit {
@@ -156,14 +174,18 @@ impl LimitHit {
             LimitHit::TooManyEntries => "files with too many entries were indexed in part",
             LimitHit::Slow => "files took long to index",
             LimitHit::Unreadable => "files could not be read",
+            LimitHit::IndexFull => {
+                "the text index has reached its size limit; each search reads these files"
+            }
             LimitHit::IndexerFailed => "an indexer failed on some files",
         }
     }
 
     /// Whether the index lacks something because of it (`Slow` only
-    /// reports time; the file was indexed).
+    /// reports time, the file was indexed; past the size limit a search
+    /// finds the same and takes longer).
     pub fn incomplete(self) -> bool {
-        !matches!(self, LimitHit::Slow)
+        !matches!(self, LimitHit::Slow | LimitHit::IndexFull)
     }
 }
 
@@ -216,6 +238,9 @@ pub struct IndexingStatus {
     pub commands: u64,
     /// The store refused writes (another window, disk); the text says why.
     pub error: Option<String>,
+    /// It takes no more until it is opened again, so nothing is read or
+    /// indexed meanwhile.
+    pub stopped_by: Option<StoreError>,
 }
 
 impl IndexingStatus {
@@ -234,6 +259,7 @@ impl IndexingStatus {
             limits: Vec::new(),
             commands: 0,
             error: None,
+            stopped_by: None,
         }
     }
 
@@ -760,6 +786,19 @@ impl Coordinator {
         self
     }
 
+    /// The store did not take or give something. After an error of the disk
+    /// it refuses everything until it is opened again, and in a second
+    /// window it never writes: going on would read every file for nothing.
+    fn refused(&mut self, why: StoreError) {
+        self.status.error = Some(why.to_string());
+        if matches!(
+            why,
+            StoreError::Full | StoreError::Io(_) | StoreError::ReadOnly
+        ) {
+            self.status.stopped_by.get_or_insert(why);
+        }
+    }
+
     fn cancelled(&self) -> bool {
         self.shared.cancel.load(Ordering::Relaxed)
     }
@@ -789,7 +828,7 @@ impl Coordinator {
         // Forward entries first: a file is covered only with both.
         for family in &reset {
             if let Err(e) = self.store.reset(family) {
-                self.status.error = Some(e.to_string());
+                self.refused(e);
             }
         }
         for root in &self.roots {
@@ -804,6 +843,17 @@ impl Coordinator {
         loop {
             if self.cancelled() {
                 break;
+            }
+            if self.status.stopped_by.is_some() {
+                self.shared.overflow.store(false, Ordering::Relaxed);
+                self.sched = Scheduler::new(self.limits.max_queue);
+                self.racy_files.clear();
+                self.publish(Phase::Idle, true);
+                match self.rx.recv() {
+                    Ok(_) => self.status.commands += 1,
+                    Err(_) => return self.stop(),
+                }
+                continue;
             }
             if self.shared.overflow.swap(false, Ordering::Relaxed) {
                 self.rescan(Priority::Background);
@@ -981,7 +1031,7 @@ impl Coordinator {
             }
         }
         if let Err(e) = self.store.write(&FILES_FAMILY, &batch) {
-            self.status.error = Some(e.to_string());
+            self.refused(e);
         }
     }
 
@@ -1146,11 +1196,17 @@ impl Coordinator {
             .sampled
             .is_none_or(|at| now.saturating_duration_since(at) >= SAMPLE_EVERY);
         if stale {
-            platform::sample(&mut signals);
+            platform::sample(&mut signals, self.store.dir());
             let mut shared = locked(&self.shared.signals);
             shared.memory = signals.memory;
             shared.on_battery = signals.on_battery;
             shared.thermal = signals.thermal;
+            shared.disk_low = signals.disk_low;
+            drop(shared);
+            let full = self.store.file_bytes() >= self.limits.max_store_bytes;
+            for indexer in &self.indexers {
+                indexer.set_full(full);
+            }
             self.sampled = Some(now);
         }
         let budget = self.governor.decide(&signals, now);
@@ -1256,7 +1312,7 @@ impl Coordinator {
             Ok(s) => Some(s),
             Err(StoreError::Missing) => None,
             Err(e) => {
-                self.status.error = Some(e.to_string());
+                self.refused(e);
                 return;
             }
         };
@@ -1276,15 +1332,22 @@ impl Coordinator {
             self.forget_tree(ri, &join_rel(&rel, gone));
         }
         let mut batch = Batch::new();
-        if batch
+        let written = batch
             .put(&dkey, &encode_listing(&files, &dirs))
-            .and_then(|()| self.store.write(&FILES_FAMILY, &batch))
-            .is_err()
-        {
-            // A listing too large to record is reconciled again next
-            // time; nothing is lost.
-            self.gaps = true;
-            self.hit(LimitHit::FolderTooLarge, &rel);
+            .and_then(|()| self.store.write(&FILES_FAMILY, &batch));
+        match written {
+            Ok(()) => {}
+            Err(StoreError::Limit(_)) => {
+                // A listing too large to record is reconciled again next
+                // time; nothing is lost.
+                self.gaps = true;
+                self.hit(LimitHit::FolderTooLarge, &rel);
+            }
+            Err(e) => {
+                self.gaps = true;
+                self.refused(e);
+                return;
+            }
         }
         for dir in &dirs {
             self.sched.push(
@@ -1349,52 +1412,12 @@ impl Coordinator {
         if ids.is_empty() {
             return;
         }
-        let snap = match self.store.read(&FILES_FAMILY) {
-            Ok(snap) => snap,
-            Err(StoreError::Missing) => return,
-            Err(e) => {
-                self.status.error = Some(e.to_string());
-                return;
-            }
-        };
         let mut prefix = file_key(&self.roots[ri], rel);
         if !rel.is_empty() {
             prefix.push(b'/');
         }
-        let mut batch = Batch::new();
-        let mut failed = None;
-        let visited = snap.visit_prefix(&prefix, &mut |key, value| {
-            let Some(mut stamp) = Stamp::decode(value) else {
-                return true;
-            };
-            let named = stamp.indexers.len();
-            stamp.indexers.retain(|(id, _)| !ids.contains(id));
-            if stamp.indexers.len() == named {
-                return true;
-            }
-            // A file that could not be indexed is tried again.
-            let changed = if stamp.state == FileState::Indexed {
-                batch.put(key, &stamp.encode())
-            } else {
-                batch.delete(key)
-            };
-            let written = changed.and_then(|()| {
-                if batch.len() < OUTDATE_BATCH {
-                    return Ok(());
-                }
-                self.store
-                    .write(&FILES_FAMILY, &std::mem::replace(&mut batch, Batch::new()))
-            });
-            failed = written.err();
-            failed.is_none()
-        });
-        let last = if batch.is_empty() {
-            Ok(())
-        } else {
-            self.store.write(&FILES_FAMILY, &batch)
-        };
-        if let Some(e) = failed.or(visited.err()).or(last.err()) {
-            self.status.error = Some(e.to_string());
+        if let Err(e) = outdate(&self.store, Some(&prefix), ids) {
+            self.refused(e);
         }
     }
 
@@ -1443,7 +1466,10 @@ impl Coordinator {
         if same {
             self.status.unchanged += 1;
             match old.state {
-                FileState::TooLarge => self.hit(LimitHit::FileTooLarge, rel),
+                FileState::TooLarge if lacks_large(&self.indexers, rel) => {
+                    self.hit(LimitHit::FileTooLarge, rel)
+                }
+                FileState::TooLarge => {}
                 FileState::Unreadable => self.hit(LimitHit::Unreadable, rel),
                 FileState::Failed => self.hit(LimitHit::IndexerFailed, rel),
                 FileState::Indexed => {}
@@ -1760,7 +1786,7 @@ impl Coordinator {
                 {
                     // Neither forward entries nor stamps are written: the
                     // files are indexed again.
-                    self.status.error = Some(e);
+                    self.refused(e);
                     return;
                 }
             }
@@ -1769,7 +1795,7 @@ impl Coordinator {
             }
             if let Err(e) = self.store.write(&self.indexers[fi].spec().family, batch) {
                 // Stamps are not written: the files are indexed again.
-                self.status.error = Some(e.to_string());
+                self.refused(e);
                 return;
             }
         }
@@ -1780,7 +1806,7 @@ impl Coordinator {
         if !stamps.is_empty()
             && let Err(e) = self.store.write(&FILES_FAMILY, &stamps)
         {
-            self.status.error = Some(e.to_string());
+            self.refused(e);
             return;
         }
         self.status.error = None;
@@ -1915,6 +1941,65 @@ impl Coordinator {
     }
 }
 
+/// Take the indexers `ids` out of the stamps of the files whose key starts
+/// with `prefix`, or of all files.
+pub(super) fn outdate(
+    store: &IndexStore,
+    prefix: Option<&[u8]>,
+    ids: &BTreeSet<String>,
+) -> Result<(), StoreError> {
+    let snap = match store.read(&FILES_FAMILY) {
+        Ok(snap) => snap,
+        Err(StoreError::Missing) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut batch = Batch::new();
+    let mut failed = None;
+    let visited = snap.visit_prefix(prefix.unwrap_or_default(), &mut |key, value| {
+        // Behind the root's eight bytes: a file, or a folder's listing.
+        let Some(mut stamp) = (key.get(8) == Some(&b'F'))
+            .then(|| Stamp::decode(value))
+            .flatten()
+        else {
+            return true;
+        };
+        let named = stamp.indexers.len();
+        stamp.indexers.retain(|(id, _)| !ids.contains(id));
+        if stamp.indexers.len() == named {
+            return true;
+        }
+        // A file that could not be indexed is tried again.
+        let changed = if stamp.state == FileState::Indexed {
+            batch.put(key, &stamp.encode())
+        } else {
+            batch.delete(key)
+        };
+        let written = changed.and_then(|()| {
+            if batch.len() < OUTDATE_BATCH {
+                return Ok(());
+            }
+            store.write(&FILES_FAMILY, &std::mem::replace(&mut batch, Batch::new()))
+        });
+        failed = written.err();
+        failed.is_none()
+    });
+    failed.map_or(Ok(()), Err)?;
+    visited?;
+    if batch.is_empty() {
+        return Ok(());
+    }
+    store.write(&FILES_FAMILY, &batch)
+}
+
+/// Whether an index lacks something when the file `rel` is too large. An
+/// inverted index only tells a search what to leave out: without a file,
+/// the search looks at the file itself.
+fn lacks_large(indexers: &[Arc<dyn Indexer>], rel: &str) -> bool {
+    indexers
+        .iter()
+        .any(|i| i.spec().postings.is_none() && i.wants(rel))
+}
+
 /// Read one file and run the indexers that read it.
 /// `None`: the session ends and the file was not read.
 fn index_one(
@@ -1954,7 +2039,9 @@ fn index_one(
     let bytes = match root.fs.read(&rel, limit, &cancel) {
         Ok(b) => b,
         Err(AccessError::TooLarge { .. }) => {
-            hits.push(LimitHit::FileTooLarge);
+            if lacks_large(indexers, &item.rel) {
+                hits.push(LimitHit::FileTooLarge);
+            }
             return Some((Outcome::Skipped(FileState::TooLarge), hits));
         }
         Err(AccessError::NotFound) => return Some((Outcome::Gone, hits)),
@@ -1972,17 +2059,23 @@ fn index_one(
         let indexer = &indexers[n];
         let spec = indexer.spec();
         if bytes.len() > spec.max_file_bytes {
-            hits.push(LimitHit::FileTooLarge);
+            if spec.postings.is_none() && indexer.wants(&item.rel) {
+                hits.push(LimitHit::FileTooLarge);
+            }
             continue;
         }
         let started = Instant::now();
         let mut out = Vec::new();
+        let full = indexer.full();
         let result = indexer.index(&item.rel, &bytes, &mut out);
         if started.elapsed() > limits.slow_file {
             hits.push(LimitHit::Slow);
         }
         match result {
             Ok(()) => {
+                if full {
+                    hits.push(LimitHit::IndexFull);
+                }
                 if out.len() > limits.max_entries_per_file {
                     if spec.postings.is_some() {
                         // An inverted index must not drop terms (a query

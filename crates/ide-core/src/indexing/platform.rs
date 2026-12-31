@@ -9,10 +9,29 @@
 
 use super::governor::{MemoryPressure, Signals};
 
-pub(crate) fn sample(signals: &mut Signals) {
+/// Less than this left on the disk, and indexing waits. Search then reads
+/// the files, and saving, builds and the rest of the computer keep the room.
+pub const LOW_DISK: u64 = 1024 * 1024 * 1024;
+
+pub(crate) fn sample(signals: &mut Signals, store: Option<&std::path::Path>) {
+    signals.disk_low = store.and_then(room).map(|bytes| bytes < LOW_DISK);
     signals.memory = memory();
     signals.on_battery = on_battery();
     signals.thermal = None;
+}
+
+/// Bytes a program without special rights may still write where `dir` is.
+#[cfg(unix)]
+fn room(dir: &std::path::Path) -> Option<u64> {
+    let stat = rustix::fs::statvfs(dir).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// Windows tells it through a call Sorite may not make yet (ADR 0064): there
+/// a write that finds no room is what stops the index.
+#[cfg(not(unix))]
+fn room(_: &std::path::Path) -> Option<u64> {
+    None
 }
 
 /// Pressure from available against total memory.
@@ -81,6 +100,13 @@ fn on_battery() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_room_on_a_disk_is_read() {
+        assert!(room(&std::env::temp_dir()).is_some_and(|b| b > 0));
+        assert_eq!(room(std::path::Path::new("/nowhere/at/all")), None);
+    }
 
     #[test]
     fn pressure_levels() {

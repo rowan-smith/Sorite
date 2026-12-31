@@ -441,7 +441,9 @@ fn a_full_disk_refuses_the_batch_and_keeps_earlier_commits() {
                 .unwrap();
         }
         let err = store.write(&FILES, &big).unwrap_err();
-        assert!(matches!(err, StoreError::Io(_)), "{err:?}");
+        assert_eq!(err, StoreError::Full);
+        // The engine takes nothing more until the store is opened again.
+        assert!(store.write(&FILES, &Batch::replacing()).is_err());
     }
     // Reopened with room: the earlier commit is there, the failed batch is
     // not.
@@ -696,6 +698,39 @@ fn a_store_full_of_free_pages_shrinks_when_it_is_opened() {
     // Nothing is left to do the next time.
     drop(open(dir.path()));
     assert_eq!(size(), shrunk);
+}
+
+/// Asked for, free pages go back at once, and each family's share is told.
+#[test]
+fn a_store_gives_its_free_pages_back_when_asked() {
+    const WORDS: FamilySpec = FamilySpec {
+        name: "test.words",
+        schema: 1,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let mut batch = Batch::new();
+    for n in 0..20_000u32 {
+        batch.put(&n.to_be_bytes(), &[7; 200]).unwrap();
+    }
+    store.write(&WORDS, &batch).unwrap();
+    put(&store, &FILES, &[("kept", "yes")]);
+    let share = |store: &IndexStore, family: &str| {
+        let all = store.family_bytes().unwrap();
+        all.iter().find(|(name, _)| name == family).map(|f| f.1)
+    };
+    let words = share(&store, "test.words").unwrap();
+    assert!(words > 4_000_000, "{words}");
+    assert!(share(&store, FILES.name).unwrap() < 10_000);
+
+    store.reset(&WORDS).unwrap();
+    let snap = store.read(&FILES).unwrap();
+    assert!(store.compact().is_err(), "someone reads");
+    drop(snap);
+    let freed = store.compact().unwrap();
+    assert!(freed > 3_000_000, "{freed}");
+    assert_eq!(share(&store, "test.words"), None);
+    assert_eq!(get(&store, &FILES, "kept").as_deref(), Some("yes"));
 }
 
 /// Indexes of folders nobody opens any more do not pile up.

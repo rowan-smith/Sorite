@@ -51,6 +51,7 @@ use crate::Ide;
 use crate::exclusions::Consumer;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
+use text::Trim;
 
 /// Commands queued for the coordinator; more become one rescan.
 const MAX_COMMANDS: usize = 1024;
@@ -60,6 +61,24 @@ const STOP_WAIT: Duration = Duration::from_secs(2);
 const PROGRESS_AFTER: Duration = Duration::from_secs(3);
 /// Most frequent progress update.
 const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+/// Least time between two openings of a store that refuses writes.
+const REOPEN_AFTER: Duration = Duration::from_secs(300);
+
+/// Whether the open workspace has a text index ([`Ide::text_index_state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextIndexState {
+    On,
+    /// `search.text_index` is off.
+    OffEverywhere,
+    /// Off for this workspace.
+    OffHere,
+    /// The disk was full in this session.
+    NoRoom,
+    /// The cache folder cannot be used, and an index of all text is too
+    /// large to keep in memory.
+    NotOnDisk,
+}
 
 struct Handle {
     tx: Sender<Command>,
@@ -120,6 +139,7 @@ pub(crate) fn standard_indexers(
     {
         all.push(Arc::new(indexer.with_trees(trees)));
     }
+    // For one workspace it can be off: `Ide::indexing_tick` looks at that.
     if search.text_index && !all.iter().any(|i| i.spec().id == text::TEXT_ID) {
         all.push(Arc::new(text::TextIndexer::default()));
     }
@@ -144,6 +164,13 @@ pub(crate) struct Indexing {
     /// the next one discards first (an indexer was turned off or on).
     previous: Vec<JoinHandle<()>>,
     reset: Vec<FamilySpec>,
+    /// The store waits to be trimmed before the next coordinator starts.
+    trim: Option<Trim>,
+    /// The disk was full in this session: no text index until the person
+    /// asks for it again.
+    no_room: bool,
+    /// When a store that refused a write was opened again.
+    reopened: Option<Instant>,
     /// The relation indexer while it is registered, for lookups (P4-015).
     relations: Option<Arc<relations::RelationIndexer>>,
 }
@@ -164,6 +191,9 @@ impl Indexing {
             progress: None,
             previous: Vec::new(),
             reset: Vec::new(),
+            trim: None,
+            no_room: false,
+            reopened: None,
             relations: None,
         }
     }
@@ -256,6 +286,10 @@ impl Subsystem for Indexing {
                 let _ = previous.join();
             }
             self.status = None;
+            // Meant for the folders that closed; their store is put in
+            // order when they are opened again.
+            self.reset.clear();
+            self.trim = None;
             cx.mark(Invalidation::Indexing);
         }
     }
@@ -495,22 +529,113 @@ impl Ide {
         }
     }
 
-    /// Register or drop the text indexer (`search.text_index`). The
-    /// coordinator restarts with the new set of indexers; the new one
-    /// waits for the old one on its own thread, then discards the text
-    /// index, so turning it off frees its entries and turning it on starts
-    /// clean.
-    pub(crate) fn text_index_sync(&mut self, on: bool) {
+    /// Whether this workspace is to have a text index now.
+    pub(crate) fn text_index_wanted(&self) -> bool {
+        self.text_index_state() == TextIndexState::On
+    }
+
+    /// Whether the open workspace has a text index, and why not.
+    pub fn text_index_state(&self) -> TextIndexState {
+        let search = &self.settings().search;
+        if !search.text_index {
+            TextIndexState::OffEverywhere
+        } else if self.text_index_off_here() {
+            TextIndexState::OffHere
+        } else if self.indexing.no_room {
+            TextIndexState::NoRoom
+        } else if self
+            .index_store()
+            .is_some_and(|s| matches!(s.mode(), ide_index_store::Mode::Memory(_)))
+        {
+            TextIndexState::NotOnDisk
+        } else {
+            TextIndexState::On
+        }
+    }
+
+    /// Whether the person turned the text index off for this workspace.
+    pub fn text_index_off_here(&self) -> bool {
+        (self.settings().search.text_index_off).contains(&self.extension_workspace_key())
+    }
+
+    /// The person chose; `on` asks for it again after a full disk.
+    pub(crate) fn text_index_choice_changed(&mut self, on: bool) {
+        if on {
+            self.indexing.no_room = false;
+        }
+        self.text_index_sync(self.text_index_wanted());
+    }
+
+    /// Register or drop the text indexer. The coordinator restarts with the
+    /// new set of indexers, after the old one on its own thread. Turned
+    /// off, the store is trimmed in between, so its entries and their space
+    /// go; turned on, it starts clean.
+    fn text_index_sync(&mut self, on: bool) {
         if on == self.text_index_enabled() {
             return;
         }
         let indexer: Option<Arc<dyn Indexer>> =
             on.then(|| Arc::new(text::TextIndexer::default()) as Arc<dyn Indexer>);
-        self.replace_indexer(
-            text::TEXT_ID,
-            indexer,
-            vec![text::TEXT_FAMILY, text::TEXT_POSTINGS],
-        );
+        if self.indexing.handle.is_none() && self.indexing.previous.is_empty() {
+            // Before the first coordinator: the store is put in order when
+            // it is opened.
+            self.indexing
+                .indexers
+                .retain(|i| i.spec().id != text::TEXT_ID);
+            self.indexing.indexers.extend(indexer);
+            let written = |s: Arc<IndexStore>| *s.mode() == ide_index_store::Mode::Writer;
+            if !on && self.index_store().is_some_and(written) {
+                self.indexing.trim = Some(Trim::TurnedOff);
+            }
+            return;
+        }
+        let reset = if on {
+            vec![text::TEXT_FAMILY, text::TEXT_POSTINGS]
+        } else {
+            self.indexing.trim = Some(Trim::TurnedOff);
+            Vec::new()
+        };
+        self.replace_indexer(text::TEXT_ID, indexer, reset);
+    }
+
+    /// Stop the coordinator, trim the store, and go on after it.
+    pub(crate) fn indexing_trim(&mut self, why: Trim) {
+        if let Some(thread) = self.indexing.handle.take().and_then(|h| h.stop(false)) {
+            self.indexing.previous.push(thread);
+        }
+        self.indexing.status = None;
+        self.indexing.trim = Some(why);
+        self.mark(Invalidation::Indexing);
+    }
+
+    /// The store refused a write. A full disk gets the room of the text
+    /// index back; otherwise the store is opened again, once in
+    /// [`REOPEN_AFTER`].
+    fn indexing_recover(&mut self, now: Instant) {
+        use ide_index_store::StoreError;
+        let Some(why) = self
+            .indexing
+            .status
+            .as_ref()
+            .and_then(|s| s.stopped_by.clone())
+        else {
+            return;
+        };
+        if why == StoreError::Full && self.text_index_enabled() {
+            self.indexing.no_room = true;
+            self.indexing
+                .indexers
+                .retain(|i| i.spec().id != text::TEXT_ID);
+            self.indexing_trim(Trim::NoRoom);
+        } else if matches!(why, StoreError::Full | StoreError::Io(_))
+            && self
+                .indexing
+                .reopened
+                .is_none_or(|at| now.saturating_duration_since(at) >= REOPEN_AFTER)
+        {
+            self.indexing.reopened = Some(now);
+            self.indexing_trim(Trim::Reopen);
+        }
     }
 
     /// Register or drop the declaration indexer (`search.symbol_index`),
@@ -788,7 +913,7 @@ impl Ide {
         })
     }
 
-    /// Whether the text search index is on (`search.text_index`).
+    /// Whether the text indexer is registered.
     pub fn text_index_enabled(&self) -> bool {
         self.indexing
             .indexers
@@ -801,6 +926,14 @@ impl Ide {
     /// listing thread).
     pub(crate) fn index_listing_store(&self) -> Option<Arc<IndexStore>> {
         self.indexing.handle.as_ref()?;
+        // Held back or stopped, the listings no longer follow the folders.
+        let behind =
+            self.indexing.status.as_ref().is_some_and(|s| {
+                s.stopped_by.is_some() || (s.mode == Mode::Paused && s.queued > 0)
+            });
+        if behind {
+            return None;
+        }
         self.index_store()
     }
 
@@ -859,6 +992,22 @@ impl Ide {
     /// it told about the active document and competing work. Bounded
     /// bookkeeping; nothing at all without a registered indexer.
     pub(crate) fn indexing_tick(&mut self) {
+        let now = Instant::now();
+        if self.index_store_busy() {
+            // Opened, cleared or trimmed: nothing uses the store meanwhile.
+            return;
+        }
+        self.indexing_recover(now);
+        if !self.roots().is_empty() {
+            self.text_index_sync(self.text_index_wanted());
+        }
+        if let Some(why) = self.indexing.trim.take()
+            && (self.index_store_exists() || self.index_store().is_some())
+        {
+            let previous = std::mem::take(&mut self.indexing.previous);
+            self.trim_index_store(why, previous);
+            return;
+        }
         if self.indexing.indexers.is_empty() {
             // The last indexer was turned off: discard its families once
             // the coordinator has stopped, off this thread.
@@ -922,7 +1071,7 @@ impl Ide {
                 h.send(Command::Wake);
             }
         }
-        self.indexing_progress(Instant::now());
+        self.indexing_progress(now);
     }
 
     /// A run that lasts past [`PROGRESS_AFTER`] reports through one

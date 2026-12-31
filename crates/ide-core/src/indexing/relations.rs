@@ -254,13 +254,17 @@ impl Indexer for RelationIndexer {
         &self.spec
     }
 
+    fn wants(&self, rel: &str) -> bool {
+        self.providers.iter().any(|p| p.spec().reads(rel))
+    }
+
     fn index(
         &self,
         rel: &str,
         bytes: &[u8],
         out: &mut Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), String> {
-        if !self.providers.iter().any(|p| p.spec().reads(rel)) {
+        if !self.wants(rel) {
             return Ok(());
         }
         let Ok(text) = std::str::from_utf8(bytes) else {

@@ -153,6 +153,10 @@ pub enum StoreError {
     /// The disk refused the write (full, removed, permissions); nothing of
     /// the batch was kept.
     Io(String),
+    /// The disk has no room for the write; nothing of the batch was kept.
+    /// The engine refuses everything after it until the store is opened
+    /// again, as it does after [`StoreError::Io`].
+    Full,
     /// The family has not been written since it was created or reset, or
     /// this reader cannot see it yet.
     Missing,
@@ -168,6 +172,7 @@ impl fmt::Display for StoreError {
             Self::Invalid(why) => f.write_str(why),
             Self::Damaged(why) => write!(f, "the index was damaged and is rebuilt ({why})"),
             Self::Io(why) => write!(f, "the index could not be written ({why})"),
+            Self::Full => f.write_str("the disk is full"),
             Self::Missing => f.write_str("the index has not been built"),
             Self::InUse => f.write_str("another window is using this index"),
         }
@@ -294,6 +299,15 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// An engine error: a full disk (or a used-up quota) is told apart.
+fn refused(err: &redb::Error) -> StoreError {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    match err {
+        redb::Error::Io(e) if matches!(e.kind(), StorageFull | QuotaExceeded) => StoreError::Full,
+        other => StoreError::Io(describe(other)),
+    }
+}
+
 fn describe(err: impl fmt::Display) -> String {
     let text = err.to_string();
     let mut cut: String = text.chars().take(200).collect();
@@ -338,6 +352,13 @@ impl IndexStore {
             checked: Mutex::new(BTreeMap::new()),
             notices: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A store on a disk that has room for `bytes` only (tests).
+    #[doc(hidden)]
+    pub fn with_room(bytes: u64, options: &Options) -> Self {
+        let disk = SmallDisk(redb::backends::InMemoryBackend::new(), bytes);
+        Self::on_backend(disk, options)
     }
 
     /// Open on a caller-supplied engine backend (tests: full disks and
@@ -492,27 +513,21 @@ impl IndexStore {
         let key = spec.table();
         match &self.db {
             Db::Writer(db) => {
-                let tx = db.begin_write().map_err(|e| StoreError::Io(describe(e)))?;
+                let tx = db.begin_write().map_err(|e| refused(&e.into()))?;
                 let stored = {
-                    let meta = tx
-                        .open_table(META)
-                        .map_err(|e| StoreError::Io(describe(e)))?;
+                    let meta = tx.open_table(META).map_err(|e| refused(&e.into()))?;
                     meta.get(key.as_str())
-                        .map_err(|e| StoreError::Io(describe(e)))?
+                        .map_err(|e| refused(&e.into()))?
                         .map(|v| v.value())
                 };
                 if stored != Some(spec.schema) {
                     let table: TableDefinition<&[u8], &[u8]> = TableDefinition::new(&key);
-                    let had = tx
-                        .delete_table(table)
-                        .map_err(|e| StoreError::Io(describe(e)))?;
-                    let mut meta = tx
-                        .open_table(META)
-                        .map_err(|e| StoreError::Io(describe(e)))?;
+                    let had = tx.delete_table(table).map_err(|e| refused(&e.into()))?;
+                    let mut meta = tx.open_table(META).map_err(|e| refused(&e.into()))?;
                     meta.insert(key.as_str(), spec.schema)
-                        .map_err(|e| StoreError::Io(describe(e)))?;
+                        .map_err(|e| refused(&e.into()))?;
                     drop(meta);
-                    tx.commit().map_err(|e| StoreError::Io(describe(e)))?;
+                    tx.commit().map_err(|e| refused(&e.into()))?;
                     if let (Some(old), true) = (stored, had) {
                         self.notice(StoreNotice::FamilyReset {
                             family: spec.name.to_owned(),
@@ -520,18 +535,18 @@ impl IndexStore {
                         });
                     }
                 } else {
-                    tx.abort().map_err(|e| StoreError::Io(describe(e)))?;
+                    tx.abort().map_err(|e| refused(&e.into()))?;
                 }
             }
             Db::Reader(db) => {
-                let tx = db.begin_read().map_err(|e| StoreError::Io(describe(e)))?;
+                let tx = db.begin_read().map_err(|e| refused(&e.into()))?;
                 let stored = match tx.open_table(META) {
                     Ok(meta) => meta
                         .get(key.as_str())
-                        .map_err(|e| StoreError::Io(describe(e)))?
+                        .map_err(|e| refused(&e.into()))?
                         .map(|v| v.value()),
                     Err(redb::TableError::TableDoesNotExist(_)) => None,
-                    Err(e) => return Err(StoreError::Io(describe(e))),
+                    Err(e) => return Err(refused(&e.into())),
                 };
                 if stored != Some(spec.schema) {
                     return Err(StoreError::Missing);
@@ -591,7 +606,7 @@ impl IndexStore {
             });
             StoreError::Damaged(why)
         } else {
-            StoreError::Io(describe(err))
+            refused(&err)
         }
     }
 
@@ -608,7 +623,7 @@ impl IndexStore {
             Db::Writer(db) => db.begin_read(),
             Db::Reader(db) => db.begin_read(),
         }
-        .map_err(|e| StoreError::Io(describe(e)))?;
+        .map_err(|e| refused(&e.into()))?;
         let table = match tx.open_table(table) {
             Ok(t) => Some(t),
             Err(redb::TableError::TableDoesNotExist(_)) => None,
@@ -634,7 +649,7 @@ impl IndexStore {
             tx.commit()?;
             Ok(())
         };
-        run().map_err(|e| StoreError::Io(describe(e)))
+        run().map_err(|e| refused(&e))
     }
 
     /// Discard every family (Invalidate Caches).
@@ -656,18 +671,65 @@ impl IndexStore {
             tx.commit()?;
             Ok(())
         };
-        run().map_err(|e| StoreError::Io(describe(e)))?;
+        run().map_err(|e| refused(&e))?;
         locked(&self.checked).clear();
         Ok(())
     }
 
+    /// Give free pages back to the disk now, however few they are, and
+    /// tell by how many bytes the file shrank. It needs the store for
+    /// itself: no snapshot may be open. A failure changes nothing.
+    pub fn compact(&mut self) -> Result<u64, StoreError> {
+        let Db::Writer(db) = &mut self.db else {
+            return Err(StoreError::ReadOnly);
+        };
+        let size = |dir: &Option<PathBuf>| dir.as_deref().map_or(0, file_bytes);
+        let before = size(&self.dir);
+        guarded(|| {
+            db.compact(redb::CompactionMode::Balanced)
+                .map(drop)
+                .map_err(|e| StoreError::Io(describe(e)))
+        })?;
+        Ok(before.saturating_sub(size(&self.dir)))
+    }
+
+    /// Bytes each family takes, its share of the engine's own pages
+    /// included. Reads every page: only off the owner thread, on request.
+    pub fn family_bytes(&self) -> Result<Vec<(String, u64)>, StoreError> {
+        guarded(|| {
+            let tx = match &self.db {
+                Db::Writer(db) => db.begin_read(),
+                Db::Reader(db) => db.begin_read(),
+            }
+            .map_err(|e| StoreError::Io(describe(e)))?;
+            let mut out = Vec::new();
+            for handle in tx.list_tables().map_err(|e| StoreError::Io(describe(e)))? {
+                let Some(name) = handle.name().strip_prefix(FAMILY_PREFIX) else {
+                    continue;
+                };
+                let table: TableDefinition<&[u8], &[u8]> = TableDefinition::new(handle.name());
+                let stats = tx
+                    .open_table(table)
+                    .map_err(|e| StoreError::Io(describe(e)))?
+                    .stats()
+                    .map_err(|e| StoreError::Io(describe(e)))?;
+                out.push((
+                    name.to_owned(),
+                    stats.stored_bytes() + stats.metadata_bytes() + stats.fragmented_bytes(),
+                ));
+            }
+            Ok(out)
+        })
+    }
+
+    /// Bytes on disk; 0 in memory.
+    pub fn file_bytes(&self) -> u64 {
+        self.dir.as_deref().map_or(0, file_bytes)
+    }
+
     /// Bytes on disk and entries per family.
     pub fn size(&self) -> StoreSize {
-        let file_bytes = self
-            .dir
-            .as_ref()
-            .and_then(|d| fs::metadata(d.join(STORE_FILE)).ok())
-            .map_or(0, |m| m.len());
+        let file_bytes = self.file_bytes();
         let mut families = Vec::new();
         let tx = match &self.db {
             Db::Writer(db) => db.begin_read(),
@@ -696,6 +758,32 @@ impl IndexStore {
     }
 }
 
+/// A disk that is full from some size on ([`IndexStore::with_room`]).
+#[derive(Debug)]
+struct SmallDisk(redb::backends::InMemoryBackend, u64);
+
+impl redb::StorageBackend for SmallDisk {
+    fn len(&self) -> Result<u64, redb::BackendError> {
+        self.0.len()
+    }
+    fn read(&self, at: u64, out: &mut [u8]) -> Result<(), redb::BackendError> {
+        self.0.read(at, out)
+    }
+    fn set_len(&self, len: u64) -> Result<(), redb::BackendError> {
+        if len > self.1 {
+            let full = std::io::ErrorKind::StorageFull;
+            return Err(redb::BackendError::Io(full.into()));
+        }
+        self.0.set_len(len)
+    }
+    fn sync_data(&self) -> Result<(), redb::BackendError> {
+        self.0.sync_data()
+    }
+    fn write(&self, at: u64, data: &[u8]) -> Result<(), redb::BackendError> {
+        self.0.write(at, data)
+    }
+}
+
 impl Drop for IndexStore {
     fn drop(&mut self) {
         // A writer that closes normally leaves the marker; a crash does not.
@@ -705,6 +793,10 @@ impl Drop for IndexStore {
             let _ = fs::File::create(dir.join(CLEAN_MARKER));
         }
     }
+}
+
+fn file_bytes(dir: &Path) -> u64 {
+    fs::metadata(dir.join(STORE_FILE)).map_or(0, |m| m.len())
 }
 
 /// A smaller file is never compacted.

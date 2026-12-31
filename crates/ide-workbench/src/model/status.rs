@@ -351,7 +351,9 @@ fn indexing_entry(ide: &Ide, id: &str) -> Option<Entry> {
         // flicker with each key.
         let paused_by = matches!(
             status.reason,
-            ide_core::indexing::Reason::PowerSave | ide_core::indexing::Reason::MemoryCritical
+            ide_core::indexing::Reason::PowerSave
+                | ide_core::indexing::Reason::MemoryCritical
+                | ide_core::indexing::Reason::DiskLow
         );
         if paused_by {
             ("Indexing paused", false)
