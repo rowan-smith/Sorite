@@ -1782,3 +1782,20 @@ On 2026-12-31 at 11:05 UTC the owner asked for four bounded corrections before t
 **What can still be missed.** Between step 3 and the compiler's own reading of a setting there is a moment no look from outside can close. Step 5 catches what is still there or has left a trace in the folder's time. A file system with coarse times can hide the trace, and builds [are not hermetic](../architecture/platform/agentic-operation.md): what a build script reads from elsewhere is not in the plan.
 
 Tests: `a_new_setting_while_the_start_is_prepared_starts_nothing`, `a_new_setting_right_before_the_start_ends_the_build`, `a_setting_nobody_saw_leaves_no_verified_program`, `tests_whose_build_definition_changes_at_the_start_verify_nothing`. No assertion was relaxed and no time limit changed.
+
+### Cheap answers before a language server {#p4h-019-cheap}
+
+In several sessions through the command line client, 90 to 130 s went into waiting for rust-analyzer where the index had the answer at once.
+
+| Before | Now |
+|---|---|
+| `outline` needed the file open for analysis, so asking for it started a language server | It comes from Sorite's own parser when no ready server has the file, with unsaved text, and says so |
+| A server's state was a sentence, and only for a file already opened | One word: `inactive`, `starting`, `indexing`, `ready`, `answering, completeness unknown`, `unavailable`. `project_info` with `summary` lists each server without starting one |
+| A list of places said nothing when the server was ready, and nothing when a server never says how much it has read | `authoritative` only when the server had read its project from the question to the answer; else `incomplete` and why |
+| Descriptions did not say what a tool costs | They name the cheaper tool and what it cannot answer. The adapter's instructions and the [dogfooding rules](../development/dogfooding.md) give the [order](../architecture/ai.md#cheapest-source) |
+
+It is a preference. Nothing refuses a question to a language server, and text matches are never given out as references. Waiting still uses the existing `wait` of a call. Which provider answers what has not changed.
+
+**Prepared measures** for the comparison of agents: files opened for analysis, those about which no answer by meaning followed, time spent waiting for a server, refusals, bytes of answers, with correct and other trials apart. They come from the adapter's log of its calls. No model has run, so there are no figures.
+
+Tests: `an_outline_and_the_project_summary_start_no_language_server`, `waiting_ends_when_the_server_is_ready_or_the_bound_is_reached`, `SemanticUse` in `tools/ci/test_agent_bench.py`.

@@ -25,7 +25,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::fsio;
@@ -275,12 +275,8 @@ impl WorkspaceFs {
         if std::str::from_utf8(&head).is_err_and(|e| e.error_len().is_some()) {
             return Ok(Searched::OtherText);
         }
-        (&file).rewind()?;
-        let bytes = read_open(&file, limit, cancel, &mut no_hook)?;
+        let bytes = read_rest(&file, meta, head, limit, cancel, &mut no_hook)?;
         imp::verify_after_read(self, rel)?;
-        if bytes.iter().take(TEXT_HEAD).any(|b| *b == 0) {
-            return Ok(Searched::Binary);
-        }
         Ok(String::from_utf8(bytes).map_or(Searched::OtherText, Searched::Text))
     }
 
@@ -445,7 +441,19 @@ fn read_open(
     cancel: &dyn Fn() -> bool,
     hook: &mut dyn FnMut(Stage),
 ) -> Result<Vec<u8>, AccessError> {
-    let before = file.metadata()?;
+    read_rest(file, file.metadata()?, Vec::new(), limit, cancel, hook)
+}
+
+/// The whole of `file`, whose beginning was read already; `before` is what
+/// the file system said of it before that.
+fn read_rest(
+    file: &File,
+    before: std::fs::Metadata,
+    head: Vec<u8>,
+    limit: usize,
+    cancel: &dyn Fn() -> bool,
+    hook: &mut dyn FnMut(Stage),
+) -> Result<Vec<u8>, AccessError> {
     if !before.is_file() {
         return Err(AccessError::NotRegular(kind_name(&before)));
     }
@@ -455,8 +463,10 @@ fn read_open(
     }
     hook(Stage::AfterOpen);
     let capacity = usize::try_from(before.len()).unwrap_or(limit).min(limit);
-    let mut bytes = Vec::with_capacity(capacity);
-    let mut reader = file.take(limit_u64.saturating_add(1));
+    let mut bytes = head;
+    bytes.reserve_exact(capacity.saturating_sub(bytes.len()));
+    let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let mut reader = file.take(limit_u64.saturating_add(1).saturating_sub(read));
     let mut chunk = [0u8; 64 * 1024];
     loop {
         if cancel() {
