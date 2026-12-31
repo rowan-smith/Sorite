@@ -38,10 +38,10 @@ Existing objectives stay as they are. Phase 3A adds budgets for its own overhead
 
 | Objective | Target | Last recorded |
 |---|---|---|
-| Idle memory, whole process tree | Under 150 MiB (about 200 MiB at first) | WebView about 249 MiB; egui about 103 to 105 MiB |
-| Warm start to usable window | Under 300 ms | egui about 89 to 114 ms; WebView about three times that |
-| Typing to frame, p95 | Under 25 ms, preferably 16.7 ms | Core keystroke 0.21 ms at 100 KB, 3.5 ms at 900 KB |
-| Idle CPU | Near zero | Stable in 2.5H |
+| Idle memory, whole process tree | Under 150 MiB (about 200 MiB at first) | Native: 140 MiB with one file, 147 with a folder, 178 with 50 files (2026-12-31). Frozen WebView about 249 MiB |
+| Warm start to usable window | Under 300 ms | Native: 108 ms (2026-12-31). Frozen WebView about three times that |
+| Typing to frame, p95 | Under 25 ms, preferably 16.7 ms | Native: a picture for a key in a 100 KB file takes 2.8 ms of processor time (2026-12-31). Core: 0.05 ms at 100 KB, 0.08 ms at 900 KB. The time until it is on a screen was not measured |
+| Idle CPU | Near zero | 1.7 % of a processor with a folder open, most of it the software drawing of the VM (2026-12-31) |
 
 ### Platform overhead budgets (new)
 

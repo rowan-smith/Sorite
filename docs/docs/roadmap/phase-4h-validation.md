@@ -1203,7 +1203,7 @@ Four tasks and four debug sessions at once **stay**. Four builds that give way n
 ### Not done, and where it goes {#p4h-010-open}
 
 - To [P4H-011](#p4h-011): clean-up of embedded regions, and what the resource monitor, profiling and extension recommendations cost.
-- To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/017-performance-assessment-acceptance.md): native and provider answers on matched questions, further servers one setting at a time, modes such as Economy, and the references of other target frameworks that csharp-ls misses on Windows.
+- To [P4H-017](#p4h-017-carried): native and provider answers on matched questions, further servers one setting at a time, modes such as Economy, and the references of other target frameworks that csharp-ls misses on Windows.
 
 ### With Sorite itself {#p4h-010-cli}
 
@@ -1270,7 +1270,7 @@ New for limits without one: undo, embedded colours, decorations, folding, ignore
 
 ### Not done, and where it goes {#p4h-011-open}
 
-To [P4H-017](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/017-performance-assessment-acceptance.md): what a profiler or a counter collector adds to the program it watches, what the catalogue of recommended extensions costs, and the memory of the agents' and skills' pages. Figures from Windows and macOS: none.
+To [P4H-017](#p4h-017-carried): what a profiler or a counter collector adds to the program it watches, what the catalogue of recommended extensions costs, and the memory of the agents' and skills' pages. Figures from Windows and macOS: none.
 
 ### With Sorite itself {#p4h-011-cli}
 
@@ -1891,13 +1891,26 @@ The [four-hour sessions](#p4h-014-long) rose by 1.7 to 2.8 MiB in the core witho
 | Whole workload, 5,620 rounds: private memory, first and last half | 16,256 KiB | 15,940 KiB |
 | Files open, threads | 187, 18 | 187, 18 |
 
-**No rise in 30 minutes.** That says nothing about the four hours yet. `umdh`, which should name who asked for each block, recorded 778 blocks and no callers on the CI runner. `tools/ci/windows_heap.py` therefore asks the debugger for the blocks in use by size: blocks in use that grow are live memory, heaps that grow without them are kept by the allocator. The run of about four hours is started by hand (`long_sessions=windows-memory`).
+**No rise in 30 minutes.** That said nothing about the four hours.
+
+**Four and a half hours** (run [52971038681](https://github.com/rowan-smith/Sorite/actions/runs/52971038681), 97,381 rounds, optimised), private memory in MiB, middle value of each half hour, and the heaps at the end of each:
+
+| Half hour | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| Private memory | 18.4 | 18.6 | 18.7 | 18.8 | 19.4 | 18.9 | 19.2 | 19.0 | 19.3 |
+| Taken by the heaps | 17.0 | 17.2 | 17.7 | 18.2 | 18.7 | 18.2 | 18.2 | 18.7 | 18.7 |
+| of it free | 2.6 | 2.4 | 2.7 | 3.3 | 3.6 | 2.9 | 2.9 | 3.4 | 3.4 |
+| the rest | 14.5 | 14.8 | 15.0 | 14.9 | 15.1 | 15.3 | 15.3 | 15.3 | 15.3 |
+
+Files, threads and programs were the same early and late. Private memory rose by 0.9 MiB, less than in the two sessions of P4H-014 (1.7 and 2.8). What the heaps hold and do not call free rose by 0.8 MiB in three hours and then stayed level for an hour and a half. That is how caches and buffers that fill up behave, and not a leak of a fixed amount in each round. **It is not proof**: "the rest" includes blocks that Windows keeps ready for one size, and one session is not all sessions.
+
+**In use or kept: not told apart.** That needs the blocks in use, and nothing lists them on the runners' Windows without new code in Sorite. `umdh` recorded 778 of some ten thousand blocks and no caller; then three commands of the debugger were tried in runs of 42 to 270 minutes ([52971038681](https://github.com/rowan-smith/Sorite/actions/runs/52971038681), [53014024099](https://github.com/rowan-smith/Sorite/actions/runs/53014024099), [53025807026](https://github.com/rowan-smith/Sorite/actions/runs/53025807026)), and each printed no block. The two shorter sessions, of 60 and 42 minutes, ended 0.7 and 0.2 MiB above their first half. What is left are Microsoft's event traces of the heap on a machine with its performance tools, or a build that counts its own allocations, which needs an exception for `unsafe` code. So: level for the last hour and a half, no sign of a leak in each round, **and still no proof of what the 0.9 MiB are**.
 
 ### Windows: the gap while a program starts paused {#p4h-019-gap}
 
 A program that Sorite starts is paused, put into its job and then let go. If Sorite is killed before the job has it, the paused program stays for ever. **From the assignment on, the end of Sorite takes it along**, because the job ends its programs when its last handle closes, and only Sorite holds one.
 
-In 300 starts on the CI runner a program was paused for 8.75 ms in the middle, 9.3 ms in 95 of 100 and 14.0 ms at most. That is longer than the gap that matters, which ends with the assignment. The next Windows run measures it apart (`measure_how_long_a_start_is_paused`).
+In 300 starts on the CI runner a program was paused for 8.75 ms in the middle. Most of that time it is in its job already. **Outside its job it was for 14 µs in the middle, 36 µs in 95 of 100 and 64 µs at most** (run 52971038681; paused in all: 9.6, 10.9 and 13.0 ms). Only a kill, a crash or a power cut within these microseconds leaves a program behind.
 
 | Way to close it | New system call | For and against |
 |---|---|---|
@@ -1906,6 +1919,25 @@ In 300 starts on the CI runner a program was paused for 8.75 ms in the middle, 9
 | The job is named when the program is created (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) | Yes: needs the owner's approval ([ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)) | Closes the gap. Rust's own way to set it is not stable yet ([tracking issue](https://github.com/rust-lang/rust/issues/114854)) |
 
 Recommended: leave it and look again when Rust's way is stable. **Nothing was changed.**
+
+### Hours in the window, on all three systems {#p4h-019-hours}
+
+The scripted session of [P4H-014](#p4h-014-long): large files, 36 files opened and closed in each round, a search, a terminal, another folder and back.
+
+| System | Time | Rounds | Memory in MiB |
+|---|---|---|---|
+| **Linux**, VM, both corrections of the window, whole workload | 8 h 10 min | 1,907 | Private, middle value of each 250 rounds: 86.1, 85.0, 84.2, 83.6, 83.3, 77.4, 77.3, 77.2 |
+| **macOS**, CI runner, run [52971038681](https://github.com/rowan-smith/Sorite/actions/runs/52971038681) | 4 h 30 min | 944 | What the system counts for the process, each half hour: 180, 199, 188, 172, 176, 213, 174, 198, 193 |
+| **macOS**, a second time, run [52980001351](https://github.com/rowan-smith/Sorite/actions/runs/52980001351) | 4 h 30 min | 947 | 185, 182, 197, 189, 172, 188, 172, 170, 172 |
+| **Windows**, CI runner, run [52980001351](https://github.com/rowan-smith/Sorite/actions/runs/52980001351) | 4 h 31 min | 183 | Private, each half hour: 338, 402, 411, 409, 416, 419, 421, 421, 420 |
+
+- **No session ended with an error**. Files, threads and programs were the same early and late, but for one thread more on Windows.
+- **On Linux memory fell**, by 9 MiB, where it had risen by 3.4 MiB with one of the two corrections. 6 MiB of that went at once after 5.2 hours; what was given back then was not looked into. Work took no longer at the end than at the start. The program is the code of 2026-12-31, 10:44 UTC, before the four corrections above. Builds and other measurements ran on the machine for the first seven and a half hours.
+- **On macOS it goes up and down by 40 MiB without a direction.** That count also takes in memory that the system shares with the graphics side, so it cannot be compared with the figures of Linux.
+- **On Windows it rose by 18 MiB from the second half hour on and was level in the last three.** It moves between two levels: most rounds end at 411 to 424 MiB, some at 341 to 352, and the lower one hardly rose. What the difference is and what rose was not looked into; that is still open. Windows draws in software there, inside the program, which took nearly three of the four processors the whole time, so a round took 89 seconds and not 15 to 17, and there were only 183. The figures say little about Windows with a graphics card.
+- A CI job ends after six hours, so Windows and macOS have no eight-hour session. **None ran on a physical machine**, with a real screen, a graphics card, sleep or a second screen: [FINAL-000](../testing/remaining-verification.md).
+
+This is what one workload held for these hours. It is not a claim that memory never grows, nor that every system is reliable in full.
 
 ### The index confirms files together {#p4h-019-confirm}
 
@@ -1926,6 +1958,16 @@ Now one write holds a whole batch. `files_read_right_after_a_change_are_confirme
 | [52952346526](https://github.com/rowan-smith/Sorite/actions/runs/52952346526) | `c91e00f6` | Passed |
 | [52971021617](https://github.com/rowan-smith/Sorite/actions/runs/52971021617) | `0222010b` | Passed, with the four corrections |
 | [52971181795](https://github.com/rowan-smith/Sorite/actions/runs/52971181795), extended | `0222010b` | **Failed.** Windows: [two indexing tests](#p4h-019-confirm). Linux: every test passed, then the disk was full before the checks of the product build, which did not run. The job now makes room there |
+| [52987637020](https://github.com/rowan-smith/Sorite/actions/runs/52987637020) | `53e90d4e` | Only the frozen [WebView's memory](#p4h-019-webview) failed |
+| [52987672888](https://github.com/rowan-smith/Sorite/actions/runs/52987672888), extended | `53e90d4e` | One test failed [on each system](#p4h-019-once); the rest passed on Linux, Windows and macOS |
+| [53007797050](https://github.com/rowan-smith/Sorite/actions/runs/53007797050) | `79032cef` | Passed |
+| [53007830662](https://github.com/rowan-smith/Sorite/actions/runs/53007830662), extended | `79032cef` | Rust passed on Linux and Windows, with the tests that had failed there, and the frozen WebView on all three. **Failed:** [a container's end](#p4h-019-once). macOS: the Rust job got no machine and tested nothing. The Windows archive was built and starts; its job reached its hour before the last measurement |
+| [53007990479](https://github.com/rowan-smith/Sorite/actions/runs/53007990479), repeats | `79032cef` | Windows and Linux: no failure in 100, 60 and 200 repeats, except [the coverage test](#p4h-019-once), 1 of 300. macOS: no failure in 100 and 60 repeats, and [the monitor of processes](#p4h-019-terminal) 3 of 100 |
+| [53014025466](https://github.com/rowan-smith/Sorite/actions/runs/53014025466) | `7a23fe33` | Passed, with the container's end corrected |
+| [53028555923](https://github.com/rowan-smith/Sorite/actions/runs/53028555923), extended | `0170a594`, **the last code of the product in this phase** | **Every test passed on Linux, Windows and macOS**, with real tools, language servers and Docker's engine. The archives for Linux, Windows and both kinds of Mac were built and start. The job for the native one on Windows passed every step and then reached its hour while it stored its cache, so GitHub shows it as cancelled. The archive of the frozen WebView for Intel Macs was still being built when this was written. |
+| [53025809414](https://github.com/rowan-smith/Sorite/actions/runs/53025809414) | `142d6f4b` | Passed |
+| [53028528095](https://github.com/rowan-smith/Sorite/actions/runs/53028528095) | `0170a594` | Passed |
+| [53030678005](https://github.com/rowan-smith/Sorite/actions/runs/53030678005) and [53036405762](https://github.com/rowan-smith/Sorite/actions/runs/53036405762), repeats | `a5a707e9`, `6790a072`: only tests and CI differ from `0170a594` | The coverage test: no failure in 300. Windows: none in 200. macOS: [the monitor of processes](#p4h-019-terminal) 1 of 100 in each. The first was cancelled once its repeats had ended |
 
 ### Tests that failed once, since then {#p4h-019-once}
 
@@ -1934,15 +1976,17 @@ Extended run [52987672888](https://github.com/rowan-smith/Sorite/actions/runs/52
 | Test | Where | Result |
 |---|---|---|
 | `coverage_runs_and_verifies_an_applied_proposal` | Linux | **A fault of Sorite**, corrected: see below |
-| `child_trees_are_attributed_with_macos_measures` | macOS | In 20 s no sample had both the task with its child and the terminal. Not explained yet. The test now prints what the samples held |
-| `a_child_resumed_before_its_resume_is_stopped_as_a_possible_bypass` | Windows | The job's list still named the program right after it was ended. Not explained yet. The test now measures how long that takes |
-| `a_coverage_run_reports_tests_and_marks_lines` | Linux VM, once in a full check | After a coverage run a test that had passed read as unknown. Not explained. Not seen again in 4,500 passes with up to 16 at a time, 380 of them with a busy disk. The test now prints what Sorite knew of it |
+| `child_trees_are_attributed_with_macos_measures` | macOS | **Not the monitor: the terminal's shell had ended.** Why is [open](#p4h-019-terminal) |
+| `a_child_resumed_before_its_resume_is_stopped_as_a_possible_bypass` | Windows | The job's list still named the program right after it was ended. **Not explained, not seen again**: in 200 repeats it was gone at the first look, after about 10 µs. The test now looks for up to three seconds and says how long it took |
+| `a_coverage_run_reports_tests_and_marks_lines` | Linux VM, once in a full check; again in the first of 300 repeats in CI (run [53007990479](https://github.com/rowan-smith/Sorite/actions/runs/53007990479)) | **A small fault of Sorite**, corrected: see below. It had not been seen in 4,500 passes in between. What the test prints since then showed it: the coverage was ready and its tests still counted as running |
 | `a_project_that_is_put_back_leaves_the_program_in_doubt_beside_a_new_tool_folder` | Linux VM, once in a full check | **A fault of the test.** It moves the project away and back while its build waits, but Cargo could still be compiling the macro in it and then found no folder. *Reproduced* with a slow macro and a longer absence. The test now waits for the macro too, and passes with both |
 | `a_container_is_operated_and_the_engine_agrees` | Linux, extended run [53007830662](https://github.com/rowan-smith/Sorite/actions/runs/53007830662) on `79032cef` | **A fault of Sorite**, corrected: see below |
 
 **An agent's tests could start before the proposal's files were there.** Text of an applied proposal changes at once. Files that it adds, moves or removes are changed in the background, and an agent could start its tests or its build meanwhile. They ran the code from before. Sorite saw that and rightly said that the run verified nothing, but it was wasted and its result misleading. *Reproduced* here in 7 of 162 passes with six at a time. Such a start is now refused, with "ask again in a moment", until the files are in place: 0 of 158. Tests: the same one, which now tries too early on purpose, and `a_build_does_not_start_before_the_applied_files_are_in_place`.
 
 **"Failed", although the container had ended.** After an action Sorite reads what became of the container and does not trust how the command ended. It read the engine's list, which follows a moment later. *Reproduced* with Docker 29: right after `kill` the list still said "running" in 51 of 60 tries, for about 6 ms; the container's own state was right each time. Starting the `docker` program usually takes longer than that, on the busy runner it did not, and Sorite said "Docker said:" with nothing after it. What the list shows as not done is now asked of the container itself, and a failure without words from Docker says that it is not done. The tree was not affected: read right after the engine's own event, the list was right 80 of 80 times. Tests: the same one, 9 passes against a real engine, and `an_action_reports_what_the_engine_shows_afterwards` with a list that is behind.
+
+**A coverage result could be ready before its tests.** Tests and coverage are taken up one after the other when a run ends. When it ended exactly between the two, and the report was read within microseconds, the coverage was ready while its tests were shown as running until the next update. Agents wait for both and saw nothing of it. *Reproduced* with a pause of 15 and one of 5 ms at these two places: 40 of 40 passes failed. With the same pauses and the correction, 40 of 40 passed. The coverage now waits until its tests are taken. The test is the same one, unchanged.
 
 ### The WebView's 166 MiB: not collected yet {#p4h-019-webview}
 
@@ -1966,7 +2010,188 @@ Session 50, to answer a question left by the [Linux work](#p4h-019-glibc): what 
 
 One call was refused, for a field `regex` that the tool does not have; the answer named the fields it has. One tool was asked for under a wrong name. **What was missed:** a list of the declarations of one file. The descriptions named one, `outline`, that agents were not offered; [corrected](#p4h-019-cheap). No saving is claimed.
 
+### A terminal whose shell ends at once, on macOS {#p4h-019-terminal}
+
+**Open.** `child_trees_are_attributed_with_macos_measures` failed in 5 of 300 repeats on CI's macOS ([53007990479](https://github.com/rowan-smith/Sorite/actions/runs/53007990479), [53030678005](https://github.com/rowan-smith/Sorite/actions/runs/53030678005), [53036405762](https://github.com/rowan-smith/Sorite/actions/runs/53036405762)). It waits for a sample that holds a task and a terminal. The monitor was right to leave the terminal out: `/bin/bash` had ended, with code 1 and an empty screen, and Sorite had not stopped it. A person would see a new terminal that is over at once, and would have to open another.
+
+| Asked | Answer |
+|---|---|
+| Does it come from other terminals that end beside it? macOS takes a terminal away from everybody when its session ends, and its number is used again | **Not seen.** 2,000 programs that wait in a new terminal, with three others opening and ending beside them all the time: none ended early on macOS, none on Linux, whether the old terminal was closed before or after its program had ended (`measure_terminals_that_end_beside_new_ones`). It used `/bin/sh` and no other part of the core |
+| Did the shell leave by itself, or did a signal end it? | **Not known.** The library for terminals gives code 1 for a signal too and names the signal apart. Sorite does not keep that name, nor an error while waiting for the program |
+| On Linux or Windows? | Not seen |
+
+The next step is to keep the signal's name with the terminal's end, which also tells the person more, and to repeat the test. That changes the product, so it is not done after the run that covers the last code. The assertion stays, and the test prints what became of the terminal.
+
 ## P4H-017: the whole phase, measured {#p4h-017}
+
+### In short {#p4h-017-summary}
+
+Phase 4H made Sorite **smaller, quicker and safer to leave running**, without taking a feature away. Against the code that Phase 4 was accepted with, on one machine:
+
+- **Memory**: 13 to 26 % less in the window. One file 140 MiB (161), a folder 147 (200), 50 files 178 (221). The aim of less than 150 MiB when idle is met on this machine.
+- **Speed**: a start with nothing in memory 183 ms (240), a key in a very long line 7 ms (15), 200,000 lines in the terminal 172 ms (225), searching for text during the first index 129 ms (183).
+- **What got worse**: the first index of a large project takes two to three times as long, because it now also builds the search index. Colours in a file of 900 KB come 0.4 ms later. The core alone needs 5 to 13 MiB more with a small project.
+- **Against EM-006**, about half of the memory that grew since then is taken back ([table](#p4h-017-em016)).
+- **Safety**: measuring led to more than ten defects in data, permissions and cleaning up, all [corrected](#p4h-017-correctness).
+
+Every figure comes from one virtual machine without a graphics card, or from CI runners. None was taken on a physical machine, and none says anything about agents working faster.
+
+### Before and after {#p4h-017-compare}
+
+The code of the owner's acceptance of Phase 4 (`a42dcda8`, the product as in `d2f7ee80`) against `53e90d4e`, after which this phase only corrected when an agent's tests may start and what is said about a container, release builds, on the VM of [P4H-001](#p4h-001-conditions), in turns. Middle values of five rounds; *n of 5* says in how many rounds today's build was on that side. A Linux window session of hours ran beside both and took half a processor. What looked slower was repeated later on a quiet machine. Raw data: `data/phase-4h-017-compare.json`, `-quiet.json`, `-quiet-core.json`.
+
+| Memory, whole program, in MiB | Before | Now | |
+|---|---|---|---|
+| One small file, idle | 161 | **140** | 5 of 5 |
+| A folder open, idle | 200 | **147** | 5 of 5 |
+| 50 files open | 221 | **178** | 5 of 5 |
+| After going through a 900 KB file | 238 | **193** | 5 of 5 |
+| After 200,000 lines in the terminal | 215 | **176** | 5 of 5 |
+| Apache Arrow, core alone, idle | 137 | **89** | 5 of 5 |
+| Sorite's own source, core alone, idle | 109 | **85** | 5 of 5 |
+| Core with a few files | 45 | 49 | higher in 5 of 5 |
+
+| Time | Before | Now | |
+|---|---|---|---|
+| Start until usable, warm | 115 ms | 108 ms | 4 of 5 |
+| Interface work for a key, 100 KB file | 1.43 ms | **1.24 ms** | 5 of 5 |
+| A key in a line of 1 MB | 14.6 ms | **6.8 ms** | 5 of 5 |
+| Go to the end of that line | 15.5 ms | **11.2 ms** | 5 of 5 |
+| 200,000 lines in the terminal | 225 ms | **172 ms** | 5 of 5 |
+| New session and folder, core | 6.4 ms | **4.8 ms** | 3 of 5; a second time 6.8 and 4.8, 5 of 5 |
+| Open a 900 KB file | 44 ms | 38 ms | 4 of 5 |
+| Choose another open file | 8.1 ms | 8.0 ms | the same |
+| Open one of 50 files | 17.2 ms | 18.4 ms | slower in 4 of 5, see below |
+| Colours after a key in 900 KB, on a worker | 5.7 ms | 8.0 ms | slower in 5 of 5, see below |
+| A key in 900 KB, main thread | 0.046 ms | 0.055 ms | slower in 5 of 5, see below |
+
+| A project for the first time, core alone | Before | Now | |
+|---|---|---|---|
+| Arrow: text search while its index is built | 183 ms | **129 ms** | 4 of 5 |
+| Arrow: the first file, meanwhile | 87 ms | **48 ms** | 4 of 5 |
+| Sorite's source: find the projects | 21 ms | **16 ms** | 5 of 5 |
+| Arrow: until everything is indexed | 6.1 s | 15.1 s | **slower in 5 of 5** |
+| of it processor time | 9.0 s | 17.2 s | **more in 5 of 5** |
+| Sorite's source: until everything is indexed | 3.0 s | 10.1 s | **slower in 5 of 5** |
+
+**What is worse, and why:**
+
+- **The first index** takes two to three times as long, because the search index is built too. The owner approved that on 2026-12-31 for searches that take a quarter to a half of the time ([below](#p4h-017-index)). It happens once for a folder and gives way to typing.
+- **Colours after a key in a file of 900 KB** take longer on a worker: 2.3 ms beside the other program, **0.4 ms on a quiet machine** (3.5 and 3.9, 4 of 5). That is the price of jemalloc which [P4H-006](#p4h-006-integrated) and [P4H-009](#p4h-009-jemalloc) saw and could not tune away. No key and no frame waits for it.
+- **Opening one of 50 files and a key in 900 KB are not slower after all.** Repeated on a quiet machine they took 14.9 and 14.6 ms, and 0.031 and 0.032 ms. A few steps of one or two milliseconds in conversations, panels and notifications went the same way: they came from what ran beside them.
+- **The core with a few files** holds 4 MiB more, with its caches for a folder. In the window the smaller program outweighs that.
+
+### Against EM-006, where EM-016 began to count {#p4h-017-em016}
+
+[EM-016](extension-management-validation.md) recorded what grew since EM-006 (`1f90c9d7`). The same three programs in turns, five rounds, middle values. Raw data: `data/phase-4h-017-em006.json`; the actions on extensions, version control and folders are the middle of three runs of `sorite-perf --extension-baseline`.
+
+| Measure | EM-006 | Phase 4 accepted | Now | What became of the rise |
+|---|---|---|---|---|
+| Idle, one file, MiB | 118 | 161 | **140** | 21 of the 43 MiB taken back |
+| of it pages of the program | 31.2 | 61.7 | **40.2** | 21.5 of 30.5 taken back, by the smaller program ([P4H-012](#p4h-012)) |
+| of it heap | 32.9 | 45.2 | 42.2 | 3 of 12.3 taken back |
+| Interface work for a key, ms | 0.57 | 1.65 | 1.38 | a quarter taken back; what remains draws the parts that EM-006 did not have |
+| Processor for a frame while typing, ms | 1.9 | 3.1 | 2.7 | as above |
+| First frame shown, ms | 98 | 124 | 112 | about half taken back |
+| New session and folder in the core, ms | 3.0 | 6.8 | **4.8** | about half taken back |
+| First version control action, ms | 1.9 | 3.1 | 2.5 | half taken back |
+| Turn an extension off, ms | 0.8 | 2.1 | 1.8 | a quarter taken back |
+| Switch to another folder, main thread of the core, ms | 0.02 | 0.33 | 0.39 | **not taken back**. In the window a switch takes 13 ms, as before the phase |
+| Core with a folder, MiB | 19.6 | 36.1 | 41.4 | **not taken back**: 5 more, for caches and jemalloc |
+| A key in 100 KB, main thread, ms | 0.026 | 0.033 | 0.037 | **not taken back**; far below a frame |
+| Choose an open file, core, ms | 0.040 | 0.038 | 0.039 | none |
+| Agents: list files, search without a match, ms | 1.2, 22.6 | 1.3, 22.7 | 1.2, 21.8 | none |
+
+The product still needs more than at EM-006 in every row on memory. It also does more: this phase does not claim that all of the rise is explained function by function.
+
+### The unified interface over time {#p4h-017-ui}
+
+The first build of the unified interface (UI-001, `9f4bff65`), the acceptance of Phase 4 and today, in turns, three rounds, middle values. That first build cannot run the terminal workload. Raw data: `data/phase-4h-017-ui001.json`.
+
+| Measure | UI-001 | Phase 4 accepted | Now |
+|---|---|---|---|
+| Open one of 50 files, ms | 16.9 | 17.8 | 17.0 |
+| Choose another tab, ms | 6.8 | 8.8 | 7.8 |
+| Open a 900 KB file, ms | 45 | 57 | 50 |
+| A page further in it, ms | 8.4 | 9.3 | 9.0 |
+| Open a file of 10 MB, ms | 54 | 59 | **47** |
+| A key in a line of 1 MB, ms | 18.1 | 18.8 | **8.6** |
+| Split the editor, ms | 16.2 | 8.9 | 9.2 |
+| Type with two views of a file, ms | 17.7 | 12.5 | 12.3 |
+| Show a view beside the editor, ms | 9.7 | 6.2 | 6.7 |
+| Search in the window, ms | 21.7 | 20.0 | 20.0 |
+| 50 files open, MiB | 149 | 220 | 179 |
+| Two views of a file, MiB | 170 | 237 | 195 |
+
+Choosing a tab and opening a file of 900 KB are still 1 to 5 ms behind the first build. Three rounds beside another program separate differences of about 2 ms badly, so these two are likely, not certain. Memory is 25 to 30 MiB above it.
+
+Two more points that EM-016 asked about: **a file is no longer parsed twice** by the editor and the index ([P4H-009](#p4h-009-syntax)), and **freed memory no longer stays with the program**: after a second it goes back to the system ([P4H-006](#p4h-006-integrated)).
+
+### Windows, tabs, conversations and other views {#p4h-017-views}
+
+The same two programs, three rounds, middle values. Raw data: `data/phase-4h-017-views.json`.
+
+| Measure | Before | Now |
+|---|---|---|
+| Start with nothing of the program in memory, until usable | 240 ms | **183 ms** |
+| Two windows, MiB | 262 | **227** |
+| A 900 KB file opened and closed 30 times, end, MiB | 205 | **163** |
+| A minified script of one line, a key | 16.3 ms | **6.0 ms** |
+| A minified JSON file of one line, a key | 18.4 ms | **7.9 ms** |
+| A file of 50 MB, to its end | 11.7 ms | **7.7 ms** |
+| AI workbench with 10,000 messages, end, MiB | 212 | **167** |
+| Diagnostics after opening a file | 78 ms | 66 ms |
+| 250, 500 and 1,000 tabs: choose one | not measured in these rounds | 7.9, 10.0 and 11.2 ms |
+| 250, 500 and 1,000 tabs, MiB | 586 for 1,000 ([before P4H-007](#p4h-007-measured)) | 201, 214 and 238 |
+| The project tree with 5,000 files: jump, all folders open | no such workload | 5.8, 18.5 ms |
+| Search Everywhere: open, a letter | no such workload | 16.8, 10.6 ms |
+| Change the theme | no such workload | 13.3 ms |
+
+**Memory right after a very large file is higher now, and lower two seconds later.** The workload with files of 20 and 50 MB ends at once after the last one and shows 359 MiB, before 287; the largest set of core actions 181 and 110. The same file of 50 MB opened alone, whole program: 303 MiB after one second (before 216), **200 after two** (before 213), 198 after 15 (before 214). jemalloc keeps what was freed for up to a second, which is its [approved setting](../adr/0119-jemalloc-on-linux.md). Nothing is lost, but the peak is real.
+
+### Projects and language servers {#p4h-017-projects}
+
+The core alone, before and after, three rounds, middle values. Raw data: `data/phase-4h-017-projects.json`.
+
+| Search for text, warm | Before | Now |
+|---|---|---|
+| commons-lang (Java) | 57 ms | **37 ms** |
+| nlohmann/json (C++) | 69 ms | **49 ms** |
+| express (JavaScript) | 14 ms | **9 ms** |
+| ripgrep (Rust), flask (Python) | 13, 11 ms | 20, 12 ms: spread too wide to tell |
+| Newtonsoft.Json (.NET) | 46 ms | 56 ms, **slower in 3 of 3** |
+
+| Memory of the core, idle, MiB | Before | Now |
+|---|---|---|
+| Newtonsoft.Json | 86 | **67** |
+| commons-lang | 81 | **64** |
+| nlohmann/json | 92 | **75** |
+| express, small | 48 | 53 |
+| One file each of five languages with their servers, whole tree | 1,034 | 1,015 |
+
+- **Small projects need 5 to 13 MiB more, large ones 16 to 25 less.** jemalloc and the search index have a fixed cost, and give back more after work.
+- **rust-analyzer needs what it did** (989 and 1,019 MiB on ripgrep). Less is only to be had by asking less of it ([P4H-010](#p4h-010-rust)). **pyright takes 264 MiB, before 220**, in every round. Likely because Sorite now waits until it has read the whole project; that was not shown.
+- **A server counts as ready later than before**: rust-analyzer after 3.8 s and not 3.0, pyright after 1.7 s and not 0.2. Since [P4H-004](#p4h-004) Sorite says so when the answers are complete, not when the server first replies. It is no slower for it.
+- **The pages of agents and skills hold nothing once closed**: with as many files as are allowed, 57 MiB with the page open and after opening it 20 times (before: 83).
+- **Git**: who changed each line of a file with 1,000 changes takes 612 ms (before: 627); references by name in that project 8 ms (before: 25).
+- Not run: the large .NET solution, whose source is not on this machine.
+
+### The search index {#p4h-017-index}
+
+On by default since the owner's decision of 2026-12-31, which asked for these figures. Release build, no window, sessions with and without it in turns.
+
+| | Apache Arrow | Sorite's own source | axum |
+|---|---|---|---|
+| Files, source | 5,408, 64 MiB | 2,321, 37 MiB | 511, 2 MiB |
+| **Built cold**: until all indexes are done | 14 s (without it 4) | 9 s (2) | 1.2 s (0.3) |
+| Processor time for it | 17 s (8) | 9 s (3) | 1.1 s (0.3) |
+| On disk, all indexes | 104 MiB (21) | 78 MiB (16), 41 from the next session on | 6.5 MiB (1.8) |
+| **Searched warm**: a word that is nowhere | 61 ms (255) | 30 ms (114) | 5 ms (19) |
+| A common word, such as `TODO` | 102 ms (255) | 36 ms (111) | 7 ms (19) |
+| Longest turn of the main thread meanwhile | 1.2 ms (1.1) | 0.9 ms (0.2) | 0.2 ms (0.2) |
+| A letter typed while there is work to index, longest | 0.10 ms (0.07) | 0.06 ms (0.07) | 0.05 ms (0.06) |
+
+In brackets: the same without the index. **Searches take a quarter to a half of the time**, building takes about seven to ten seconds more in the two larger projects, once, and the editor answers as before: while somebody types, indexing waits. It needs one and a half to three times the size of the source on disk. The settings show the size, give space back, and turn it off everywhere or for one workspace.
 
 ### Sorite's own answers and a language server's {#p4h-017-matched}
 
@@ -1985,3 +2210,156 @@ The same questions about 23 declarations chosen at random in each of two project
 - **rust-analyzer missed 6 uses in axum** although it was ready: 5 of `Body` (one in a macro, four in tests) and one method in a test. It also gave 59 lines with `Self`, which are right and which the compiler does not name, and 8 uses inside other macros, which the compiler leaves out. So "ready" is not "complete". Sorite's answer called itself authoritative without a reservation; it now names what can be missing.
 
 It is one language and two projects of moderate size. It says nothing about C#, for which [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md) has its own comparison, nor about agents doing better work.
+
+### The agentic workbench {#p4h-017-workbench}
+
+The [measurement plan](./agentic-workbench-assessment.md#5-measurement-plan-advisory) with [AW-013's results](./agentic-workbench-validation.md#aw-013) of 2026-12-24. "Now" is measured again in this assessment; what is not was not repeated.
+
+| Scenario | AW-013 | Now |
+|---|---|---|
+| Start with AI off, on, and with 20 tabs to restore | 100, 100, 100 ms | |
+| First use | 6.7 ms | 6.6 ms |
+| Open a conversation of 300 and of 10,000 messages | 11.2, 8.8 ms | 10.2, 8.1 ms |
+| A step of scrolling in them | 6.0, 6.0 ms | 5.7, 5.8 ms |
+| Typing in a file, and while a message is kept with each key | 5.8, 6.2 ms | 5.7, 5.8 ms |
+| Memory with the conversations open, MiB | 226 | **168** |
+| Turn AI off with runs and conversations open | 2.9 ms | 3.1 ms |
+| Core memory with 10,300 messages, MiB | 42 | 61, with the search index |
+| Core memory after AI was turned off and on ten times, MiB | 42 | 49, before the phase 55 |
+| Requests to the network when 20 tabs come back | 0 | |
+
+Times of the window and its memory are five rounds on a quiet machine, in turns with the code before the phase, which differs by less than its spread in every step (raw data: `data/phase-4h-017-quiet.json`). Agents without a paid model were measured as [synthetic runs](./agentic-workbench-validation.md#aw-013) only. What a real agent gains from Sorite is [P4H-018](#p4h-018), prepared and not run.
+
+### Several views and profilers {#p4h-017-tools}
+
+What a tool that Sorite starts adds to the program it watches, five runs of a small program that computes and allocates, middle values:
+
+| Tool | Program alone | Watched |
+|---|---|---|
+| Node.js, processor and memory profile | 0.66 s | 0.72 and 0.75 s |
+| Java, flight recording with the `profile` settings | 2.5 s, 4.0 s of processor | 2.7 s, 4.6 s |
+| Python, memory with memray | 0.50 s | 0.75 s |
+
+The other profilers were not measured. A program that allocates more, or runs longer, pays differently.
+
+### What was adopted {#p4h-017-adopted}
+
+Each was measured on its own, in turns with the build before it. The figures are in the package's own section.
+
+| Package | Change | Before | After |
+|---|---|---|---|
+| [004](#p4h-004-start) | Fonts, extensions and settings read once, beside the window | 123 ms until usable | 109 ms |
+| [006](#p4h-006-integrated) | jemalloc on Linux, freed memory goes back after a second | 224 MiB, Arrow idle | 195 MiB |
+| [007](#p4h-007-measured) | Syntax trees nobody uses are dropped; tabs out of sight are not drawn | 586 MiB with 1,000 tabs | 261 MiB |
+| [009](#p4h-009-syntax) | A text is parsed once for editor, index and symbol search | 225 ms a letter beside a large unsaved file | 2.7 ms |
+| [009](#p4h-009-watcher) | Changed files are not compared with every open one | 1.7 s of the main thread for 5,000 changes | 18 ms |
+| [009](#p4h-009-text-index) | Search index, on by default since the owner's decision | 325 ms for an absent word in 5,408 files | 79 ms |
+| [009](#p4h-009-searches) | Searches by a language server have no deadline | Roslyn: 20 to 26 s, asked again | 14 to 16 s, one search |
+| [010](#p4h-010-builds) | Builds give way to the editor | rust-analyzer ready after 58 s beside four builds | 24 s |
+| [011](#p4h-011-index) | 4 MiB of index pages in place of 16 | 53 to 62 MiB in the core | 42 to 45 MiB |
+| [012](#p4h-012-fixed) | No debug information in the program; used code lies together | 433 MB; 169 MiB with one file | 102 MB; 136 MiB |
+| [016](#p4h-016-longline) | A long line is not read from its start for each key | 14.1 ms a key in a line of 1 MB | 6.7 ms |
+| [019](#p4h-019-search) | Agents' search leaves files that are no text after 8 KiB | Stopped at 5,000 files with the index | Complete |
+
+### What was tried and not adopted {#p4h-017-rejected}
+
+| Tried | Why not |
+|---|---|
+| [One or four areas of the C library's allocator, fixed limits](#p4h-006-compared) | One: 20 s of processor time to index Arrow, not 8. Four: 17 ms more at the start. Limits: 1 ms a frame |
+| [mimalloc](#p4h-006-compared) | Better in the terminal, worse with 50 files than jemalloc |
+| [Other jemalloc settings for parsing](#p4h-009-jemalloc) | None made a difference that could be told from chance |
+| [Trees dropped by the machine's free memory](#p4h-007-trees) | The same result as a fixed limit |
+| [The preview engine without its graphics library](#p4h-008-rejected) | 50 ms faster, but one start in eight waits half a second, and a page could end its host |
+| [One index worker while a server loads](#p4h-009-server-start) | The index took a quarter longer, the server was no sooner ready |
+| [Other rust-analyzer settings](#p4h-010-rust) | Only one saves memory, and the first whole search takes it back |
+| [Smaller code for crates that are not hot](#p4h-012-measured), equal functions joined, a build without AI | 3 % smaller for 2.6 % slower typing; 104 bytes; a second product to test |
+| [Binary transport for large files](#p4h-005) | For the frozen WebView build only; superseded by the owner |
+| [Another way of drawing](#p4h-016-options) | No measured limit asks for it |
+
+### Correctness and data {#p4h-017-correctness}
+
+Measuring and reading led to defects that had nothing to do with speed. The serious ones:
+
+- **A prepared repository could start a program while Git only read it**, without permission ([013](#p4h-013-fixed)).
+- **An AI key could reach every task and debugged program** when its variable had an unusual name; **the text of a key file could be put together from the search index** ([013](#p4h-013-fixed)).
+- **A damaged list of credentials or extensions** lost access to passwords, or could have given one extension the permissions of another ([014](#p4h-014-stores)).
+- **After 10,000 steps of undo a file that was never saved counted as saved** ([011](#p4h-011-fixed)).
+- **Renames** that missed files in a second C++ project or changed the wrong name in Java are refused or right ([004](#p4h-004-second), [008](#p4h-008-choices)).
+- **Windows: closing Sorite while a program was starting** left that program paused for ever ([014](#p4h-014-paused)).
+- **An index that never got done** after more than 32 MiB in one folder ([009](#p4h-009-reindex)), and a watcher that saw nothing while one file was written all the time ([009](#p4h-009-watcher)).
+- **Two small leaks** of the window, for each opened file ([014](#p4h-014-long)).
+- **An agent's build** whose settings changed while it was being started began before it was stopped, and its tests could read as passed ([019](#p4h-019-race)).
+- **An agent's tests could run on the code from before**, while the files of an applied proposal were still being put in place ([019](#p4h-019-once)).
+- **An action on a container was reported as failed** although it had worked, when Docker's list was a moment behind ([019](#p4h-019-once)).
+
+No feature was removed. No unsafe code was added in this phase beyond [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)'s register, except the approved allocator on Linux ([ADR 0119](../adr/0119-jemalloc-on-linux.md)).
+
+### Sorite through its own CLI {#p4h-017-cli}
+
+Session 51, for a question that P4H-011 left: does the resource monitor cost more when several views show it? 12 calls, 1 refused, 1.3 s of waiting in all, no language server started.
+
+- `outline` of the file (109 ms) led to the two methods that say who is watching, and `read_range` showed them: **the Resources view and the memory of extensions share one sampler**, which runs while at least one is shown. So a second view adds what it takes to draw it, and no second look at the processes. This replaces the measurement that was planned.
+- `search_text` for the method (300 ms) named its one caller outside the tests.
+- **Not helpful:** the first two questions to the symbol index came before it had read that file. It said so both times, and the third answer was right. A folder that was guessed was refused, because it is a file.
+- The new wording about what is missing and why was enough to choose the next question. No saving is claimed.
+
+### Functions, safety and accessibility {#p4h-017-checks}
+
+| What | Evidence |
+|---|---|
+| Functions, all systems | **Every test passed on Linux, Windows and macOS** on the last code, `0170a594` ([53028555923](https://github.com/rowan-smith/Sorite/actions/runs/53028555923)) |
+| Real tools and language servers | The slices of the same run: Rust, C and C++, Java, JavaScript, Python, .NET, tests with coverage, profiling, packages, Docker's own engine |
+| Safety | In every run: the check of `unsafe` code against [the register](../adr/0064-unsafe-rust-exception-policy.md), licences and known faults of dependencies, containment of agents' programs with the kernel's limits, hostile extensions and pages. Reviewed by reading in [P4H-013](#p4h-013); damaged files and fuzzing in [P4H-014](#p4h-014) |
+| Accessibility | The tree that screen readers get, contrast and use by keyboard are tested in every run on all systems. **No screen reader and no input method was used by a person** ([FINAL-000](../testing/remaining-verification.md)) |
+| Long sessions | [P4H-019](#p4h-019-hours) |
+| No feature removed | The [inventory of the interface](unified-ui-inventory.md) lists every command, view and setting, and a test fails when one is not in it. The inventory is kept by hand: it shows that nothing is gone, not that each one works. The snapshots of the window are compared in every run |
+| Archives of this state, unsigned | [53028555923](https://github.com/rowan-smith/Sorite/actions/runs/53028555923): native for Linux, Windows and both kinds of Mac, and the frozen WebView. GitHub keeps them for 14 days; nothing is published |
+
+### What stays open {#p4h-017-limits}
+
+| Limit | Where it goes |
+|---|---|
+| **No figure comes from a physical machine.** All are from one virtual machine without a graphics card, and from CI runners | [FINAL-000](../testing/remaining-verification.md) |
+| Screen readers, input methods, real graphics cards, 4K screens, loss of power | FINAL-000 |
+| Start, memory and code order of the smaller program on Windows and macOS were not measured | FINAL-000, with P4E-900's builds |
+| Memory and battery cannot be read on Windows and macOS without new `unsafe` code | [Asked](#p4h-017-owner) |
+| The window on Windows [rose by 18 MiB](#p4h-019-hours) in four and a half hours, level in the last hour and a half, drawing in software on a runner. Not taken apart | The next session with `tools/perf/windows_heap.py` around the window, and FINAL-000 with a graphics card |
+| The core on Windows rose by 0.9 MiB in four and a half hours, less than before and level at the end. [What of it is in use](#p4h-019-windows) nothing on the runner tells | Event traces of the heap on a machine with Microsoft's performance tools, with FINAL-000 |
+| On macOS a new terminal [can be over at once](#p4h-019-terminal): 5 of 300 repeats on CI. The cause is not known | First package of Phase 4E that touches terminals, or at once if you prefer: keep the signal, repeat |
+| What failed once and never again stays unexplained, with its instruments | [List](#p4h-014-once), every extended run |
+| Why a line of 1 MB was 0.5 to 0.8 ms slower in the middle of the phase. The cause was never found; the line is faster now than before | Closed as unexplained |
+| The first index of a large project takes two to three times as long, with the search index | The price of [searching faster](#p4h-017-index); it gives way to typing |
+| Memory of the core with a small project, and right after a very large file | [Higher than before](#p4h-017-projects); in the window the smaller program outweighs it |
+| GitHub lists 14 known faults in dependencies on `main`: ten in the build tools of the documentation site, four in the experimental window hosts. None is in the product; CI's own check of the product's dependencies passes | The hosts go with [question 7](#p4h-017-owner); the site's tools with its next update |
+| The frozen WebView's check of its memory can fail by chance | [Asked](#p4h-017-owner) |
+| Agents with and without Sorite: prepared, never run | [P4H-018](#p4h-018), needs approval |
+
+### What earlier packages left to this one {#p4h-017-carried}
+
+| Left | Result |
+|---|---|
+| Native and provider answers on the same questions | [Done](#p4h-017-matched) for Rust |
+| What a profiler adds to the program it watches | [Measured](#p4h-017-tools) for three of the tools |
+| Cost of the catalogue of recommended extensions | Ready [13 to 136 ms](#p4h-009-impact) after a folder opens, one reading at a time, nothing polls |
+| Memory of the pages of agents and skills | [Measured](#p4h-017-tools) |
+| Several shown views of the resource monitor | Nothing more to pay but drawing them: they [share one sampler](#p4h-017-cli), which costs [0.45 % of a processor](#p4h-011-measured) |
+| Other language servers, one setting at a time; modes such as Economy, Adaptive and Full; a second server for more languages than C#; references of other target frameworks that csharp-ls misses on Windows; csharp-ls starting beside builds there | **Not done.** Each needs days with real projects, two of them on Windows. Proposed as a package of its own in Phase 4E ([question](#p4h-017-owner)) |
+
+### For the owner {#p4h-017-owner}
+
+Phase 4H ends here. **Nothing below is in force without an answer, and Phase 4E does not begin without one.**
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | Accept Phase 4H with [what stays open](#p4h-017-limits), and go on with Phase 4E | Accept. What is left needs real machines, paid model runs or new permissions, not more of this phase |
+| 2 | How Sorite is distributed: the eleven decisions of [ADR 0120](../adr/0120-distribution-architecture.md), with Linux from glibc 2.34 | As proposed. Accepting them buys, signs and publishes nothing |
+| 3 | The [way of drawing](#p4h-016) stays | Yes, with real graphics cards as the open test |
+| 4 | A [first paid run](#p4h-018-owner) of agents with and without Sorite: which model, which sign-in, how much money, and consent to send public source code | Eight runs, to learn cost and spread. Your own decision; nothing waits for it |
+| 5 | Ask Anthropic to [cache prompts](#p4h-018-cache) | After question 4 has measured it |
+| 6 | Language servers that [load less ahead](#p4h-010-rust): half of rust-analyzer's memory until the first whole search, which then takes 13 s, not 3 | Stay an experiment, off |
+| 7 | The five requests of [P4H-013](#p4h-013-owner), and [memory and battery](#p4h-009-signals) on Windows and macOS | Remove the two experimental window hosts: four alerts go. The others are read-only system calls that need an exception each; take them one by one, when the platform is prepared for release |
+| 8 | Windows: the [gap while a program starts paused](#p4h-019-gap) | Leave it until Rust can close it without new `unsafe` code |
+| 9 | A package in Phase 4E for the [open work on language servers](#p4h-017-carried) | Yes, before the first extension that needs a server |
+| 10 | The check of the frozen WebView's memory: judge what is left [after the engine was made to clean up](#p4h-019-webview), not before | Yes. It then finds held files, which it is for, and nothing else. Until you say so the limit stays |
+
+Still waiting from earlier, and nothing depends on it: database tools (P4-028, P4-029), where P4-035B belongs, a picture for the program's icon, and the change to ADR 0066 that DS-018 needs.

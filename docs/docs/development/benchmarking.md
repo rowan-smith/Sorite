@@ -57,7 +57,7 @@ The same script reads Windows and macOS through what those systems offer without
 | What | How |
 |---|---|
 | Core, hours, Linux and Windows | `ci.yml` by hand with `reliability` and `soak_minutes` |
-| What memory of the core is made of, Windows | `ci.yml` by hand with `long_sessions` = `windows-memory`. The debugger's heap figures come with the round figures: live blocks apart from what the allocator keeps |
+| What memory of the core is made of, Windows | `ci.yml` by hand with `long_sessions` = `windows-memory`. The debugger's figures come with the round figures: what the heaps have taken and what of it is free. Which blocks are in use it does not tell there |
 | Window, hours, Windows and macOS | `ci.yml` by hand with `long_sessions` = `window`. A job ends after six hours at most, so the session is shorter; write down how long it was |
 | Window, eight hours, Linux | `soak.py --app … --minutes 490` on a machine |
 

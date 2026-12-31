@@ -4,7 +4,7 @@ title: Performance baseline
 
 # Performance baseline
 
-The first section is the baseline after Phase 4. The sections after it are the first measured numbers, those of the MVP, kept as they were. They are a baseline for regressions, not a benchmark against other editors. Methods are in [benchmarking](./development/benchmarking.md).
+The first section is the state after Phase 4H, the second the baseline after Phase 4. The sections after it are the first measured numbers, those of the MVP, kept as they were. They are a baseline for regressions, not a benchmark against other editors. Methods are in [benchmarking](./development/benchmarking.md).
 
 :::note[Names as recorded]
 
@@ -17,6 +17,23 @@ These measurements were taken before the 2026-12-17 rename and keep the names of
 All measurements ran on a 4-vCPU cloud VM with **no GPU**: the window was rendered by Mesa's software rasterizer (llvmpipe) under Xvfb. Software rendering adds memory and CPU that a GPU driver would not, and frame *presentation* latency was not measured. Results on desktop hardware will differ and still need to be collected.
 
 :::
+
+## After Phase 4H (2026-12-31) {#phase-4h}
+
+The same machine and the same steps, both programs in turns on one day: `53e90d4e` against the code that Phase 4 was accepted with. Everything measured, also what got slower: [Phase 4H assessment](./roadmap/phase-4h-validation.md#p4h-017-compare).
+
+| | After Phase 4 | After Phase 4H |
+|---|---|---|
+| Start until usable, warm | 115 ms | 108 ms |
+| Start until usable, nothing of it in memory | 240 ms | 183 ms |
+| Interface work for each key, 100 KB file | 1.4 ms | 1.2 ms |
+| A key in a line of 1 MB | 14.6 ms | 6.8 ms |
+| Switching between open files | 8.1 ms | 8.0 ms |
+| 200,000 lines in the terminal | 225 ms | 172 ms |
+| Memory, one small file | 161 MiB | 140 MiB |
+| Memory, a folder open, idle | 200 MiB | 147 MiB |
+| Memory, 50 files open | 221 MiB | 178 MiB |
+| A large project for the first time, until everything is indexed (Apache Arrow) | 6 s | 15 s, with the search index |
 
 ## Baseline after Phase 4 (2026-12-27) {#phase-4}
 
