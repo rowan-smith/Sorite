@@ -27,7 +27,9 @@ use ide_preview_channel::{
     FromHost, Limits, Outbox, RateLimit, Sandbox, Timing, ToHost, Violation, accept_hello,
     read_line,
 };
-use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
+use ide_process::{
+    EnvPolicy, ExitReport, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor,
+};
 
 /// The host program's name, beside the workbench's own executable.
 pub(crate) const HOST_PROGRAM: &str = "sorite-preview-host";
@@ -298,7 +300,8 @@ fn read_host(
             let report = handle.wait_timeout(Duration::from_secs(2));
             match report {
                 Some(r) if r.success => "the preview host quit".to_owned(),
-                Some(r) => format!("the preview host crashed ({})", r.status),
+                Some(r) => missing_library(greeted, &r)
+                    .unwrap_or_else(|| format!("the preview host crashed ({})", r.status)),
                 None => "the preview host closed its channel".to_owned(),
             }
         }
@@ -307,6 +310,22 @@ fn read_host(
     cv.notify_all();
     let _ = tx.send(HostEvent::Ended(why));
     wake();
+}
+
+/// What to say when the system could not load the program: it lacks a
+/// library, as RHEL 9 does, whose WebKitGTK has no 4.1 interface.
+fn missing_library(greeted: bool, report: &ExitReport) -> Option<String> {
+    if !cfg!(target_os = "linux") || greeted || report.code != Some(127) {
+        return None;
+    }
+    let library = report.stderr_tail.iter().find_map(|line| {
+        let rest = line.split_once("error while loading shared libraries: ")?.1;
+        rest.split_once(':').map(|(name, _)| name)
+    })?;
+    Some(format!(
+        "previews need WebKitGTK 4.1 and GTK 3, and this system has no {library}. \
+         Everything else works without them"
+    ))
 }
 
 fn broke(violation: &Violation) -> String {
@@ -424,5 +443,34 @@ mod tests {
         });
         assert_eq!(set, vec![("XAUTHORITY".into(), "/run/user/1/xauth".into())]);
         assert!(display_access(|_| None).is_empty());
+    }
+
+    /// RHEL 9 has no WebKitGTK 4.1 (P4H-019): the tab said "crashed".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_whose_libraries_are_missing_says_which() {
+        let supervisor = Supervisor::new();
+        let ended = |script: &str| {
+            let args = ["-c".to_owned(), script.to_owned()];
+            let host = PreviewHost::start(
+                &supervisor,
+                Path::new("/bin/sh"),
+                &args,
+                HostTiming::default(),
+                Arc::new(|| ()),
+            )
+            .unwrap();
+            match host.events.recv_timeout(Duration::from_secs(20)).unwrap() {
+                HostEvent::Ended(why) => why,
+                _ => panic!("a host that never greeted"),
+            }
+        };
+        let why = ended(
+            "echo '/p/sorite-preview-host: error while loading shared libraries: \
+             libwebkit2gtk-4.1.so.0: cannot open shared object file: No such file or directory' >&2; \
+             exit 127",
+        );
+        assert!(why.contains("no libwebkit2gtk-4.1.so.0."), "{why}");
+        assert!(ended("exit 127").contains("crashed (exit code 127)"));
     }
 }

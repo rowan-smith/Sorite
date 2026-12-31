@@ -1861,7 +1861,7 @@ Besides glibc, Sorite and the extension host link only `libgcc_s`; the preview h
 | Accessibility tree: text, lines out of view, places of characters | yes | yes | yes | yes |
 | Supervision, containment, outbound guard (118 tests) | pass | pass | pass | pass |
 | Tool discovery, shell settings, tool installation (78 tests) | pass | pass | pass | pass |
-| Preview host: starts, page shown, engine sandbox on | cannot start | yes | yes | not repeated |
+| Preview host: starts, page shown, engine sandbox on | cannot start; the tab now says why | yes | yes | not repeated |
 
 On AlmaLinux one installation test failed first. It copies `sleep` as a running program, and the container has a small script in its place. With the ordinary package `coreutils` all pass.
 
@@ -1909,3 +1909,20 @@ Recommended: leave it and look again when Rust's way is stable. **Nothing was ch
 | [52945445748](https://github.com/rowan-smith/Sorite/actions/runs/52945445748), extended | `eeb380fd` | Passed on Linux, Windows and macOS, the window against WSL included. Covers P4H-015 and P4H-016 |
 | [52951768060](https://github.com/rowan-smith/Sorite/actions/runs/52951768060) | `bec3772a` | Only the [approval race](#p4h-019-race) failed |
 | [52952346526](https://github.com/rowan-smith/Sorite/actions/runs/52952346526) | `c91e00f6` | Passed |
+
+### Sorite through its own CLI {#p4h-019-cli}
+
+Session 50, to answer a question left by the [Linux work](#p4h-019-glibc): what does a person on RHEL 9 see when the preview host lacks its library? Seven calls, half a second of waiting in all, 17 KiB of answers.
+
+| Call | Took | Use |
+|---|---|---|
+| `project_info` with `summary` | 48 ms | Listed every language server as `inactive`. None was started for the whole session |
+| `search_text` for the program's name in 3,300 files | 347 ms | Led to the file. Said that it stopped at 32 MiB, before which file, and that six files were too large |
+| `indexed_symbols` | 50 ms | Right place at once, although the index was still being built, which it said |
+| `search_text` in one folder | 47 ms | Led to the two places that show the end of a host |
+| `read_range`, twice | 18 and 33 ms | Showed the reason |
+
+**It found a defect:** the tab would say "the preview host crashed (exit code 127)". It now names the missing library and what previews need. Test: `a_host_whose_libraries_are_missing_says_which`, with the system's own message from AlmaLinux 9. The tab itself was not looked at there.
+
+One call was refused, for a field `regex` that the tool does not have; the answer named the fields it has. One tool was asked for under a wrong name. **What was missed:** a list of the declarations of one file, which only `open_for_analysis` gives. No saving is claimed.
+
