@@ -260,7 +260,7 @@ def main() -> int:
     text = document()
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / NAME
-        file.write_text(text, encoding="utf-8", newline="\n")
+        file.write_bytes(text.encode())
         env = dict(os.environ, SORITE_CONFIG_DIR=str(Path(tmp) / "config"))
         # First launch is done (Phase 3 038): this check drives the editor,
         # and the first-launch dialog would take its keys.

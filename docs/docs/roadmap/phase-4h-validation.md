@@ -1851,21 +1851,21 @@ The proposal said Ubuntu 22.04 (glibc 2.35). The owner asked for 2.34, so that R
 | `sorite-extension-host` | not looked at | **2.34** | AlmaLinux 9 |
 | `sorite-preview-host` | not looked at | **2.34** | Ubuntu 22.04 |
 
-Besides glibc, Sorite and the extension host link only `libgcc_s`; the preview host also GTK 3, libsoup 3 and WebKitGTK 4.1. `sorite` is 102.0 MB, as before. The build takes 16 minutes with three processors.
+Besides glibc, Sorite and the extension host link only `libgcc_s`; the preview host also GTK 3, libsoup 3 and WebKitGTK 4.1. `sorite` is 102.0 MB, as before. The build takes 16 minutes with three processors. Two builds in fresh containers gave the same `sorite-extension-host`, byte for byte. `sorite` was not built twice from one commit there; that it comes out the same was shown for [today's builds](#p4h-012-same).
 
 **Run on clean systems** (containers of AlmaLinux 9.9, Debian 12, Ubuntu 22.04.5 and 24.04.5):
 
 | | AlmaLinux 9 | Debian 12 | Ubuntu 22.04 | Ubuntu 24.04 |
 |---|---|---|---|---|
 | Starts; first frame with OpenGL and with wgpu asked for | yes | yes | yes | yes |
-| Accessibility tree | read; one check of ours needs a newer Python | yes, see fonts below | yes, see fonts below | yes |
+| Accessibility tree: text, lines out of view, places of characters | yes | yes | yes | yes |
 | Supervision, containment, outbound guard (118 tests) | pass | pass | pass | pass |
 | Tool discovery, shell settings, tool installation (78 tests) | pass | pass | pass | pass |
 | Preview host: starts, page shown, engine sandbox on | cannot start | yes | yes | not repeated |
 
 On AlmaLinux one installation test failed first. It copies `sleep` as a running program, and the container has a small script in its place. With the ordinary package `coreutils` all pass.
 
-**Found by this: no text without fonts.** Debian 12 and Ubuntu 22.04 had no font installed. Sorite opened, its own labels were there, but the code, tabs and file names were blank, without a message. The accessibility check noticed it, because characters had no place. Sorite now uses the fixed-width font it already carries when no installed font has letters. Test: `a_machine_without_fonts_writes_with_the_bundled_one`.
+**Found by this: no text without fonts.** Debian 12 and Ubuntu 22.04 had no font installed. Sorite opened, its own labels were there, but the code, tabs and file names were blank, without a message. The accessibility check noticed it, because characters had no place. Sorite now uses the fixed-width font it already carries when no installed font has letters. Test: `a_machine_without_fonts_writes_with_the_bundled_one`. A second build with the correction shows the text there, and its accessibility check passes on all four systems.
 
 **Not shown by this:**
 
