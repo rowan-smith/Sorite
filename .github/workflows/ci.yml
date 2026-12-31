@@ -62,6 +62,11 @@ on:
         description: How long the hours of work are
         type: string
         default: '240'
+      long_sessions:
+        description: Only with a reason (P4H-019, advisory). What a long session holds on Windows, or in a real window on Windows and macOS
+        type: choice
+        options: ['none', windows-memory, window, all]
+        default: 'none'
 
 permissions:
   contents: read
@@ -1434,6 +1439,112 @@ jobs:
         with:
           name: reliability-${{ matrix.os }}
           path: ${{ runner.temp }}/soak.txt
+          retention-days: 30
+
+  windows-memory:
+    # Manual only (input long_sessions), never part of CI result (P4H-019):
+    # hours of work in the core, with what its heaps hold and what of that
+    # is free; beside it the same with the calls behind every allocation.
+    name: Memory of a long session (Windows, manual)
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["windows-memory","all"]'), inputs.long_sessions)
+    runs-on: windows-latest
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      # Names and lines for the calls.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: How long a start is paused, and what closes the gap
+        run: cargo test --locked --release -p ide-sys-job -- --include-ignored --nocapture --test-threads=1 paused
+      - name: Microsoft's debugging tools
+        shell: pwsh
+        run: |
+          $tools = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64"
+          if (-not (Test-Path "$tools\umdh.exe")) {
+            # The installer of the Windows SDK, with this one part of it.
+            Invoke-WebRequest "https://go.microsoft.com/fwlink/?linkid=2272610" -OutFile "$env:RUNNER_TEMP\winsdksetup.exe"
+            $signed = Get-AuthenticodeSignature "$env:RUNNER_TEMP\winsdksetup.exe"
+            if ($signed.Status -ne "Valid" -or $signed.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "not signed by Microsoft" }
+            Start-Process -Wait "$env:RUNNER_TEMP\winsdksetup.exe" "/features OptionId.WindowsDesktopDebuggers /quiet /norestart"
+          }
+          Get-ChildItem $tools -Include cdb.exe, umdh.exe, gflags.exe -Recurse -Depth 0 | Select-Object Name, Length
+          if (-not (Test-Path "$tools\umdh.exe")) { throw "no umdh" }
+      - name: Hours of work, looked at from outside
+        env:
+          SORITE_SOAK_MINUTES: ${{ inputs.soak_minutes }}
+        run: |
+          cargo build --locked --release -p ide-languages --bin ide-fake-lsp
+          soak=$(cargo test --locked --release -p ide-core --features testing --test soak --no-run --message-format json \
+            | python -c "import json,sys; print([m['executable'] for m in map(json.loads, sys.stdin) if m.get('executable') and m['target']['name'] == 'soak'][-1])")
+          # Two programs of different names: the calls are remembered by name.
+          cp "$soak" "$(dirname "$soak")/soak-calls.exe"
+          work=(hours_of_work --ignored --nocapture)
+          SORITE_SOAK_LOG="$RUNNER_TEMP/plain.txt" python tools/perf/windows_heap.py --out "$RUNNER_TEMP/plain" --every 300 -- "$soak" "${work[@]}" &
+          plain=$!
+          SORITE_SOAK_LOG="$RUNNER_TEMP/calls.txt" python tools/perf/windows_heap.py --out "$RUNNER_TEMP/calls" --every 600 --stacks -- "$(dirname "$soak")/soak-calls.exe" "${work[@]}"
+          wait $plain
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-memory
+          path: |
+            ${{ runner.temp }}/plain.txt
+            ${{ runner.temp }}/calls.txt
+            ${{ runner.temp }}/plain
+            ${{ runner.temp }}/calls
+          retention-days: 30
+
+  long-window:
+    # Manual only (input long_sessions), never part of CI result (P4H-019):
+    # hours of use in the real window. A job ends after six hours, so this
+    # says how long it was and is no session of eight.
+    name: Hours in the window (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["window","all"]'), inputs.long_sessions)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --locked --release -p sorite-desktop --bin sorite
+      - name: Hours in the window
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          code=0
+          "$python" tools/perf/soak.py --app "target/release/sorite$([ "$RUNNER_OS" = Windows ] && echo .exe)" \
+            --minutes "$SOAK_MINUTES" --out "$RUNNER_TEMP/window.jsonl" || code=$?
+          "$python" tools/perf/soak.py --summary "$RUNNER_TEMP/window.jsonl"
+          tail -n 1 "$RUNNER_TEMP/window.jsonl"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: window-hours-${{ matrix.os }}
+          path: ${{ runner.temp }}/window.jsonl
           retention-days: 30
 
   reliability-web:

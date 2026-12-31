@@ -317,6 +317,18 @@ mod tests {
                 });
                 unreachable!("the helper aborts during creation");
             }
+            // The same, by a parent that put itself into a job first. What
+            // it starts is in that job from its first instant, paused or not.
+            "die in a job" => {
+                let own = kill_on_close_job();
+                own.assign_current_process().unwrap();
+                let mut c = cmd("exit 0");
+                let _ = spawn_suspended(&mut c, CREATE_NO_WINDOW, &mut |child| {
+                    std::fs::write(&arg, child.id().to_string()).unwrap();
+                    std::process::abort();
+                });
+                unreachable!("the helper aborts during creation");
+            }
             other => panic!("unknown helper mode {other}"),
         }
     }
@@ -501,6 +513,58 @@ mod tests {
         }
         assert!(left, "the suspended orphan stays until killed or logoff");
         assert!(!marker.exists());
+    }
+
+    /// How the gap could be closed without another system call (P4H-019):
+    /// nothing in Sorite does this yet.
+    #[test]
+    fn a_dying_parent_in_a_job_of_its_own_takes_the_paused_child_with_it() {
+        let pid_file = temp("die-in-job.pid");
+        let _ = std::fs::remove_file(&pid_file);
+        let status = helper("die in a job", &pid_file).status().unwrap();
+        assert!(!status.success(), "the helper died: {status:?}");
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            !alive(pid)
+        });
+        if !gone {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .status();
+        }
+        assert!(gone, "the paused child outlived its parent's job");
+    }
+
+    /// Measurement (P4H-019): from the moment a paused child exists until
+    /// it runs. A parent killed in between leaves it behind.
+    #[test]
+    #[ignore = "prints a measurement"]
+    fn measure_how_long_a_start_is_paused() {
+        let mut gaps: Vec<Duration> = (0..300)
+            .map(|_| {
+                let job = kill_on_close_job();
+                let mut from = std::time::Instant::now();
+                let mut child =
+                    spawn_suspended(&mut cmd("exit 0"), CREATE_NO_WINDOW, &mut |child| {
+                        from = std::time::Instant::now();
+                        assign(&job, child)
+                    })
+                    .unwrap();
+                let gap = from.elapsed();
+                child.wait().unwrap();
+                gap
+            })
+            .collect();
+        gaps.sort_unstable();
+        println!(
+            "paused for {:?} (middle), {:?} (95 of 100), {:?} at most",
+            gaps[150], gaps[285], gaps[299]
+        );
     }
 
     /// Prints the console window handle of the PowerShell it runs in.
