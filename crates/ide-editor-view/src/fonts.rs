@@ -1,15 +1,30 @@
 //! The font families installed on this machine.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use parley::FontContext;
-use parley::fontique::{FontInfo, SourceKind};
+use parley::fontique::{Blob, FontInfo, GenericFamily, SourceKind};
 use swash::FontRef;
 
 /// The machine's font list, read once: asking the system takes several
 /// milliseconds, and an editor and the labels around it use the same fonts.
 static INSTALLED: OnceLock<FontContext> = OnceLock::new();
+
+/// The bytes of a font file, shared.
+pub type FontFile = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// The font the application brings along, for a machine without one.
+static BUNDLED: OnceLock<FontFile> = OnceLock::new();
+
+/// Text is drawn with `font` on a machine where no installed font has Latin
+/// letters: a minimal Linux system has none at all, and without this an
+/// editor there is empty. Call it before the first view and before
+/// [`prepare`].
+pub fn bundle(font: FontFile) {
+    // The first one stays: views may have been built with it.
+    let _ = BUNDLED.set(font);
+}
 
 /// Read the installed fonts now, for the first editor view. The application
 /// calls this on a thread while its window opens; a view that is there
@@ -23,8 +38,34 @@ fn installed_fonts() -> &'static FontContext {
         let mut fonts = FontContext::new();
         // One mapping of each file for all contexts.
         fonts.source_cache.make_shared();
+        if let Some(font) = BUNDLED.get()
+            && !can_write(&mut fonts)
+        {
+            add(&mut fonts, font.clone());
+        }
         fonts
     })
+}
+
+/// Whether any family has Latin letters. Ends at the first one, which is
+/// nearly always the first family looked at.
+fn can_write(fonts: &mut FontContext) -> bool {
+    let names: Vec<String> = fonts.collection.family_names().map(str::to_owned).collect();
+    names.iter().any(|name| find(fonts, name).is_some())
+}
+
+/// Give `fonts` a font for every request that names no installed family.
+fn add(fonts: &mut FontContext, font: FontFile) {
+    let added = fonts.collection.register_fonts(Blob::new(font), None);
+    for generic in [
+        GenericFamily::Monospace,
+        GenericFamily::SansSerif,
+        GenericFamily::SystemUi,
+    ] {
+        fonts
+            .collection
+            .append_generic_families(generic, added.iter().map(|(family, _)| *family));
+    }
 }
 
 /// A context of its own over the installed fonts: what one view looks up or
@@ -37,7 +78,7 @@ pub(crate) fn context() -> FontContext {
 #[derive(Clone)]
 pub struct Font {
     /// The font file; shared, not copied.
-    pub data: parley::fontique::Blob<u8>,
+    pub data: Blob<u8>,
     /// Its face in a font collection.
     pub index: u32,
     /// Every character has the same width.
@@ -99,7 +140,7 @@ fn place(source: &SourceKind) -> (Option<PathBuf>, Vec<u8>) {
 /// Whether narrow and wide letters advance alike, measured: the flag some
 /// fonts carry for it is often wrong. `None` for a font without letters
 /// (symbols, emoji).
-fn fixed_width(data: &parley::fontique::Blob<u8>, index: u32) -> Option<bool> {
+fn fixed_width(data: &Blob<u8>, index: u32) -> Option<bool> {
     let font = FontRef::from_index(data.as_ref(), index as usize)?;
     let (map, widths) = (font.charmap(), font.glyph_metrics(&[]));
     let mut first = None;
@@ -141,7 +182,49 @@ pub fn installed() -> Vec<Family> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parley::fontique::{Blob, FontInfoOverride, FontWeight};
+    use parley::fontique::{Collection, CollectionOptions, FontInfoOverride, FontWeight};
+
+    /// A machine without fonts (Debian 12 and Ubuntu 22.04 as installed in
+    /// a container): the editor, tabs and file names were empty.
+    #[test]
+    fn a_machine_without_fonts_writes_with_the_bundled_one() {
+        let mut machine = FontContext::new();
+        let names: Vec<String> = machine
+            .collection
+            .family_names()
+            .map(str::to_owned)
+            .collect();
+        let Some(font) = names.iter().find_map(|name| find(&mut machine, name)) else {
+            eprintln!("skipped: this machine has no text font to stand for the bundled one");
+            return;
+        };
+        let bundled: FontFile = Arc::new(font.data.as_ref().to_vec());
+
+        let mut bare = FontContext::new();
+        bare.collection = Collection::new(CollectionOptions {
+            system_fonts: false,
+            ..Default::default()
+        });
+        assert!(!can_write(&mut bare));
+        add(&mut bare, bundled);
+        // What a view gets is a copy.
+        let mut view = bare.clone();
+        assert!(can_write(&mut view));
+        let width = |fonts: &mut FontContext, family: &str| {
+            let mut layouts = parley::LayoutContext::<()>::new();
+            let mut b = layouts.ranged_builder(fonts, "fn", 1.0, true);
+            b.push_default(parley::StyleProperty::FontFamily(
+                parley::FontFamily::Source(family.into()),
+            ));
+            let mut layout = b.build("fn");
+            layout.break_all_lines(None);
+            layout.width()
+        };
+        let list = crate::Style::new(13.0).family;
+        for family in [list.as_str(), "system-ui, sans-serif"] {
+            assert!(width(&mut view, family) > 0.0, "{family}");
+        }
+    }
 
     /// A family whose regular face exists twice, once without letters: the
     /// answer is the same whichever was found first (macOS, run

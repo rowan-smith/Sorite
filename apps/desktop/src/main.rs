@@ -347,6 +347,14 @@ pub(crate) fn start_again(workspace: Option<&std::path::Path>) -> std::io::Resul
         .map(|_| ())
 }
 
+/// The fixed-width font egui brings into the program (Hack), for editor text
+/// on a machine without fonts.
+fn bundled_font() -> Option<ide_editor_view::fonts::FontFile> {
+    let fonts = eframe::egui::FontDefinitions::default();
+    let family = fonts.families.get(&eframe::egui::FontFamily::Monospace)?;
+    Some(fonts.font_data.get(family.first()?)?.font.clone())
+}
+
 fn main() -> std::process::ExitCode {
     let process_start = Instant::now();
     // The agent process supervisor (ADR 0102) is this executable started
@@ -419,6 +427,9 @@ fn main() -> std::process::ExitCode {
     log::info!("{}", args.renderer_note);
     // The window takes longer to open than either of these to finish.
     args.prepared = ide_core::prepare::Prepared::start();
+    if let Some(font) = bundled_font() {
+        ide_editor_view::fonts::bundle(font);
+    }
     let fonts = std::thread::Builder::new().name("sorite-fonts".into());
     if let Err(err) = fonts.spawn(ide_editor_view::fonts::prepare) {
         log::warn!("fonts are read by the first view: {err}");
