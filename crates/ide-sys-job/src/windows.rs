@@ -540,31 +540,36 @@ mod tests {
         assert!(gone, "the paused child outlived its parent's job");
     }
 
-    /// Measurement (P4H-019): from the moment a paused child exists until
-    /// it runs. A parent killed in between leaves it behind.
+    /// Measurement (P4H-019): from the moment a paused child is known until
+    /// it is in its job, and until it runs. A parent killed before the first
+    /// leaves the child behind; after it the job, which closes with the
+    /// parent, takes the child along.
     #[test]
     #[ignore = "prints a measurement"]
     fn measure_how_long_a_start_is_paused() {
-        let mut gaps: Vec<Duration> = (0..300)
-            .map(|_| {
-                let job = kill_on_close_job();
-                let mut from = std::time::Instant::now();
-                let mut child =
-                    spawn_suspended(&mut cmd("exit 0"), CREATE_NO_WINDOW, &mut |child| {
-                        from = std::time::Instant::now();
-                        assign(&job, child)
-                    })
-                    .unwrap();
-                let gap = from.elapsed();
-                child.wait().unwrap();
-                gap
+        let (mut alone, mut paused) = (Vec::new(), Vec::new());
+        for _ in 0..300 {
+            let job = kill_on_close_job();
+            let mut from = std::time::Instant::now();
+            let mut held = Duration::ZERO;
+            let mut child = spawn_suspended(&mut cmd("exit 0"), CREATE_NO_WINDOW, &mut |child| {
+                from = std::time::Instant::now();
+                let done = assign(&job, child);
+                held = from.elapsed();
+                done
             })
-            .collect();
-        gaps.sort_unstable();
-        println!(
-            "paused for {:?} (middle), {:?} (95 of 100), {:?} at most",
-            gaps[150], gaps[285], gaps[299]
-        );
+            .unwrap();
+            paused.push(from.elapsed());
+            alone.push(held);
+            child.wait().unwrap();
+        }
+        for (what, mut gaps) in [("outside its job", alone), ("paused", paused)] {
+            gaps.sort_unstable();
+            println!(
+                "{what} for {:?} (middle), {:?} (95 of 100), {:?} at most",
+                gaps[150], gaps[285], gaps[299]
+            );
+        }
     }
 
     /// Prints the console window handle of the PowerShell it runs in.
