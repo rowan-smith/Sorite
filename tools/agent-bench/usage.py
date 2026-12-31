@@ -130,5 +130,50 @@ def claude_code(lines: Iterable[str]) -> dict:
     }
 
 
+# What only a language server can answer, and what brings one up.
+BY_MEANING = {"definitions", "references", "diagnostics"}
+OPENS = "open_for_analysis"
+CALL = "sorite-dev-mcp call "
+
+
+def semantic(lines: Iterable[str]) -> dict:
+    """How a trial used language servers, from the adapter's own log of its
+    calls. ``opens_without_use`` counts files opened for analysis about
+    which no answer by meaning followed: the server was brought up, or
+    waited for, for nothing that needed it. Whether a used answer was
+    needed is not decided here; the task's outcome stands beside it."""
+    calls = []
+    for line in lines:
+        if line.startswith(CALL):
+            try:
+                calls.append(json.loads(line[len(CALL):]))
+            except ValueError:
+                continue
+    opened: dict[str, bool] = {}
+    for c in calls:
+        tool, path = str(c["tool"]).removeprefix("sorite."), str(c.get("path"))
+        if c["refused"]:
+            continue
+        if tool == OPENS:
+            opened.setdefault(path, False)
+        elif tool in BY_MEANING and path in opened:
+            opened[path] = True
+
+    def spent(which) -> float:
+        return round(sum(c["ms"] for c in calls if which(str(c["tool"]).removeprefix("sorite."), c)), 1)
+
+    return {
+        "calls": len(calls),
+        "refused": sum(bool(c["refused"]) for c in calls),
+        "opened_for_analysis": len(opened),
+        "opens_without_use": sum(not used for used in opened.values()),
+        "open_calls": sum(str(c["tool"]).removeprefix("sorite.") == OPENS for c in calls),
+        # Waiting for a server to read the project, and for its checks.
+        "provider_wait_ms": spent(lambda t, c: t == OPENS or (t in BY_MEANING and c.get("wait"))),
+        "answer_ms": spent(lambda t, c: True),
+        "answer_bytes": sum(c["bytes"] for c in calls),
+    }
+
+
 READERS = {"claude-code": claude_code}
 ANSWERS = {"claude-code": claude_code_answers}

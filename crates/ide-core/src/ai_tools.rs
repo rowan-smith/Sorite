@@ -28,6 +28,7 @@ use ide_languages::provider::TaskAction;
 
 use crate::Ide;
 use crate::agent_revisions::EvidenceKind;
+use crate::analysis_leases::SemanticPhase;
 use crate::semantics::LocationItem;
 use crate::tasks::{RunId, TaskCommand, TaskConfig, TaskId};
 use crate::transaction::EditProposal;
@@ -61,6 +62,8 @@ enum Pending {
         doc: crate::documents::DocumentId,
         /// The server was still loading when it was asked.
         partial: Option<String>,
+        /// The server's ready epoch when it was asked.
+        epoch: Option<u64>,
     },
     /// Waiting for the user's review.
     Proposal(Box<EditProposal>),
@@ -584,14 +587,14 @@ impl ToolSession<'_> {
                         .map(|rel| (rel.display(), d.text.rope().clone()))
                 })
                 .collect(),
-            ScanMode::List | ScanMode::Lines(_) => BTreeMap::new(),
+            ScanMode::List | ScanMode::Lines(_) | ScanMode::Outline(_) => BTreeMap::new(),
         };
         let index = match &mode {
             ScanMode::Search { query } => self.ide.text_query(&crate::search_job::SearchQuery {
                 case_sensitive: true,
                 ..crate::search_job::SearchQuery::literal(query)
             }),
-            ScanMode::List | ScanMode::Lines(_) => None,
+            ScanMode::List | ScanMode::Lines(_) | ScanMode::Outline(_) => None,
         };
         Ok(ScanJob {
             index,
@@ -668,6 +671,7 @@ impl ToolSession<'_> {
             .min(length);
         let position = doc.text.char_to_utf16(start + column);
         let partial = self.still_loading(id);
+        let epoch = self.ide.ready_epoch_of(id);
         self.ide
             .request_tool_locations(id, position, references, call)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e))?;
@@ -677,16 +681,18 @@ impl ToolSession<'_> {
                 references,
                 doc: id,
                 partial,
+                epoch,
             },
         );
         Ok(ToolStart::Pending)
     }
 
     /// Why an answer about `doc` could leave things out now: its language
-    /// server is starting or still reads the project.
+    /// server is starting, still reads the project, or does not say.
     fn still_loading(&self, doc: crate::documents::DocumentId) -> Option<String> {
         let state = self.ide.analysis_state(doc);
-        (!state.settled).then_some(state.text)
+        let unsure = state.phase == SemanticPhase::Unverified;
+        (!state.settled || unsure).then_some(state.text)
     }
 
     /// The locations that may be shown, before their lines are read.
@@ -695,6 +701,7 @@ impl ToolSession<'_> {
         items: Vec<LocationItem>,
         references: bool,
         partial: Option<String>,
+        complete: bool,
         limits: &ToolLimits,
     ) -> FoundLocations {
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
@@ -704,6 +711,7 @@ impl ToolSession<'_> {
             outside: 0,
             more: false,
             partial,
+            complete,
         };
         for item in items {
             let shown = root
@@ -1098,11 +1106,19 @@ impl ToolSession<'_> {
                 references,
                 doc,
                 partial,
+                epoch,
             } => {
                 let (references, doc, partial) = (*references, *doc, partial.clone());
+                let epoch = *epoch;
                 let result = self.ide.take_tool_locations(call)?;
                 self.tools.pending.remove(&call);
-                let partial = partial.or_else(|| self.still_loading(doc));
+                let now = self.ide.ready_epoch_of(doc);
+                let partial = partial.or_else(|| self.still_loading(doc)).or_else(|| {
+                    (epoch != now).then(|| {
+                        "the language server read the project again meanwhile; ask again".into()
+                    })
+                });
+                let complete = epoch.is_some() && partial.is_none();
                 let id = if references {
                     "sorite.references"
                 } else {
@@ -1116,7 +1132,9 @@ impl ToolSession<'_> {
                     .map(|c| crate::capabilities::tool_limits(&c.descriptor.limits))
                     .unwrap_or_else(|| ide_ai::tools::limits(1024, 16 * 1024, 50, 10));
                 let found = match result {
-                    Ok(items) => self.found_locations(items, references, partial, &limits),
+                    Ok(items) => {
+                        self.found_locations(items, references, partial, complete, &limits)
+                    }
                     Err(e) => {
                         let kind = if e.starts_with("stale") || e.starts_with("cancelled") {
                             ToolErrorKind::Stale
@@ -1291,6 +1309,20 @@ pub(crate) enum ScanMode {
     },
     /// The source lines of locations in files that are not open.
     Lines(FoundLocations),
+    /// The declarations of one file, read from its syntax.
+    Outline(SyntaxOutline),
+}
+
+/// A file whose outline comes from Sorite's own parser: no language server
+/// is started or waited for.
+#[derive(Debug, Clone)]
+pub(crate) struct SyntaxOutline {
+    path: String,
+    grammar: ide_languages::GrammarId,
+    /// The text as edited, when the file is open.
+    open: Option<ide_text::Rope>,
+    /// Why no language server answered.
+    why: String,
 }
 
 /// What a definition or reference question found, as far as it is shared.
@@ -1304,6 +1336,9 @@ pub(crate) struct FoundLocations {
     more: bool,
     /// Why the language server may have left some out.
     partial: Option<String>,
+    /// The server had read its project when it was asked and until it
+    /// answered.
+    complete: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1344,6 +1379,9 @@ impl FoundLocations {
         let (mut content, cut) = bounded(text, limits.max_output_bytes);
         if let Some(why) = &self.partial {
             let _ = writeln!(content, "(incomplete: {why})");
+        } else if self.complete {
+            content
+                .push_str("(authoritative: the language server had read the project it loaded)\n");
         }
         ToolOutput {
             content,
@@ -1446,6 +1484,63 @@ impl ScanJob {
         found.output(&self.limits)
     }
 
+    fn syntax_outline(
+        &self,
+        files: &WorkspaceFs,
+        wanted: &SyntaxOutline,
+    ) -> Result<ToolOutput, ToolError> {
+        use crate::indexing::declarations::{MAX_DECLARATION_FILE, limits};
+        let unavailable = |e: String| ToolError::new(ToolErrorKind::Unavailable, e);
+        let rel = files
+            .relative(Path::new(&wanted.path))
+            .map_err(|e| unavailable(e.to_string()))?;
+        if !self.shareable(files, &rel) {
+            return Err(ToolError::new(
+                ToolErrorKind::Denied,
+                "the file is not shared with agents",
+            ));
+        }
+        let text = match &wanted.open {
+            Some(rope) => rope.to_string(),
+            None => match files.read_text(&rel, MAX_DECLARATION_FILE, &|| self.stopped()) {
+                Ok(Searched::Text(text)) => text,
+                Ok(_) => return Err(unavailable("the file is not UTF-8 text".into())),
+                Err(e) => return Err(unavailable(e.to_string())),
+            },
+        };
+        let found = ide_languages::declarations::declarations(wanted.grammar, &text, &limits())
+            .map_err(|e| unavailable(format!("its syntax could not be read: {e:?}")))?;
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(ToolError::new(ToolErrorKind::Stale, "cancelled"));
+        }
+        let mut out = format!(
+            "declarations of {} from its syntax ({}; names, not meanings)\n",
+            wanted.path, wanted.why
+        );
+        for d in &found.items {
+            let place = d.container.as_deref().map(|c| format!(" in {c}"));
+            let _ = writeln!(
+                out,
+                "{} {}{} :{}",
+                d.kind.label(),
+                d.name,
+                place.unwrap_or_default(),
+                d.line + 1
+            );
+        }
+        if found.items.is_empty() {
+            out.push_str("none found\n");
+        }
+        let (content, cut) = bounded(out, self.limits.max_output_bytes);
+        Ok(ToolOutput {
+            content,
+            items: found.items.len(),
+            truncated: cut || found.truncated,
+            files: vec![wanted.path.clone()],
+            debugger: None,
+        })
+    }
+
     pub(crate) fn run(&self) -> Result<ToolOutput, ToolError> {
         let files = WorkspaceFs::open(&self.root)
             .map_err(|e| ToolError::new(ToolErrorKind::Unavailable, e.to_string()))?;
@@ -1457,6 +1552,9 @@ impl ScanJob {
                 Ok(out)
             };
         }
+        if let ScanMode::Outline(wanted) = &self.mode {
+            return self.syntax_outline(&files, wanted);
+        }
         let budget = WalkBudget {
             max_entries: MAX_WALK_ENTRIES,
             max_depth: MAX_WALK_DEPTH,
@@ -1464,7 +1562,9 @@ impl ScanJob {
         };
         let max_items = match self.mode {
             ScanMode::List => self.limits.max_items.min(MAX_WALK_FILES),
-            ScanMode::Search { .. } | ScanMode::Lines(_) => self.limits.max_items,
+            ScanMode::Search { .. } | ScanMode::Lines(_) | ScanMode::Outline(_) => {
+                self.limits.max_items
+            }
         };
         let mut text = String::new();
         let mut items = 0usize;
@@ -1532,7 +1632,7 @@ impl ScanJob {
                             return Visit::Stop;
                         }
                         match &self.mode {
-                            ScanMode::Lines(_) => return Visit::Stop,
+                            ScanMode::Lines(_) | ScanMode::Outline(_) => return Visit::Stop,
                             ScanMode::List => {
                                 if items >= max_items {
                                     limited = Some("more files not listed".into());
@@ -1928,9 +2028,26 @@ pub(crate) fn start_outline(
     _: Option<&ExecutionPlan>,
 ) -> Result<ToolStart, ToolError> {
     let p: ide_ai::tools::PathInput = input.typed()?;
-    let doc = s.open_document(&p.path)?;
+    let doc = match s.open_document(&p.path) {
+        Ok(doc) => doc,
+        Err(closed) => {
+            return match s.syntax_outline_of(&p.path, None)? {
+                Some(outline) => s.start_scan(call, None, ScanMode::Outline(outline), limits),
+                None => Err(closed),
+            };
+        }
+    };
     if let Some(waiting) = s.wait_until_fresh(call, doc, input, limits, start_outline) {
         return Ok(waiting);
+    }
+    // A server that starts or still reads the project is not waited for
+    // when the syntax answers.
+    if matches!(
+        s.ide.analysis_state(doc).phase,
+        SemanticPhase::Starting | SemanticPhase::Indexing
+    ) && let Some(outline) = s.syntax_outline_of(&p.path, Some(doc))?
+    {
+        return s.start_scan(call, None, ScanMode::Outline(outline), limits);
     }
     let revision = s
         .ide
@@ -2354,6 +2471,37 @@ impl ToolSession<'_> {
         ))
     }
 
+    /// How the file at `path` can be outlined without a language server;
+    /// `None` when Sorite has no grammar for its language.
+    fn syntax_outline_of(
+        &self,
+        path: &str,
+        doc: Option<crate::documents::DocumentId>,
+    ) -> Result<Option<SyntaxOutline>, ToolError> {
+        let full = self.shared_file(path)?;
+        let root = self.root()?;
+        let root = crate::workspace::canonicalize(&root).unwrap_or(root);
+        let Some(shown) = full.strip_prefix(&root).ok().and_then(Path::to_str) else {
+            return Ok(None);
+        };
+        let ext = full.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let Some(grammar) = self.ide.declaration_grammar(ext) else {
+            return Ok(None);
+        };
+        let why = match doc {
+            Some(doc) => self.ide.analysis_state(doc).text,
+            None => "no language server was started for it".into(),
+        };
+        Ok(Some(SyntaxOutline {
+            path: shown.to_owned(),
+            grammar,
+            open: doc
+                .and_then(|d| self.ide.document(d))
+                .map(|d| d.text.rope().clone()),
+            why,
+        }))
+    }
+
     /// The path of the document that `path` in the open folder names,
     /// however it is spelled.
     fn one_name(&self, path: &str) -> Option<PathBuf> {
@@ -2391,7 +2539,12 @@ impl ToolSession<'_> {
                 "{path} is open for analysis ({}).",
                 self.ide.language_status(doc.id).language
             );
-            let _ = writeln!(text, "Language server: {}.", state.text);
+            let _ = writeln!(
+                text,
+                "Language server: {} ({}).",
+                state.phase.label(),
+                state.text
+            );
             if !state.settled {
                 text.push_str("Call this again with `wait` to be told when that changes.\n");
             }

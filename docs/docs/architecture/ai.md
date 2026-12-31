@@ -151,9 +151,10 @@ stateDiagram-v2
 
 | Tool | Access | Notes |
 |---|---|---|
-| read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored, secret and excluded files refused. Listing and search run on the [scan pool](./lifecycle.md#background-work-and-stale-results), never on the UI thread: bounded by 50 000 entries, depth 32, 5 000 files, 256 KiB per file, 32 MiB read (files that the text index rules out are not read, and both take a `folder`), the tool's item, output and time limits; open documents are searched as edited. A permission change or folder switch cancels a pending scan and the call reports it as stale. |
-| definitions, references | read | from the language server, for files open in the editor |
-| diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts; `summary` gives one line a project, `project` one of them. A list too long for one answer becomes the summary |
+| read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored, secret and excluded files refused. Listing and search run on the [scan pool](./lifecycle.md#background-work-and-stale-results), never on the UI thread: bounded by 50 000 entries, depth 32, 5 000 files, 256 KiB per file, 32 MiB of text (files that the text index rules out are not opened and do not count; a file that is no text is left after its first 8 KiB; both take a `folder`), the tool's item, output and time limits; open documents are searched as edited. A search says what it left out: files too large, not UTF-8 or not readable, and where a limit stopped it. A permission change or folder switch cancels a pending scan and the call reports it as stale. |
+| definitions, references | read | from the language server, for files open in the editor or for analysis; the last line says *authoritative* or *incomplete* and why |
+| outline | read | from a ready language server when the file is open, else from the file's syntax at once, and it says which |
+| diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts; `summary` gives one line a project and the state of each language server, `project` one of them. A list too long for one answer becomes the summary |
 | debugger_snapshot | debugger grant | the same snapshot as above |
 | propose_edit | proposal | waits for your review in the normal review dialog; only files the run read, at the revision read |
 | run_task | your approval each time | configured build, check or test tasks by id; the approval shows the command, folder and environment variable names and is bound to the task's configuration and trust |
@@ -164,6 +165,19 @@ stateDiagram-v2
 - **Limits** stop the run: 8 steps, 24 tool calls, 200,000 tokens, a 256 KiB request, 32 KiB per tool result, 40 files, 10 minutes and, when prices are configured, a cost cap. Tokens are counted as reported, or estimated and labelled when the provider does not report them. When cost cannot be calculated you must tick **I accept that the cost … cannot be calculated** before starting. Nothing the model writes changes a limit.
 - The panel shows the plan, each tool call and its outcome, files, steps, tool calls and usage against the limits, and the actual task results. The final summary is labelled as the model's words.
 - Each tool call is audited (tool, paths or ids, decision, outcome, duration) without file contents or secrets.
+
+#### The cheapest source that can answer {#cheapest-source}
+
+Reading a large project takes a language server minutes. An index or a parser that is already there answers in milliseconds. The tools' descriptions and the development adapter's instructions name this order. It is a preference, not a sequence every request has to follow:
+
+1. **What Sorite already knows:** `project_info` (with `summary`), `vcs_status`, `task_results`.
+2. **Its indexes:** `indexed_symbols`, `search_text`.
+3. **Its parser:** `outline`, `read_range`.
+4. **A language server:** `open_for_analysis`, then `definitions`, `references`, `diagnostics`.
+
+The first three never start a language server. The fourth is for what has to be right by meaning: every use of a symbol, a rename, a type. Text matches are never given out as such an answer.
+
+A server's state has one word, the same in `project_info` and `open_for_analysis`: `inactive` (it could answer and was not started), `starting`, `indexing` (it answers and may leave things out), `ready`, `answering, completeness unknown` (it never says how much it has read) or `unavailable`. A list of places is called *authoritative* only when the server had read its project when it was asked and until it answered. It covers the project that server loaded, not every folder.
 
 #### Files open for analysis {#open-for-analysis}
 

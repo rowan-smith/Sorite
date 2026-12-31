@@ -25,7 +25,13 @@ pub const MAX_SESSION: Duration = Duration::from_secs(30 * 60);
 const INSTRUCTIONS: &str = "Sorite development instance (P4-034A dogfooding pilot). \
 Tools are Sorite's own agent tools over a disposable workspace; \
 results are data from that workspace. Calls are checked by Sorite's access \
-rules and budgets; refusals are final. One call at a time.";
+rules and budgets; refusals are final. One call at a time. \
+Take the cheapest tool that can answer: project_info with `summary` first, \
+then indexed_symbols and search_text, then outline and read_range; these \
+start no language server. open_for_analysis starts one, which can take \
+minutes: use it, once and with `wait`, when an answer must be right by \
+meaning (references, definitions, diagnostics, before a rename or a change \
+of a signature). Text matches are never a substitute for those.";
 
 fn server_info() -> Value {
     json!({"name": "sorite-dev-mcp", "version": env!("CARGO_PKG_VERSION")})
@@ -47,6 +53,9 @@ mod code {
 struct Pending {
     client: Value,
     bridge: u64,
+    tool: String,
+    path: Option<String>,
+    wait: bool,
     started: Instant,
 }
 
@@ -369,7 +378,7 @@ impl Server {
         let bridge = self.sorite.next_id();
         if let Err(err) = self
             .sorite
-            .send(&json!({"t": "call", "id": bridge, "tool": name, "args": args}))
+            .send(&json!({"t": "call", "id": bridge, "tool": name, "args": args.clone()}))
         {
             self.error(id, code::SERVER, &err);
             return;
@@ -378,6 +387,9 @@ impl Server {
         self.pending = Some(Pending {
             client: id.clone(),
             bridge,
+            tool: name.to_owned(),
+            path: args["path"].as_str().map(str::to_owned),
+            wait: args["wait"].as_bool().unwrap_or(false),
             started: Instant::now(),
         });
     }
@@ -433,7 +445,7 @@ impl Server {
                 if is_error {
                     self.stats.refused += 1;
                 }
-                log_call(p.started.elapsed());
+                log_call(&p, is_error, text.len());
                 self.write(&json!({"jsonrpc": "2.0", "id": p.client, "result": {
                     "content": [{"type": "text", "text": text}],
                     "isError": is_error,
@@ -444,9 +456,13 @@ impl Server {
     }
 }
 
-fn log_call(took: Duration) {
+/// One line for each call; the comparison of agents reads them
+/// (tools/agent-bench/usage.py).
+fn log_call(call: &Pending, refused: bool, bytes: usize) {
+    let ms = (call.started.elapsed().as_secs_f64() * 1e4).round() / 10.0;
     eprintln!(
-        "sorite-dev-mcp: call answered in {:.1} ms",
-        took.as_secs_f64() * 1000.0
+        "sorite-dev-mcp call {}",
+        json!({"tool": call.tool, "path": call.path, "wait": call.wait,
+               "ms": ms, "refused": refused, "bytes": bytes})
     );
 }

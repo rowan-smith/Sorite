@@ -67,6 +67,22 @@ MEASURES = {
 }
 
 
+# Only the Sorite arm has these; there is nothing to pair them with.
+SEMANTIC = ("refused", "opened_for_analysis", "opens_without_use", "provider_wait_ms", "answer_bytes")
+
+
+def semantic(records: list[dict]) -> dict:
+    """Language servers in the Sorite arm, correct and other trials apart:
+    a wait that led nowhere and one that led to the solution differ."""
+    out = {}
+    for name, good in (("correct", True), ("other", False)):
+        part = [r for r in records if (outcome(r) == "correct") == good]
+        out[name] = {"trials": len(part)} | {
+            k: spread([(r.get("sorite_semantic") or {}).get(k) for r in part]) for k in SEMANTIC
+        }
+    return out
+
+
 def difference(by_task: dict[str, list[float]], seed: int) -> dict:
     """Mean difference (Sorite minus baseline), every task weighing the
     same, with a 95% interval from resampled pairs."""
@@ -177,5 +193,6 @@ def summary(records: list[dict], seed: int) -> dict:
         "arms": {a: arm(rs) for a, rs in only.items()},
         "tasks": {t: {a: arm([r for r in rs if r["task"] == t]) for a, rs in only.items()} for t in tasks},
         "paired_differences": differences,
+        "sorite_semantic": semantic(only["sorite"]),
         "notes": notes,
     }

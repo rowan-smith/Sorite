@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ide_core::access::{CallContext, Caller, CancelToken, Deadline};
 use ide_core::ai::interop::{AdapterInfo, AgentReply, AgentRequest, ExternalAgent};
 use ide_core::ai::tools::{ToolError, ToolErrorKind, ToolOutput};
-use ide_core::analysis_leases::LeaseLimits;
+use ide_core::analysis_leases::{LeaseLimits, SemanticPhase};
 use ide_core::capabilities::CallTicket;
 use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
@@ -520,7 +520,11 @@ fn leases_expire_unused_and_after_their_longest_duration() {
     f.ide.poll(now + limits.idle + Duration::from_secs(1));
     assert!(!f.is_open("src/lib.rs"));
     let ended = f
-        .call(&cx, "sorite.outline", json!({"path": "src/lib.rs"}))
+        .call(
+            &cx,
+            "sorite.definitions",
+            json!({"path": "src/lib.rs", "line": 1, "column": 9}),
+        )
         .unwrap_err();
     assert!(ended.message.contains("not used for a while"), "{ended:?}");
 
@@ -646,6 +650,63 @@ fn waiting_ends_when_the_server_is_ready_or_the_bound_is_reached() {
         )
         .unwrap();
     assert!(!whole.contains("incomplete"), "{whole}");
+    assert!(whole.contains("(authoritative:"), "{whole}");
+}
+
+/// P4H-019, the owner's second correction: what Sorite can say from its own
+/// index and parser starts no language server, and a caller sees what each
+/// server is doing without asking it anything.
+#[test]
+fn an_outline_and_the_project_summary_start_no_language_server() {
+    let mut f = fixture_with(&["--semantic", "--loading", "status"], status());
+    let cx = agent(1);
+    fs::write(
+        f.at("Cargo.toml"),
+        "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    f.call(&cx, "sorite.project_info", json!({"wait": true}))
+        .unwrap();
+    let servers = |f: &mut Fixture| {
+        let asked = json!({"summary": true});
+        let text = f.call(&agent(9), "sorite.project_info", asked).unwrap();
+        let line = text.lines().find(|l| l.starts_with("Language servers:"));
+        line.unwrap_or_else(|| panic!("{text}")).to_owned()
+    };
+    let outline = json!({"path": "src/lib.rs"});
+    let closed = f.call(&cx, "sorite.outline", outline.clone()).unwrap();
+    assert!(closed.contains("function other :1"), "{closed}");
+    assert!(
+        closed.contains("no language server was started"),
+        "{closed}"
+    );
+    assert_eq!(servers(&mut f), "Language servers: fake inactive");
+    assert_eq!(f.ide.documents().count(), 0);
+    assert_eq!(f.sent("initialize"), 0);
+
+    // It is not waited for either, and the text is the one being edited.
+    let opened = f.open_without_waiting(&cx, "src/lib.rs");
+    assert!(opened.contains("Language server: "), "{opened}");
+    f.until("the server reads the project", |ide| {
+        let doc = ide.documents().next().map(|d| d.id);
+        doc.is_some_and(|d| ide.analysis_state(d).phase == SemanticPhase::Indexing)
+    });
+    assert_eq!(servers(&mut f), "Language servers: fake indexing");
+    let id = f.ide.open_file(&f.at("src/lib.rs")).unwrap();
+    f.ide.edit(id, EditCommand::Type("fn typed() {}\n".into()));
+    let meanwhile = f.call(&cx, "sorite.outline", outline.clone()).unwrap();
+    assert!(meanwhile.contains("function typed :1"), "{meanwhile}");
+    assert!(meanwhile.contains("still loading"), "{meanwhile}");
+    assert_eq!(f.sent("textDocument/documentSymbol"), 0);
+
+    fs::write(f.at("src/main.rs"), "// FINISH_LOADING\n").unwrap();
+    f.ide.open_file(&f.at("src/main.rs")).unwrap();
+    f.until("the server is ready", |ide| {
+        ide.analysis_state(id).phase == SemanticPhase::Ready
+    });
+    assert_eq!(servers(&mut f), "Language servers: fake ready");
+    let served = f.call(&cx, "sorite.outline", outline).unwrap();
+    assert!(!served.contains("from its syntax"), "{served}");
 }
 
 impl Fixture {

@@ -270,6 +270,37 @@ class Usage(unittest.TestCase):
         self.assertEqual(bench.stats.outcome(trial), "client error")
 
 
+class SemanticUse(unittest.TestCase):
+    """How language servers were used, from the adapter's log (made up)."""
+
+    LOG = [
+        "sorite-dev-mcp: opened",
+        'sorite-dev-mcp call {"tool":"indexed_symbols","path":null,"wait":false,"ms":12.0,"refused":false,"bytes":100}',
+        'sorite-dev-mcp call {"tool":"open_for_analysis","path":"a.rs","wait":true,"ms":45000.0,"refused":false,"bytes":200}',
+        'sorite-dev-mcp call {"tool":"open_for_analysis","path":"a.rs","wait":true,"ms":9000.0,"refused":false,"bytes":200}',
+        'sorite-dev-mcp call {"tool":"references","path":"a.rs","wait":false,"ms":50.0,"refused":false,"bytes":300}',
+        'sorite-dev-mcp call {"tool":"open_for_analysis","path":"b.rs","wait":true,"ms":100.0,"refused":false,"bytes":200}',
+        'sorite-dev-mcp call {"tool":"references","path":"c.rs","wait":false,"ms":1.0,"refused":true,"bytes":80}',
+        "sorite-dev-mcp call {cut",
+    ]
+
+    def test_a_server_brought_up_for_nothing_is_counted(self):
+        got = bench.usage.semantic(self.LOG)
+        self.assertEqual(got["calls"], 6)
+        self.assertEqual(got["refused"], 1)
+        self.assertEqual((got["opened_for_analysis"], got["open_calls"], got["opens_without_use"]), (2, 3, 1))
+        self.assertEqual(got["provider_wait_ms"], 54100.0)
+        self.assertEqual(got["answer_bytes"], 1080)
+
+    def test_correct_trials_stand_apart_and_unknown_is_not_zero(self):
+        good = recorded("t", 1, "sorite") | {"sorite_semantic": bench.usage.semantic(self.LOG)}
+        bad = recorded("t", 2, "sorite", correct=False) | {"sorite_semantic": None}
+        got = bench.stats.semantic([good, bad])
+        self.assertEqual(got["correct"]["provider_wait_ms"]["median"], 54100.0)
+        self.assertEqual(got["other"]["trials"], 1)
+        self.assertEqual(got["other"]["provider_wait_ms"], {"known": 0, "unknown": 1})
+
+
 def recorded(task, repetition, arm, correct=True, seconds=10.0, cost=0.1, ended="exited", **agent):
     return {
         "task": task, "repetition": repetition, "arm": arm, "transport": "mcp",

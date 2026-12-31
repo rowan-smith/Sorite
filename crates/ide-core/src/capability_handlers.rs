@@ -184,7 +184,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.search_text",
-            description: "Search workspace files for literal text, in all of the workspace or below `folder`.",
+            description: "Search workspace files for literal text, in all of the workspace or below `folder`. Fast, and starts no language server. It matches text, not meaning: a same-named symbol matches too. Says when files were left out.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -206,7 +206,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.open_for_analysis",
-            description: "Open a file for analysis without an editor tab, so definitions, references, outline and diagnostics can answer about it. Uses the language server the editor uses. With `wait`, answers once that server has read the project. `release` gives the file up; it is also given up when your run ends or it is not used for a while. A few files at a time.",
+            description: "Open a file for analysis without an editor tab, so definitions, references and diagnostics can answer about it. Uses the language server the editor uses and starts it if needed, which can take minutes in a large project: worth it when the answer must be right by meaning. For names, text and outlines use sorite.indexed_symbols, sorite.search_text and sorite.outline instead. With `wait`, answers once that server has read the project. `release` gives the file up; it is also given up when your run ends or it is not used for a while. A few files at a time.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -229,7 +229,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.definitions",
-            description: "Find the definition of the symbol at a position, from the language server. The file must be open: in the editor, or with sorite.open_for_analysis.",
+            description: "Find the definition of the symbol at a position, by meaning, from the language server. Where a name is declared, sorite.indexed_symbols says without one. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position.clone(),
             output: "definition locations as path:line:column and the source line.",
             class: AccessClass::Query(Sensitivity::Content),
@@ -243,7 +243,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.references",
-            description: "Find references to the symbol at a position, from the language server. Covers the project that server loaded: a separate workspace or build elsewhere in the folder is not searched. The file must be open: in the editor, or with sorite.open_for_analysis.",
+            description: "Find references to the symbol at a position, by meaning, from the language server; the answer says whether it is authoritative or incomplete. Covers the project that server loaded: a separate workspace or build elsewhere in the folder is not searched. The file must be open: in the editor, or with sorite.open_for_analysis.",
             input_schema: position,
             output: "reference locations as path:line:column and the source line.",
             class: AccessClass::Query(Sensitivity::Content),
@@ -275,7 +275,7 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.project_info",
-            description: "The discovered projects, their targets and the configured tasks with their ids. In a large workspace ask with `summary` first (one line a project), then with `project`: an id for all of it, or a path for the package there. After changing a project file, ask with `wait`: the project files are then read again first.",
+            description: "The discovered projects, their targets and the configured tasks with their ids. Start here: `summary` gives one line a project and what each language server is doing (inactive, starting, indexing, ready), and starts none. Then ask with `project`: an id for all of it, or a path for the package there. After changing a project file, ask with `wait`: the project files are then read again first.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -405,7 +405,7 @@ fn queries() -> Vec<Capability> {
     vec![
         query(Tool {
             id: "sorite.outline",
-            description: "The outline (symbols and their nesting) of an open document (in the editor, or with sorite.open_for_analysis).",
+            description: "The outline of a file: its symbols, their kinds and lines. The file need not be open. Without a ready language server it comes from the file's syntax, at once, and says so.",
             input_schema: path.clone(),
             output: "symbols with kind and line, indented by nesting.",
             class: AccessClass::Query(Sensitivity::Structure),
@@ -419,7 +419,7 @@ fn queries() -> Vec<Capability> {
         }),
         query(Tool {
             id: "sorite.workspace_symbols",
-            description: "Symbols matching a query, from the running language servers. A search the person starts replaces it.",
+            description: "Symbols matching a query, from the running language servers; sorite.indexed_symbols answers without them. A search the person starts replaces it.",
             input_schema: json!({
                 "type": "object",
                 "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},

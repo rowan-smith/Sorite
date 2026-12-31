@@ -970,6 +970,14 @@ impl Ide {
         })
     }
 
+    /// The grammar that finds declarations in files ending in `extension`.
+    pub(crate) fn declaration_grammar(&self, extension: &str) -> Option<ide_languages::GrammarId> {
+        let wanted = extension.to_ascii_lowercase();
+        declarations::grammar_extensions(self.languages())
+            .into_iter()
+            .find_map(|(e, g)| (e == wanted).then_some(g))
+    }
+
     /// A reader over the open store with this session's unsaved buffers
     /// laid over it; `None` until the coordinator runs.
     pub fn index_reader(&self) -> Option<IndexReader> {

@@ -504,6 +504,12 @@ def trial(args: argparse.Namespace, doc: dict) -> dict:
     } | result
     if args.arm == "sorite":
         record["transport"] = "mcp"
+        # Only a container keeps the adapter's log; unknown is not zero.
+        seen = out / "adapter.log"
+        record["sorite_semantic"] = None
+        if seen.exists():
+            with open(seen, errors="replace") as f:
+                record["sorite_semantic"] = usage.semantic(f)
         # Every trial starts its own Sorite: with an empty index, or with
         # what an instance before it left for this workspace.
         record["sorite_start"] = args.start

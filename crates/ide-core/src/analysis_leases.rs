@@ -112,9 +112,39 @@ pub struct LeaseInfo {
     pub analysis_only: bool,
 }
 
+/// What a language server is doing, in one word for a caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticPhase {
+    /// It could answer and has not been started.
+    Inactive,
+    Starting,
+    /// It runs and still reads the project: answers may leave things out.
+    Indexing,
+    /// It has read the project it loaded.
+    Ready,
+    /// It answers and does not say how much it has read.
+    Unverified,
+    /// It will not answer: none is configured, it is off or it failed.
+    Unavailable,
+}
+
+impl SemanticPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inactive => "inactive",
+            Self::Starting => "starting",
+            Self::Indexing => "indexing",
+            Self::Ready => "ready",
+            Self::Unverified => "answering, completeness unknown",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
 /// Where a leased file's analysis stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisState {
+    pub phase: SemanticPhase,
     /// Nothing more is expected to change by waiting.
     pub settled: bool,
     /// For the caller: what answers, and how far it can be relied on.
@@ -122,15 +152,17 @@ pub struct AnalysisState {
 }
 
 impl AnalysisState {
-    fn settled(text: impl Into<String>) -> Self {
+    fn settled(phase: SemanticPhase, text: impl Into<String>) -> Self {
         Self {
+            phase,
             settled: true,
             text: text.into(),
         }
     }
 
-    fn waiting(text: impl Into<String>) -> Self {
+    fn waiting(phase: SemanticPhase, text: impl Into<String>) -> Self {
         Self {
+            phase,
             settled: false,
             text: text.into(),
         }
@@ -549,44 +581,70 @@ impl Ide {
         let status = self.language_status(id);
         let language = &status.language;
         match status.semantic {
-            SemanticStatus::NoServer => AnalysisState::settled(format!(
-                "no language server is configured for {language}: definitions and references are not available"
-            )),
-            SemanticStatus::DisabledByProfile { server } => {
-                AnalysisState::settled(format!("{server} is off in the current profile"))
-            }
-            SemanticStatus::LargeDocument { server } => {
-                AnalysisState::settled(format!("the file is too large for {server}"))
-            }
-            SemanticStatus::OutsideWorkspace => {
-                AnalysisState::settled("the file is outside the open folders")
-            }
-            SemanticStatus::RestrictedWorkspace { server } => {
-                AnalysisState::settled(format!("{server} does not run: the folder is not trusted"))
-            }
+            SemanticStatus::NoServer => AnalysisState::settled(
+                SemanticPhase::Unavailable,
+                format!(
+                    "no language server is configured for {language}: definitions and references are not available"
+                ),
+            ),
+            SemanticStatus::DisabledByProfile { server } => AnalysisState::settled(
+                SemanticPhase::Unavailable,
+                format!("{server} is off in the current profile"),
+            ),
+            SemanticStatus::LargeDocument { server } => AnalysisState::settled(
+                SemanticPhase::Unavailable,
+                format!("the file is too large for {server}"),
+            ),
+            SemanticStatus::OutsideWorkspace => AnalysisState::settled(
+                SemanticPhase::Unavailable,
+                "the file is outside the open folders",
+            ),
+            SemanticStatus::RestrictedWorkspace { server } => AnalysisState::settled(
+                SemanticPhase::Unavailable,
+                format!("{server} does not run: the folder is not trusted"),
+            ),
             SemanticStatus::Service { server, state, .. } => match state {
                 ServiceState::Running => match self.document_readiness(id).map(|r| r.state) {
-                    Some(Readiness::Ready) => AnalysisState::settled(format!("{server} is ready")),
-                    Some(Readiness::Loading(doing)) => AnalysisState::waiting(format!(
-                        "{server} is still loading ({doing}): answers may leave things out"
-                    )),
-                    Some(Readiness::Unverified(why)) => AnalysisState::settled(format!(
-                        "{server} answers, but Sorite cannot tell whether it has read the whole project ({why})"
-                    )),
-                    None => AnalysisState::waiting(format!("{server} is starting")),
+                    Some(Readiness::Ready) => {
+                        AnalysisState::settled(SemanticPhase::Ready, format!("{server} is ready"))
+                    }
+                    Some(Readiness::Loading(doing)) => AnalysisState::waiting(
+                        SemanticPhase::Indexing,
+                        format!(
+                            "{server} is still loading ({doing}): answers may leave things out"
+                        ),
+                    ),
+                    Some(Readiness::Unverified(why)) => AnalysisState::settled(
+                        SemanticPhase::Unverified,
+                        format!(
+                            "{server} answers, but Sorite cannot tell whether it has read the whole project ({why})"
+                        ),
+                    ),
+                    None => AnalysisState::waiting(
+                        SemanticPhase::Starting,
+                        format!("{server} is starting"),
+                    ),
                 },
-                ServiceState::Starting => AnalysisState::waiting(format!("{server} is starting")),
-                ServiceState::Crashed { message } => {
-                    AnalysisState::waiting(format!("{server} crashed and will restart ({message})"))
+                ServiceState::Starting => {
+                    AnalysisState::waiting(SemanticPhase::Starting, format!("{server} is starting"))
                 }
-                ServiceState::Failed { message } => {
-                    AnalysisState::settled(format!("{server} stopped: {message}"))
-                }
+                ServiceState::Crashed { message } => AnalysisState::waiting(
+                    SemanticPhase::Starting,
+                    format!("{server} crashed and will restart ({message})"),
+                ),
+                ServiceState::Failed { message } => AnalysisState::settled(
+                    SemanticPhase::Unavailable,
+                    format!("{server} stopped: {message}"),
+                ),
                 // Attached once discovery names the project's root.
-                _ if matches!(self.projects, ProjectsState::Discovering) => {
-                    AnalysisState::waiting("the projects are still being discovered")
-                }
-                _ => AnalysisState::settled(format!("{server} is not running")),
+                _ if matches!(self.projects, ProjectsState::Discovering) => AnalysisState::waiting(
+                    SemanticPhase::Starting,
+                    "the projects are still being discovered",
+                ),
+                _ => AnalysisState::settled(
+                    SemanticPhase::Inactive,
+                    format!("{server} is not running"),
+                ),
             },
         }
     }

@@ -108,6 +108,7 @@ An agent that cannot use MCP runs one shell command at a time and should read an
 ```sh
 tools/dev-mcp/dogfood.py start /tmp/sorite-self --trust     # copy the tracked files, start
 tools/dev-mcp/dogfood.py ask /tmp/sorite-self list
+tools/dev-mcp/dogfood.py ask /tmp/sorite-self call project_info '{"summary":true}'
 tools/dev-mcp/dogfood.py ask /tmp/sorite-self call indexed_symbols '{"query":"Tokens"}'
 tools/dev-mcp/dogfood.py ask /tmp/sorite-self call open_for_analysis '{"path":"crates/ide-core/src/theme.rs","wait":true}'
 tools/dev-mcp/dogfood.py sync /tmp/sorite-self              # after you edited the checkout
@@ -148,5 +149,7 @@ With a desktop session, call the adapter directly instead of through `xvfb-run`.
 **Sharing one folder with the agent.** A benchmark trial needs the agent and Sorite to work on the same files. Its runner makes a disposable folder outside any checkout, writes `sorite-trial/1 <name>` into `.sorite-dogfood-fixture` there, and starts the adapter with `--workspace <folder> --trial <name>` instead of `--fixture`. Sorite then answers about what the agent has just written. The runner keeps the folder and removes it. With `--caches <folder>`, a second folder of the runner's, Sorite's index and its language servers' build output stay there for the next instance on the same workspace. `tools/agent-bench` does this for you.
 
 **Asking about projects.** In a large workspace ask `project_info` with `"summary": true` first, one line for each project, then with `"project"`: an id, or any path in the project.
+
+**Which tool first.** The cheapest one that can answer: project summary, indexes, outline, and a language server when the answer must be right by meaning ([the order and why](../architecture/ai.md#cheapest-source)).
 
 **After changing files yourself.** Ask with `"wait": true`: `project_info` then reads the project files again, and `diagnostics` answers once the language server and its check (`cargo check` for Rust) have seen the current text.

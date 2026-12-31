@@ -39,7 +39,7 @@ fn search(s: &mut ToolSession<'_>, id: u64, query: &Value) -> ToolOutput {
     let (def, input) = registry
         .parse(&ToolCall {
             id: format!("c{id}"),
-            name: "search_text".into(),
+            name: "sorite__search_text__v1".into(),
             arguments: query.clone(),
         })
         .expect("the search tool");

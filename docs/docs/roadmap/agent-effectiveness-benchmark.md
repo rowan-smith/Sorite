@@ -37,6 +37,7 @@ Taken from the existing dogfooding corpus (`tools/perf/corpus.py`, the CI and fu
 | File reads, context retrieval, tool calls | Agent transcripts; Sorite's agent audit records (AG-009 evidence) in the Sorite arm |
 | Failed attempts and human interventions | Transcripts; any intervention ends the trial as assisted |
 | Capability utilisation | Which Sorite capabilities were called, how often, and whether their results were used |
+| Use of language servers, in the Sorite arm | The adapter's log of its calls: files opened for analysis, those about which no answer by meaning followed (an unnecessary start or wait), time spent waiting for a server, refusals, bytes of answers. Correct and other trials apart; unknown outside a container |
 | Process-tree memory and CPU | The existing perf harness sampler (`sorite-perf` process-tree PSS and CPU), for both arms, including language servers |
 
 ## Two layers

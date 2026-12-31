@@ -78,6 +78,54 @@ impl Ide {
         self.services.semantic_readiness(key)
     }
 
+    /// The ready epoch of document `id`'s server; `None` while it has not
+    /// read its project, or never says so.
+    pub(crate) fn ready_epoch_of(&self, id: crate::documents::DocumentId) -> Option<u64> {
+        let now = self.document_readiness(id)?;
+        now.state.is_ready().then_some(now.epoch)
+    }
+
+    /// What each language server is doing, and which of those configured
+    /// for `languages` have not been started. None is started for this.
+    pub(crate) fn servers_text(&self, languages: &std::collections::BTreeSet<String>) -> String {
+        use crate::analysis_leases::SemanticPhase as Phase;
+        use ide_languages::lsp::ServiceState;
+        let mut parts = std::collections::BTreeSet::new();
+        for language in self.languages().iter() {
+            let Some(server) = language.server.as_ref() else {
+                continue;
+            };
+            let mut any = false;
+            for s in self.services.statuses() {
+                if s.key.server_id != server.id {
+                    continue;
+                }
+                let phase = match s.state {
+                    ServiceState::Running => match self.services.semantic_readiness(&s.key) {
+                        Some(r) => match r.state {
+                            Readiness::Ready => Phase::Ready,
+                            Readiness::Loading(_) => Phase::Indexing,
+                            Readiness::Unverified(_) => Phase::Unverified,
+                        },
+                        None => Phase::Starting,
+                    },
+                    ServiceState::Starting | ServiceState::Crashed { .. } => Phase::Starting,
+                    ServiceState::Failed { .. } => Phase::Unavailable,
+                    ServiceState::Stopping | ServiceState::Stopped => Phase::Inactive,
+                };
+                any = true;
+                parts.insert(format!("{} {}", server.id, phase.label()));
+            }
+            if !any
+                && languages.contains(&language.id.to_string())
+                && self.profile.languages.allows(&server.id)
+            {
+                parts.insert(format!("{} {}", server.id, Phase::Inactive.label()));
+            }
+        }
+        parts.into_iter().collect::<Vec<_>>().join("; ")
+    }
+
     /// The ready epoch of the server at `key`, or why `what` cannot be
     /// planned with it now.
     pub(crate) fn refactoring_ready(&self, key: &ServiceKey, what: &str) -> Result<u64, String> {

@@ -980,6 +980,14 @@ impl Ide {
         if model.truncated {
             out.push_str("(the workspace listing was truncated)\n");
         }
+        let languages = model
+            .projects
+            .iter()
+            .map(|p| p.descriptor.language.to_string());
+        let servers = self.servers_text(&languages.collect());
+        if !servers.is_empty() {
+            let _ = writeln!(out, "Language servers: {servers}");
+        }
         out
     }
 
