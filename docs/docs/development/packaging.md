@@ -13,7 +13,8 @@ How CI turns a release build into a development archive, what makes it reproduci
 | `sorite-web` / `sorite-native` (`.exe` on Windows) | The release binary, built by `tools/packaging/release_build.py`: without debug information and without the folders it was built in |
 | `README-EXPERIMENTAL.md` | Run, check and platform notes |
 | `LICENSE` | AGPL-3.0-or-later |
-| `THIRD_PARTY_NOTICES.md` | Every third-party crate (and, for the WebView, npm package) the binary contains, plus the 20 bundled third-party JSON schemas with source, licence and digest |
+| `THIRD_PARTY_NOTICES.md` | Every third-party crate (and, for the WebView, npm package) the binary contains, the texts of their licences, plus the 20 bundled third-party JSON schemas with source, licence and digest |
+| `SBOM.cdx.json` (native) | [What the programs are made of](#sbom), for tools that look up advisories |
 | `BUILD-INFO.json` | Commit, target, `signed: false`, smoke-test result, SHA-256 of each program, and the rebuild inputs below |
 
 Beside it: `<archive>.sha256`, and an archive that ends in `-symbols` with what turns [addresses into lines](#crash-traces). Scripts: `apps/desktop-web/scripts/package_dev_build.py`, `tools/native-frontend/package_dev_build.py`, both through `tools/packaging/devarchive.py`.
@@ -67,6 +68,17 @@ python3 tools/packaging/release_build.py trace --symbols symbols/sorite.debug cr
 
 CI does this for every development build before it is uploaded (`check`). It needs `llvm-symbolizer` or `addr2line`.
 
+## Bill of materials {#sbom}
+
+`tools/packaging/sbom.py` lists every crate the native programs contain, in the format CycloneDX 1.6: version, licence, address, the SHA-256 from `Cargo.lock`, and which crate needs which. The JSON schemas inside Sorite are listed too. It reads the lockfile and Cargo's metadata, and builds and sends nothing. The same commit gives the same bytes.
+
+```bash
+python3 tools/packaging/sbom.py write --target x86_64-unknown-linux-gnu --preview-host --out sbom.json
+python3 tools/packaging/sbom.py check sbom.json
+```
+
+`devarchive.py verify` runs the same check on the one in an archive: each part has a licence and a hash, and each need is listed.
+
 ## Rebuild an archive
 
 1. Check out the commit in `BUILD-INFO.json` and install the toolchain in `reproducibility.rust_toolchain_file`.
@@ -102,7 +114,7 @@ Each step after "now" needs an explicit owner decision under ADR 0029. Nothing i
 |---|---|
 | First version | `0.1.0-alpha.1` (approved) |
 | Channels | `dev` (CI artifacts), `preview` (each build owner-approved) (approved) |
-| Installers | Deferred to P4H-015 (MSI, DMG, AppImage or tarball to assess) |
+| Installers | [Proposed in ADR 0120](../adr/0120-distribution-architecture.md), waiting for the owner |
 | Signing and notarisation | Deferred to Phase 4H; needs certificates and an owner-held process |
 | Update notifications, crash reporting | Explicit opt-in only; no auto-update or telemetry by default |
 

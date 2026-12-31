@@ -38,7 +38,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | 3 | Memory allocator evaluation (approved experiment) | P4H-006 |
 | 4 | Adaptive editor view lifecycle (approved) | P4H-007 |
 | 5 | Binary size (approved) | P4H-012 ([done](./phase-4h-validation.md#p4h-012)) |
-| 6 | Production installers, signing, distribution (deferred; design only) | P4H-015 |
+| 6 | Production installers, signing, distribution (deferred; design only) | P4H-015 ([done](./phase-4h-validation.md#p4h-015)) |
 | 7 | Rendering architecture reassessment (conditional; assessment only) | P4H-016 |
 | 8 | Full IDE performance assessment | P4H-001, P4H-017 |
 | 9 | Native hardware benchmarking | P4H-003 |
@@ -63,7 +63,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | P4H-012 ([done](./phase-4h-validation.md#p4h-012)) | Binary and archive size | P2 | Reduce executable, archive and distribution size on all platforms without harming runtime performance or the ability to symbolicate crashes. |
 | P4H-013 ([done](./phase-4h-validation.md#p4h-013)) | Security hardening of outstanding limitations | P0 | Close or explicitly accept the outstanding security limitations in version control, trust, process isolation and credential handling. |
 | P4H-014 ([done](./phase-4h-validation.md#p4h-014)) | Reliability and data integrity under stress **(checkpoint)** | P0 | Prove recovery and data integrity under long sessions and faults with the optimised build. |
-| P4H-015 | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |
+| P4H-015 ([done](./phase-4h-validation.md#p4h-015)) | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |
 | P4H-016 | Evidence-based rendering architecture reassessment | P2 (assessment only) | Reassess the rendering architecture from Phase 4H evidence and give a recommendation, without starting any migration. |
 | P4H-019 | Reliability follow-ups ([from the acceptance of P4H-014](./phase-4h-validation.md#p4h-014-required)) | P1 | Explain the rise of memory on Windows, run the long window sessions on all systems, and keep them as regression tests. |
 | P4H-017 | Full performance assessment and Phase 4H acceptance **(checkpoint)** | P0 | Produce the comprehensive performance assessment and stop for owner review. |

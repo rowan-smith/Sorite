@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/packaging"))
 import devarchive  # noqa: E402
+import sbom  # noqa: E402
 PACKAGE = "sorite-desktop"
 HOST_PACKAGE = "sorite-preview-host"
 
@@ -86,19 +87,24 @@ def run(*cmd: str) -> str:
         return "unknown"
 
 
-def licence_policy():
-    """The licence policy check of the WebView notices (deny.toml)."""
+def web_notices():
+    """The WebView's notices script: licence policy (deny.toml) and texts."""
     spec = importlib.util.spec_from_file_location(
         "web_notices", ROOT / "apps/desktop-web/scripts/notices.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def licence_policy():
+    module = web_notices()
     allowed, exceptions = module.policy()
     return lambda name, expr: module.satisfied(expr, allowed | exceptions.get(name, set()))
 
 
 def linked(target: str, manifest: Path, package: str) -> set:
-    """(name, version, licence, source) of every third-party crate `package`
-    links on `target`."""
+    """(name, version, licence, source, folder, authors) of every
+    third-party crate `package` links on `target`."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target,
          "--manifest-path", str(manifest)],
@@ -119,7 +125,8 @@ def linked(target: str, manifest: Path, package: str) -> set:
             if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
     return {(packages[p]["name"], packages[p]["version"], packages[p].get("license") or "see crate",
-             packages[p].get("repository") or "") for p in seen
+             packages[p].get("repository") or "", str(Path(packages[p]["manifest_path"]).parent),
+             ", ".join(a.split(" <")[0] for a in packages[p].get("authors") or [])) for p in seen
             if p not in first_party and not packages[p]["name"].startswith("ide-")}
 
 
@@ -137,14 +144,41 @@ def notices(target: str, preview_host: bool) -> str:
         what = "The native workbench and its preview host link"
     rows = sorted(found)
     allowed = licence_policy()
-    bad = [f"{n} {v}: {lic}" for n, v, lic, _ in rows if lic == "see crate" or not allowed(n, lic)]
+    bad = [f"{n} {v}: {lic}" for n, v, lic, *_ in rows if lic == "see crate" or not allowed(n, lic)]
     if bad:
         raise SystemExit("licences outside the policy (deny.toml):\n  " + "\n  ".join(bad))
     lines = ["# Third-party notices", "",
-             f"{what} these {len(rows)} crates. Their licence texts are in each crate's source.",
+             f"{what} these {len(rows)} crates. The [texts of their licences](#licence-texts) follow.",
              "", "| Crate | Version | Licence | Source |", "|---|---|---|---|"]
-    lines += [f"| {n} | {v} | {lic} | {repo} |" for n, v, lic, repo in rows]
-    return "\n".join(lines) + "\n" + devarchive.bundled_data_notices()
+    lines += [f"| {n} | {v} | {lic} | {repo} |" for n, v, lic, repo, *_ in rows]
+    return "\n".join(lines) + "\n" + devarchive.bundled_data_notices() + licence_texts(rows)
+
+
+def licence_texts(rows: list) -> str:
+    """The licence files of each crate, each text once. Many licences ask
+    that their text and copyright line go with the program. A crate without
+    such a file is named with its authors."""
+    files = web_notices().license_files
+    texts: dict[str, tuple[str, list]] = {}
+    without = []
+    for name, version, licence, _, folder, authors in rows:
+        folder = Path(folder)
+        # Fonts carry theirs beside them, under names of their own.
+        found = files(folder) + sorted((folder / "fonts").glob("*.txt"))
+        if not found:
+            without.append(f"| {name} | {version} | {licence} | {authors} |")
+        for f in found:
+            body = f.read_text(encoding="utf-8", errors="replace").strip()
+            if body:
+                texts.setdefault(" ".join(body.split()), (body, []))[1].append(f"{name} {version}")
+    lines = ["", "## Licence texts {#licence-texts}", ""]
+    for body, users in sorted(texts.values(), key=lambda t: t[1]):
+        lines += [f"### {', '.join(sorted(set(users)))}", "", "```text", body.replace("```", "'''"), "```", ""]
+    if without:
+        lines += ["### Crates that come without a licence file", "",
+                  "The licence each of them names is among the texts above.", "",
+                  "| Crate | Version | Licence | Authors |", "|---|---|---|---|", *without, ""]
+    return "\n".join(lines) + "\n"
 
 
 def add_kit(root: Path, perf: str, fake_lsp: str, windows: bool) -> list[str]:
@@ -221,6 +255,8 @@ def main() -> int:
         (root / "README-EXPERIMENTAL.md").write_text(README, encoding="utf-8")
         shutil.copy2(ROOT / "LICENSE", root / "LICENSE")
         (root / "THIRD_PARTY_NOTICES.md").write_text(notices(a.target, bool(a.preview_host)), encoding="utf-8")
+        programs = sbom.PROGRAMS + ([sbom.PREVIEW_HOST] if a.preview_host else [])
+        sbom.write(sbom.make(a.target, programs), root / "SBOM.cdx.json")
         (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         executables = [exe]
         if a.preview_host:

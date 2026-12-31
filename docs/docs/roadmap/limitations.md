@@ -130,7 +130,7 @@ Seen in the native app while taking the documentation's screenshots; not yet fix
 - On macOS, Next and Previous Editor are bound to ⌘⇥ and ⌘⇧⇥, which the system's app switcher takes first.
 - In the narrow HTTP Requests panel, the response's Preview tab is partly hidden behind Copy and Export.
 - In the Version Control window, the "Refreshing the status…" note appears above the change list and moves the rows down while a refresh runs, so a click aimed at a row can land beside it. Found by a test race in CI run 50169233574; a fixed place for the note is a follow-up.
-- On a Linux host without `libxkbcommon-x11`, the native build prints a raw Rust panic before its own message that a system graphics library is missing (independent review A-6; packaging follow-up in Phase 4H).
+- Development builds for Linux need glibc 2.39 (Ubuntu 24.04 or as new). On Debian 12, Ubuntu 22.04 and RHEL 9 they do not start ([ADR 0120](../adr/0120-distribution-architecture.md#linux)).
 
 ## Tasks and terminal
 

@@ -4,9 +4,9 @@ title: Common problems
 
 # Common problems
 
-## The app panics with `xkbcommon` or a GL error at startup
+## The app says a system graphics library is missing
 
-A runtime library is missing; see [prerequisites](./prerequisites.md#linux-system-libraries). In headless environments run under `xvfb-run`; Mesa's software renderer works but uses more memory and CPU than a GPU driver.
+It names the packages to install; see [prerequisites](./prerequisites.md#linux-system-libraries). In headless environments run under `xvfb-run`; Mesa's software renderer works but uses more memory and CPU than a GPU driver.
 
 ## The status bar says "Semantic: rust-analyzer off (restricted)"
 

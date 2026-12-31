@@ -84,9 +84,9 @@ def reproducibility(lockfiles: list[Path], programs: list[Path]) -> dict:
     }
 
 
-def bundled_data_notices() -> str:
-    """A notices section for the third-party schemas compiled into Sorite
-    (crates/ide-schemas/src/bundled.rs: name, source, licence, digest)."""
+def bundled_schemas() -> list[tuple[str, str, str, str]]:
+    """(name, licence, source, SHA-256) of each third-party schema compiled
+    into Sorite (crates/ide-schemas/src/bundled.rs)."""
     import re
     text = (REPO / "crates/ide-schemas/src/bundled.rs").read_text(encoding="utf-8")
     consts = dict(re.findall(r'const (\w+): &str = "([^"]+)";', text))
@@ -97,10 +97,16 @@ def bundled_data_notices() -> str:
         rows.append((name, consts.get(licence, licence.strip('"')), source, sha))
     if not rows:
         raise SystemExit("no bundled schemas found in crates/ide-schemas/src/bundled.rs")
+    return sorted(rows)
+
+
+def bundled_data_notices() -> str:
+    """A notices section for [`bundled_schemas`]."""
+    rows = bundled_schemas()
     lines = ["", "## Bundled data", "",
              f"Sorite includes these {len(rows)} third-party JSON schemas, unmodified apart from minification.",
              "", "| Schema | Licence | Source | SHA-256 of the upstream file |", "|---|---|---|---|"]
-    lines += [f"| {n} | {lic} | {src} | `{sha}` |" for n, lic, src, sha in sorted(rows)]
+    lines += [f"| {n} | {lic} | {src} | `{sha}` |" for n, lic, src, sha in rows]
     return "\n".join(lines) + "\n"
 
 
@@ -210,6 +216,9 @@ def verify(archive: Path) -> list[str]:
     for required in REQUIRED:
         if not members.get(required):
             problems.append(f"{required} is missing or empty")
+    if members.get("SBOM.cdx.json"):
+        import sbom
+        problems += sbom.problems(json.loads(members["SBOM.cdx.json"]))
     raw = members.get("BUILD-INFO.json")
     if raw:
         info = json.loads(raw)

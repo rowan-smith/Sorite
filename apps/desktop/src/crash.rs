@@ -57,17 +57,25 @@ fn hint(message: &str) -> Option<&'static str> {
 pub(crate) fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Nothing went wrong in Sorite: no trace, and what to do comes first.
+        if let Some(hint) = hint(&info.to_string()) {
+            eprintln!("{hint}\n({})", reason(info));
+            return;
+        }
         default(info);
         let mut more = build_line();
         if !cfg!(debug_assertions) {
             let trace = std::backtrace::Backtrace::force_capture();
             let _ = write!(more, "\nCalls:{}", calls(&format!("{trace:#}")));
         }
-        if let Some(hint) = hint(&info.to_string()) {
-            let _ = write!(more, "\n\n{hint}");
-        }
         eprintln!("{more}");
     }));
+}
+
+/// The first line of what a panic says, without its place in the source.
+fn reason(info: &std::panic::PanicHookInfo<'_>) -> String {
+    let text = info.payload_as_str().unwrap_or("no reason was given");
+    text.lines().next().unwrap_or_default().to_owned()
 }
 
 /// `--check-crash-trace`: fail on purpose, two calls deep, so that a build

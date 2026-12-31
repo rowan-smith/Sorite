@@ -242,6 +242,14 @@ jobs:
         # Reports even when the suite above failed.
         if: ${{ !cancelled() && contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ') }}
         run: python3 tools/ci/agent_product.py
+      # Extended 52933477996 filled the disk here, after every test had
+      # passed. The test programs were run already.
+      - name: Make room for the window of the WSL experiment
+        if: ${{ !cancelled() && needs.plan.outputs.tier == 'extended' }}
+        run: |
+          df -h /
+          find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -size +10M -delete
+          df -h /
       - name: The window of the WSL experiment (P4-039A, in no product build)
         if: ${{ !cancelled() && needs.plan.outputs.tier == 'extended' && contains(format(' {0} ', env.PACKAGES), ' sorite-workspace-host ') }}
         run: |

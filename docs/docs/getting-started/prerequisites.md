@@ -37,7 +37,7 @@ Wayland sessions additionally need `libwayland-client0` and `libxkbcommon0` (usu
 
 :::tip
 
-If the app exits with a panic mentioning `xkbcommon`, the first library above is missing. The app prints this hint too.
+If one of these is missing, the app says so at start, names the packages and ends.
 
 :::
 

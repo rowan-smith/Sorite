@@ -1020,7 +1020,9 @@ What came up:
 - **After a write error the store takes nothing more** until it is opened again. The indexer went on reading files for nothing. It now stops, and the store is opened again.
 - **The measurement of 2026-12-28 compared with a session without the index by its default.** It now turns it off by itself.
 
-Not done: the free space of the disk is not read on Windows, which needs a system call without an approved exception; there the failed write is what stops indexing. Windows and macOS were compiled here, and are tested by the extended run.
+Not done: the free space of the disk is not read on Windows, which needs a system call without an approved exception; there the failed write is what stops indexing.
+
+CI, `3ce46042`: extended run [52933477996](https://github.com/rowan-smith/Sorite/actions/runs/52933477996). Every test passed on Windows and macOS, the first time this ran there. On Linux every test of the suite passed too, but **the job failed**: the disk was full while the window of the WSL experiment was being built, so its two checks did not run. The job now makes room before that step; not verified until the next extended run. Push run [52933456092](https://github.com/rowan-smith/Sorite/actions/runs/52933456092) passed.
 
 Two advisories came out while this was checked, RUSTSEC-2026-0740 (`zbus`) and RUSTSEC-2026-0741 (`zvariant`): one message on D-Bus can end the connection or use up memory. Both are fixed by a patch release, which every program Sorite builds now has (`zbus` 5.19.2, `zvariant` 5.15.2). No exception was needed.
 
@@ -1328,7 +1330,7 @@ The archives name the digest of each program. Two runners of CI: [below](#p4h-01
 | Optimising the whole program as one (`fat`) | not built | More than the 15 GB of the machine |
 | Joining equal functions (`--icf=all`) | 104 bytes smaller | Nothing to gain |
 | A build without AI | about 3 to 4 % smaller | 119 files refer to it; a second product to test for that |
-| `xz` instead of `gzip` | archive 25.2 MB | A third smaller. The development archives stay `gzip`, which every system opens; for [P4H-015](https://github.com/rowan-smith/Sorite/blob/main/next-impl/phase-4h/015-installers-updates-trust.md) |
+| `xz` instead of `gzip` | archive 25.2 MB | A third smaller. The development archives stay `gzip`, which every system opens; for [P4H-015](#p4h-015) |
 | Without the dictionaries for Thai, Khmer, Lao and Burmese | 3.1 MB smaller | Lines in these languages would break inside words |
 
 **What the program is made of**, as loaded: code 65.3 MB, constants 27.0, unwinding 7.1, relocations 2.2. The largest parts are the core (17.6 MB), the C# grammar (7.2), the window (6.6), the C++ grammar (3.4), extensions (3.4), line breaking (3.1), the TypeScript grammar (2.9). `tools/perf/size.py` prints this for a build. A grammar's table is read from disk only when a file of that language opens.
@@ -1573,3 +1575,41 @@ As it was asked:
 | 3 | Search index on by default ([measured](#p4h-009-text-index)): searches 4 to 5 times faster, for 1.1 to 1.6 times the size of the source on disk | On |
 
 Nothing below changes without a word from the owner, and nothing waits for it: language servers that load less ahead stay an experiment ([P4H-010](#p4h-010)); the readings of memory and battery on Windows and macOS stay missing ([P4H-009](#p4h-009-signals)); the [five requests of P4H-013](#p4h-013-owner).
+
+## P4H-015: how Sorite could be distributed {#p4h-015}
+
+2026-12-31. **Design only.** Nothing was signed, published, bought or registered, and no account or key exists. The result is [ADR 0120](../adr/0120-distribution-architecture.md) (proposed) with **eleven decisions for the owner**, each with a recommendation and its cost, and the draft page [Releasing](../development/releasing.md).
+
+**The answer in short:** an installer for one person on Windows, a signed and notarised app on macOS, `.deb` and an archive on Linux; about 220 to 400 USD a year for signatures; updates only as a signed notice the person turns on; no server for crash reports; no bundled tools except Sorite's own 34 KiB Roslyn extension.
+
+Found, and to be settled before a first release:
+
+| Finding | |
+|---|---|
+| **Builds for Linux need glibc 2.39.** They do not start on Debian 12, Ubuntu 22.04 and RHEL 9 | Read from the program's version table; now in [limitations](./limitations.md). Needs a build against an older system |
+| **The native archive named licences without their texts** | Corrected: 26 crates without a licence file of their own are named with their authors |
+| **Actions of others are named by a tag**, all 17 | A tag can be moved. To be pinned before a key is near CI |
+| **Free signing for open source does not fit** while Sorite keeps commercial licences open | SignPath Foundation excludes them |
+| **Azure Artifact Signing depends on the owner's country**: individuals only in the USA and Canada | The owner knows which applies |
+| **The Cyber Resilience Act** concerns Sorite as soon as it is sold | Needs legal advice first |
+
+Built as evidence that the design works:
+
+- **A bill of materials** in each native archive (CycloneDX 1.6). Linux with the preview host: 583 parts, 536 of them others'. It passes the format's own schema, two runs give the same bytes, and the same tool works for Windows and macOS targets. Checks: `tools/ci/test_sbom.py`.
+- **All licence texts** in the native notices, each once. The archive grows by about 0.1 MB.
+- **A missing system library is told plainly** (A-6). A release build started with the library hidden wrote only this, with status 101 and no list of addresses:
+
+  ```text
+  sorite: a system graphics library is missing. On Debian/Ubuntu install libxkbcommon-x11-0 libx11-6 libgl1 (see the Getting started documentation).
+  (Library libxkbcommon-x11.so could not be loaded.)
+  ```
+
+
+| Required | Where |
+|---|---|
+| Installers, signing, notarisation, formats, removal, updates and the way back, channels | ADR 0120 with options, costs and duties |
+| Crash reports and symbols | [ADR 0120](../adr/0120-distribution-architecture.md#crashes) |
+| Supply chain, notices, SBOM, checksums, verification | [ADR 0120](../adr/0120-distribution-architecture.md#origin), built where it needs no approval |
+| Bundled tools, offline packs, the Roslyn file | [ADR 0120](../adr/0120-distribution-architecture.md#tools) |
+
+Not verified: no installer was made, and no signature, notarisation, store or update was tried. Prices and rules come from the pages named in the ADR. Statements about law are not legal advice.

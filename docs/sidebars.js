@@ -169,6 +169,7 @@ module.exports = {
         'development/web-dev-builds',
         'development/wsl-experiment',
         'development/packaging',
+        'development/releasing',
         'performance',
         'development/dependencies',
         'development/external-tools',
