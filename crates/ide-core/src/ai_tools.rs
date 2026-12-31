@@ -1380,8 +1380,12 @@ impl FoundLocations {
         if let Some(why) = &self.partial {
             let _ = writeln!(content, "(incomplete: {why})");
         } else if self.complete {
-            content
-                .push_str("(authoritative: the language server had read the project it loaded)\n");
+            content.push_str(
+                "(authoritative as far as this language server goes: it had read the project it \
+                 loaded. Uses in macros, in features that are off and in other targets can be \
+                 missing)
+",
+            );
         }
         ToolOutput {
             content,

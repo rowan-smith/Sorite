@@ -1830,7 +1830,7 @@ In several sessions through the command line client, 90 to 130 s went into waiti
 |---|---|
 | `outline` needed the file open for analysis, so asking for it started a language server | It comes from Sorite's own parser when no ready server has the file, with unsaved text, and says so |
 | A server's state was a sentence, and only for a file already opened | One word: `inactive`, `starting`, `indexing`, `ready`, `answering, completeness unknown`, `unavailable`. `project_info` with `summary` lists each server without starting one |
-| A list of places said nothing when the server was ready, and nothing when a server never says how much it has read | `authoritative` only when the server had read its project from the question to the answer; else `incomplete` and why |
+| A list of places said nothing when the server was ready, and nothing when a server never says how much it has read | `authoritative` only when the server had read its project from the question to the answer, with what it can still miss; else `incomplete` and why |
 | Descriptions did not say what a tool costs | They name the cheaper tool and what it cannot answer. The adapter's instructions and the [dogfooding rules](../development/dogfooding.md) give the [order](../architecture/ai.md#cheapest-source) |
 
 It is a preference. Nothing refuses a question to a language server, and text matches are never given out as references. Waiting still uses the existing `wait` of a call. Which provider answers what has not changed.
@@ -1930,3 +1930,22 @@ Session 50, to answer a question left by the [Linux work](#p4h-019-glibc): what 
 
 One call was refused, for a field `regex` that the tool does not have; the answer named the fields it has. One tool was asked for under a wrong name. **What was missed:** a list of the declarations of one file. The descriptions named one, `outline`, that agents were not offered; [corrected](#p4h-019-cheap). No saving is claimed.
 
+## P4H-017: the whole phase, measured {#p4h-017}
+
+### Sorite's own answers and a language server's {#p4h-017-matched}
+
+The same questions about 23 declarations chosen at random in each of two projects, answered by Sorite's index, by its text search and by rust-analyzer, and held against **the compiler**: in a copy, one declaration is marked as deprecated, and rustc then names every use of it. [`matched_answers.py`](https://github.com/rowan-smith/Sorite/blob/main/tools/perf/matched_answers.py), development build, VM of [P4H-001](#p4h-001-conditions).
+
+| | ripgrep | axum |
+|---|---|---|
+| **Where is it declared?** Symbol index, no server | 23 of 23, 24 ms | 23 of 23, 25 ms |
+| **Where is it used?** rust-analyzer | 165 of 165, nothing wrong, 112 ms | 295 of 301, 264 ms |
+| of which first: until the server was ready | 7.7 s | 17.0 s |
+| **Where is it used?** By text, no server | 110 of 165, 896 other lines, 34 ms | 123 of 301, 530 other lines, 36 ms |
+| Text answers that said they were cut short | 4 of 23 | 4 of 23 |
+
+- **For where something is declared, the index is enough**: as right as the server, and there before it has started.
+- **For where something is used, text is no substitute.** Most of the other lines are other things of the same name; what is missing was cut off at the limit of the answer, which says so.
+- **rust-analyzer missed 6 uses in axum** although it was ready: 5 of `Body` (one in a macro, four in tests) and one method in a test. It also gave 59 lines with `Self`, which are right and which the compiler does not name, and 8 uses inside other macros, which the compiler leaves out. So "ready" is not "complete". Sorite's answer called itself authoritative without a reservation; it now names what can be missing.
+
+It is one language and two projects of moderate size. It says nothing about C#, for which [ADR 0108](../adr/0108-dotnet-intelligence-architecture.md) has its own comparison, nor about agents doing better work.

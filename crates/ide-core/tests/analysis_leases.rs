@@ -650,7 +650,7 @@ fn waiting_ends_when_the_server_is_ready_or_the_bound_is_reached() {
         )
         .unwrap();
     assert!(!whole.contains("incomplete"), "{whole}");
-    assert!(whole.contains("(authoritative:"), "{whole}");
+    assert!(whole.contains("(authoritative as far as"), "{whole}");
 }
 
 /// P4H-019, the owner's second correction: what Sorite can say from its own
