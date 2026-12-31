@@ -41,6 +41,8 @@ From the native frontend (ledger /docs/docs/roadmap/native-frontend-validation.m
 
 From Phase 3 (/docs/docs/roadmap/phase-3-acceptance.md, section "Owner and hardware checks deferred to the end of Phase 5"): physical-hardware performance and hardware counters; the physical Windows console check of the 2026-12-10 P0 fix; keychain, DPAPI and Secret Service unlock flows on physical machines; execution of the `x86_64-apple-darwin` build on Intel hardware. Real-tool runs on macOS and Windows (MV-3) stay a Phase 3 CI item, not part of this package.
 
+From P4H-014 (the owner, 2026-12-31): loss of power and sessions of a working day on physical machines (L1 and L2 in remaining-verification.md).
+
 From Phases 4, 4H and 5: any check those packages mark as needing physical hardware or the owner; each package links here instead of waiting.
 
 ## Functional requirements

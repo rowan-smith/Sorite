@@ -110,3 +110,8 @@ Include a separate EM-016 regression-disposition table: matched idle/large-file 
 
 - What a profiler or a counter collector adds to the program it watches, and what several shown monitor views cost.
 - What the catalogue of recommended extensions costs, and the memory of the agents' and skills' pages after they are closed.
+
+## From the owner's decisions of 2026-12-31
+
+- The text index, on by default since then (/docs/docs/roadmap/phase-4h-validation.md#p4h-009-default): cost of building it cold, search with it warm, processor time, size on disk, and how the editor answers meanwhile.
+- What P4H-019 found, and what of it is still open.

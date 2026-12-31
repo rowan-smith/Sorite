@@ -77,6 +77,8 @@ python3 tools/native-frontend/owner_results.py new --platform <windows|macos|lin
 | K1 | **Credential store unlock flows** | A (Credential Manager), B (Keychain), D (Secret Service) | Save a run-configuration secret and an AI key; lock the store (log out of the keyring, or lock the Keychain); restart Sorite and use the secret | Locked shows as locked (not unavailable) with a reason; unlocking lets the next use succeed; Windows refuses with a reason when the store fails, with no file fallback |
 | X1 | **Intel macOS execution (MV-5)** | C | `./sorite-native --version`, `./sorite-web --version`, then open a folder in each and type | Both print `Sorite 0.1.0 · Development build · <commit>`; both open a window and edit. Record "hardware" or "Rosetta" |
 | D1 | **Install, launch and first launch from the archive** | A, B, C, D | Unpack, start with an empty config folder (`SORITE_CONFIG_DIR`), go through first launch | First-launch dialog once; no missing-library or signing error except the documented quarantine step on macOS |
+| L1 | **Loss of power** (kept open when P4H-014 was accepted) | A, B, D | While Sorite saves a large file, writes its index and stores settings, cut the power (not a shutdown); start again; repeat ten times | Every saved file is the old or the new one, whole; settings, conversations and the recovery of unsaved text are there; a damaged index is made again and nothing else asks for help |
+| L2 | **A session of a working day** (kept open when P4H-014 was accepted) | A, B, D | Work for eight hours in the native build; note its memory each hour | Recorded with machine and figures; nothing hangs and memory comes to rest |
 
 ### Real tools on macOS and Windows (MV-3)
 

@@ -1273,6 +1273,23 @@ Reported 2026-12-29. **This is a stop for the owner.** Nothing here switches any
 
 ### Asked of the owner {#em-018-owner}
 
+**Answered on 2026-12-31: Stage D is accepted as built and tried out, and extensions with code stay off in every product build.** Building the containment for Windows and macOS is put off; the requirement stays.
+
+#### Before it is switched on anywhere {#em-018-gates}
+
+| # | Required | State |
+|---|---|---|
+| 1 | A qualified person outside the project reviews the host program, the containment, the sending of requests to capabilities, and the messages between the processes | Missing |
+| 2 | The same for the lifecycle and the limits of [EM-017](#em-017) | Missing |
+| 3 | Containment by the operating system, verified on the system in question | Linux: verified on a virtual machine. Windows, macOS: not built |
+| 4 | Documents about the kit for writing extensions and what its versions promise | Missing |
+| 5 | A review of who published a package, whether it is unchanged, where it came from and how it is distributed | Missing; assessed in P4H-015 |
+| 6 | The owner's approval for each operating system | Missing |
+
+Nothing else was approved: no exception for `unsafe` code, no signing, no execution in product builds. The experiment and the tests with hostile extensions stay in CI.
+
+As it was asked:
+
 1. **Is Stage D accepted as built, off everywhere?** Recommended.
 2. **Are AI reviewers enough before code runs on Linux in a product build?** Recommended: no. A person who knows sandboxes should look at the host program (`apps/extension-host`) first.
 3. **Work on the second layer for Windows and macOS?** Recommended: not now. Nothing waits for it.

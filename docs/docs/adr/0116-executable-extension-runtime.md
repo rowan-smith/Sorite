@@ -91,3 +91,7 @@ The owner chose the interpreter-first route of the [plan](../roadmap/extension-r
 **Not granted:** any new exception for `unsafe` code or licences. Wasmtime's licence was on the allow list all along; earlier pages were wrong and are corrected.
 
 **When Wasmtime is looked at again:** when real extensions are too slow in the interpreter. The comparison uses extensions that answer events, language tools and conversions of data, and several *different* ones active at once. Arithmetic loops alone decide nothing.
+
+## Owner decision (2026-12-31) {#owner-decision-2026-12-31}
+
+What was built ([EM-016B](../roadmap/extension-management-validation.md#em-016b), [EM-016C](../roadmap/extension-management-validation.md#em-016c), [EM-017](../roadmap/extension-management-validation.md#em-017)) is accepted **as an experiment, off in every product build**. The [six conditions](../roadmap/extension-management-validation.md#em-018-gates) for switching it on hold for each operating system by itself; one of them is a review by a qualified person outside the project. Containment on Windows and macOS is put off, not dropped. No new exception for `unsafe` code or licences was given.

@@ -982,7 +982,22 @@ It is off by default. With it on, a search was **slower** than one that reads ev
 - The build time includes the symbol index. What is left is mostly parsing for that.
 - **Free pages are given back** when a store is opened and they are more than half of what is used. It takes 0.3 s for the 78 MiB, once, before anyone reads. The third project's file stays below that. Test: `a_store_full_of_free_pages_shrinks_when_it_is_opened` (failed without it).
 - The figures above were taken with all files in the memory of the system. A first search after a start of the computer gains more; **that was not measured**.
-- **The setting stays off.** Turning it on for everyone changes a default of the product, so it is a question for the owner at the next stop. For it speaks a search four to five times as fast, against it 1.1 to 1.6 times the size of the source on disk.
+- **The setting stayed off** until the owner approved it on 2026-12-31 ([below](#p4h-009-default)). For it speaks a search four to five times as fast, against it 1.1 to 1.6 times the size of the source on disk.
+
+### On by default {#p4h-009-default}
+
+**Approved by the owner on 2026-12-31**, with an opt-out for everywhere and for one workspace, and these requirements:
+
+| # | Required |
+|---|---|
+| 1 | Trust, exclusions, the protection of files with secrets and the limits of what AI may see stay as they are |
+| 2 | A stale, incomplete, missing or damaged index never changes what a search finds |
+| 3 | The person's work comes first; the start is not later; background work is bounded and can be stopped |
+| 4 | The size is shown, and space can be given back on request |
+| 5 | Off stops the work and removes the text index, and leaves the other indexes |
+| 6 | A full disk or a failed write harms neither editing nor search |
+| 7 | Versions of the format, and a safe new build after damage or an incompatible change |
+| 8 | P4H-017 measures it: built cold, searched warm, processor time, size, and the editor meanwhile |
 
 ### Symbol search in very large projects {#p4h-009-symbols}
 
@@ -1500,7 +1515,29 @@ Extended run [52570328156](https://github.com/rowan-smith/Sorite/actions/runs/52
 
 ### Asked of the owner {#p4h-014-owner}
 
-**This is a stop for the owner**, together with [extension management](./extension-management-validation.md#em-018).
+**Answered on 2026-12-31.** P4H-014 is **accepted with the findings above still open**; P4H-015 to P4H-018 go on. It is not a claim that memory never grows or that every system is reliable in full.
+
+| Asked | The owner's answer |
+|---|---|
+| Accept P4H-014 and continue | Accepted, with the requirements below |
+| Extensions with code, off everywhere | Accepted as an experiment ([EM-018](./extension-management-validation.md#em-018-owner)) |
+| Search index on by default | Approved, with [requirements](#p4h-009-default) |
+
+#### What stays required {#p4h-014-required}
+
+| Requirement | Where |
+|---|---|
+| Find out why the core's memory rises on Windows, with measurements of allocations and of the heap that tell live memory from memory the allocator keeps | P4H-019 |
+| Window sessions of hours on Windows and on macOS | P4H-019 |
+| The whole eight hours on Linux again, with both corrections of the window | P4H-019 |
+| Keep what failed once and is unexplained, with its instruments ([list](#p4h-014-once)) | P4H-019, and every extended run |
+| Windows: Sorite ends abruptly while a program is being created paused | P4H-019 |
+| The long sessions become part of later regression testing | P4H-019 |
+| Physical machines and loss of power | [FINAL-000](../testing/remaining-verification.md) |
+
+The change impact analysis and language servers that load less ahead stay off; the owner said so again.
+
+As it was asked:
 
 | # | Question | Recommended |
 |---|---|---|
