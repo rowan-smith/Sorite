@@ -378,9 +378,15 @@ fn soak_round() -> VecDeque<Op> {
     for query in ["fn ", "value", "zz-no-match"] {
         ops.push_back(op(Action::Search(query), Until::SearchDone, Some("search")));
     }
+    // Windows has `cmd`: see the workload `terminal`.
+    let flood = if cfg!(windows) {
+        "type numbers.txt & echo flo^od-42\r"
+    } else {
+        "echo rea''dy; seq 1 100000; echo flood-$((40+2))\r"
+    };
     ops.push_back(op(Action::NewTerminal, Until::Drawn, None));
     ops.push_back(op(
-        Action::TerminalWrite("echo rea''dy; seq 1 100000; echo flood-$((40+2))\r"),
+        Action::TerminalWrite(flood),
         Until::TerminalShows("flood-42"),
         Some("terminal"),
     ));

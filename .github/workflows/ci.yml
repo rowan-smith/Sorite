@@ -83,7 +83,7 @@ permissions:
 # cold build finished. Pull request updates still cancel (CI speed-up, Dec
 # 2026; see docs/docs/testing/ci-strategy.md#ci-time).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}${{ inputs.long_sessions && inputs.long_sessions != 'none' && '-long' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -242,6 +242,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
+      # Extended 52971181795 filled the disk in the step after this one, when
+      # every test had passed. The test programs were run already.
+      - name: Make room for the product build
+        if: ${{ !cancelled() && needs.plan.outputs.tier == 'extended' }}
+        run: |
+          df -h /
+          find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -size +10M -delete
+          df -h /
       - name: Agentic debugging in a product build (ide-core without `testing`)
         # Run on its own: in the workspace run Cargo unifies features.
         # Reports even when the suite above failed.
