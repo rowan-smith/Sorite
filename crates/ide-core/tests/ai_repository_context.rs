@@ -418,7 +418,11 @@ fn index_tools_answer_from_existing_services_and_cancel_cleanly() {
     // While indexing waits, an answer says that it may be incomplete; a
     // name nobody has indexed yet is not said to be missing.
     s.ide.set_indexing_paused(true);
-    write(&f.root, "src/late.rs", "pub fn late_arrival() {}\n");
+    let more: String = (0..60)
+        .map(|n| format!("mod m{n} {{ pub fn late_arrival() {{}} }}\n"))
+        .collect();
+    let late = format!("pub fn late_arrival() {{}}\n{more}");
+    write(&f.root, "src/late.rs", &late);
     s.ide
         .prioritise_indexing(&f.root.join("src"), Priority::Background);
     until(s.ide, "the new file to be noticed", |i| {
@@ -448,6 +452,9 @@ fn index_tools_answer_from_existing_services_and_cancel_cleanly() {
     let text = ask(&mut s, 5);
     assert!(text.contains("late_arrival src/late.rs:1"), "{text}");
     assert!(!text.contains("still being built"), "{text}");
+    // It showed twelve of them and did not say so (P4H-019).
+    assert!(text.contains("(50 of 61 shown"), "{text}");
+    assert_eq!(text.matches("late_arrival ").count(), 50, "{text}");
 
     // Nothing computed yet: each says how to get it, and runs nothing.
     for (name, hint) in [

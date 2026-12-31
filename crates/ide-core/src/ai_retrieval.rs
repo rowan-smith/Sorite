@@ -275,6 +275,17 @@ impl Ide {
     /// The suggestions a [`ContextLookup`] found, once it has. Takes the
     /// answer: call again only after a new request.
     pub fn context_suggestions(&self, lookup: &ContextLookup) -> ContextSuggestions {
+        match self.declarations_found(lookup) {
+            ContextSuggestions::Ready(mut list) => {
+                list.truncate(MAX_SUGGESTIONS);
+                ContextSuggestions::Ready(list)
+            }
+            other => other,
+        }
+    }
+
+    /// As [`Self::context_suggestions`], with everything that was found.
+    pub(crate) fn declarations_found(&self, lookup: &ContextLookup) -> ContextSuggestions {
         if self.link_stamp() != lookup.stamp {
             return ContextSuggestions::Stale;
         }
@@ -359,7 +370,6 @@ impl Ide {
                 .then_with(|| a.shown.cmp(&b.shown))
                 .then(a.line.cmp(&b.line))
         });
-        out.truncate(MAX_SUGGESTIONS);
         out
     }
 }

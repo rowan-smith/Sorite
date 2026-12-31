@@ -447,7 +447,7 @@ fn queries() -> Vec<Capability> {
             }),
             output: "declarations as kind, name, container and path:line.",
             class: AccessClass::Query(Sensitivity::Structure),
-            limits: limits(KIB, 8 * KIB, 50, 10),
+            limits: limits(KIB, 8 * KIB, ai_tools::MAX_DECLARATIONS, 10),
             cost: CostHints {
                 may_block: false,
                 expected_bytes: 2 * KIB as u64,

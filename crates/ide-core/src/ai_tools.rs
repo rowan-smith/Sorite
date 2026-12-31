@@ -2323,13 +2323,16 @@ pub(crate) fn start_indexed_symbols(
     Ok(ToolStart::Pending)
 }
 
+/// Declarations `sorite.indexed_symbols` shows, at most.
+pub(crate) const MAX_DECLARATIONS: usize = 50;
+
 fn indexed_result(
     ide: &Ide,
     lookup: &crate::ai_retrieval::ContextLookup,
     settled: bool,
 ) -> Option<Result<ToolOutput, ToolError>> {
     use crate::ai_retrieval::ContextSuggestions;
-    let list = match ide.context_suggestions(lookup) {
+    let mut list = match ide.declarations_found(lookup) {
         ContextSuggestions::Pending => return None,
         ContextSuggestions::Ready(list) => list,
         ContextSuggestions::Stale => {
@@ -2342,6 +2345,8 @@ fn indexed_result(
             return Some(Err(ToolError::new(ToolErrorKind::Unavailable, e)));
         }
     };
+    let found = list.len();
+    list.truncate(MAX_DECLARATIONS);
     let mut text = String::from(
         "declarations from the symbol index (derived from syntax: names, not meanings)\n",
     );
@@ -2356,6 +2361,13 @@ fn indexed_result(
                 .map_or(String::new(), |c| format!(" in {c}")),
             d.shown,
             d.line
+        );
+    }
+    if found > list.len() {
+        let _ = writeln!(
+            text,
+            "({} of {found} shown; a more exact name finds fewer)",
+            list.len()
         );
     }
     if list.is_empty() {
@@ -2373,7 +2385,7 @@ fn indexed_result(
     Some(Ok(ToolOutput {
         content: text,
         items: list.len(),
-        truncated: list.len() >= crate::ai_retrieval::MAX_SUGGESTIONS,
+        truncated: found > list.len(),
         ..ToolOutput::default()
     }))
 }

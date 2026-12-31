@@ -1839,6 +1839,8 @@ It is a preference. Nothing refuses a question to a language server, and text ma
 
 **A fault of this correction, found by [session 50](#p4h-019-cli):** the descriptions sent agents to `outline`, which was a query of Sorite's own and offered to no agent. It is now a tool for agents inside and outside. It shows names, kinds and lines of a file that `read_range` may read, under the same sharing checks. The file asked about in session 50 took 107 ms and 1 KiB, without a language server. `descriptions_name_only_tools_that_are_offered` failed without it.
 
+**Another one, found by the [comparison](https://github.com/rowan-smith/Sorite/blob/main/tools/perf/matched_answers.py) for P4H-017:** `indexed_symbols` showed twelve declarations at most and did not say that there were more. In ripgrep `line_number` has more than that. It now shows up to 50, its limit all along, and then `(50 of 61 shown; …)`.
+
 Tests: `an_outline_and_the_project_summary_start_no_language_server`, `waiting_ends_when_the_server_is_ready_or_the_bound_is_reached`, `SemanticUse` in `tools/ci/test_agent_bench.py`.
 
 ### Linux from glibc 2.34 {#p4h-019-glibc}
