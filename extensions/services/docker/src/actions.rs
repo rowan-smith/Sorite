@@ -192,21 +192,27 @@ pub fn invoke(
         Err(other) => return Err(other),
     };
     let words = end.errors.join(" ");
-    let Ok(all) = now(to, &ids) else {
+    let Ok(mut all) = now(to, &ids) else {
         return Ok(uncertain(&format!(
             "the engine did not answer afterwards. {words}"
         )));
     };
-    let of = |id: &str| all.iter().find(|n| n.id == id);
     // After a complaint, one that is not running may never have started.
     let clean = end.code == Some(0) || !action.starts();
-    let worked = ids
-        .iter()
-        .filter(|id| {
-            let now = of(id);
-            (action.worked)(now) && (clean || now.is_some_and(|n| n.state != "exited"))
-        })
-        .count();
+    let worked = |all: &[Now], id: &str| {
+        let now = all.iter().find(|n| n.id == id);
+        (action.worked)(now) && (clean || now.is_some_and(|n| n.state != "exited"))
+    };
+    let behind: Vec<&str> = ids.iter().copied().filter(|id| !worked(&all, id)).collect();
+    // The engine's list follows a few milliseconds after the end of a
+    // command; what it says of one container does not wait for the list.
+    if !behind.is_empty()
+        && let Ok(seen) = inspect::now(to, &behind)
+    {
+        all.retain(|n| !behind.contains(&n.id.as_str()));
+        all.extend(seen);
+    }
+    let worked = ids.iter().filter(|id| worked(&all, id)).count();
     if worked == ids.len() && end.code == Some(0) {
         return Ok(OperationEnd::Completed {
             message: told(&action, &ids, &all),
@@ -214,6 +220,11 @@ pub fn invoke(
     }
     // `start` of one that runs already is no error to the engine; anything
     // it complains about is.
+    let words = if words.trim().is_empty() {
+        "nothing, but it is not done".to_owned()
+    } else {
+        words
+    };
     let reason = match (ids.len(), worked) {
         (1, 0) => format!("Docker said: {words}"),
         (1, _) => format!("Docker reported a problem: {words}"),

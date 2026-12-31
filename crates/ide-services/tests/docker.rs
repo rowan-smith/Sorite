@@ -916,6 +916,34 @@ fn an_action_reports_what_the_engine_shows_afterwards() {
 
     // It ends well, but nothing changed.
     std::fs::remove_file(f.bin.join("container-stop.code")).unwrap();
+    std::fs::remove_file(f.bin.join("container-stop.err")).unwrap();
+    f.ide.service_invoke(c, "stop", &both[1..]).unwrap();
+    let end = f.ended(c);
+    let OperationState::Failed(why) = &end else {
+        panic!("{end:?}");
+    };
+    assert!(
+        why.contains("not done"),
+        "a reason, not an empty one: {why}"
+    );
+
+    // The list is behind by a moment; the container itself has ended.
+    let state = |status: &str| {
+        described("b1", "db", "{}").replacen(
+            '{',
+            &format!(r#"{{"State":{{"Status":"{status}","ExitCode":137}},"#),
+            1,
+        )
+    };
+    f.says("container-inspect.out", &state("exited"));
+    f.ide.service_invoke(c, "stop", &both[1..]).unwrap();
+    let end = f.ended(c);
+    assert!(
+        matches!(&end, OperationState::Completed(m) if m.contains("by force")),
+        "{end:?}"
+    );
+    // Neither says that it ended.
+    f.says("container-inspect.out", &state("running"));
     f.ide.service_invoke(c, "stop", &both[1..]).unwrap();
     assert!(matches!(f.ended(c), OperationState::Failed(_)));
 

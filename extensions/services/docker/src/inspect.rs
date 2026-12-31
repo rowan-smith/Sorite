@@ -7,6 +7,8 @@ use ide_contracts::services::{ConnectionContext, ExecRequest};
 use ide_contracts::{Cell, ContractError, DetailField, DetailSection, ProgramCall};
 use serde::{Deserialize, Deserializer};
 
+use crate::tree::Now;
+
 /// Only what is shown is kept; the rest of a long answer is passed over.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -357,6 +359,28 @@ fn containers(to: &ConnectionContext, ids: &[&str]) -> Result<Vec<Container>, Co
         return Err(said("Docker could not describe it", &end.errors));
     }
     found.ok_or_else(unreadable)
+}
+
+/// How these containers are, from each one's own state and not from the
+/// engine's list. Without those that are gone.
+pub fn now(to: &ConnectionContext, ids: &[&str]) -> Result<Vec<Now>, ContractError> {
+    let found = containers(to, ids)?;
+    if found.iter().any(|c| c.state.status.is_empty()) {
+        return Err(unreadable());
+    }
+    let ended = |s: &State| matches!(s.status.as_str(), "exited" | "dead");
+    Ok(found
+        .into_iter()
+        .map(|c| Now {
+            code: if ended(&c.state) {
+                c.state.exit_code.to_string()
+            } else {
+                String::new()
+            },
+            id: c.id,
+            state: c.state.status,
+        })
+        .collect())
 }
 
 /// An error with Docker's own words.
