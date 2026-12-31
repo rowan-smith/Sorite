@@ -694,6 +694,35 @@ fn a_reindex_that_a_shutdown_cuts_off_goes_on_in_the_next_session() {
     assert_eq!(done.len(), 300, "files were left with stale outputs");
 }
 
+/// Files that were read within moments of a change are looked at once more
+/// when that window has passed. Each had a write of its own then, and a
+/// write waits for the disk: 300 small files took over 30 s on a Windows
+/// runner with a slow one (extended run 52971181795).
+#[test]
+fn files_read_right_after_a_change_are_confirmed_together() {
+    let mut f = fixture(300);
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "indexing", idle);
+    until(&mut f.ide, "the second look", |ide| {
+        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0)
+    });
+    let s = status(&f.ide).unwrap();
+    assert_eq!(f.indexer.count(), 300, "nothing was indexed again");
+    assert!((1..=20).contains(&s.confirmations), "{s:?}");
+    // What was confirmed is known in the next session: nothing to confirm.
+    f.ide.shutdown();
+    let base = f.root.parent().unwrap().to_path_buf();
+    f.ide = Ide::new(IdeOptions::new(ConfigPaths::at(
+        f.dir.path().join("unused"),
+    )));
+    let second = LineCounter::new();
+    let mut ide = ide_with(&base, &second);
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "indexing", idle);
+    let s = status(&ide).unwrap();
+    assert_eq!((second.count(), s.confirmations), (0, 0), "{s:?}");
+}
+
 /// Bounded stress: files change from another thread while the
 /// coordinator runs with several workers; once the writer stops and a
 /// rescan finishes, the index equals the disk. The seed is fixed.

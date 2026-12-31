@@ -236,6 +236,9 @@ pub struct IndexingStatus {
     /// Commands taken from the owner so far (with [`Ide::indexing_idle`]
     /// this tells "idle" from "not yet started on what was sent").
     pub commands: u64,
+    /// Writes that recorded files looked at again after they had changed
+    /// within moments of being read; one for each batch of files.
+    pub confirmations: u64,
     /// The store refused writes (another window, disk); the text says why.
     pub error: Option<String>,
     /// It takes no more until it is opened again, so nothing is read or
@@ -258,6 +261,7 @@ impl IndexingStatus {
             coarsened: 0,
             limits: Vec::new(),
             commands: 0,
+            confirmations: 0,
             error: None,
             stopped_by: None,
         }
@@ -712,6 +716,8 @@ pub(crate) struct Coordinator {
     gaps: bool,
     /// Racy files to confirm after [`RACY`], and when the last was noted.
     racy_files: Vec<PathBuf>,
+    /// Stamps found right after their racy window, not written yet.
+    confirmed: Batch,
     /// Files recorded as unreadable that were tried again this session.
     retried: HashSet<PathBuf>,
     passing: Passing,
@@ -766,6 +772,7 @@ impl Coordinator {
             listed: false,
             gaps: false,
             racy_files: Vec::new(),
+            confirmed: Batch::new(),
             retried: HashSet::new(),
             passing: Passing::default(),
             look_again: false,
@@ -991,12 +998,24 @@ impl Coordinator {
                 racy: false,
                 hash: old.hash,
             };
-            let mut batch = Batch::new();
-            if batch.put(&file_key(root, rel), &clear.encode()).is_ok() {
-                let _ = self.store.write(&FILES_FAMILY, &batch);
+            let (key, value) = (file_key(root, rel), clear.encode());
+            if self.confirmed.put(&key, &value).is_err() {
+                self.write_confirmed();
+                let _ = self.confirmed.put(&key, &value);
             }
         }
         same
+    }
+
+    /// Write the stamps that [`confirm_racy`](Self::confirm_racy) cleared,
+    /// together: each write waits for the disk. Called before anything else
+    /// is written about these files. Losing them only costs another look.
+    fn write_confirmed(&mut self) {
+        if !self.confirmed.is_empty() {
+            let batch = std::mem::take(&mut self.confirmed);
+            let _ = self.store.write(&FILES_FAMILY, &batch);
+            self.status.confirmations += 1;
+        }
     }
 
     /// Remember a racy file to confirm once its window has passed
@@ -1380,6 +1399,7 @@ impl Coordinator {
                 known: old.is_some(),
             });
         }
+        self.write_confirmed();
         let seq = self.shared.input_seq.load(Ordering::Relaxed);
         let mut rest = changed;
         while !rest.is_empty() {
@@ -1529,6 +1549,7 @@ impl Coordinator {
                 known: old.is_some(),
             });
         }
+        self.write_confirmed();
         let seq = self.shared.input_seq.load(Ordering::Relaxed);
         for item in self.index_batch(items, priority, budget, seq) {
             let path = abs_of(&self.roots[item.root], &item.rel);
