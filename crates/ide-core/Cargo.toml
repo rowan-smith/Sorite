@@ -88,6 +88,10 @@ rustix.workspace = true
 workspace = true
 
 [[example]]
+name = "agent_search"
+required-features = ["testing"]
+
+[[example]]
 name = "target_latency"
 required-features = ["testing"]
 

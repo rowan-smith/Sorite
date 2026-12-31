@@ -25,7 +25,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Component, Path, PathBuf};
 
 use crate::fsio;
@@ -51,6 +51,20 @@ pub(crate) enum AccessError {
     Cancelled,
     #[error("{0}")]
     Io(String),
+}
+
+/// How much of a file says whether it is text, for every search and the text
+/// index.
+pub(crate) const TEXT_HEAD: usize = 8192;
+
+/// What a search found in a file's place.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Searched {
+    Text(String),
+    /// NUL in its first bytes: a picture, an archive, a program.
+    Binary,
+    /// Perhaps text, and not UTF-8.
+    OtherText,
 }
 
 impl From<io::Error> for AccessError {
@@ -234,6 +248,40 @@ impl WorkspaceFs {
         let bytes = read_open(&file, limit, cancel, hook)?;
         imp::verify_after_read(self, rel)?;
         Ok(bytes)
+    }
+
+    /// A file for a search. What is no text by its first [`TEXT_HEAD`]
+    /// bytes is left after them, however large it is.
+    pub(crate) fn read_text(
+        &self,
+        rel: &RelPath,
+        limit: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Searched, AccessError> {
+        if rel.is_root() {
+            return Err(AccessError::NotRegular("directory"));
+        }
+        let file = imp::open_file(self, rel, &mut no_hook)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(AccessError::NotRegular(kind_name(&meta)));
+        }
+        let mut head = Vec::with_capacity(TEXT_HEAD);
+        (&file).take(TEXT_HEAD as u64).read_to_end(&mut head)?;
+        if head.contains(&0) {
+            return Ok(Searched::Binary);
+        }
+        // A character can be cut at the end of the head.
+        if std::str::from_utf8(&head).is_err_and(|e| e.error_len().is_some()) {
+            return Ok(Searched::OtherText);
+        }
+        (&file).rewind()?;
+        let bytes = read_open(&file, limit, cancel, &mut no_hook)?;
+        imp::verify_after_read(self, rel)?;
+        if bytes.iter().take(TEXT_HEAD).any(|b| *b == 0) {
+            return Ok(Searched::Binary);
+        }
+        Ok(String::from_utf8(bytes).map_or(Searched::OtherText, Searched::Text))
     }
 
     /// The first `max` bytes of the regular file `rel`, and its size.

@@ -5,6 +5,7 @@
 //! edits.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -324,15 +325,44 @@ fn revoking_sharing_or_switching_folders_makes_a_pending_scan_stale() {
     assert_eq!(s.ide.agent_scans_running(), 0);
 }
 
-/// Pictures do not use up the bytes a search may read of text: before, a
-/// folder of them that came first in the walk ended the search.
+/// The index trusts only files that were not written just now.
+fn age(folder: &std::path::Path) {
+    let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(past).unwrap();
+        }
+    }
+}
+
+fn indexed(ide: &mut Ide) {
+    ide.set_text_index(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !ide.indexing_idle() {
+        let status = ide.indexing_status();
+        assert!(Instant::now() < deadline, "never indexed: {status:?}");
+        ide.wait_for_background(Duration::from_millis(20));
+        ide.poll(Instant::now());
+    }
+}
+
+/// Pictures are left after their first bytes, with no allowance of their
+/// own: these are far more than a search may read of text.
 #[test]
 fn files_that_are_no_text_leave_room_for_text() {
     let mut f = fixture(|root| {
         fs::create_dir_all(root.join("assets")).unwrap();
-        let picture = vec![0xFFu8; 250 * 1024];
-        for n in 0..140 {
-            fs::write(root.join(format!("assets/{n}.png")), &picture).unwrap();
+        for n in 0..500 {
+            let head: &[u8] = if n % 2 == 0 {
+                b"\x89PNG\0"
+            } else {
+                b"needle\0"
+            };
+            let file = fs::File::create(root.join(format!("assets/{n}.png"))).unwrap();
+            (&file).write_all(head).unwrap();
+            file.set_len(250 * 1024).unwrap();
         }
     });
     let mut tools = AgentTools::new("m");
@@ -341,6 +371,117 @@ fn files_that_are_no_text_leave_room_for_text() {
         tools: &mut tools,
     };
     let found = run(&mut s, 1, SEARCH, json!({"query": "needle"})).unwrap();
-    assert!(found.content.contains("src/lib.rs"), "{}", found.content);
+    assert_eq!(found.content.trim_end(), "src/lib.rs:1: pub fn needle() {}");
     assert!(!found.truncated, "{}", found.content);
+}
+
+/// Text in another encoding is not searched, and both ways of searching say
+/// so; a character cut by the end of the first bytes is no other encoding.
+#[test]
+fn text_that_is_not_utf_8_is_named_with_and_without_the_index() {
+    let mut f = fixture(|root| {
+        fs::write(root.join("src/latin.txt"), b"caf\xe9 needle\n").unwrap();
+        let mut late = vec![b'a'; 20_000];
+        late.extend(b"\xe9 needle\n");
+        fs::write(root.join("src/late.txt"), late).unwrap();
+        let cut = format!("{}\u{e9} needle\n", "a\n".repeat(4095) + "a");
+        assert!(!cut.is_char_boundary(8192));
+        fs::write(root.join("src/cut.txt"), cut).unwrap();
+        age(&root.join("src"));
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    s.ide.set_text_index(false).unwrap();
+    for id in 1..3 {
+        let found = run(&mut s, id, SEARCH, json!({"query": "needle"})).unwrap();
+        for part in [
+            "src/cut.txt:4096:",
+            "src/lib.rs:1:",
+            "(files that are not UTF-8 text, not searched: 2)",
+        ] {
+            assert!(
+                found.content.contains(part),
+                "{id} {part}: {}",
+                found.content
+            );
+        }
+        indexed(s.ide);
+    }
+}
+
+/// More files than one search opens: the index rules out what cannot match,
+/// and the word in the last file is found. Without it the search says where
+/// it stopped.
+#[test]
+fn files_the_index_rules_out_do_not_count() {
+    let mut f = fixture(|root| {
+        fs::create_dir(root.join("many")).unwrap();
+        fs::create_dir(root.join("zz")).unwrap();
+        for n in 0..5_100 {
+            fs::write(root.join(format!("many/f{n:04}.txt")), "nothing\n").unwrap();
+        }
+        fs::write(root.join("zz/last.txt"), "the_last_word\n").unwrap();
+        age(&root.join("many"));
+        age(&root.join("zz"));
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    s.ide.set_text_index(false).unwrap();
+    let word = json!({"query": "the_last_word"});
+    let all = run(&mut s, 1, SEARCH, word.clone()).unwrap();
+    assert!(all.truncated, "{}", all.content);
+    assert!(all.content.contains("before many/"), "{}", all.content);
+    indexed(s.ide);
+    let all = run(&mut s, 2, SEARCH, word.clone()).unwrap();
+    assert_eq!(all.content.trim_end(), "zz/last.txt:1: the_last_word");
+    assert!(!all.truncated);
+    // Switched off again: nothing of the index is asked.
+    s.ide.set_text_index(false).unwrap();
+    assert!(run(&mut s, 3, SEARCH, word).unwrap().truncated);
+}
+
+/// The index answers nothing itself: what was edited and not saved, changed
+/// on disk since, made to hold secrets or excluded is treated as without it.
+#[test]
+fn the_index_changes_no_answer() {
+    let mut f = fixture(|root| {
+        fs::write(root.join("src/changed.rs"), "// quiet\n").unwrap();
+        fs::write(root.join("src/gone.rs"), "// needle\n").unwrap();
+        fs::write(root.join(".env"), "needle=1\n").unwrap();
+        fs::write(root.join("src/key.pem"), "needle\n").unwrap();
+        fs::create_dir_all(root.join("node_modules/a")).unwrap();
+        fs::write(root.join("node_modules/a/a.js"), "needle\n").unwrap();
+        fs::write(root.join("src/typed.rs"), "// quiet\n").unwrap();
+        age(&root.join("src"));
+        age(root);
+    });
+    indexed(&mut f.ide);
+    let typed = f.ide.open_file(&f.root.join("src/typed.rs")).unwrap();
+    f.ide.edit(typed, EditCommand::Type("// needle\n".into()));
+    fs::write(f.root.join("src/changed.rs"), "// needle too\n").unwrap();
+    fs::remove_file(f.root.join("src/gone.rs")).unwrap();
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let query = json!({"query": "needle"});
+    let with = run(&mut s, 1, SEARCH, query.clone()).unwrap().content;
+    s.ide.set_text_index(false).unwrap();
+    let without = run(&mut s, 2, SEARCH, query).unwrap().content;
+    assert_eq!(with, without);
+    assert_eq!(
+        with.trim_end().lines().collect::<Vec<_>>(),
+        [
+            "src/changed.rs:1: // needle too",
+            "src/lib.rs:1: pub fn needle() {}",
+            "src/typed.rs:1: // needle",
+        ]
+    );
 }

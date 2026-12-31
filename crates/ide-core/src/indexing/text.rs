@@ -17,9 +17,9 @@
 //!   the Kelvin sign) ends a run, so folding never drops a true match.
 //! - A file made to hold secrets (`.env`, keys) matches every query: its
 //!   trigrams would tell what is in it.
-//! - Files with NUL bytes in the first 8 KiB or that are not UTF-8 get no
-//!   trigrams, as Find in Files skips them too. A file with more than
-//!   [`MAX_TRIGRAMS`] distinct trigrams matches every query.
+//! - Files with NUL bytes in the first 8 KiB get no trigrams, as Find in
+//!   Files skips them too. A file that is not UTF-8, or has more than
+//!   [`MAX_TRIGRAMS`] distinct trigrams, matches every query.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,12 +32,14 @@ use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::postings;
 use super::worker::{FILES_FAMILY, Indexer, IndexerSpec};
+use crate::workspace_fs::TEXT_HEAD;
 
 pub const TEXT_ID: &str = "sorite.text";
 pub const TEXT_FAMILY: FamilySpec = FamilySpec {
     name: "sorite.index.text",
-    // 2: files made to hold secrets are not in it.
-    schema: 2,
+    // 2: files made to hold secrets are not in it. 3: text that is not
+    // UTF-8 matches every query, so that a search can say it was left out.
+    schema: 3,
 };
 pub const TEXT_POSTINGS: FamilySpec = FamilySpec {
     name: "sorite.index.text.postings",
@@ -170,8 +172,13 @@ impl Indexer for TextIndexer {
             out.push((postings::ALL.to_vec(), Vec::new()));
             return Ok(());
         }
-        // As Find in Files: binary and non-UTF-8 files are not searched.
-        if bytes.iter().take(8192).any(|b| *b == 0) || std::str::from_utf8(bytes).is_err() {
+        // As Find in Files: binary files are not searched.
+        if bytes.iter().take(TEXT_HEAD).any(|b| *b == 0) {
+            return Ok(());
+        }
+        // Nor are these, but a search says so and has to meet them.
+        if std::str::from_utf8(bytes).is_err() {
+            out.push((postings::ALL.to_vec(), Vec::new()));
             return Ok(());
         }
         match trigrams(bytes, MAX_TRIGRAMS) {
@@ -525,8 +532,9 @@ mod tests {
         ix.index("b", b"abc\0def", &mut out).unwrap();
         assert!(out.is_empty());
         let mut out = Vec::new();
+        // Not UTF-8: every search meets it, to say that it was left out.
         ix.index("c", &[0xff, 0xfe, b'a'], &mut out).unwrap();
-        assert!(out.is_empty());
+        assert_eq!(out, vec![(postings::ALL.to_vec(), Vec::new())]);
         assert!(trigrams(b"abcdef", 2).is_none());
     }
 }

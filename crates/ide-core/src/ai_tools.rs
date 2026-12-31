@@ -32,7 +32,9 @@ use crate::semantics::LocationItem;
 use crate::tasks::{RunId, TaskCommand, TaskConfig, TaskId};
 use crate::transaction::EditProposal;
 use crate::trust::Permission;
-use crate::workspace_fs::{AccessError, EntryKind, RelPath, Visit, WalkBudget, WorkspaceFs};
+use crate::workspace_fs::{
+    AccessError, EntryKind, RelPath, Searched, Visit, WalkBudget, WorkspaceFs,
+};
 
 /// Files visited by one listing or search.
 const MAX_WALK_FILES: usize = 5_000;
@@ -45,11 +47,10 @@ const MAX_WALK_DEPTH: usize = 32;
 const MAX_SEARCH_FILE_BYTES: u64 = 256 * 1024;
 /// Largest file read for the lines of locations in it.
 const MAX_LOCATION_FILE_BYTES: u64 = 1024 * 1024;
-/// Bytes read from disk by one search, all files together.
+/// Bytes of text read from disk by one search, all files together. A file
+/// that is no text is left after its first 8 KiB, which do not count; there
+/// are at most [`MAX_WALK_FILES`] of them.
 const MAX_SEARCH_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
-/// Bytes one search reads from files that turn out to be no text, such as
-/// pictures: they must not use up what text may take.
-const MAX_SEARCH_OTHER_BYTES: u64 = 64 * 1024 * 1024;
 /// Characters of a matching line shown to the model.
 const MAX_PREVIEW_CHARS: usize = 200;
 
@@ -1469,8 +1470,7 @@ impl ScanJob {
         let mut items = 0usize;
         let mut files_seen = 0usize;
         let mut bytes_read = 0u64;
-        let mut other_bytes = 0u64;
-        let mut too_large = 0usize;
+        let (mut too_large, mut other_text, mut unread) = (0usize, 0usize, 0usize);
         let mut limited: Option<std::borrow::Cow<'static, str>> = None;
         let prefilter = self.index.as_ref().and_then(|q| {
             crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
@@ -1508,9 +1508,27 @@ impl ScanJob {
                         {
                             return Visit::Continue;
                         }
+                        // What the text index rules out is not opened and
+                        // does not count.
+                        if let (ScanMode::Search { .. }, Some(filter)) = (&self.mode, &prefilter)
+                            && let path = files.join(rel)
+                            && path.to_str().is_some()
+                            && let shown = rel.display()
+                            && !self.open.contains_key(&shown)
+                            && filter.skips(&self.root, &shown, &path)
+                        {
+                            return Visit::Continue;
+                        }
                         files_seen += 1;
                         if files_seen > MAX_WALK_FILES {
-                            limited = Some("more files not searched".into());
+                            limited = Some(match self.mode {
+                                ScanMode::Search { .. } => format!(
+                                    "stopped after {MAX_WALK_FILES} files, before {}; search the rest by `folder`",
+                                    rel.display()
+                                )
+                                .into(),
+                                _ => "more files not searched".into(),
+                            });
                             return Visit::Stop;
                         }
                         match &self.mode {
@@ -1538,29 +1556,11 @@ impl ScanJob {
                                         max_items,
                                     ),
                                     None => {
-                                        let path = files.join(rel);
-                                        if let Some(filter) = &prefilter
-                                            && path.to_str().is_some()
-                                            && filter.skips(&self.root, &shown, &path)
-                                        {
-                                            return Visit::Continue;
-                                        }
-                                        if bytes_read >= MAX_SEARCH_TOTAL_BYTES
-                                            || other_bytes >= MAX_SEARCH_OTHER_BYTES
-                                        {
+                                        if bytes_read >= MAX_SEARCH_TOTAL_BYTES {
                                             limited = Some(
                                                 format!(
-                                                    "stopped at the byte limit of {} MiB{}, before {shown}; search the rest by `folder`",
-                                                    if other_bytes >= MAX_SEARCH_OTHER_BYTES {
-                                                        MAX_SEARCH_OTHER_BYTES >> 20
-                                                    } else {
-                                                        MAX_SEARCH_TOTAL_BYTES >> 20
-                                                    },
-                                                    if other_bytes >= MAX_SEARCH_OTHER_BYTES {
-                                                        " of files that are no text"
-                                                    } else {
-                                                        ""
-                                                    }
+                                                    "stopped at the byte limit of {} MiB, before {shown}; search the rest by `folder`",
+                                                    MAX_SEARCH_TOTAL_BYTES >> 20
                                                 )
                                                 .into(),
                                             );
@@ -1570,34 +1570,35 @@ impl ScanJob {
                                         // of the total: a refusal then always
                                         // means that the file is too large.
                                         let limit = MAX_SEARCH_FILE_BYTES as usize;
-                                        match files.read(rel, limit, &stopped) {
-                                            Ok(bytes) => {
-                                                let size = bytes.len() as u64;
-                                                match String::from_utf8(bytes) {
-                                                    Ok(content) => {
-                                                        bytes_read += size;
-                                                        self.search_lines(
-                                                            &shown,
-                                                            content.lines().map(std::borrow::Cow::from),
-                                                            query,
-                                                            &mut text,
-                                                            &mut items,
-                                                            max_items,
-                                                        )
-                                                    }
-                                                    Err(_) => {
-                                                        other_bytes += size;
-                                                        Visit::Continue
-                                                    }
-                                                }
+                                        match files.read_text(rel, limit, &stopped) {
+                                            Ok(Searched::Text(content)) => {
+                                                bytes_read += content.len() as u64;
+                                                self.search_lines(
+                                                    &shown,
+                                                    content.lines().map(std::borrow::Cow::from),
+                                                    query,
+                                                    &mut text,
+                                                    &mut items,
+                                                    max_items,
+                                                )
+                                            }
+                                            Ok(Searched::Binary) => Visit::Continue,
+                                            Ok(Searched::OtherText) => {
+                                                other_text += 1;
+                                                Visit::Continue
                                             }
                                             Err(AccessError::Cancelled) => Visit::Stop,
                                             Err(AccessError::TooLarge { .. }) => {
                                                 too_large += 1;
                                                 Visit::Continue
                                             }
-                                            // Unreadable: skipped.
-                                            Err(_) => Visit::Continue,
+                                            // Gone since it was listed: no
+                                            // file to search.
+                                            Err(AccessError::NotFound) => Visit::Continue,
+                                            Err(_) => {
+                                                unread += 1;
+                                                Visit::Continue
+                                            }
                                         }
                                     }
                                 };
@@ -1636,6 +1637,18 @@ impl ScanJob {
                 text,
                 "\n(files larger than {} KiB, not searched: {too_large})",
                 MAX_SEARCH_FILE_BYTES >> 10
+            );
+        }
+        if other_text > 0 {
+            let _ = write!(
+                text,
+                "\n(files that are not UTF-8 text, not searched: {other_text})"
+            );
+        }
+        if unread > 0 {
+            let _ = write!(
+                text,
+                "\n(files that could not be read or changed meanwhile, not searched: {unread})"
             );
         }
         if walked_out {

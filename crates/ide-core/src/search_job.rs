@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use regex::{Regex, RegexBuilder};
 
 use crate::workspace_fs::{
-    AccessError, EntryKind, RelPath, Visit, WalkBudget, WalkStop, WorkspaceFs,
+    AccessError, EntryKind, RelPath, Searched, Visit, WalkBudget, WalkStop, WorkspaceFs,
 };
 
 /// Entries of a reported folder a refresh looks at.
@@ -706,25 +706,20 @@ impl SearchJob {
     ) -> bool {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
         let limit = usize::try_from(self.limits.max_file_bytes.min(left)).unwrap_or(usize::MAX);
-        let bytes = match reader.read(rel, limit, &cancelled) {
-            Ok(bytes) => {
-                *bytes_read += bytes.len() as u64;
-                bytes
+        // Binary files and text that is not UTF-8 are skipped, and take
+        // nothing of what a search may read.
+        let text = match reader.read_text(rel, limit, &cancelled) {
+            Ok(Searched::Text(text)) => {
+                *bytes_read += text.len() as u64;
+                text
             }
             Err(AccessError::Cancelled) => {
                 results.cancelled = true;
                 return true;
             }
-            Err(_) => return false,
+            Ok(Searched::Binary | Searched::OtherText) | Err(_) => return false,
         };
-        // Binary files (NUL in the first 8 KiB) and non-UTF-8 are skipped.
-        if bytes.iter().take(8192).any(|b| *b == 0) {
-            return false;
-        }
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return false;
-        };
-        self.search_text(&reader.join(rel), text, regex, results)
+        self.search_text(&reader.join(rel), &text, regex, results)
     }
 
     /// Search text (of a file or an edited document); `true` when the
