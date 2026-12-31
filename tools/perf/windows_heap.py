@@ -8,14 +8,16 @@ program and, again and again, writes down
 - its private memory, as the task manager shows it;
 - what its heaps have taken from the system, and what of that is free
   (`cdb`, `!heap -s`);
-- what of it is in use, by the size of the blocks (`!heap -stat`), and at the
-  end which sizes became more. Blocks that the heap keeps ready for one size
-  do not count as in use here, and do not count as free above.
+- what of it is in use, by the size of the blocks (`!heap -p -h`, every block
+  of every heap), and at the end which sizes became more. Blocks that the heap
+  keeps ready for one size do not count as in use here, and do not count as
+  free above.
 
 The debugger is Microsoft's (Debugging Tools for Windows); it only looks, and
 nothing is added to the program. `umdh`, which names the calls behind every
 allocation, was tried first: on the runners' Windows it listed 778 of some
-ten thousand blocks and no call at all, so it is not used.
+ten thousand blocks and no call at all, so it is not used. `!heap -stat` was
+second: there it prints the table of `!heap -s` once more.
 
 Usage (Windows):
   windows_heap.py --out FOLDER --every SECONDS -- PROGRAM [ARG...]
@@ -38,22 +40,23 @@ TOOLS = Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64")
 SYMBOLS = r"srv*C:\symbols*https://msdl.microsoft.com/download/symbols"
 
 
-def heaps(text: str) -> dict | None:
-    """The sums of `!heap -s` in KiB: address, flags, reserved, committed,
-    virtual, free, and columns not used here."""
-    rows = re.findall(r"^[0-9a-f]{8,16} [0-9a-f]{8}\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s", text, re.M)
-    if not rows:
-        return None
-    return {"heaps": len(rows), "taken_kib": sum(int(r[1]) for r in rows), "free_kib": sum(int(r[3]) for r in rows)}
+def heaps(text: str) -> dict[str, tuple[int, int]]:
+    """From `!heap -s`, for each heap what it has taken and what of that is
+    free, in KiB. The columns are address, flags, reserved, committed, virtual,
+    free, and some not used here. A heap listed twice counts once."""
+    rows = re.findall(r"^([0-9a-f]{8,16}) [0-9a-f]{8}\s+\d+\s+(\d+)\s+\d+\s+(\d+)\s", text, re.M)
+    return {at: (int(taken), int(free)) for at, taken, free in rows}
 
 
 def sizes(text: str) -> dict[int, int]:
-    """Blocks in use by their size, all heaps together: `!heap -stat` lists
-    `size #blocks total (percent)`, in hexadecimal but for the percentage."""
+    """Blocks in use by their size, from `!heap -p -h`: address, two sizes in
+    units, flags, address and size for the program, state. A line with a star
+    is a larger block that the ones below it are cut from."""
     out: dict[int, int] = {}
-    for size, blocks, total in re.findall(r"^\s+([0-9a-f]+)\s+([0-9a-f]+)\s+-\s+([0-9a-f]+)\s+\([\d.]+\)", text, re.M):
-        if int(size, 16) * int(blocks, 16) == int(total, 16):
-            out[int(size, 16)] = out.get(int(size, 16), 0) + int(blocks, 16)
+    for size in re.findall(
+        r"^\s+[0-9a-f]{8,16} [0-9a-f]{4,} [0-9a-f]{4,}\s+\[\w+\]\s+[0-9a-f]{8,16}\s+([0-9a-f]+) - \(busy", text, re.M
+    ):
+        out[int(size, 16)] = out.get(int(size, 16), 0) + 1
     return out
 
 
@@ -91,11 +94,18 @@ def watch(command: list[str], out: Path, every: float) -> int:
                 pass
             row = {"seconds": round(time.monotonic() - started), "private_kib": private_kib(program.pid)}
             # Looks only; the program goes on when the debugger is gone.
-            text = ask(str(TOOLS / "cdb.exe"), "-pv", "-p", str(program.pid), "-c", "!heap -s;!heap -stat -h 0 -grp S 4000;qd")
-            # As it was printed, should this script read it wrongly.
+            look = lambda *what: ask(str(TOOLS / "cdb.exe"), "-pv", "-p", str(program.pid), "-c", ";".join([*what, "qd"]))
+            text = look("!heap -s")
+            found = heaps(text)
+            listed = look(*(f"!heap -p -h {at}" for at in found)) if found else ""
+            # As it was printed, should this script read it wrongly. Every
+            # block is a line, so only the first list is kept.
             (out / f"heaps-{len(seen):03}.txt").write_text(text)
-            row |= heaps(text) or {"heaps": None}
-            blocks = sizes(text)
+            if not seen:
+                (out / "blocks-000.txt").write_text(listed)
+            row |= {"heaps": len(found) or None, "taken_kib": sum(t for t, _ in found.values()),
+                    "free_kib": sum(f for _, f in found.values())}
+            blocks = sizes(listed)
             seen.append(blocks)
             row |= {"in_use_kib": round(sum(s * n for s, n in blocks.items()) / 1024, 1) if blocks else None,
                     "blocks": sum(blocks.values()) or None}

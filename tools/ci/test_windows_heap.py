@@ -28,21 +28,25 @@ class Heap(unittest.TestCase):
 000001c2a5c30000 00008000      64      4     64      2     1     1    0      0
 -------------------------------------------------------------------------------------
 """
-        self.assertEqual(self.heap.heaps(text), {"heaps": 2, "taken_kib": 5592, "free_kib": 110})
-        self.assertIsNone(self.heap.heaps("Access is denied"))
+        found = {"000001c2a5f50000": (5588, 108), "000001c2a5c30000": (4, 2)}
+        self.assertEqual(self.heap.heaps(text), found)
+        # The debugger printed the table twice, and everything counted double.
+        self.assertEqual(self.heap.heaps(text + text), found)
+        self.assertEqual(self.heap.heaps("Access is denied"), {})
 
     def test_blocks_in_use_are_added_up_by_size(self):
         text = """
- heap @ 000001c2a5f50000
-group-by: TOTSIZE max-display: 4000
-    size     #blocks     total     ( %) (percent of total busy bytes)
-    40 1a - 680  (50.00)
-    1000 2 - 2000  (12.34)
- heap @ 000001c2a5c30000
-    40 2 - 80  (1.00)
+    _HEAP @ 1c2a5f50000
+      HEAP_ENTRY Size Prev Flags            UserPtr UserSize - state
+        000001c2a5f50740 0005 0000  [00]   000001c2a5f50750    00040 - (busy)
+        000001c2a5f50790 0005 0005  [00]   000001c2a5f507a0    00040 - (busy)
+        000001c2a5f507e0 0005 0005  [00]   000001c2a5f507f0    00040 - (free)
+      * 000001c2a5f51000 0101 0005  [00]   000001c2a5f51010    01000 - (busy)
+          000001c2a5f51040 0003 0101  [00]   000001c2a5f51050    00020 - (busy)
+          000001c2a5f51070 0003 0003  [00]   000001c2a5f51080    00020 - (free)
 """
         got = self.heap.sizes(text)
-        self.assertEqual(got, {0x40: 28, 0x1000: 2})
+        self.assertEqual(got, {0x40: 2, 0x20: 1})
         self.assertEqual(self.heap.sizes("Access is denied"), {})
 
     def test_the_sizes_that_became_more_come_first(self):

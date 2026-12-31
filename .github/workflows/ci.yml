@@ -83,7 +83,7 @@ permissions:
 # cold build finished. Pull request updates still cancel (CI speed-up, Dec
 # 2026; see docs/docs/testing/ci-strategy.md#ci-time).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}${{ inputs.long_sessions && inputs.long_sessions != 'none' && '-long' || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}${{ inputs.long_sessions && inputs.long_sessions != 'none' && format('-long-{0}', inputs.long_sessions) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
