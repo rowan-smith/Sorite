@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ropey::{Rope, RopeSlice};
 
@@ -185,7 +187,17 @@ pub struct Document {
     encoding: TextEncoding,
     history: History,
     saved_state: Option<StateId>,
+    /// Tells this document from every other one of the process.
+    id: u64,
+    /// Where each of the last changes began, as byte offsets, newest last
+    /// (at most [`KEPT_STARTS`]).
+    starts: VecDeque<usize>,
 }
+
+/// How many changes [`Document::first_change_since`] can look back.
+const KEPT_STARTS: usize = 64;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl Default for Document {
     fn default() -> Self {
@@ -204,6 +216,8 @@ impl Document {
             encoding: TextEncoding::default(),
             history: History::default(),
             saved_state: Some(0),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            starts: VecDeque::new(),
         }
     }
 
@@ -267,7 +281,7 @@ impl Document {
         let old_end_byte = self.rope.len_bytes();
         let old_end_utf16_offset = self.rope.len_utf16_cu();
         self.rope = fresh.rope;
-        self.revision.0 += 1;
+        self.changed_from(0);
         self.line_ending = fresh.line_ending;
         self.mixed_line_endings = fresh.mixed_line_endings;
         self.encoding = fresh.encoding;
@@ -298,6 +312,36 @@ impl Document {
 
     pub fn revision(&self) -> Revision {
         self.revision
+    }
+
+    /// Never 0, and different for every document of the process: revisions
+    /// of two documents cannot be compared.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The new revision, and where its change began.
+    fn changed_from(&mut self, start_byte: usize) {
+        self.revision.0 += 1;
+        if self.starts.len() == KEPT_STARTS {
+            self.starts.pop_front();
+        }
+        self.starts.push_back(start_byte);
+    }
+
+    /// The byte offset up to which the text is still the text of
+    /// `revision` of this document (its length when nothing changed), or
+    /// `None` when that is no longer known.
+    pub fn first_change_since(&self, revision: Revision) -> Option<usize> {
+        let changes = usize::try_from(self.revision.0.checked_sub(revision.0)?).ok()?;
+        let first = self.starts.len().checked_sub(changes)?;
+        Some(
+            self.starts
+                .range(first..)
+                .copied()
+                .min()
+                .unwrap_or(self.rope.len_bytes()),
+        )
     }
 
     pub fn line_ending(&self) -> LineEnding {
@@ -596,7 +640,7 @@ impl Document {
             self.rope.insert(start, text);
         }
         let new_end_char = start + text.chars().count();
-        self.revision.0 += 1;
+        self.changed_from(start_byte);
 
         AppliedChange {
             start_char: start,
@@ -685,6 +729,27 @@ mod tests {
         let end = at + text.chars().count();
         doc.apply(vec![Edit::insert(at, text)], caret(at), caret(end), hint)
             .unwrap();
+    }
+
+    #[test]
+    fn a_document_tells_where_its_text_first_changed() {
+        let mut doc = Document::from_text("alpha beta\ngamma");
+        let opened = doc.revision();
+        assert_eq!(doc.first_change_since(opened), Some(16));
+        doc.apply_primitive(11, 12, "G");
+        let second = doc.revision();
+        doc.apply_primitive(16, 16, "!");
+        assert_eq!(doc.first_change_since(opened), Some(11));
+        assert_eq!(doc.first_change_since(second), Some(16));
+        // A revision still to come belongs to other text.
+        assert_eq!(doc.first_change_since(Revision(99)), None);
+        doc.reload_from(Document::from_text("new"));
+        assert_eq!(doc.first_change_since(second), Some(0));
+        for _ in 0..KEPT_STARTS {
+            doc.apply_primitive(3, 3, "x");
+        }
+        assert_eq!(doc.first_change_since(second), None, "too long ago");
+        assert_ne!(doc.id(), Document::new().id());
     }
 
     #[test]

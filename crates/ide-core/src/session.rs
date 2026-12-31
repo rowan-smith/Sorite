@@ -6062,7 +6062,7 @@ impl Ide {
                 continue;
             };
             match self.targets.deliver(id, &target, outcome, arrived) {
-                crate::targets::Delivery::Apply(outcome) => out.push((id, outcome)),
+                crate::targets::Delivery::Apply(outcome) => out.push((id, *outcome)),
                 crate::targets::Delivery::Hold => {}
                 crate::targets::Delivery::Fail(error) => {
                     if let Some(job) = self.jobs.remove(&id) {

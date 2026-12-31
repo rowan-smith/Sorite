@@ -330,6 +330,8 @@ pub struct View {
     slots: Vec<Slot>,
     max_w: f32,
     rev: u64,
+    /// The text `rev` belongs to ([`Source::text_id`]).
+    text: u64,
     /// Width and rows of pieces of long lines laid out at this revision.
     dims: HashMap<(usize, usize), (f32, u32)>,
     /// Chosen borders between the pieces of long lines, and the direction
@@ -393,6 +395,7 @@ impl View {
             slots: Vec::new(),
             max_w: 0.0,
             rev: u64::MAX,
+            text: 0,
             dims: HashMap::new(),
             borders: HashMap::new(),
             info: HashMap::new(),
@@ -706,9 +709,20 @@ impl View {
     /// keep positions inside the text.
     fn sync(&mut self, sh: &Shared, src: &dyn Source) {
         let rev = src.revision();
-        if rev != self.rev {
-            self.rev = rev;
+        let text = src.text_id();
+        if rev != self.rev || text != self.text {
+            let kept = if text != 0 && text == self.text {
+                src.first_change_since(self.rev)
+            } else {
+                None
+            };
+            (self.rev, self.text) = (rev, text);
+            let mut info = std::mem::take(&mut self.info);
             self.forget();
+            if let Some(to) = kept {
+                info.retain(|&line, info| line < to.line || (line == to.line && info.cut(to.byte)));
+                self.info = info;
+            }
         }
         let lines = src.len_lines().max(1);
         let digits = if self.numbers {
@@ -813,33 +827,36 @@ impl View {
 
     fn line_info(&mut self, src: &dyn Source, line: usize) -> &mut LineInfo {
         self.info.entry(line).or_insert_with(|| {
-            let rtl = paragraph_rtl(src, line);
+            let (rtl, rtl_from) = paragraph_rtl(src, line);
             LineInfo {
                 rtl,
+                rtl_from,
                 first_script: None,
                 marks: vec![(0, Scan::new(rtl))],
             }
         })
     }
 
-    /// The line's first character with a script of its own (scanned once
-    /// per revision, up to that character).
+    /// The line's first character with a script of its own (scanned
+    /// up to that character, and again only after a change before it).
     fn first_script(&mut self, src: &dyn Source, line: usize) -> Option<char> {
-        if let Some(found) = self.line_info(src, line).first_script {
+        if let Some((found, _)) = self.line_info(src, line).first_script {
             return found;
         }
-        let mut found = None;
-        src.scan(line, 0..src.line_len(line), &mut |_, text| {
-            found = text.chars().find(|&c| has_script(c));
+        let (mut found, mut from) = (None, usize::MAX);
+        src.scan(line, 0..src.line_len(line), &mut |at, text| {
+            if let Some((i, c)) = text.char_indices().find(|&(_, c)| has_script(c)) {
+                (found, from) = (Some(c), at + i + c.len_utf8());
+            }
             found.is_none()
         });
-        self.line_info(src, line).first_script = Some(found);
+        self.line_info(src, line).first_script = Some((found, from));
         found
     }
 
     /// Whether a long line runs right to left: the Unicode paragraph rule
     /// (its first strong character outside isolates) over the whole line,
-    /// found once per revision by a scan that stops at that character.
+    /// found by a scan that stops at that character.
     fn line_rtl(&mut self, src: &dyn Source, line: usize) -> bool {
         self.line_info(src, line).rtl
     }
@@ -2986,11 +3003,35 @@ fn stand_in(c: char) -> Option<char> {
 #[derive(Debug)]
 struct LineInfo {
     rtl: bool,
+    /// Where the text that decided `rtl` ends (`usize::MAX`: no character
+    /// decided it, so any new text may).
+    rtl_from: usize,
     /// The line's first character with a script of its own, once looked
-    /// for: text before it is shaped in its script.
-    first_script: Option<Option<char>>,
+    /// for, and where it ends (`usize::MAX`: there is none): text before
+    /// it is shaped in its script.
+    first_script: Option<(Option<char>, usize)>,
     /// Scan states every piece's length from the line start.
     marks: Vec<(usize, Scan)>,
+}
+
+impl LineInfo {
+    /// Keep only what follows from the line's first `to` bytes, all that is
+    /// left of the text it was made from. False when nothing does.
+    fn cut(&mut self, to: usize) -> bool {
+        if self.rtl_from > to {
+            return false;
+        }
+        if self.first_script.is_some_and(|(_, from)| from > to) {
+            self.first_script = None;
+        }
+        let good = self
+            .marks
+            .iter()
+            .take_while(|(at, scan)| *at <= to && scan.ahead <= to)
+            .count();
+        self.marks.truncate(good);
+        good > 0
+    }
 }
 
 const LRE: char = '\u{202A}';
@@ -3038,6 +3079,9 @@ struct Scan {
     kept: usize,
     last_level: u8,
     opened_at: Vec<usize>,
+    /// How far text after this point was read to settle an isolate opened
+    /// by U+2068 (see [`resolve_fsi`]); 0 when none was.
+    ahead: usize,
 }
 
 /// What text after a point depends on in an isolating run sequence: the
@@ -3346,12 +3390,31 @@ impl Scan {
     }
 
     fn advance(&mut self, text: &str, _tab: usize) {
-        for c in text.chars() {
+        let mut rest = text.chars();
+        while let Some(c) = rest.next() {
             self.col = if c == '\t' { 0 } else { self.col + 1 };
-            if has_script(c) {
+            if c.is_ascii_alphabetic() || (!c.is_ascii() && has_script(c)) {
                 self.script = Some(c);
             }
             self.step(c);
+            if !c.is_ascii_alphabetic() {
+                continue;
+            }
+            // More letters of the same word change only the counts: most of
+            // a long line is read here.
+            let word = rest.as_str().as_bytes();
+            let more = word
+                .iter()
+                .position(|b| !b.is_ascii_alphabetic())
+                .unwrap_or(word.len());
+            if more > 0 {
+                self.col += more;
+                self.kept += more;
+                // The first letter may have decided an isolate.
+                self.last_level = self.level();
+                self.script = Some(char::from(word[more - 1]));
+                rest = rest.as_str()[more..].chars();
+            }
         }
     }
 
@@ -3540,6 +3603,9 @@ fn resolve_fsi(src: &dyn Source, line: usize, at: usize, scan: &mut Scan) {
     }
     let len = src.line_len(line);
     let to = src.floor_boundary(line, (at + FSI_LOOKAHEAD).min(len));
+    // Past the end by a character's length: text added at the end, or
+    // another character at the border, changes what is read here.
+    scan.ahead = scan.ahead.max(to + 4);
     let mut ahead = scan.clone();
     // Entries opened by U+2068 and not decided yet; an entry closed first
     // (its U+2069 came before a strong character) counts as left to right.
@@ -3654,17 +3720,17 @@ fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
 
 /// The paragraph rule (UAX #9, P2 and P3) over a whole line: the first
 /// strong character outside isolates. The scan stops there.
-fn paragraph_rtl(src: &dyn Source, line: usize) -> bool {
+fn paragraph_rtl(src: &dyn Source, line: usize) -> (bool, usize) {
     let mut depth = 0usize;
     let mut found = None;
-    src.scan(line, 0..src.line_len(line), &mut |_, text| {
-        for c in text.chars() {
+    src.scan(line, 0..src.line_len(line), &mut |at, text| {
+        for (i, c) in text.char_indices() {
             match c {
                 LRI | RLI | FSI => depth += 1,
                 PDI => depth = depth.saturating_sub(1),
                 _ if depth == 0 => {
                     if let Some(rtl) = strong(c) {
-                        found = Some(rtl);
+                        found = Some((rtl, at + i + c.len_utf8()));
                         return false;
                     }
                 }
@@ -3673,7 +3739,7 @@ fn paragraph_rtl(src: &dyn Source, line: usize) -> bool {
         }
         true
     });
-    found.unwrap_or(false)
+    found.unwrap_or((false, usize::MAX))
 }
 
 impl std::fmt::Debug for View {
@@ -3686,5 +3752,71 @@ impl std::fmt::Debug for View {
             .field("selections", &self.sels)
             .field("revision", &self.rev)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reading words at once leaves the state that reading every character
+    /// alone leaves.
+    #[test]
+    fn a_scan_by_words_equals_a_scan_by_characters() {
+        let parts = [
+            "word",
+            "x",
+            "Two words",
+            " ",
+            "(",
+            "]",
+            "12",
+            "a1b",
+            "\t",
+            "\u{1}",
+            "אבג",
+            "ابت",
+            "\u{202B}",
+            "\u{202C}",
+            "\u{202D}",
+            "\u{202E}",
+            "\u{2066}",
+            "\u{2067}",
+            "\u{2068}",
+            "\u{2069}",
+            "中",
+            "é",
+            "_",
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut random = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as usize % n
+        };
+        for round in 0..2_000 {
+            let text: String = (0..1 + random(60))
+                .map(|_| parts[random(parts.len())])
+                .collect();
+            let rtl = random(2) == 1;
+            let (mut words, mut single) = (Scan::new(rtl), Scan::new(rtl));
+            words.advance(&text, 4);
+            for c in text.chars() {
+                single.advance(c.encode_utf8(&mut [0; 4]), 4);
+            }
+            assert_eq!(
+                format!("{words:?}"),
+                format!("{single:?}"),
+                "round {round}: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_letters_are_the_only_ascii_with_a_script() {
+        for c in '\0'..='\u{7F}' {
+            assert_eq!(has_script(c), c.is_ascii_alphabetic(), "{c:?}");
+        }
     }
 }

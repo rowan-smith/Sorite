@@ -126,7 +126,7 @@ impl fmt::Debug for Targets {
 
 /// What happens to one background reply.
 pub(crate) enum Delivery {
-    Apply(Outcome),
+    Apply(Box<Outcome>),
     Hold,
     Fail(ContractError),
 }
@@ -186,7 +186,7 @@ impl Targets {
             return Delivery::Fail(ContractError::Interrupted);
         }
         let Some(entry) = self.entry(target) else {
-            return Delivery::Apply(outcome);
+            return Delivery::Apply(Box::new(outcome));
         };
         if entry.state == TargetState::Disconnected {
             return Delivery::Fail(ContractError::Interrupted);
@@ -200,7 +200,7 @@ impl Targets {
         }
         match entry.link.fault(ReplyKind::of(&outcome)) {
             Some(error) => Delivery::Fail(error),
-            None => Delivery::Apply(outcome),
+            None => Delivery::Apply(Box::new(outcome)),
         }
     }
 

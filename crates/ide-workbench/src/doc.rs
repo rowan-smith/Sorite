@@ -14,7 +14,7 @@ use ide_core::Ide;
 use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::HighlightClass;
 use ide_core::replica::{ReplicaChange, ReplicaLimits, ReplicaUpdate, SyncOutcome};
-use ide_core::text::{Document, EditCommand, EditGroupHint, Selection, SelectionSet};
+use ide_core::text::{Document, EditCommand, EditGroupHint, Revision, Selection, SelectionSet};
 use ide_editor_view::{Change, Inlay, Intent, LineDeco, Pos, Rgba, Sel, Source, View};
 
 const BLOCK: usize = 64;
@@ -158,6 +158,17 @@ impl CoreSource<'_> {
 impl Source for CoreSource<'_> {
     fn revision(&self) -> u64 {
         self.text().map_or(0, |t| t.revision().0)
+    }
+
+    fn text_id(&self) -> u64 {
+        self.text().map_or(0, Document::id)
+    }
+
+    fn first_change_since(&self, revision: u64) -> Option<Pos> {
+        let text = self.text()?;
+        let byte = text.first_change_since(Revision(revision))?;
+        let line = text.rope().byte_to_line(byte);
+        Some(Pos::new(line, byte - text.rope().line_to_byte(line)))
     }
 
     fn len_lines(&self) -> usize {

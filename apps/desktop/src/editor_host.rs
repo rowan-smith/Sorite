@@ -761,6 +761,12 @@ impl Source for AppSource<'_> {
     fn revision(&self) -> u64 {
         self.core.revision()
     }
+    fn text_id(&self) -> u64 {
+        self.core.text_id()
+    }
+    fn first_change_since(&self, revision: u64) -> Option<ide_editor_view::Pos> {
+        self.core.first_change_since(revision)
+    }
     fn len_lines(&self) -> usize {
         self.core.len_lines()
     }

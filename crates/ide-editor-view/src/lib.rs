@@ -196,6 +196,18 @@ pub struct Guides {
 pub trait Source {
     /// Changes whenever the text changes.
     fn revision(&self) -> u64;
+    /// Tells this text from every other text of the process, or 0 when the
+    /// source cannot: revisions are compared only within one text.
+    fn text_id(&self) -> u64 {
+        0
+    }
+    /// The position up to which the text is still that of `revision` of the
+    /// same text, or `None` when unknown. What the view learnt from a long
+    /// line's text before that position is kept instead of read again.
+    fn first_change_since(&self, revision: u64) -> Option<Pos> {
+        let _ = revision;
+        None
+    }
     fn len_lines(&self) -> usize;
     /// Length of a line in bytes, without its terminator.
     fn line_len(&self, line: usize) -> usize;

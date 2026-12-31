@@ -805,7 +805,7 @@ The release build before the phase (`d2f7ee80`) against `f1044fc4`, on the VM of
 | Memory, Arrow open and idle | 239 MiB | **223 MiB** |
 | Memory, 1,000 tabs ([P4H-007](#p4h-007-measured), against P4H-006) | 586 MiB | **261 MiB** |
 
-**The long line is half a millisecond slower and the cause is not known.** No package of this block changed how lines are laid out. It stays a workload of the weekly report and goes to P4H-016, which looks at drawing.
+**The long line is half a millisecond slower and the cause is not known.** No package of this block changed how lines are laid out. It stays a workload of the weekly report and goes to P4H-016, which looks at drawing ([its answer](#p4h-016-longline)).
 
 ### Adopted and rejected {#p4h-008-choices}
 
@@ -1613,3 +1613,89 @@ Built as evidence that the design works:
 | Bundled tools, offline packs, the Roslyn file | [ADR 0120](../adr/0120-distribution-architecture.md#tools) |
 
 Not verified: no installer was made, and no signature, notarisation, store or update was tried. Prices and rules come from the pages named in the ADR. Statements about law are not legal advice.
+
+## P4H-016: is the way Sorite draws still right? {#p4h-016}
+
+2026-12-31. **Recommendation: keep it.** The native workbench with egui, glow on Linux and wgpu on Windows and macOS, and pages in a process of their own ([ADR 0044](../adr/0044-native-workbench-and-editor.md), [ADR 0045](../adr/0045-initial-renderer-and-caret.md)). No figure of Phase 4H points to a limit that another toolkit or renderer would lift. No prototype was made and no ADR changes.
+
+All figures are from the virtual machine: 4 processors, Ubuntu 24.04, Mesa 25.2.8 drawing in software. **Nothing here is evidence for a real graphics card**, a high-resolution screen or battery life; those stay under FINAL-000.
+
+### The very long line {#p4h-016-longline}
+
+[The block after P4H-008](#p4h-008-block) left it open. A profile of the main thread showed 82 % of the time in one place: after every key the editor read the whole line of 1 MB again, from its start to the caret, to know what direction the text runs in and what is open there.
+
+Now the editor keeps what it learnt from the text **before** the change. The document says where its text first changed since a revision (`Document::first_change_since`, the last 64 changes); the view drops what depends on text after that. Words are also read at once instead of letter by letter.
+
+| A line of 1 MB, four runs in turns | Before | Now |
+|---|---|---|
+| Type a character: median / p95 | 14.1 / 15.0 ms | **6.7 / 7.7 ms**, 4 of 4 |
+| Go to its end | 14.2 ms | **11.5 ms**, 4 of 4 |
+| Open it | 16.3 ms | 16.1 ms, no clear difference |
+| Processor time of the main thread | 0.54 s | 0.17 s |
+| Memory at the end | 186 MiB | 197 MiB |
+| Memory after 15 s of rest (an extra run) | 180 MiB | 182 MiB, no clear difference |
+
+The higher memory right after the last key is a matter of when it is read: the run ends sooner, before free memory is given back.
+
+These builds are without link-time optimisation, so they are not to be held against the release figures of [the block](#p4h-008-block). **What made the line 0.5 to 0.8 ms slower during Phase 4H is still not known.** One suspicion, the shared font data, was tested and is not it. The two figures stay workloads of the comparison in P4H-017.
+
+What makes the short cut safe:
+
+- `what_is_kept_over_an_edit_equals_a_fresh_look`: after random edits in text of both directions, with isolates, overrides, brackets and tabs, the picture equals that of a new view. 3,600 looks once; 36 in every test run.
+- `a_late_character_that_decides_an_isolate_is_not_forgotten`: a letter 32 KB further on can turn the text before it round.
+- `an_edit_far_into_a_long_line_does_not_scan_it_from_its_start`: under 100 KB read for a letter at the end of 1 MB.
+- `a_scan_by_words_equals_a_scan_by_characters`, 2,000 random texts.
+- Three of the four conditions were taken out one after the other, and a test failed each time. No test sees the fourth, the script that punctuation at the start of a line is shaped in: leaving it out changed no picture.
+- Another document in the same view, or a change longer ago than 64 changes, starts afresh as before.
+
+### Where the memory of drawing goes {#p4h-016-memory}
+
+Heap in use with one small file, idle (Valgrind massif, C library's allocator): 53.7 MiB.
+
+| | MiB |
+|---|---|
+| **The software graphics driver** | **44.2** |
+| Glyph atlases: two of Sorite's at 1 MiB each, egui's at 2 MiB | 4.0 |
+| Everything else of the interface and the core, named | 1.7 |
+| Too small to be named | 3.8 |
+
+Another 47.4 MiB are pages of the driver's libraries, of 166 to 170 MiB in all. **So more than half of an idle window's memory on this machine is Mesa drawing in software**, which a machine with a graphics card should not need in this form. What it needs instead has not been measured.
+
+The 10.5 MiB of [EM-015](./extension-management-validation.md#em-015-memory) were such driver allocations and resident interface code. Of what Sorite itself holds, 4 MiB could be touched, about 1.5 of them by starting egui's atlas smaller, which egui does not offer. **Nothing was changed: there is no measured cause worth it.**
+
+**How the atlas grows**, scrolling through text at a window of 1,600 × 1,000:
+
+| Text | Size of a letter | Glyphs | Atlas | A frame, mean |
+|---|---|---|---|---|
+| Source code | 15 / 22.5 / 30 px | 120 | 1 MiB | 1.2 / 0.8 / 0.6 ms |
+| 6,000 different Chinese characters | 15 px | 6,010 | 8 MiB | 18 ms, all glyphs new |
+| the same | 22.5 px | 6,010 | 16 MiB, its bound | 17 ms |
+| the same | 30 px | 1,690 after one clearing | 16 MiB | 16 ms |
+
+The bound holds, and clearing works. An atlas that has grown stays grown while the window is open: at most 16 MiB, reached only with thousands of different characters.
+
+### Held against the aims {#p4h-016-aims}
+
+| Aim | What Phase 4H shows | Limit that needs another way of drawing? |
+|---|---|---|
+| Speed | A key in a file of 100 KB: 1.4 ms of work; in 10 MB: 7.3 ms; a tool window: 5.9 ms ([baseline](#p4h-001-baseline)) | No |
+| Memory | Above | None on this machine; not known for real cards |
+| Rest | No frames are drawn while nothing changes; the caret is steady in software, and on a graphics card blinks for 10 s after input (ADR 0045) | No |
+| Accessibility | One tree for the whole window through AccessKit | No. Screen readers on real systems: FINAL-000 |
+| Text and input methods | Both directions, clusters, ligatures and long lines are tested against whole lines | No. Real input methods: FINAL-000 |
+| Upkeep | One interface library, one text library; three advisories this phase, all in the D-Bus path of accessibility and fixed by updates | No |
+| Extension | Contributed views are data drawn by Sorite; pages run apart | No |
+
+### What else could be done {#p4h-016-options}
+
+| Option | Cost and risk | When to look again |
+|---|---|---|
+| **Go on improving what is measured** | Small, as above | Now, and in P4H-017 |
+| Upload only the changed glyphs instead of whole rows | Small | If a real card shows slow frames while new glyphs come |
+| Editor drawn by a renderer of its own | Weeks; both renderers, pictures and accessibility to be proven again | If real 4K screens miss a frame |
+| Another toolkit (Slint, Iced, GPUI) | Months; every view again, accessibility and input methods from the start | Only with a limit of egui that is measured and cannot be lifted |
+| Workbench in a WebView with a native editor | Months; more processes and memory ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) | Not on this evidence |
+
+### For the owner {#p4h-016-owner}
+
+Confirm that the way of drawing stays, with physical machines as the one open test of it. Nothing waits for the answer.
