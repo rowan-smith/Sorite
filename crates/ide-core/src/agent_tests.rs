@@ -360,16 +360,31 @@ impl Ide {
         // A run counts for a change only when it surely ran the changed
         // code (ADR 0118).
         let start = state.task.and_then(|task| self.agent_start(task));
-        let note = (!kept.verifies.is_empty())
-            .then_some(start.as_ref())
-            .flatten()
+        // What the person approved is not what was started: results of it are
+        // no results of the approved run, whatever it still said.
+        let other_start = start
+            .as_ref()
+            .is_some_and(|s| s.refused.is_some() || !s.raced.is_empty());
+        let note = start
+            .as_ref()
+            .filter(|_| other_start || !kept.verifies.is_empty())
             .and_then(|start| {
-                if !start.builds {
+                if start.refused.is_some() {
+                    match &state.state {
+                        TestRunState::Failed(why) => Some(why.clone()),
+                        _ => None,
+                    }
+                } else if !start.builds {
                     Some("these tests run programs built earlier, so they say nothing about the applied proposals: the person has to build first".to_owned())
-                } else if !start.changed.is_empty() {
+                } else if !(start.raced.is_empty() && start.changed.is_empty()) {
+                    let changed = if start.changed.is_empty() {
+                        &start.raced
+                    } else {
+                        &start.changed
+                    };
                     Some(format!(
                         "what decides which code the build runs changed during the run ({}), so it verifies nothing",
-                        start.changed.join(", ")
+                        changed.join(", ")
                     ))
                 } else {
                     None
@@ -397,7 +412,11 @@ impl Ide {
         let mut report = AgentTestReport {
             run,
             project: kept.project.clone(),
-            state: state_label(&state.state),
+            state: if other_start && state.state != TestRunState::Running {
+                "changed".to_owned()
+            } else {
+                state_label(&state.state)
+            },
             passed: state.passed,
             failed: state.failed,
             errored: state.errored,

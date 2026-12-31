@@ -1732,7 +1732,7 @@ Prepared on 2026-12-31. **No model was run, nothing was paid and nothing was sen
   | The crate `ide-sys-job` | over 30 KiB, cut | 1.1 KB |
   | The crate `ide-core`, with its many tests | over 30 KiB, cut | 31 KB |
 
-- **Text search of an agent** reads up to 64 MiB of files that turn out to be no text without counting them against its 32 MiB of text. Pictures used up part of it before.
+- **Text search of an agent**: pictures no longer use up what it may read of text. The first form gave them an allowance of their own of 64 MiB; it was [replaced](#p4h-019-search) the same day.
 - **Tokens read from a provider's cache** are counted and shown with a run's usage, when the provider reports them.
 
 Tests: `a_project_question_can_be_narrowed`, `files_that_are_no_text_leave_room_for_text`, `actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run`, the adapters' usage tests.
@@ -1752,3 +1752,33 @@ Session 49, in two parts because Sorite was changed between them: 4 and 9 calls,
 3. **Whether Sorite asks Anthropic for prompt caching.** Recommended, after the pilot has measured it.
 
 The package stays in the queue for the runs themselves.
+
+## P4H-019: reliability follow-ups, and four corrections by the owner {#p4h-019}
+
+On 2026-12-31 at 11:05 UTC the owner asked for four bounded corrections before the assessment: the agents' text search, cheap answers before language servers, Linux from glibc 2.34, and the approval race that a CI run had shown. They are recorded here beside the package's own work.
+
+### A build setting that changes at the start {#p4h-019-race}
+
+`a_new_setting_right_before_the_start_ends_the_build` failed in the CI runs 52945425933 and 52951768060 on Linux: the build was reported as compiled, its program as unverifiable, and the test expected the build to be ended. No run called the program current. It was **both a defect of the test and a gap in Sorite**; what an approval means was not in doubt.
+
+**The order at a start**, read in the code and now held by tests:
+
+1. The plan is compared with what was approved. A difference refuses the build.
+2. The output folder is emptied.
+3. **New:** the plan's files and folders are looked at once more, right before the process is created. A difference refuses the build here too, and nothing was started.
+4. The process is created.
+5. They are looked at again. A difference ends the build and everything it started.
+6. When the build is over, they are looked at a last time. A difference leaves the program unverifiable.
+
+| Found | Kind | Correction |
+|---|---|---|
+| The test put a setting there from another thread, for a time it hoped would be long enough. On a busy runner the setting was gone before step 5 | Test | The test acts at named steps of the start, with no waiting |
+| Between 1 and 4 the output folder is emptied, which can take long. A setting that appeared then was seen only in step 5, after the process had begun | Sorite | Step 3 |
+| A setting that came and went between two looks left no trace | Sorite | The folders that can hold Cargo settings are compared by their time of change as well |
+| A test run of an agent whose start had been ended this way could read as finished and passed | Sorite | It says `changed` and why, and verifies nothing |
+
+**What stays apart.** That a compiler succeeded, that the build was the approved one, and that a program is current are three statements. A build that ended well after a change seen at step 6 is a successful compilation with an unverifiable program, as before.
+
+**What can still be missed.** Between step 3 and the compiler's own reading of a setting there is a moment no look from outside can close. Step 5 catches what is still there or has left a trace in the folder's time. A file system with coarse times can hide the trace, and builds [are not hermetic](../architecture/platform/agentic-operation.md): what a build script reads from elsewhere is not in the plan.
+
+Tests: `a_new_setting_while_the_start_is_prepared_starts_nothing`, `a_new_setting_right_before_the_start_ends_the_build`, `a_setting_nobody_saw_leaves_no_verified_program`, `tests_whose_build_definition_changes_at_the_start_verify_nothing`. No assertion was relaxed and no time limit changed.

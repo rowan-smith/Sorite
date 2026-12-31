@@ -662,6 +662,46 @@ fn a_changed_build_definition_needs_the_persons_approval_before_tests_run() {
     assert_eq!((report.passed, report.approval), (1, None), "{report:?}");
 }
 
+/// The moments an agent's build is held to apply to its test runs too
+/// (P4H-019): changed while the start is prepared, nothing runs; changed
+/// right before the process exists, what runs is stopped and verifies
+/// nothing.
+#[test]
+fn tests_whose_build_definition_changes_at_the_start_verify_nothing() {
+    use ide_core::tasks::{StartStep, at_agent_start_for_test};
+    for step in [StartStep::Compared, StartStep::Creating] {
+        let mut f = agent_fixture();
+        results(&f, &["PASS cart.spect::adds"]);
+        let cx = approve(&mut f, &[SHOP]);
+        let session = session_of(&cx);
+        apply_fix(&mut f, &cx, "app/shop/cart.spect", 0, "FIXED\n");
+        save_all(&mut f);
+        let definition = f.root.join("app/shop/spec.proj");
+        at_agent_start_for_test(&f.root, step, move || {
+            fs::write(definition, "changed").unwrap();
+        });
+        let run = f
+            .ide
+            .agent_tests_run(&cx, SHOP, &[id("adds")], false)
+            .unwrap();
+        settle_agent_tests(&mut f.ide, session, run);
+        let report = f.ide.agent_test_results(&cx, run).unwrap();
+        assert!(report.verifies.is_empty(), "{step:?}: {report:?}");
+        assert!(
+            report
+                .note
+                .as_ref()
+                .is_some_and(|n| n.contains("spec.proj")),
+            "{step:?}: {report:?}"
+        );
+        // Also when the tests were quicker than the look that stops them.
+        assert_eq!(report.state, "changed", "{step:?}: {report:?}");
+        if step == StartStep::Compared {
+            assert_eq!(report.passed, 0, "nothing ran: {report:?}");
+        }
+    }
+}
+
 #[test]
 fn tests_can_be_approved_while_the_projects_are_found_again() {
     // Regression (CI run 51910540461): the run before wrote a lock file, so

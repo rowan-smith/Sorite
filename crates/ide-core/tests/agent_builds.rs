@@ -21,6 +21,7 @@ use ide_core::agent_sessions::RouteBinding;
 use ide_core::build_records::ProgramState;
 use ide_core::config::ConfigPaths;
 use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+use ide_core::tasks::{StartStep, at_agent_start_for_test};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
 /// As Cargo writes it: rust-analyzer, which starts when a file is opened,
@@ -726,7 +727,7 @@ fn a_definition_that_changes_right_before_the_start_ends_the_build() {
     f.approve();
     let script = f.root.join("app/build.rs");
     let other = slow_script(&mark);
-    ide_core::tasks::before_agent_start_for_test(&f.root, move || {
+    at_agent_start_for_test(&f.root, StartStep::Creating, move || {
         fs::write(script, other).unwrap();
     });
     let report = f.build();
@@ -1366,58 +1367,91 @@ fn vendored_packages_are_shown_and_compared() {
     }
 }
 
-/// A build that meets a setting nobody saw: it comes after the plan was
-/// compared, runs a program of its own for the compiler, and that program
-/// takes it away again, after `wait` steps of 0.1 s.
+/// A setting that has a program of its own started for the compiler. That
+/// program leaves `unapproved` behind and takes `gone` away with it.
 #[cfg(unix)]
-fn built_with_a_passing_setting(wait: u32) -> ide_core::agent_builds::AgentBuildReport {
-    let mut f = Fixture::new(|_| ());
-    f.approve();
-    let mark = unapproved(&f);
+fn passing_setting(f: &Fixture, gone: &str) -> impl FnOnce() + Send + use<> {
     let config = f.root.join(".cargo/config.toml");
     let wrapper = script(
-        &f,
+        f,
         "wrap.sh",
         &format!(
-            "#!/bin/sh\necho x >> {}\nn=0\nwhile [ -e {config} ] && [ $n -lt {wait} ]; do sleep 0.1; n=$((n+1)); done\nrm -f {config}\nexec \"$@\"\n",
-            mark.display(),
-            config = config.display()
+            "#!/bin/sh\necho x >> {}\nrm -rf {}\nexec \"$@\"\n",
+            unapproved(f).display(),
+            f.root.join(gone).display()
         ),
     );
-    ide_core::tasks::before_agent_start_for_test(&f.root, move || {
+    move || {
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         fs::write(&config, format!("[build]\nrustc-wrapper = {wrapper:?}\n")).unwrap();
-    });
-    let report = f.build();
-    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
-    assert!(report.includes.is_empty());
-    report
+    }
 }
 
-/// The second look, right after the start, sees the setting and ends the
-/// build. The setting stays for up to 20 s: a build that is not ended goes
-/// on after that and is `built`.
+/// Hold the look after the start back until the setting has done its work
+/// and is gone, as on a busy machine (CI run 52945425933).
+#[cfg(unix)]
+fn look_too_late(f: &Fixture) {
+    let (mark, config) = (unapproved(f), f.root.join(".cargo/config.toml"));
+    at_agent_start_for_test(&f.root, StartStep::Started, move || {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !mark.exists() || config.exists() {
+            assert!(Instant::now() < end, "the build did not take the setting");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+}
+
+/// While the output folder is emptied: seen by the look right before the
+/// process is created, so that nothing runs at all.
+#[cfg(unix)]
+#[test]
+fn a_new_setting_while_the_start_is_prepared_starts_nothing() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let act = passing_setting(&f, ".cargo/config.toml");
+    at_agent_start_for_test(&f.root, StartStep::Compared, act);
+    let report = f.build();
+    assert_eq!(report.state, "changed", "{report:?}");
+    assert!(report.reason.as_ref().unwrap().contains("not started"));
+    assert!(!unapproved(&f).exists(), "it ran");
+    assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+}
+
+/// A file that was not there when the plan was compared, and that is gone
+/// again before the build ends.
 #[cfg(unix)]
 #[test]
 fn a_new_setting_right_before_the_start_ends_the_build() {
-    let report = built_with_a_passing_setting(200);
-    assert_eq!(report.state, "changed", "{report:?}");
+    for late in [false, true] {
+        let mut f = Fixture::new(|_| ());
+        f.approve();
+        let act = passing_setting(&f, ".cargo/config.toml");
+        at_agent_start_for_test(&f.root, StartStep::Creating, act);
+        if late {
+            look_too_late(&f);
+        }
+        let report = f.build();
+        assert_eq!(report.state, "changed", "late {late}: {report:?}");
+        assert_ne!(state(&report), ProgramState::Current, "{report:?}");
+        assert!(report.includes.is_empty());
+    }
 }
 
-/// Gone within milliseconds, it may be missed by the second look when the
-/// machine is busy. What was built is then still not taken for the
-/// approved program (CI run 52945425933).
+/// Gone with its folder, before the look after the start: that look cannot
+/// see it. The build is successful, and what it made is not taken for the
+/// program that was approved.
 #[cfg(unix)]
 #[test]
-fn a_setting_that_is_gone_at_once_leaves_no_verified_program() {
-    let report = built_with_a_passing_setting(0);
-    assert!(
-        ["changed", "built"].contains(&report.state.as_str()),
-        "{report:?}"
-    );
-    if report.state == "built" {
-        assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
-    }
+fn a_setting_nobody_saw_leaves_no_verified_program() {
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let act = passing_setting(&f, ".cargo");
+    at_agent_start_for_test(&f.root, StartStep::Creating, act);
+    look_too_late(&f);
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    assert_eq!(state(&report), ProgramState::Unverifiable, "{report:?}");
+    assert!(report.includes.is_empty());
 }
 
 /// Cargo compares times and would take a program something else wrote for
@@ -1910,7 +1944,7 @@ fn files_named(folder: &Path, name: &str) -> Vec<PathBuf> {
 /// The next build finds `text` in `path`, with the time it had, although
 /// the comparison before it did not.
 fn swap_at_start(f: &Fixture, path: PathBuf, text: &'static str) {
-    ide_core::tasks::before_agent_start_for_test(&f.root, move || {
+    at_agent_start_for_test(&f.root, StartStep::Creating, move || {
         let when = fs::metadata(&path).unwrap().modified().unwrap();
         fs::write(&path, text).unwrap();
         set_time(&path, when);

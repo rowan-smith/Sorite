@@ -138,7 +138,42 @@ pub struct Fingerprint {
     programs: BTreeMap<String, ProgramMark>,
     /// Files that would count and were not there.
     absent: BTreeSet<PathBuf>,
+    /// The settings folders (`.cargo`) such a file would be in, below the
+    /// root: their own time also shows a file that came and went.
+    settings: BTreeMap<PathBuf, FolderTime>,
     root: PathBuf,
+}
+
+/// When something in a folder was last added, removed or renamed; `None`
+/// without the folder.
+type FolderTime = Option<(Option<SystemTime>, Option<(i64, i64)>)>;
+
+fn folder_time(path: &Path) -> FolderTime {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_dir())?;
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.ctime(), meta.ctime_nsec()))
+    };
+    #[cfg(not(unix))]
+    let changed = None;
+    Some((meta.modified().ok(), changed))
+}
+
+/// Folders kept for settings, by their name. A project's own folders change
+/// for many reasons, and Cargo writes into the one of the home folder.
+fn settings_folders(absent: &BTreeSet<PathBuf>, root: &Path) -> BTreeMap<PathBuf, FolderTime> {
+    absent
+        .iter()
+        .filter_map(|path| path.parent())
+        .filter(|folder| folder.starts_with(root) && *folder != root)
+        .filter(|folder| {
+            folder
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+        })
+        .map(|folder| (folder.to_path_buf(), folder_time(folder)))
+        .collect()
 }
 
 impl std::fmt::Debug for Fingerprint {
@@ -165,6 +200,8 @@ impl Fingerprint {
             .into_iter()
             .map(|(name, value)| (name.to_string_lossy().into_owned(), key.hash_one(value)))
             .collect();
+        // Before the files are read.
+        let settings = settings_folders(&definition.absent, root);
         let mut left = MAX_DEFINITION_BYTES;
         let mut files = BTreeMap::new();
         for path in &definition.files {
@@ -201,6 +238,7 @@ impl Fingerprint {
             files,
             programs,
             absent: definition.absent.clone(),
+            settings,
             root: root.to_path_buf(),
         })
     }
@@ -284,6 +322,19 @@ impl Fingerprint {
         for (path, mark) in &self.files {
             if Stamp::of(path) != mark.stamp {
                 found.push(self.name(path));
+            }
+        }
+        // Named only when none of its files is.
+        for (folder, time) in &self.settings {
+            if folder_time(folder) != *time
+                && !self
+                    .files
+                    .keys()
+                    .chain(&self.absent)
+                    .filter(|p| p.parent() == Some(folder))
+                    .any(|p| found.contains(&self.name(p)))
+            {
+                found.push(self.name(folder));
             }
         }
         for (role, mark) in &self.programs {

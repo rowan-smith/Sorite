@@ -2707,9 +2707,22 @@ fn prepare(
 /// What a test does between the last look at an agent's plan and the start,
 /// by the folder of the run.
 #[cfg(any(test, feature = "testing"))]
-type BeforeStart = (PathBuf, Box<dyn FnOnce() + Send>);
+type AtStart = (PathBuf, StartStep, Box<dyn FnOnce() + Send>);
 #[cfg(any(test, feature = "testing"))]
-static BEFORE_AGENT_START: Mutex<Vec<BeforeStart>> = Mutex::new(Vec::new());
+static AT_AGENT_START: Mutex<Vec<AtStart>> = Mutex::new(Vec::new());
+
+/// Where a test can step in while an agent's run is started.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartStep {
+    /// The plan was compared with what the person approved; the output
+    /// folder and the like are prepared now.
+    Compared,
+    /// The last look is over; next the process is created.
+    Creating,
+    /// The process runs and the look after its start comes next.
+    Started,
+}
 
 #[cfg(any(test, feature = "testing"))]
 impl Ide {
@@ -2723,22 +2736,23 @@ impl Ide {
     }
 }
 
-/// Have `act` happen once, right before the next agent run in `root`
-/// starts and after everything it would run was compared.
+/// Have `act` happen once at `step` of the next agent run in `root`.
 #[cfg(any(test, feature = "testing"))]
-pub fn before_agent_start_for_test(root: &Path, act: impl FnOnce() + Send + 'static) {
-    lock(&BEFORE_AGENT_START).push((root.to_path_buf(), Box::new(act)));
+pub fn at_agent_start_for_test(root: &Path, step: StartStep, act: impl FnOnce() + Send + 'static) {
+    lock(&AT_AGENT_START).push((root.to_path_buf(), step, Box::new(act)));
 }
 
 #[cfg(any(test, feature = "testing"))]
-fn before_agent_start(run: &RunShared) {
+fn at_agent_start(run: &RunShared, step: StartStep) {
     if run.agent.is_none() {
         return;
     }
     let act = {
-        let mut acts = lock(&BEFORE_AGENT_START);
-        let at = acts.iter().position(|(root, _)| *root == run.root);
-        at.map(|at| acts.remove(at).1)
+        let mut acts = lock(&AT_AGENT_START);
+        let at = acts
+            .iter()
+            .position(|(root, at, _)| *root == run.root && *at == step);
+        at.map(|at| acts.remove(at).2)
     };
     if let Some(act) = act {
         act();
@@ -3043,6 +3057,8 @@ fn launch(
         Some(Ok(plan)) => Some(plan),
         None => None,
     };
+    #[cfg(any(test, feature = "testing"))]
+    at_agent_start(run, StartStep::Compared);
     // The build tool takes what lies in its output folder for its own work,
     // so that is emptied.
     let output = match run.agent.as_ref().map(|form| &form.kind) {
@@ -3099,8 +3115,24 @@ fn launch(
     if !run.applied.is_empty() {
         lock(&run.inner).in_place = crate::applied_changes::in_place(&run.applied);
     }
+    // Emptying the output folder takes time. Whatever changed meanwhile is
+    // seen here, and then nothing is started.
+    let moved = plan
+        .as_ref()
+        .map(|p| p.fingerprint.moved())
+        .unwrap_or_default();
+    if !moved.is_empty() {
+        let why = format!(
+            "not started: {} changed while it was prepared",
+            moved.join(", ")
+        );
+        if let Some(start) = &mut lock(&run.inner).agent {
+            start.raced = moved;
+        }
+        return finish(run, RunState::Failed(why));
+    }
     #[cfg(any(test, feature = "testing"))]
-    before_agent_start(run);
+    at_agent_start(run, StartStep::Creating);
     let mut handle = match supervisor.spawn(spec, None) {
         Ok(handle) => handle,
         Err(err) => return finish(run, RunState::Failed(err.to_string())),
@@ -3109,6 +3141,8 @@ fn launch(
     // look and the start. A second look right after it sees that this
     // happened, and ends what was started. It begins with what is quick to
     // see: a file can be gone again soon.
+    #[cfg(any(test, feature = "testing"))]
+    at_agent_start(run, StartStep::Started);
     let raced = plan.as_ref().map(&recheck).unwrap_or_default();
     if !raced.is_empty() {
         handle.kill();
