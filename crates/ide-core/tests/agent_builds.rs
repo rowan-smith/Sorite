@@ -2723,8 +2723,8 @@ fn settings_of_a_package_that_runs_in_the_build_are_not_in_the_program() {
     assert_eq!(report.not_named[0].proposal, idle, "{report:?}");
 }
 
-/// Build `app`, and `then` once the library is done and the script still
-/// runs. The library includes `file`, a path from its source, or the script
+/// Build `app`, and `then` once the library and the macro are done and the
+/// script still runs. The library includes `file`, a path from its source, or the script
 /// names it.
 fn meanwhile(
     file: &str,
@@ -2756,10 +2756,19 @@ fn meanwhile(
     let build = f.start();
     wait(&mut f.ide, "the script", |_| runs.exists());
     let own = f.own_output();
-    wait(&mut f.ide, "the library", |ide| {
-        files_named(&own, "libhelper-").iter().any(|p| {
-            p.extension().is_some_and(|e| e == "rlib")
-                && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
+    // The macro as well: a project moved away while the compiler still works
+    // in it does not build.
+    let shape = format!("{}shape-", std::env::consts::DLL_PREFIX);
+    let done = [
+        ("libhelper-", "rlib"),
+        (shape.as_str(), std::env::consts::DLL_EXTENSION),
+    ];
+    wait(&mut f.ide, "the library and the macro", |ide| {
+        done.iter().all(|(name, extension)| {
+            files_named(&own, name).iter().any(|p| {
+                p.extension().is_some_and(|e| e == *extension)
+                    && ide.task_noted_for_test(ide_core::tasks::RunId(build), p)
+            })
         })
     });
     then(&f.root);
