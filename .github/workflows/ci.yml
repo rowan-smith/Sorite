@@ -59,7 +59,7 @@ on:
         type: boolean
         default: false
       soak_minutes:
-        description: How long the hours of work are
+        description: How long the hours of work are (0 with reliability, only the newest tests that failed once)
         type: string
         default: '240'
       long_sessions:
@@ -1406,6 +1406,7 @@ jobs:
         with:
           cache-on-failure: true
       - name: Crashes, damaged files and interrupted saves, optimised
+        if: ${{ inputs.soak_minutes != '0' }}
         run: |
           # The tests look for these beside themselves, and would build
           # them unoptimised, into another folder.
@@ -1417,14 +1418,14 @@ jobs:
             --test workspace_session --test settings_windows --test untrusted_folder \
             --test service_runs
       - name: Failed once, the branch selector
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.soak_minutes != '0' }}
         run: |
           cargo test --locked -p sorite-desktop --bin sorite --no-run
           "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 100 --minutes 15 --expect "1 passed" -- \
             cargo test --locked -q -p sorite-desktop --bin sorite the_branch_selector_follows_the_repository \
             | tee -a "$RUNNER_TEMP/repeated.txt"
       - name: Failed once, an agent's build in the Agents window
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.soak_minutes != '0' }}
         run: |
           "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 60 --minutes 20 --expect "1 passed" -- \
             cargo test --locked -q -p sorite-desktop --bin sorite an_agents_build_is_approved_from_the_agents_window \
@@ -1457,7 +1458,7 @@ jobs:
           path: ${{ runner.temp }}/repeated.txt
           retention-days: 30
       - name: Hours of work hold no more than minutes, optimised
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.soak_minutes != '0' }}
         env:
           SORITE_SOAK_MINUTES: ${{ inputs.soak_minutes }}
           SORITE_SOAK_LOG: ${{ runner.temp }}/soak.txt
@@ -1568,7 +1569,7 @@ jobs:
     # As above, for the WebView workbench: hostile messages to its host,
     # and what is left when its window closes.
     name: Reliability of the WebView workbench (${{ matrix.os }}, manual)
-    if: github.event_name == 'workflow_dispatch' && inputs.reliability
+    if: github.event_name == 'workflow_dispatch' && inputs.reliability && inputs.soak_minutes != '0'
     strategy:
       fail-fast: false
       matrix:

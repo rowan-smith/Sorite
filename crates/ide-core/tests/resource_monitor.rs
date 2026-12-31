@@ -122,7 +122,16 @@ fn sample_where(
                     let rows: Vec<_> = rows
                         .map(|r| (r.kind, r.label.clone(), r.processes, r.pids.clone()))
                         .collect();
-                    format!("{rows:?}, unavailable {:?}, {:?}", s.unavailable, s.cost)
+                    let terminals: Vec<_> = ide
+                        .terminals()
+                        .iter()
+                        .filter_map(|(id, _)| ide.terminal(*id))
+                        .map(|t| (t.program().to_owned(), t.pid(), t.exit(), t.contents()))
+                        .collect();
+                    format!(
+                        "{rows:?}, unavailable {:?}, {:?}; terminals {terminals:?}",
+                        s.unavailable, s.cost
+                    )
                 });
                 last.1 += 1;
                 ide.refresh_resources();
