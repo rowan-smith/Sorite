@@ -437,8 +437,24 @@ mod tests {
                 .contains("containment may have been bypassed"),
             "{err}"
         );
-        let left = watch.query_process_id_list().unwrap();
-        assert!(!left.contains(&started), "the resumed child was killed");
+        // Seen as the job's list sees it, which has once still named it at
+        // the first look. Left alone it would run for nine seconds, so
+        // what is gone within three was killed.
+        let returned = std::time::Instant::now();
+        let mut looks = 1;
+        while watch.query_process_id_list().unwrap().contains(&started) {
+            assert!(
+                returned.elapsed() < Duration::from_secs(3),
+                "the resumed child was killed; alive: {}",
+                alive(u32::try_from(started).unwrap())
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            looks += 1;
+        }
+        eprintln!(
+            "gone from the list at look {looks}, {:?}",
+            returned.elapsed()
+        );
         // It ran for a moment and may have started `ping`, which ends with
         // the job the caller gives up, as `ide-process` does.
         drop(job);

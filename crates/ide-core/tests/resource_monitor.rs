@@ -98,7 +98,17 @@ fn sample_where(
     after: Instant,
     mut done: impl FnMut(&ResourceView) -> bool,
 ) -> ResourceView {
+    // On a failure: what the last sample held, and how many there were.
+    struct Last(Option<String>, usize);
+    impl Drop for Last {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!("{} fresh looks; the last: {:?}", self.1, self.0);
+            }
+        }
+    }
     let mut found = None;
+    let mut last = Last(None, 0);
     wait(ide, what, |ide| {
         let view = ide.resource_view();
         let fresh = view.sample.as_ref().is_some_and(|s| s.taken > after);
@@ -107,6 +117,14 @@ fn sample_where(
             true
         } else {
             if fresh {
+                last.0 = view.sample.as_ref().map(|s| {
+                    let rows = s.rows.iter();
+                    let rows: Vec<_> = rows
+                        .map(|r| (r.kind, r.label.clone(), r.processes, r.pids.clone()))
+                        .collect();
+                    format!("{rows:?}, unavailable {:?}, {:?}", s.unavailable, s.cost)
+                });
+                last.1 += 1;
                 ide.refresh_resources();
             }
             false

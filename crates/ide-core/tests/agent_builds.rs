@@ -1036,6 +1036,44 @@ fn propose(f: &mut Fixture, rel: &str, text: &str) -> u64 {
 /// The same in place of the first `lines` lines.
 fn propose_over(f: &mut Fixture, rel: &str, lines: u32, text: &str) -> u64 {
     use ide_contracts::wire;
+    let start = wire::Position {
+        line: 0,
+        character: 0,
+    };
+    let change = wire::Change::Text {
+        target: wire::TextTarget::File {
+            path: wire::WorkspacePath {
+                root: wire::RootId(f.ide.roots()[0].id().0),
+                path: wire::RelPath::parse(rel).unwrap(),
+            },
+        },
+        expect: wire::Expect::File {
+            version: ide_core::proposals::file_version(&f.root.join(rel)).unwrap(),
+        },
+        edits: vec![wire::TextEdit {
+            start,
+            end: wire::Position {
+                line: lines,
+                character: 0,
+            },
+            text: text.into(),
+        }],
+    };
+    let id = apply(f, change);
+    // An applied text change is an edit; the person saves it.
+    let changed: Vec<_> = f.ide.documents().map(|d| d.id).collect();
+    for doc in changed {
+        f.ide.save(doc).unwrap();
+    }
+    wait(&mut f.ide, "the proposal's files", |ide| {
+        ide.documents().all(|d| !d.is_dirty())
+    });
+    id
+}
+
+/// The agent proposes `change` and the person applies it.
+fn apply(f: &mut Fixture, change: ide_contracts::wire::Change) -> u64 {
+    use ide_contracts::wire;
     let diagnosis = f
         .ide
         .agent_diagnose(
@@ -1046,34 +1084,12 @@ fn propose_over(f: &mut Fixture, rel: &str, lines: u32, text: &str) -> u64 {
             }],
         )
         .unwrap();
-    let start = wire::Position {
-        line: 0,
-        character: 0,
-    };
     let proposal = wire::Proposal {
         title: "A fix".into(),
         source: wire::CallerRecord::User,
         explanation: "a fix".into(),
         evidence: Vec::new(),
-        changes: vec![wire::Change::Text {
-            target: wire::TextTarget::File {
-                path: wire::WorkspacePath {
-                    root: wire::RootId(f.ide.roots()[0].id().0),
-                    path: wire::RelPath::parse(rel).unwrap(),
-                },
-            },
-            expect: wire::Expect::File {
-                version: ide_core::proposals::file_version(&f.root.join(rel)).unwrap(),
-            },
-            edits: vec![wire::TextEdit {
-                start,
-                end: wire::Position {
-                    line: lines,
-                    character: 0,
-                },
-                text: text.into(),
-            }],
-        }],
+        changes: vec![change],
     };
     let id = f
         .ide
@@ -1090,15 +1106,31 @@ fn propose_over(f: &mut Fixture, rel: &str, lines: u32, text: &str) -> u64 {
             Instant::now(),
         )
         .unwrap();
-    // An applied text change is an edit; the person saves it.
-    let changed: Vec<_> = f.ide.documents().map(|d| d.id).collect();
-    for doc in changed {
-        f.ide.save(doc).unwrap();
-    }
-    wait(&mut f.ide, "the proposal's files", |ide| {
-        ide.documents().all(|d| !d.is_dirty())
-    });
     id.0
+}
+
+/// Files that a proposal adds, moves or removes are changed in the
+/// background; a build that began meanwhile would miss them.
+#[test]
+fn a_build_does_not_start_before_the_applied_files_are_in_place() {
+    use ide_contracts::wire;
+    let mut f = Fixture::new(|_| ());
+    f.approve();
+    let path = wire::WorkspacePath {
+        root: wire::RootId(f.ide.roots()[0].id().0),
+        path: wire::RelPath::parse("fix").unwrap(),
+    };
+    let fix = apply(&mut f, wire::Change::CreateFolder { path });
+    let why = refusal(f.ide.agent_build_run(&f.cx, "app"));
+    assert!(why.contains("still being put in place"), "{why}");
+    wait(&mut f.ide, "the proposal's folder", |ide| {
+        ide.resource_transactions().iter().all(|r| !r.running)
+    });
+    let report = f.build();
+    assert_eq!(report.state, "built", "{report:?}");
+    // On disk, and as a folder nothing the compiler names.
+    let there: Vec<u64> = report.not_named.iter().map(|c| c.proposal).collect();
+    assert_eq!(there, [fix], "{report:?}");
 }
 
 /// What the agent proposes and the person applies: an ordinary source is

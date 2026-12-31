@@ -7,7 +7,7 @@ It ends with an error when any pass failed, so nothing is hidden by the
 passes around it. It repeats a command; it never tries again to get a pass.
 
 Usage:
-  repeat.py --times N [--minutes M] [--pass-minutes P] [--expect TEXT] -- COMMAND [ARG ...]
+  repeat.py --times N [--minutes M] [--pass-minutes P] [--expect TEXT] [--show TEXT] -- COMMAND [ARG ...]
 
 `--minutes` starts no further pass after that long. `--pass-minutes` ends a
 pass that takes longer, and counts it as failed with the programs that ran
@@ -15,7 +15,8 @@ at that moment. A pass whose command ended while something it started still
 holds its output has failed as well: that is a program left behind.
 `--expect` is text every
 pass has to print, such as "1 passed", so that a filter that matches no test
-is a failure. Standard library only.
+is a failure. `--show` prints the lines of a good pass that hold this text,
+for what a test measured. Standard library only.
 """
 
 from __future__ import annotations
@@ -120,6 +121,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--minutes", type=float, default=30)
     ap.add_argument("--pass-minutes", type=float, default=5)
     ap.add_argument("--expect", default="")
+    ap.add_argument("--show", default="")
     ap.add_argument("command", nargs=argparse.REMAINDER)
     a = ap.parse_args(argv)
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
@@ -135,6 +137,9 @@ def main(argv: list[str]) -> int:
         if not why and a.expect not in text:
             why = f"`{a.expect}` is not in its output"
         if not why:
+            shown = [line for line in text.splitlines() if a.show and a.show in line]
+            if shown:
+                print("\n".join(f"pass {n}: {line.strip()}" for line in shown), flush=True)
             continue
         failed.append(n)
         print(f"--- pass {n}: {why} after {took[-1]:.1f} s\n{text}\n---", flush=True)

@@ -39,6 +39,13 @@ class Repeat(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("`1 passed` is not in its output", said)
 
+    def test_a_good_pass_shows_what_it_measured(self):
+        script = "print('took 3 ms'); print('other')"
+        code, said = run("--times", "2", "--show", "took", "--", sys.executable, "-c", script)
+        self.assertEqual(code, 0)
+        self.assertIn("pass 2: took 3 ms\n", said)
+        self.assertNotIn("other", said.splitlines()[0])
+
     def test_the_time_ends_it_after_a_whole_pass(self):
         code, said = run("--times", "50", "--minutes", "0", "--", sys.executable, "-c", "")
         self.assertEqual(code, 0)

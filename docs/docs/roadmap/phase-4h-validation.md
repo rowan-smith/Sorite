@@ -752,6 +752,7 @@ Extended run [52206475972](https://github.com/rowan-smith/sorite/actions/runs/52
 - *Not reproduced.* 35 runs here with the same version of WebKit, nine of them with all processors busy: between 33 less and 26 more.
 - *Likely, not shown:* the engine had not cleaned up in the 30 seconds that the check waits. Here it does so about a second after the last file closes, and not again.
 - *What was done.* The limit and the time stay as they are. After its measurement the check now makes new objects until the engine has to clean up, and measures again. If it fails once more, that second figure tells whether something holds the closed files. Six runs with it: all 20 views gone, 2 to 21 MiB more.
+- *It failed once more, and the second figure answers it* ([P4H-019](#p4h-019-webview)).
 
 ### Requirement to evidence {#p4h-008-trace}
 
@@ -1455,7 +1456,7 @@ None of these was explained when it happened. No limit was changed. **What did n
 | Hostile messages to the WebView host (limit 20 s) | macOS | 0 of 200 failed (2.0 to 5.7 s each, run [52511729711](https://github.com/rowan-smith/Sorite/actions/runs/52511729711)). Linux and Windows 0 of 200 as well (run [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812)) |
 | Two of four WebKit helpers left after the window closed | macOS | 0 of 25 failed (4.1 to 7.0 s each, same run). Linux and Windows 0 of 25 |
 | The WebView window check ended with status 1 at its last step ([before](./phase-4-validation.md#p4-041)) | Linux | 0 of 25 failed twice (12.8 to 31.5 s each, runs [52460844812](https://github.com/rowan-smith/Sorite/actions/runs/52460844812) and [52519026659](https://github.com/rowan-smith/Sorite/actions/runs/52519026659)) |
-| WebView kept 166 MiB (limit 80) | Linux | Not repeated. Its check says more when it fails again ([before](#p4h-008-ci)) |
+| WebView kept 166 MiB (limit 80) | Linux | Failed again on 2026-12-31 and is **explained**: [not collected yet](#p4h-019-webview) |
 | AI workbench first opened after 57.8 ms (limit 50) | Windows | Not repeated. The test says which part took how long |
 
 **A new one, explained.** In extended run [52461041497](https://github.com/rowan-smith/Sorite/actions/runs/52461041497) on `e542720b`, `debugpy_attaches_to_a_listening_program_and_detaching_leaves_it_running` failed on Linux: "nothing is listening". The test had looked for a free port and waited until somebody listened there. A program that another thread starts at that moment holds a copy of the test's own socket for an instant, and the test took it for the debugger's. Two facts support this: it failed 0.14 s after the debugger's first line, which needs 0.23 s on a faster machine before it listens; and a small program that only opens and closes a port while others start saw its closed port still open in 30 of 13,755 tries, never without the others. The test now waits until its own port is free. **A fault of the test, not of Sorite.**
@@ -1906,6 +1907,16 @@ In 300 starts on the CI runner a program was paused for 8.75 ms in the middle, 9
 
 Recommended: leave it and look again when Rust's way is stable. **Nothing was changed.**
 
+### The index confirms files together {#p4h-019-confirm}
+
+In extended run [52971181795](https://github.com/rowan-smith/Sorite/actions/runs/52971181795) two indexing tests ran out of time on Windows: `a_killed_session_resumes_without_redoing_committed_work` and `a_reindex_that_a_shutdown_cuts_off_goes_on_in_the_next_session`. Both waited 30 s for 300 small files. **A fault of Sorite, not of the tests**; their limits stay.
+
+A file that was read within two seconds of its last change is looked at once more when that time has passed. The result was written for each file on its own, and every write waits for the disk. Both tests had stopped, by the state they printed, inside one such batch of about 300 files. That fits 0.1 s for each write on a runner whose disk was busy. The same happens to a person after a checkout or a build that writes many files.
+
+Now one write holds a whole batch. `files_read_right_after_a_change_are_confirmed_together` counts them: 300 before, 1 now, and nothing is left to confirm in the next session.
+
+**Left as it is:** a file that goes away still takes two to four writes, in an order that a crash cannot spoil. Removing a folder of thousands of files from the index is slow on such a disk. It happens in the background.
+
 ### CI since P4H-016 {#p4h-019-ci}
 
 | Run | Commit | Result |
@@ -1913,6 +1924,26 @@ Recommended: leave it and look again when Rust's way is stable. **Nothing was ch
 | [52945445748](https://github.com/rowan-smith/Sorite/actions/runs/52945445748), extended | `eeb380fd` | Passed on Linux, Windows and macOS, the window against WSL included. Covers P4H-015 and P4H-016 |
 | [52951768060](https://github.com/rowan-smith/Sorite/actions/runs/52951768060) | `bec3772a` | Only the [approval race](#p4h-019-race) failed |
 | [52952346526](https://github.com/rowan-smith/Sorite/actions/runs/52952346526) | `c91e00f6` | Passed |
+| [52971021617](https://github.com/rowan-smith/Sorite/actions/runs/52971021617) | `0222010b` | Passed, with the four corrections |
+| [52971181795](https://github.com/rowan-smith/Sorite/actions/runs/52971181795), extended | `0222010b` | **Failed.** Windows: [two indexing tests](#p4h-019-confirm). Linux: every test passed, then the disk was full before the checks of the product build, which did not run. The job now makes room there |
+
+### Tests that failed once, since then {#p4h-019-once}
+
+Extended run [52987672888](https://github.com/rowan-smith/Sorite/actions/runs/52987672888) on `53e90d4e` had one failure on each system. The two indexing tests of [before](#p4h-019-confirm) passed on Windows.
+
+| Test | Where | Result |
+|---|---|---|
+| `coverage_runs_and_verifies_an_applied_proposal` | Linux | **A fault of Sorite**, corrected: see below |
+| `child_trees_are_attributed_with_macos_measures` | macOS | In 20 s no sample had both the task with its child and the terminal. Not explained yet. The test now prints what the samples held |
+| `a_child_resumed_before_its_resume_is_stopped_as_a_possible_bypass` | Windows | The job's list still named the program right after it was ended. Not explained yet. The test now measures how long that takes |
+
+**An agent's tests could start before the proposal's files were there.** Text of an applied proposal changes at once. Files that it adds, moves or removes are changed in the background, and an agent could start its tests or its build meanwhile. They ran the code from before. Sorite saw that and rightly said that the run verified nothing, but it was wasted and its result misleading. *Reproduced* here in 7 of 162 passes with six at a time. Such a start is now refused, with "ask again in a moment", until the files are in place: 0 of 158. Tests: the same one, which now tries too early on purpose, and `a_build_does_not_start_before_the_applied_files_are_in_place`.
+
+### The WebView's 166 MiB: not collected yet {#p4h-019-webview}
+
+In push run [52987637020](https://github.com/rowan-smith/Sorite/actions/runs/52987637020) the frozen WebView on Linux again grew by more than its limit of 80 MiB after 20 large files: by 157 MiB. This time the check could say why. Made to collect, the engine kept **4 MiB** of them, and all 20 editor views were gone. Nothing holds the closed files: WebKit had not cleaned up within the 30 seconds that the check waits.
+
+The limit, the wait and the frozen WebView are unchanged, so the check can fail like this again. Judging it by the figure after the collection would test what it is meant to find, files that are held, without this chance. That changes what the check accepts, so it is left to the owner.
 
 ### Sorite through its own CLI {#p4h-019-cli}
 

@@ -570,6 +570,17 @@ impl Ide {
         })
     }
 
+    /// Refuse a run while the files of an applied proposal are still being
+    /// put in place: it would run the code from before.
+    pub(crate) fn agent_files_in_place(&self) -> Result<(), ContractError> {
+        if self.proposal_in_progress() {
+            return Err(refused(
+                "the files of an applied proposal are still being put in place; ask again in a moment",
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuse a build that would disturb the person's work, or whose result
     /// would not match what they see. `folders`: where the packages it
     /// compiles lie, once they are known.
@@ -608,6 +619,7 @@ impl Ide {
                 "the person has unsaved changes in {names}; the build would not have them"
             )));
         }
+        self.agent_files_in_place()?;
         if let Some((_, holder, label)) = self.tasks_building_in(&target.root).into_iter().next() {
             let who = match holder {
                 Holder::Person => "the person",

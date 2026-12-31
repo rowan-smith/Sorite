@@ -130,6 +130,7 @@ impl Ide {
             return Err(refused(format!("there is no project `{project}`")));
         }
         let selection = self.agent_test_selection(session, project, tests)?;
+        self.agent_files_in_place()?;
         let live = self
             .test_explorer
             .runs()

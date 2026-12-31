@@ -428,6 +428,19 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
         )
         .unwrap();
 
+    // The folder is made in the background. Regression (CI run 52987672888):
+    // tests started before it was there, passed, and verified nothing.
+    let early = f
+        .ide
+        .agent_tests_run(&cx, SHOP, &[id("adds")], true)
+        .unwrap_err();
+    assert!(
+        early.to_string().contains("still being put in place"),
+        "{early}"
+    );
+    wait(&mut f.ide, "the proposal's folder", |ide| {
+        ide.resource_transactions().iter().all(|r| !r.running)
+    });
     let run = f
         .ide
         .agent_tests_run(&cx, SHOP, &[id("adds")], true)
@@ -448,7 +461,7 @@ fn coverage_runs_and_verifies_an_applied_proposal() {
     let report = f.ide.agent_test_results(&cx, run).unwrap();
     assert!(report.evidence.is_some(), "{report:?}");
     assert_eq!(report.passed, 1);
-    assert_eq!(report.verifies, [pid.0]);
+    assert_eq!(report.verifies, [pid.0], "{report:?}");
     let coverage = report.coverage.expect("coverage totals");
     assert_eq!(coverage.state, "ready");
     assert_eq!(coverage.lines, (1, 2));

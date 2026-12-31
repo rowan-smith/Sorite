@@ -984,6 +984,13 @@ impl Ide {
         Ok(())
     }
 
+    /// Whether files of an applied proposal are still being put in place.
+    /// What an agent runs now could miss them.
+    pub(crate) fn proposal_in_progress(&self) -> bool {
+        let records = &self.resources.records;
+        records.iter().any(|r| r.running && r.proposal.is_some())
+    }
+
     /// Resource transactions of this session, newest last.
     pub fn resource_transactions(&self) -> &[ResourceRecord] {
         &self.resources.records
