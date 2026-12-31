@@ -1429,7 +1429,7 @@ jobs:
           "$(command -v python3 || command -v python)" tools/ci/repeat.py --times 60 --minutes 20 --expect "1 passed" -- \
             cargo test --locked -q -p sorite-desktop --bin sorite an_agents_build_is_approved_from_the_agents_window \
             | tee -a "$RUNNER_TEMP/repeated.txt"
-      # Both of the next failed once on 2026-12-31 (P4H-019). They say
+      # Each of the next three failed once on 2026-12-31 (P4H-019). They say
       # more now when they fail; without a failure, how long they took.
       - name: Failed once, a child resumed by someone else (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
@@ -1442,6 +1442,12 @@ jobs:
         run: |
           python3 tools/ci/repeat.py --times 100 --minutes 15 --expect "5 passed" -- \
             cargo test --locked -q -p ide-core --features testing --test resource_monitor \
+            | tee -a "$RUNNER_TEMP/repeated.txt"
+      - name: Failed once, a passed test that read as unknown (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          python3 tools/ci/repeat.py --times 300 --minutes 10 --expect "test result: ok" -- \
+            cargo test --locked -q -p ide-core --features testing --test coverage \
             | tee -a "$RUNNER_TEMP/repeated.txt"
       # Now, not with the hours of work: a job's log is there only at its end.
       - uses: actions/upload-artifact@v4

@@ -71,7 +71,8 @@ fn a_coverage_run_reports_tests_and_marks_lines() {
     assert!(run.exact_counts);
 
     // The tests ran as in a plain run.
-    assert_eq!(status(&f.ide, "adds"), TestStatus::Passed);
+    let node = f.ide.test_node(SHOP, &id("adds"));
+    assert_eq!(status(&f.ide, "adds"), TestStatus::Passed, "{node:?}");
     assert_eq!(status(&f.ide, "wrong"), TestStatus::Failed);
 
     // Marks: zero-based lines; lines past the end are not shown.
