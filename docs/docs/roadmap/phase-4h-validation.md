@@ -1837,6 +1837,8 @@ It is a preference. Nothing refuses a question to a language server, and text ma
 
 **Prepared measures** for the comparison of agents: files opened for analysis, those about which no answer by meaning followed, time spent waiting for a server, refusals, bytes of answers, with correct and other trials apart. They come from the adapter's log of its calls. No model has run, so there are no figures.
 
+**A fault of this correction, found by [session 50](#p4h-019-cli):** the descriptions sent agents to `outline`, which was a query of Sorite's own and offered to no agent. It is now a tool for agents inside and outside. It shows names, kinds and lines of a file that `read_range` may read, under the same sharing checks. The file asked about in session 50 took 107 ms and 1 KiB, without a language server. `descriptions_name_only_tools_that_are_offered` failed without it.
+
 Tests: `an_outline_and_the_project_summary_start_no_language_server`, `waiting_ends_when_the_server_is_ready_or_the_bound_is_reached`, `SemanticUse` in `tools/ci/test_agent_bench.py`.
 
 ### Linux from glibc 2.34 {#p4h-019-glibc}
@@ -1924,5 +1926,5 @@ Session 50, to answer a question left by the [Linux work](#p4h-019-glibc): what 
 
 **It found a defect:** the tab would say "the preview host crashed (exit code 127)". It now names the missing library and what previews need. Test: `a_host_whose_libraries_are_missing_says_which`, with the system's own message from AlmaLinux 9. The tab itself was not looked at there.
 
-One call was refused, for a field `regex` that the tool does not have; the answer named the fields it has. One tool was asked for under a wrong name. **What was missed:** a list of the declarations of one file, which only `open_for_analysis` gives. No saving is claimed.
+One call was refused, for a field `regex` that the tool does not have; the answer named the fields it has. One tool was asked for under a wrong name. **What was missed:** a list of the declarations of one file. The descriptions named one, `outline`, that agents were not offered; [corrected](#p4h-019-cheap). No saving is claimed.
 

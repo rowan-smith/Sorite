@@ -403,7 +403,7 @@ fn queries() -> Vec<Capability> {
         "additionalProperties": false
     });
     vec![
-        query(Tool {
+        tool(Tool {
             id: "sorite.outline",
             description: "The outline of a file: its symbols, their kinds and lines. The file need not be open. Without a ready language server it comes from the file's syntax, at once, and says so.",
             input_schema: path.clone(),

@@ -170,7 +170,7 @@ stateDiagram-v2
 
 Reading a large project takes a language server minutes. An index or a parser that is already there answers in milliseconds. The tools' descriptions and the development adapter's instructions name this order. It is a preference, not a sequence every request has to follow:
 
-1. **What Sorite already knows:** `project_info` (with `summary`), `vcs_status`, `task_results`.
+1. **What Sorite already knows:** `project_info` (with `summary`), `task_results`.
 2. **Its indexes:** `indexed_symbols`, `search_text`.
 3. **Its parser:** `outline`, `read_range`.
 4. **A language server:** `open_for_analysis`, then `definitions`, `references`, `diagnostics`.

@@ -366,6 +366,28 @@
   },
   {
     "access": "read",
+    "description": "The outline of a file: its symbols, their kinds and lines. The file need not be open. Without a ready language server it comes from the file's syntax, at once, and says so. Returns: symbols with kind and line, indented by nesting.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Workspace-relative path with `/` separators",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "max_input_bytes": 1024,
+    "max_items": 500,
+    "max_output_bytes": 32768,
+    "name": "sorite__outline__v1",
+    "timeout_secs": 10
+  },
+  {
+    "access": "read",
     "description": "Declarations named like the query, from Sorite's symbol index (every open folder, unsaved text included). Starts no language server; matches are by name, from syntax. Returns: declarations as kind, name, container and path:line.",
     "input_schema": {
       "additionalProperties": false,

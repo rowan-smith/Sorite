@@ -231,9 +231,8 @@ fn no_tool_runs_commands_or_controls_the_debugger() {
     }
     // Queries and context sources are never offered as tools.
     let ids: Vec<String> = f.ide.ai_tools().into_iter().map(|t| t.id).collect();
-    assert_eq!(ids.len(), 15);
+    assert_eq!(ids.len(), 16);
     let queries = [
-        "sorite.outline",
         "sorite.workspace_symbols",
         "sorite.vcs_status",
         "sorite.vcs_diff",
@@ -242,6 +241,25 @@ fn no_tool_runs_commands_or_controls_the_debugger() {
     assert!(ids.iter().all(|id| id.starts_with("sorite.")
         && !id.starts_with("sorite.context.")
         && !queries.contains(&id.as_str())));
+}
+
+/// A description that sends a model to a tool it does not have costs it a
+/// refused call (P4H-019: `sorite.outline` was named and not offered).
+#[test]
+fn descriptions_name_only_tools_that_are_offered() {
+    let f = fixture(true, true);
+    let tools = f.ide.ai_tools();
+    let ids: Vec<&str> = tools.iter().map(|t| t.id.as_str()).collect();
+    for tool in &tools {
+        for (at, _) in tool.description.match_indices("sorite.") {
+            let name: String = tool.description[at..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || matches!(c, '_' | '.'))
+                .collect();
+            let name = name.trim_end_matches('.');
+            assert!(ids.contains(&name), "{} names {name}", tool.id);
+        }
+    }
 }
 
 #[test]
