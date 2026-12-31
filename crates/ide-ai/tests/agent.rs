@@ -804,15 +804,16 @@ fn actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run() {
     let pricing = Pricing::per_million(1.0, 1.0, "USD").unwrap();
     let mut service = service(&model, capabilities, Some(pricing));
     let mut host = Host::new();
-    let usage = |n| {
+    let usage = |n, cached| {
         StreamEvent::Usage(Usage {
             input: Count::Actual(n),
             output: Count::Actual(n),
+            cached,
         })
     };
     model.push(Reply::Events(vec![
         StreamEvent::Text("plan".into()),
-        usage(100),
+        usage(100, Count::Actual(60)),
     ]));
     let limits = AgentLimits {
         max_cost_micros: Some(1_000),
@@ -823,13 +824,19 @@ fn actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run() {
     assert_eq!(run.usage().tokens(), 200);
     assert!(!run.usage().estimated);
     assert_eq!(run.usage().cost_micros, Some(200));
+    assert_eq!(run.usage().cached_tokens, Some(60));
+    let text = run.usage().summary(run.pricing());
+    assert!(
+        text.contains(", 60 read from the provider's cache"),
+        "{text}"
+    );
     model.push(Reply::Events(vec![
         StreamEvent::ToolCall(ToolCall {
             id: "c".into(),
             name: "sorite__read_range__v1".into(),
             arguments: read("a.rs"),
         }),
-        usage(1_000),
+        usage(1_000, Count::Unknown),
     ]));
     run.approve_plan(&mut service, &mut host, Instant::now())
         .unwrap();
@@ -844,6 +851,8 @@ fn actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run() {
             .summary(run.pricing())
             .contains("cost 0.002200 USD")
     );
+    // One request did not say: the sum is unknown, not 60.
+    assert_eq!(run.usage().cached_tokens, None);
 }
 
 #[test]

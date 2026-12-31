@@ -3406,7 +3406,7 @@ What was asked, and an independent check of each answer with `grep` and reading:
 | Reference answers do not say that code outside the loaded project is not covered | The tool's description says it now. The answer itself cannot name what was left out yet |
 | Text search skipped files over 256 KiB without a word; here that hid this ledger | Fixed: the answer counts them. `a_search_says_that_it_left_large_files_out` |
 | Text search stops at 32 MiB read, reached in this repository, and cannot be limited to a folder | Open, P4H-009 |
-| `project_info` is over 30 KiB here and cannot be narrowed | Open, P4H-018 |
+| `project_info` is over 30 KiB here and cannot be narrowed | Fixed in P4H-018: `summary` and `project` |
 | A reference question during loading fails after 10 s with a reason that does not mention loading | Open, P4-040 |
 
 ### Extended run on parts A to C {#p4-035-run-1}

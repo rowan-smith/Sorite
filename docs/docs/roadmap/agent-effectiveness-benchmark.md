@@ -58,16 +58,19 @@ No productivity improvement is claimed without comparative evidence from layer 2
 
 | Part | What exists |
 |---|---|
-| Tasks | `tasks.toml`: statement, pinned source (a repository fixture or a corpus entry at its commit), hidden check, the repository's own tests, protected paths and time limit. Five small tasks, one of each kind: a Python bug fix, a Rust signature change, a new Python module, a failing Rust test to explain and fix, and a rename across Rust and Python |
+| Tasks | `tasks.toml`: statement, pinned source (a repository fixture or a corpus entry at its commit), hidden check, the repository's own tests, protected paths and time limit. Five small ones, one of each kind: a Python bug fix, a Rust signature change, a new Python module, a failing Rust test to explain and fix, and a rename across Rust and Python. Three in real projects: a cookie that goes wrong in Requests, a new flag through three layers of ripgrep, and a rename through its crates. A fault the project does not have is put in by `start.patch`, which the agent never sees |
 | Hidden checks | `tasks/<id>/hidden/`, copied only into the checking copy after the agent has ended, over anything of the same name. Protected paths are put back first, so a weakened test does not count. A link the agent left in the way is removed, not written through |
 | Proof of a task | `bench.py check --run`: the hidden check must fail on the start state and pass with `reference.patch`, and the repository's tests must pass both times |
 | Trial order | `bench.py plan --trials N --seed S`: pairs of both arms, each in an order drawn from the seed |
 | One trial | `bench.py trial`: a fresh start state, the agent's command, process-tree memory and CPU, its output, the files it changed, then the separate check |
 | Shared folder | In the Sorite arm the adapter opens the agent's own trial folder ([how](../architecture/platform/external-agent-dogfooding.md#p4-034b)). Edits, renames, deletions and project changes are tested end to end with rust-analyzer ([evidence](./phase-4-validation.md#p4-034b-safeguards)). Both arms start from the same files, the marker included |
 | Usage | `--client claude-code` reads tokens (new, cached and written to the cache, output), cost, turns, tool calls, denied and failed calls, the Sorite tools offered and used, and the client's version from its own `stream-json` output. The fields follow the [client's documentation](https://code.claude.com/docs/en/agent-sdk/cost-tracking). What it did not report is recorded as unknown, never as zero. The cost is the client's estimate, not a bill |
+| Container | `--container IMAGE` with [`container/Dockerfile`](https://github.com/rowan-smith/Sorite/blob/main/tools/agent-bench/container/Dockerfile): pinned system, compiler and libraries. The agent sees its workspace, the statement and, in the Sorite arm, the two Sorite programs. No network, no rights, a system it cannot write to; `--network` and `--pass-env` are the operator's exceptions, and both are recorded. Measured from inside by `supervise.py` |
+| Cold or warm | `--start warm` lets Sorite read the workspace once before the agent's time begins and keeps its finished index. What that took is recorded. Language servers start and build for the agent either way |
+| Trust | `--trust` lets Sorite's language servers run. An agent with a shell can build in both arms, so a comparison without it holds Sorite back; the record says which it was |
 | Agent elsewhere | `bench.py prepare` writes only the workspace and the statement, for a container without this repository. `bench.py judge` checks the folder that comes back |
-| Comparison | `bench.py summary`: success rates with intervals, medians and quartiles, cost of all trials for each success, and Sorite-minus-baseline differences within pairs with resampled intervals. Failed, timed-out and assisted trials count. It refuses to mix models, client versions, revisions, machines, or MCP with CLI. With fewer than 6 pairs, or a task with a single pair, it gives no interval and says so |
-| Layer 1 | `bench.py layer1`: four scripted cases with known answers, one of them a refusal, through the development adapter's CLI |
+| Comparison | `bench.py summary`: success rates with intervals, medians and quartiles, cost of all trials for each success, and Sorite-minus-baseline differences within pairs with resampled intervals. Failed, timed-out and assisted trials count. It refuses to mix models, client versions, revisions, machines, containers, MCP with CLI, or cold with warm. With fewer than 6 pairs, or a task with a single pair, it gives no interval and says so |
+| Layer 1 | `bench.py layer1`: six scripted cases with known answers, one of them a refusal, through the development adapter's CLI, with the time and the size of each answer |
 
 Checks that call no model run with the other tool tests (`tools/ci/test_agent_bench.py`).
 
@@ -78,11 +81,10 @@ First layer 1 run (2026-12-24, debug build, Linux VM with other builds running, 
 ### Not ready yet
 
 - **Usage from a real run.** The reader was checked against the documented fields and against what version 2.1.358 prints when nobody is signed in. No model has answered, so the totals of a real run are untested. Other clients have no reader yet.
-- **Whether a result was used.** The transcript shows which Sorite tools were called, not whether the answer mattered.
-- **Warm starts.** Every Sorite trial starts a new instance with an empty index, and that is recorded. A warm variant does not exist.
+- **Why something was done.** The record shows which tool's answer first named each file the agent changed, and how many bytes every tool answered. Whether an answer was the reason stays a person's reading.
 - **Memory of the arms.** The sampler reads the tree twice a second from `/proc`, so it runs on Linux only and misses shorter peaks and processes that detach.
-- **Isolation.** The two ends of a trial can run apart from the agent, but the disposable container for it, with pinned toolchains and network rules, is not built.
-- **Coverage.** Five small tasks and four cases test the infrastructure. They are too easy and too few to compare agents. Tasks from the larger corpus repositories are still to be written.
+- **The client's image and its network.** The container has no agent client and no network. Both follow after the approval of model runs: a client at a pinned version, and a network that reaches the provider and nothing else.
+- **Coverage.** Eight tasks, three of them in real projects (Requests, ripgrep). That is enough to try the method, not to say much about other languages: C#, Java, C++ and TypeScript have no large task yet.
 
 ### Readiness for model-driven comparisons (EM-016 follow-up, 2026-12-25)
 

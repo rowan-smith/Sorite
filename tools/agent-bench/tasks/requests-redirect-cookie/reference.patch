@@ -1,0 +1,12 @@
+diff --git b/src/requests/sessions.py a/src/requests/sessions.py
+index 734b8ec..d11355b 100644
+--- b/src/requests/sessions.py
++++ a/src/requests/sessions.py
+@@ -258,6 +258,7 @@ class SessionRedirectMixin:
+                 prepared_request.body = None
+ 
+             headers = prepared_request.headers
++            headers.pop("Cookie", None)
+ 
+             # Extract any cookies sent on the response to the cookiejar
+             # in the new request. Because we've mutated our copied prepared

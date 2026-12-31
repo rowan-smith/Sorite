@@ -438,7 +438,7 @@ impl Ide {
             file_name: Some("projects".into()),
             path: None,
             language: "project-graph".into(),
-            text: self.project_graph_text(&model),
+            text: self.project_graph_text(&model, None, &[], true),
             revision: self.permission_epoch(),
             lines: None,
         })
@@ -843,7 +843,156 @@ impl Ide {
 
     /// Plain-text project graph for a model prompt. Paths are relative to
     /// the workspace root.
-    fn project_graph_text(&self, model: &crate::project_model::ProjectModel) -> String {
+    /// The projects an agent asked about, in the form it asked for.
+    pub(crate) fn projects_for_tools(
+        &self,
+        asked: &ide_ai::tools::ProjectsInput,
+    ) -> Result<ProjectsAnswer, HostError> {
+        let model = self.project_model();
+        if model.freshness != crate::project_model::Freshness::Ready {
+            return Err(HostError::Unavailable(
+                "projects have not been discovered yet".into(),
+            ));
+        }
+        if asked.summary {
+            return Ok(ProjectsAnswer::Summary(self.project_summary_text(&model)));
+        }
+        let Some(wanted) = &asked.project else {
+            return Ok(ProjectsAnswer::All(self.project_graph_text(
+                &model,
+                None,
+                &[],
+                false,
+            )));
+        };
+        // Only among those that may be shared: a refusal says nothing about
+        // the others. The innermost project that holds the path.
+        let path = wanted.replace('\\', "/");
+        let path = path.trim_start_matches("./").trim_end_matches('/');
+        let shared = || {
+            let projects = model.projects.iter().enumerate();
+            projects.filter(|(_, e)| self.share_path(&e.descriptor.root).is_ok())
+        };
+        let found = shared()
+            .find(|(_, e)| e.descriptor.id == *wanted)
+            .or_else(|| {
+                shared()
+                    .filter_map(|(i, e)| {
+                        let root = self.relative_display(&e.descriptor.root)?;
+                        let holds = root.is_empty()
+                            || path == root
+                            || path
+                                .strip_prefix(&root)
+                                .is_some_and(|rest| rest.starts_with('/'));
+                        holds.then_some((root.len(), i, e))
+                    })
+                    .max_by_key(|(len, i, _)| (*len, std::cmp::Reverse(*i)))
+                    .map(|(_, i, e)| (i, e))
+            });
+        let Some((index, entry)) = found else {
+            return Err(HostError::Unavailable(format!(
+                "no project `{wanted}`; `summary` lists them"
+            )));
+        };
+        let part = if entry.descriptor.id == *wanted {
+            Vec::new()
+        } else {
+            self.part_at(entry, path)
+        };
+        let mut text = String::new();
+        if !part.is_empty() {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                text,
+                "Only {} of this project, for `{path}`. Ask with the project's id for all of it.",
+                part.join(", ")
+            );
+        }
+        text.push_str(&self.project_graph_text(&model, Some(index), &part, false));
+        Ok(ProjectsAnswer::One {
+            id: entry.descriptor.id.clone(),
+            part,
+            text,
+        })
+    }
+
+    /// The packages of a project of several (a Cargo workspace) that `path`
+    /// is about, from their source folders. Empty when it is about all.
+    fn part_at(&self, entry: &crate::project_model::ModelProject, path: &str) -> Vec<String> {
+        let path = std::path::Path::new(path);
+        let (mut names, mut all) = (Vec::<String>::new(), Vec::<&String>::new());
+        for set in &entry.source_sets {
+            let (Some(name), Some(at)) = (&set.target, self.relative_display(&set.path)) else {
+                continue;
+            };
+            if !all.contains(&name) {
+                all.push(name);
+            }
+            let at = std::path::Path::new(&at);
+            // Beside `src` lie the package's own files.
+            let beside = at.parent().filter(|p| {
+                set.path.parent() != Some(&entry.descriptor.root) && path.starts_with(p)
+            });
+            if (at.starts_with(path) || path.starts_with(at) || beside.is_some())
+                && !names.contains(name)
+            {
+                names.push(name.clone());
+            }
+        }
+        if names.len() == all.len() {
+            names.clear();
+        }
+        names
+    }
+
+    /// One line for each project that may be shared.
+    pub(crate) fn project_summary_text(
+        &self,
+        model: &crate::project_model::ProjectModel,
+    ) -> String {
+        use std::fmt::Write as _;
+        let tasks = self.task_configs();
+        let mut out = String::new();
+        for entry in &model.projects {
+            let project = &entry.descriptor;
+            if self.share_path(&project.root).is_err() {
+                continue;
+            }
+            let at = self
+                .relative_display(&project.root)
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| ".".into());
+            let own = tasks
+                .iter()
+                .filter(|t| t.project.as_deref() == Some(project.id.as_str()))
+                .count();
+            let _ = writeln!(
+                out,
+                "{} ({}) at {at}: {} targets, {own} tasks",
+                project.id,
+                project.language,
+                project.targets.len()
+            );
+        }
+        if out.is_empty() {
+            out.push_str("No projects were discovered.\n");
+        }
+        if model.truncated {
+            out.push_str("(the workspace listing was truncated)\n");
+        }
+        out
+    }
+
+    /// Every project that may be shared, or only the one at `only`.
+    fn project_graph_text(
+        &self,
+        model: &crate::project_model::ProjectModel,
+        only: Option<usize>,
+        // Names of packages; empty for all.
+        part: &[String],
+        // The tasks an agent may run too, which its tool lists itself.
+        runnable: bool,
+    ) -> String {
         use std::fmt::Write as _;
         let relative = |path: &std::path::Path| -> String {
             self.relative_display(path)
@@ -859,6 +1008,9 @@ impl Ide {
         let mut out = String::new();
         let _ = writeln!(out, "Project model generation {}", model.generation);
         for (index, entry) in model.projects.iter().enumerate() {
+            if only.is_some_and(|only| only != index) {
+                continue;
+            }
             let project = &entry.descriptor;
             // Projects in folders where sharing is off are left out.
             if self.share_path(&project.root).is_err() {
@@ -878,7 +1030,7 @@ impl Ide {
             }
             if !entry.default_layout {
                 for set in &entry.source_sets {
-                    if self.share_path(&set.path).is_ok() {
+                    if in_part(part, set.target.as_deref()) && self.share_path(&set.path).is_ok() {
                         let _ =
                             writeln!(out, "  {} source: {}", set.kind.key(), relative(&set.path));
                     }
@@ -895,6 +1047,9 @@ impl Ide {
                 }
             }
             for target in &project.targets {
+                if !in_part(part, Some(&target.name)) && !in_part(part, target.package.as_deref()) {
+                    continue;
+                }
                 let package = target
                     .package
                     .as_deref()
@@ -949,6 +1104,8 @@ impl Ide {
                 .task_configs()
                 .iter()
                 .filter(|t| t.project.as_deref() == Some(project.id.as_str()))
+                .filter(|t| runnable || !crate::ai_tools::runnable(t.action))
+                .filter(|t| task_in_part(part, t))
             {
                 let _ = writeln!(
                     out,
@@ -965,6 +1122,30 @@ impl Ide {
         }
         out
     }
+}
+
+/// What [`Ide::projects_for_tools`] found.
+pub(crate) enum ProjectsAnswer {
+    All(String),
+    Summary(String),
+    One {
+        id: String,
+        /// The packages it was narrowed to; empty for all.
+        part: Vec<String>,
+        text: String,
+    },
+}
+
+fn in_part(part: &[String], name: Option<&str>) -> bool {
+    part.is_empty() || name.is_some_and(|name| part.iter().any(|p| p == name))
+}
+
+/// A task of a package of the part, or of one of its targets
+/// (`package/target`). Tasks without a target are the project's.
+pub(crate) fn task_in_part(part: &[String], task: &crate::task_requests::TaskConfig) -> bool {
+    task.target.as_deref().is_none_or(|t| {
+        in_part(part, Some(t.split('/').next().unwrap_or(t))) || in_part(part, Some(t))
+    })
 }
 
 impl DocumentId {

@@ -906,6 +906,93 @@ fn a_waiting_project_question_reads_the_project_files_again() {
     });
 }
 
+/// A question about one project, or for one line each, gets a small answer;
+/// a workspace too large for one answer gets the lines rather than a list
+/// cut in the middle.
+#[test]
+fn a_project_question_can_be_narrowed() {
+    let mut f = fixture();
+    let cx = agent(1);
+    let package = |f: &Fixture, folder: &str, bins: usize| {
+        fs::create_dir_all(f.at(folder).join("src/bin")).unwrap();
+        let name = folder.replace('/', "-");
+        fs::write(
+            f.at(folder).join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        )
+        .unwrap();
+        for n in 0..bins {
+            let file = format!("src/bin/{name}_program_with_a_long_name_{n}.rs");
+            fs::write(f.at(folder).join(file), "fn main() {}\n").unwrap();
+        }
+    };
+    package(&f, "one", 2);
+    package(&f, "one/inner", 1);
+    package(&f, "two", 1);
+    let ask = |f: &mut Fixture, asked: serde_json::Value| f.call(&cx, "sorite.project_info", asked);
+
+    let all = ask(&mut f, json!({"wait": true})).unwrap();
+    let short = ask(&mut f, json!({"summary": true})).unwrap();
+    for at in ["at one:", "at one/inner:", "at two:"] {
+        assert!(short.contains(at), "{at}: {short}");
+    }
+    assert!(!short.contains("program_with_a_long_name"), "{short}");
+    assert!(
+        short.len() < all.len() / 2,
+        "{} of {}",
+        short.len(),
+        all.len()
+    );
+
+    // By a path in it: the innermost project. By its id: the same.
+    let inner = ask(&mut f, json!({"project": "one/inner/src/bin/x.rs"})).unwrap();
+    assert!(
+        inner.contains("one-inner_program") && !inner.contains("two_program"),
+        "{inner}"
+    );
+    assert!(!inner.contains("target Bin one_program"), "{inner}");
+    let id = short.lines().find(|l| l.contains("at one/inner:")).unwrap();
+    let id = id.split(" (").next().unwrap();
+    assert_eq!(ask(&mut f, json!({"project": id})).unwrap(), inner);
+    // A neighbour with the same beginning is another folder.
+    let near = ask(&mut f, json!({"project": "twofold/x.rs"}));
+    assert!(near.is_err() || !near.unwrap().contains("two_program"));
+    assert!(ask(&mut f, json!({"project": "two", "summary": true})).is_err());
+
+    // A path in one package of a workspace: that package, with its tasks.
+    fs::create_dir_all(f.at("both")).unwrap();
+    fs::write(
+        f.at("both/Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"a\", \"b\"]\n",
+    )
+    .unwrap();
+    package(&f, "both/a", 1);
+    package(&f, "both/b", 1);
+    let both = ask(&mut f, json!({"project": "both", "wait": true})).unwrap();
+    assert!(
+        both.contains("both-a_program") && both.contains("both-b_program"),
+        "{both}"
+    );
+    for at in ["both/a", "both/a/Cargo.toml", "both/a/src/bin/x.rs"] {
+        let part = ask(&mut f, json!({"project": at})).unwrap();
+        assert!(part.contains("Only both-a of this project"), "{part}");
+        assert!(part.contains("both-a_program"), "{part}");
+        assert!(!part.contains("both-b"), "{part}");
+        assert!(part.contains("cargo") && part.len() < both.len(), "{part}");
+    }
+
+    for n in 0..12 {
+        package(&f, &format!("many{n}"), 40);
+    }
+    let large = ask(&mut f, json!({"wait": true})).unwrap();
+    assert!(
+        large.starts_with("Too much for one answer"),
+        "{}",
+        &large[..200]
+    );
+    assert!(large.contains("at many11:") && !large.contains("many11_program"));
+}
+
 /// The watcher reports a project file while the question waits, which drops
 /// the read under way: the question waits for the next one instead of
 /// answering without a report.

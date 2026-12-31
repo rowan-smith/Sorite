@@ -235,6 +235,9 @@ impl AiProvider for OpenAiCompatibleProvider {
                 usage = Some(Usage {
                     input: count("prompt_tokens"),
                     output: count("completion_tokens"),
+                    cached: reported["prompt_tokens_details"]["cached_tokens"]
+                        .as_u64()
+                        .map_or(Count::Unknown, Count::Actual),
                 });
             }
             let choice = &value["choices"][0];

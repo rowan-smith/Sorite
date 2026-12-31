@@ -11,11 +11,11 @@ Measure whether the same AI agent does identical engineering tasks better with S
 - Preparation (task manifest, hidden-test format, trial runner, deterministic layer): started in Phase 4 at the owner's request. It is outside the IDE runtime.
 - Model-driven comparative runs: only after the owner's consent, authentication and cost decisions.
 
-## Prepared (2026-12-24)
+## State (2026-12-31)
 
-`tools/agent-bench/` holds the task manifest, hidden-check format, trial runner and scripted layer 1. What is missing is listed under "Not ready yet" in the specification.
+**Prepared; blocked on the owner's approval of model runs.** What exists and how it was checked: /docs/docs/roadmap/phase-4h-validation.md#p4h-018. What the approval must settle: `#p4h-018-owner` there. P4H-019 and P4H-017 do not wait for it.
 
-Extended 2026-12-25: the shared trial folder (P4-034B), a usage reader for one client, paired statistics, separate `prepare` and `judge` steps, and five tasks. Still missing: see the same list.
+Left to do after the approval: the client's image and network, the pilot, the comparative runs, and the measurements of repeated instructions and prompt caches.
 
 ## Requirements
 

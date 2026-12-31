@@ -145,6 +145,8 @@ With a desktop session, call the adapter directly instead of through `xvfb-run`.
 
 **Watching it.** The Sorite window opens the Agents window, where the run's card shows its origin, what it is doing, its tool calls and **Stop**. Closing the client, **Stop**, turning AI off or the run's limit each end the run; the adapter then stops Sorite and deletes the copy.
 
-**Sharing one folder with the agent.** A benchmark trial needs the agent and Sorite to work on the same files. Its runner makes a disposable folder outside any checkout, writes `sorite-trial/1 <name>` into `.sorite-dogfood-fixture` there, and starts the adapter with `--workspace <folder> --trial <name>` instead of `--fixture`. Sorite then answers about what the agent has just written. The runner keeps the folder and removes it. `tools/agent-bench` does this for you.
+**Sharing one folder with the agent.** A benchmark trial needs the agent and Sorite to work on the same files. Its runner makes a disposable folder outside any checkout, writes `sorite-trial/1 <name>` into `.sorite-dogfood-fixture` there, and starts the adapter with `--workspace <folder> --trial <name>` instead of `--fixture`. Sorite then answers about what the agent has just written. The runner keeps the folder and removes it. With `--caches <folder>`, a second folder of the runner's, Sorite's index and its language servers' build output stay there for the next instance on the same workspace. `tools/agent-bench` does this for you.
+
+**Asking about projects.** In a large workspace ask `project_info` with `"summary": true` first, one line for each project, then with `"project"`: an id, or any path in the project.
 
 **After changing files yourself.** Ask with `"wait": true`: `project_info` then reads the project files again, and `diagnostics` answers once the language server and its check (`cargo check` for Rust) have seen the current text.

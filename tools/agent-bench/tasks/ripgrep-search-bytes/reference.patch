@@ -1,0 +1,132 @@
+diff --git a/crates/printer/src/lib.rs b/crates/printer/src/lib.rs
+index 6ee79a2..69e0af3 100644
+--- a/crates/printer/src/lib.rs
++++ b/crates/printer/src/lib.rs
+@@ -42,7 +42,7 @@ and exhibited clearly, with a label attached.
+ 
+ let matcher = RegexMatcher::new(r"Sherlock")?;
+ let mut printer = Standard::new_no_color(vec![]);
+-Searcher::new().search_slice(&matcher, SHERLOCK, printer.sink(&matcher))?;
++Searcher::new().search_bytes(&matcher, SHERLOCK, printer.sink(&matcher))?;
+ 
+ // into_inner gives us back the underlying writer we provided to
+ // new_no_color, which is wrapped in a termcolor::NoColor. Thus, a second
+diff --git a/crates/searcher/src/lib.rs b/crates/searcher/src/lib.rs
+index 87f6fdc..efd986f 100644
+--- a/crates/searcher/src/lib.rs
++++ b/crates/searcher/src/lib.rs
+@@ -56,7 +56,7 @@ and exhibited clearly, with a label attached.
+ 
+ let matcher = RegexMatcher::new(r"Doctor \w+")?;
+ let mut matches: Vec<(u64, String)> = vec![];
+-Searcher::new().search_slice(&matcher, SHERLOCK, UTF8(|lnum, line| {
++Searcher::new().search_bytes(&matcher, SHERLOCK, UTF8(|lnum, line| {
+     // We are guaranteed to find a match, so the unwrap is OK.
+     let mymatch = matcher.find(line.as_bytes())?.unwrap();
+     matches.push((lnum, line[mymatch].to_string()));
+diff --git a/crates/searcher/src/searcher/glue.rs b/crates/searcher/src/searcher/glue.rs
+index ebaa7c9..64a426a 100644
+--- a/crates/searcher/src/searcher/glue.rs
++++ b/crates/searcher/src/searcher/glue.rs
+@@ -1543,7 +1543,7 @@ and exhibited clearly, with a label attached.\
+         // Slow path.
+         let matcher = RegexMatcher::new(r"\Afoo");
+         let mut sink = KitchenSink::new();
+-        searcher.search_slice(&matcher, haystack, &mut sink).unwrap();
++        searcher.search_bytes(&matcher, haystack, &mut sink).unwrap();
+         let got = String::from_utf8(sink.as_bytes().to_vec()).unwrap();
+         assert_eq!(got, "1:0:a\n2:2:b\n3-4-foo\n\nbyte count:8\n");
+ 
+@@ -1551,7 +1551,7 @@ and exhibited clearly, with a label attached.\
+         let mut matcher = RegexMatcher::new(r"\Afoo");
+         matcher.set_line_term(Some(grep_matcher::LineTerminator::byte(b'\n')));
+         let mut sink = KitchenSink::new();
+-        searcher.search_slice(&matcher, haystack, &mut sink).unwrap();
++        searcher.search_bytes(&matcher, haystack, &mut sink).unwrap();
+         let got = String::from_utf8(sink.as_bytes().to_vec()).unwrap();
+         assert_eq!(got, "1:0:a\n2:2:b\n3-4-foo\n\nbyte count:16\n");
+     }
+@@ -1627,7 +1627,7 @@ and exhibited clearly, with a label attached.\
+ 
+         let mut matched = false;
+         searcher
+-            .search_slice(
++            .search_bytes(
+                 &matcher,
+                 b"GATC\n",
+                 crate::sinks::UTF8(|_, _| {
+diff --git a/crates/searcher/src/searcher/mod.rs b/crates/searcher/src/searcher/mod.rs
+index 2b3d219..9ddcadd 100644
+--- a/crates/searcher/src/searcher/mod.rs
++++ b/crates/searcher/src/searcher/mod.rs
+@@ -717,7 +717,7 @@ impl Searcher {
+                 &mmap
+             };
+             log::trace!("{:?}: searching via memory map", path);
+-            return self.search_slice(matcher, slice, write_to);
++            return self.search_bytes(matcher, slice, write_to);
+         }
+         // Fast path for multi-line searches of files when memory maps are not
+         // enabled. This pre-allocates a buffer roughly the size of the file,
+@@ -820,7 +820,7 @@ impl Searcher {
+ 
+     /// Execute a search over the given slice and write the results to the
+     /// given sink.
+-    pub fn search_slice<M, S>(
++    pub fn search_bytes<M, S>(
+         &mut self,
+         matcher: M,
+         slice: &[u8],
+@@ -1121,7 +1121,7 @@ mod tests {
+         let matcher = RegexMatcher::new("");
+         let sink = KitchenSink::new();
+         let mut searcher = SearcherBuilder::new().heap_limit(Some(0)).build();
+-        let res = searcher.search_slice(matcher, &[], sink);
++        let res = searcher.search_bytes(matcher, &[], sink);
+         assert!(res.is_err());
+     }
+ 
+@@ -1132,7 +1132,7 @@ mod tests {
+ 
+         let sink = KitchenSink::new();
+         let mut searcher = Searcher::new();
+-        let res = searcher.search_slice(matcher, &[], sink);
++        let res = searcher.search_bytes(matcher, &[], sink);
+         assert!(res.is_err());
+     }
+ 
+@@ -1146,7 +1146,7 @@ mod tests {
+         let mut sink = KitchenSink::new();
+         let mut searcher = SearcherBuilder::new().build();
+ 
+-        let res = searcher.search_slice(matcher, haystack, &mut sink);
++        let res = searcher.search_bytes(matcher, haystack, &mut sink);
+         assert!(res.is_ok());
+ 
+         let sink_output = String::from_utf8(sink.as_bytes().to_vec()).unwrap();
+diff --git a/crates/searcher/src/testutil.rs b/crates/searcher/src/testutil.rs
+index 99e297d..4f988b3 100644
+--- a/crates/searcher/src/testutil.rs
++++ b/crates/searcher/src/testutil.rs
+@@ -287,7 +287,7 @@ impl SearcherTester {
+ 
+             let label = format!("slice-{}", config.label);
+             if self.include(&label) {
+-                let got = config.search_slice(&self.haystack);
++                let got = config.search_bytes(&self.haystack);
+                 assert_eq_printed!(config.expected_slice, got, "{}", label);
+             }
+         }
+@@ -707,10 +707,10 @@ impl TesterConfig {
+ 
+     /// Execute a search using a slice. This exercises the search routines that
+     /// have the entire contents of the corpus in memory at one time.
+-    fn search_slice(&self, haystack: &str) -> String {
++    fn search_bytes(&self, haystack: &str) -> String {
+         let mut sink = KitchenSink::new();
+         let mut searcher = self.builder.build();
+-        let result = searcher.search_slice(
++        let result = searcher.search_bytes(
+             &self.matcher,
+             haystack.as_bytes(),
+             &mut sink,

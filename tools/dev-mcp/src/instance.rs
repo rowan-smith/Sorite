@@ -107,13 +107,49 @@ impl Instance {
         let folder =
             std::env::temp_dir().join(format!("sorite-dogfood-{}-{stamp}", std::process::id()));
         let work = shared.unwrap_or_else(|| folder.join("work"));
-        let config = folder.join("config");
+        let caches = match (&options.caches, &options.source) {
+            (None, _) => folder.clone(),
+            (Some(_), Source::Copy(_)) => {
+                return Err("--caches needs --trial: a copy is somewhere else each time".into());
+            }
+            (Some(kept), Source::Trial { .. }) => {
+                let kept = kept
+                    .canonicalize()
+                    .map_err(|e| format!("{}: {e}", kept.display()))?;
+                if !kept.is_dir() || kept.starts_with(&work) || work.starts_with(&kept) {
+                    return Err("--caches is a folder apart from the trial's".into());
+                }
+                kept
+            }
+        };
+        // With a configuration folder of its own, Sorite keeps its indexes
+        // in `cache` inside it (`ConfigPaths::cache_base`). Only that stays:
+        // settings and trust are written new for every instance.
+        let config = if options.caches.is_some() {
+            let config = caches.join("sorite-instance");
+            if let Ok(entries) = std::fs::read_dir(&config) {
+                for entry in entries.flatten().filter(|e| e.file_name() != "cache") {
+                    let path = entry.path();
+                    if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                        std::fs::remove_dir_all(&path)
+                    } else {
+                        std::fs::remove_file(&path)
+                    }
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+            }
+            config
+        } else {
+            folder.join("config")
+        };
         if let Source::Copy(fixture) = &options.source {
             copy_tree(fixture, &work, &mut 0)?;
             std::fs::write(work.join(MARKER), "disposable copy (sorite-dev-mcp)\n")
                 .map_err(|e| e.to_string())?;
         }
-        std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
+        for needed in [&folder, &config] {
+            std::fs::create_dir_all(needed).map_err(|e| e.to_string())?;
+        }
         // AI on, no model provider: the external agent brings its own
         // model. Budgets stay at the defaults (24 tool calls, 10 minutes a
         // run) unless the operator asked for more for this session: then
@@ -150,7 +186,7 @@ impl Instance {
             // Only what a desktop session needs; no credentials or tokens.
             .env_clear()
             .env("SORITE_CONFIG_DIR", &config)
-            .env("XDG_CACHE_HOME", folder.join("cache"))
+            .env("XDG_CACHE_HOME", caches.join("cache"))
             .env("XDG_DATA_HOME", folder.join("data"))
             .env("XDG_STATE_HOME", folder.join("state"));
         for name in [
@@ -176,7 +212,7 @@ impl Instance {
         if matches!(options.source, Source::Trial { .. }) {
             // Build output of Sorite's language servers stays out of the
             // runner's folder.
-            command.env("CARGO_TARGET_DIR", folder.join("target"));
+            command.env("CARGO_TARGET_DIR", caches.join("target"));
         }
         let mut child = command
             .stdin(Stdio::piped())

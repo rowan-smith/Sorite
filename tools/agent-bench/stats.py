@@ -61,6 +61,7 @@ MEASURES = {
     "tokens": total_tokens,
     "cost_usd": lambda r: (r.get("usage") or {}).get("cost_usd"),
     "tool_calls": lambda r: None if (c := (r.get("usage") or {}).get("tool_calls")) is None else sum(c.values()),
+    "tool_answer_bytes": lambda r: None if (c := (r.get("usage") or {}).get("tool_answer_bytes")) is None else sum(c.values()),
     "peak_pss_kib": lambda r: r["run"]["resources"]["peak_pss_kib"],
     "cpu_seconds": lambda r: r["run"]["resources"]["cpu_seconds"],
 }
@@ -114,6 +115,7 @@ def conditions(record: dict) -> dict:
         "models": (record.get("usage") or {}).get("models"),
         "permission_mode": (record.get("usage") or {}).get("permission_mode"),
         "scripted": record["agent"]["scripted"],
+        "container": record["run"].get("container"),
         "manifest": env["manifest"],
         "sorite_revision": env["sorite_revision"],
         "sorite_changes": env["sorite_changes"],
@@ -134,6 +136,10 @@ def summary(records: list[dict], seed: int) -> dict:
     transports = {r["transport"] for r in records if r["arm"] == "sorite"}
     if len(transports) > 1:
         raise ValueError(f"MCP and CLI trials are not one experiment: {sorted(transports)}")
+    # Older records say nothing about trust: they had none.
+    starts = {(r.get("sorite_start"), bool(r.get("sorite_trusts_workspace"))) for r in records if r["arm"] == "sorite"}
+    if len(starts) > 1:
+        raise ValueError(f"cold and warm, or trusted and not, are not one experiment: {sorted(map(str, starts))}")
     pairs: dict[tuple[str, int], dict[str, dict]] = {}
     for r in records:
         pair = pairs.setdefault((r["task"], r["repetition"]), {})
@@ -164,7 +170,9 @@ def summary(records: list[dict], seed: int) -> dict:
     if differences["correct"].get("interval") is None:
         notes.append("too few pairs for an interval: exploratory, no arm is shown to be better")
     return {
-        "conditions": first | {"transport": min(transports, default=None)},
+        "conditions": first
+        | {"transport": min(transports, default=None)}
+        | dict(zip(("sorite_start", "sorite_trusts_workspace"), min(starts, default=(None, None)))),
         "seed": seed,
         "arms": {a: arm(rs) for a, rs in only.items()},
         "tasks": {t: {a: arm([r for r in rs if r["task"] == t]) for a, rs in only.items()} for t in tasks},

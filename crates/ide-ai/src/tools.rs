@@ -178,6 +178,12 @@ pub struct ProjectsInput {
     /// Read the project files again and answer from them.
     #[serde(default)]
     pub wait: bool,
+    /// One line for each project, without targets and tasks.
+    #[serde(default)]
+    pub summary: bool,
+    /// Only this project: its id, or a path in it.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 /// A file to open for analysis without an editor tab, or to release.
@@ -333,8 +339,19 @@ pub mod validate {
     }
 
     pub fn projects(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {
-        let _: ProjectsInput = typed(args)?;
-        Ok(input(def, args, "projects and tasks".into(), Vec::new()))
+        let asked: ProjectsInput = typed(args)?;
+        let summary = match asked.project {
+            Some(_) if asked.summary => {
+                return Err(invalid("give `summary` or `project`, not both"));
+            }
+            Some(project) if project.is_empty() || project.len() > 1024 => {
+                return Err(invalid("`project` is a project's id or a path in it"));
+            }
+            Some(project) => format!("project {project}"),
+            None if asked.summary => "projects, in short".into(),
+            None => "projects and tasks".into(),
+        };
+        Ok(input(def, args, summary, Vec::new()))
     }
 
     pub fn analysis(def: &ToolDef, args: &Value) -> Result<ToolInput, ToolError> {

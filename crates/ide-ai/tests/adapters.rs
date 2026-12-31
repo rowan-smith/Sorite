@@ -167,7 +167,7 @@ fn openai(url: &str, kind: ProviderKind, caps: ModelCapabilities) -> OpenAiCompa
 fn anthropic_success() -> Vec<String> {
     vec![
         anthropic_event(
-            json!({"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"usage":{"input_tokens":25,"output_tokens":1}}}),
+            json!({"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"test-model","stop_reason":null,"usage":{"input_tokens":5,"cache_creation_input_tokens":3,"cache_read_input_tokens":17,"output_tokens":1}}}),
         ),
         anthropic_event(json!({"type":"ping"})),
         anthropic_event(
@@ -257,6 +257,7 @@ fn anthropic_sends_its_headers_and_the_previewed_body_and_normalizes_events() {
             StreamEvent::Usage(Usage {
                 input: Count::Actual(25),
                 output: Count::Actual(42),
+                cached: Count::Actual(17),
             }),
             StreamEvent::Stop(StopReason::ToolUse),
         ]
@@ -389,7 +390,7 @@ fn openai_official_assembles_fragmented_tool_calls_and_reports_usage() {
         ),
         openai_chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})),
         openai_chunk(
-            json!({"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42}}),
+            json!({"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42,"prompt_tokens_details":{"cached_tokens":20}}}),
         ),
         "data: [DONE]".into(),
     ])]);
@@ -431,6 +432,7 @@ fn openai_official_assembles_fragmented_tool_calls_and_reports_usage() {
             StreamEvent::Usage(Usage {
                 input: Count::Actual(30),
                 output: Count::Actual(12),
+                cached: Count::Actual(20),
             }),
             StreamEvent::Stop(StopReason::ToolUse),
         ]
@@ -539,7 +541,8 @@ fn failures_before_output_are_retried_once_and_jobs_carry_usage() {
     assert_eq!(events.last(), Some(&AiEvent::Finished), "{events:?}");
     assert!(events.contains(&AiEvent::Usage(Usage {
         input: Count::Actual(25),
-        output: Count::Actual(42)
+        output: Count::Actual(42),
+        cached: Count::Actual(17),
     })));
     assert!(events.contains(&AiEvent::Stopped(StopReason::ToolUse)));
     assert!(

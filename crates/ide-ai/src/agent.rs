@@ -214,6 +214,9 @@ pub struct AgentUsage {
     /// Input tokens the chosen files took, over every request so far.
     /// Always an estimate, and already part of `input_tokens`.
     pub guidance_tokens: u64,
+    /// Input tokens the provider read from its prompt cache, already part
+    /// of `input_tokens`; `None` once a request did not say.
+    pub cached_tokens: Option<u64>,
 }
 
 impl AgentUsage {
@@ -236,6 +239,9 @@ impl AgentUsage {
                 ", about {} of them for the chosen files",
                 self.guidance_tokens
             ));
+        }
+        if let Some(cached @ 1..) = self.cached_tokens {
+            text.push_str(&format!(", {cached} read from the provider's cache"));
         }
         match (self.cost_micros, pricing) {
             (Some(micros), Some(p)) => {
@@ -607,6 +613,7 @@ impl AgentRun {
             usage: AgentUsage {
                 cost_micros: cost_known.then_some(0),
                 guidance_tokens: guidance.tokens(),
+                cached_tokens: Some(0),
                 ..AgentUsage::default()
             },
             started: now,
@@ -1320,6 +1327,10 @@ impl AgentRun {
             }
         };
         self.usage.input_tokens += input;
+        self.usage.cached_tokens = match (self.usage.cached_tokens, usage.cached) {
+            (Some(total), Count::Actual(n)) => Some(total + n),
+            _ => None,
+        };
         self.usage.output_tokens += output;
         self.usage.cost_micros = match (
             self.usage.cost_micros,

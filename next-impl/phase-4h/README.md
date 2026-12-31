@@ -25,7 +25,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 
 - 001 to 008 are accepted by the owner (2026-12-28); their extended CI run has passed (/docs/docs/roadmap/phase-4h-validation.md#p4h-008-owner). 005 is superseded.
 - 009 to 014 are accepted by the owner (2026-12-31), with requirements that stay open (/docs/docs/roadmap/phase-4h-validation.md#p4h-014-required). The text index is on by default from then on (#p4h-009-default there).
-- 018: Agent Effectiveness Benchmark (`018-agent-effectiveness-benchmark.md`; infrastructure prepared in Phase 4; model-driven runs need the owner's consent, authentication and cost decisions)
+- 018: Agent Effectiveness Benchmark (`018-agent-effectiveness-benchmark.md`; prepared and tried without a model; the runs are blocked on the owner's consent, authentication and cost decisions)
 - 019: Reliability follow-ups (`019-reliability-follow-ups.md`; the owner's open requirements of 2026-12-31; before 017, which reports them; what a CI runner cannot do is carried on, never marked as done)
 - 017: Full performance assessment and Phase 4H acceptance (`017-performance-assessment-acceptance.md`; depends: All Phase 4H packages complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4H. Phase 5 does not start without the owner's approval.

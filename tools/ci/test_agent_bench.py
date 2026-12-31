@@ -7,6 +7,7 @@ import copy
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ sys.modules["agent_bench"] = bench
 spec.loader.exec_module(bench)
 
 TASK = "python-label"
+IMAGE = os.environ.get("SORITE_BENCH_IMAGE")
 SOLUTION = ROOT / "tools" / "agent-bench" / "tasks" / TASK / "reference.patch"
 
 
@@ -43,15 +45,18 @@ class Manifest(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "the reference solution is applied with patch")
 class Trials(unittest.TestCase):
-    def trial(self, script, seconds=60, arm="baseline", adapter=None):
+    def trial(self, script, seconds=60, arm="baseline", adapter=None, python=sys.executable, **more):
         """One scripted trial of a Python program in the workspace."""
         doc = copy.deepcopy(bench.load())
         doc["tasks"][TASK]["seconds"] = seconds
         with tempfile.TemporaryDirectory() as tmp:
-            args = argparse.Namespace(
+            options = dict(
                 task=TASK, arm=arm, out=str(Path(tmp) / "out"), cache=tmp, adapter=adapter, sorite=adapter,
-                model=None, scripted=True, client=None, repetition=1, agent=[sys.executable, "-c", script, "{prompt}", "{workspace}", "{mcp}"],
+                model=None, scripted=True, client=None, repetition=1, start="cold", trust=False,
+                container=None, network=None, pass_env=[], cpus=2, memory="1g",
+                agent=[python, "-c", script, "{prompt}", "{workspace}", "{mcp}"],
             )
+            args = argparse.Namespace(**options | more)
             record = bench.trial(args, doc)
             self.assertEqual(json.loads((Path(tmp) / "out" / "result.json").read_text()), record)
             return record
@@ -99,6 +104,67 @@ class Trials(unittest.TestCase):
         )
         self.assertEqual(record["run"]["exit"], 0)
         self.assertEqual(record["changed_files"], [], "the marker is in the start state of both arms")
+
+    def test_a_warm_start_lets_sorite_read_first_and_says_so(self):
+        # A stand-in for the adapter: it leaves a mark in the folder for
+        # caches, and answers the script it is given.
+        adapter = (
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "a = sys.argv\n"
+            "assert a[-3:-1] == ['cli', 'script'] and '--trust' in a\n"
+            "open(a[a.index('--caches') + 1] + '/mark', 'w').write('x')\n"
+            "for line in open(a[-1]):\n"
+            "    print(f'=== {line.removeprefix(\"settle \").split()[0]} ok (1.0 ms)\\nanswer')\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "adapter"
+            path.write_text(adapter)
+            path.chmod(0o755)
+            agent = (
+                "import json, os, sys\n"
+                "server = json.load(open(sys.argv[3]))['mcpServers']['sorite-dev']['args']\n"
+                "assert os.path.exists(server[server.index('--caches') + 1] + '/mark')\n"
+            )
+            record = self.trial(agent, arm="sorite", adapter=str(path), start="warm", trust=True)
+        self.assertEqual(record["run"]["exit"], 0, record)
+        self.assertEqual((record["sorite_start"], record["sorite_trusts_workspace"]), ("warm", True))
+        self.assertEqual(set(record["sorite_warming"]["calls"].values()), {True})
+        self.assertEqual(record["changed_files"], [])
+
+    @unittest.skipUnless(IMAGE, "SORITE_BENCH_IMAGE names an image of container/Dockerfile")
+    def test_a_container_holds_the_trial_and_nothing_else(self):
+        secret = "SORITE_BENCH_TEST"
+        os.environ[secret] = "handed over"
+        self.addCleanup(os.environ.pop, secret)
+        looks = (
+            "import os, socket, subprocess, sys\n"
+            "assert 'raises a TypeError' in open(sys.argv[1]).read()\n"
+            "assert os.getcwd() == sys.argv[2] == '/trial/work' and os.getuid() != 0\n"
+            "assert sorted(os.listdir('/trial')) == ['out', 'prompt.txt', 'supervise.py', 'work'], os.listdir('/trial')\n"
+            "found = subprocess.run(['find', '/', '-name', 'reference.patch', '-o', '-name', 'hidden_check.py'],"
+            " capture_output=True, text=True).stdout\n"
+            "assert not found, found\n"
+            f"assert os.environ[{secret!r}] == 'handed over'\n"
+            "assert not [k for k in os.environ if 'TOKEN' in k or 'KEY' in k], os.environ\n"
+            "try:\n    socket.create_connection(('1.1.1.1', 443), 3)\n    sys.exit('there is a network')\nexcept OSError:\n    pass\n"
+            "try:\n    open('/etc/mark', 'w')\n    sys.exit('the system can be written')\nexcept OSError:\n    pass\n"
+            "b = bytearray(64 << 20); b[::4096] = b'x' * len(b[::4096]); import time; time.sleep(1.5)\n"
+            "path = 'shop/prices.py'; text = open(path).read(); open(path, 'a').write('# changed\\n')\n"
+            "print('done')\n"
+        )
+        record = self.trial(looks, python="python3", container=IMAGE, pass_env=[secret])
+        self.assertEqual(record["run"]["exit"], 0, record)
+        self.assertEqual(record["changed_files"], ["shop/prices.py"])
+        self.assertFalse(record["verification"]["correct"])
+        self.assertGreater(record["run"]["resources"]["peak_pss_kib"], 60 * 1024)
+        self.assertEqual(record["run"]["container"]["passed_variables"], [secret])
+        self.assertNotIn("handed over", json.dumps(record["run"]))
+        # A program that never ends goes with its container.
+        record = self.trial("import time; time.sleep(600)", python="python3", container=IMAGE, seconds=2)
+        self.assertEqual(record["run"]["ended"], "time limit")
+        left = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", "name=bench-"], capture_output=True, text=True)
+        self.assertEqual(left.stdout, "")
 
     def test_the_time_limit_ends_the_run_and_is_recorded(self):
         record = self.trial("import time; time.sleep(120)", seconds=1)
@@ -154,7 +220,8 @@ CLAUDE = [
     {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 5, "output_tokens": 1}, "content": [
         {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}},
         {"type": "tool_use", "id": "t2", "name": "mcp__sorite-dev__sorite__references__v1", "input": {}}]}},
-    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "src\\a.rs"},
+        {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "src/a.rs:1\nsrc/b.rs:2"}]}]}},
     {"type": "result", "subtype": "success", "num_turns": 2, "total_cost_usd": 0.25, "permission_denials": [],
      "usage": {"input_tokens": 1}, "modelUsage": {
         "big": {"inputTokens": 100, "outputTokens": 20, "cacheReadInputTokens": 3, "cacheCreationInputTokens": 4,
@@ -174,6 +241,12 @@ class Usage(unittest.TestCase):
         self.assertEqual((got["cost_usd"], got["cost_basis"], got["models"]), (0.25, ["list"], ["big", "small"]))
         self.assertEqual(got["tool_calls"], {"Bash": 1, "mcp__sorite-dev__sorite__references__v1": 1})
         self.assertEqual((got["tool_calls_failed"], got["tool_calls_denied"]), (1, 0))
+        self.assertEqual(got["tool_answer_bytes"], {"Bash": 8, "mcp__sorite-dev__sorite__references__v1": 21})
+        answers = list(bench.usage.claude_code_answers(map(json.dumps, CLAUDE)))
+        self.assertEqual(
+            bench.usage.first_named(answers, ["src/a.rs", "src/b.rs", "new.rs"]),
+            {"src/a.rs": "Bash", "src/b.rs": "mcp__sorite-dev__sorite__references__v1", "new.rs": None},
+        )
         self.assertEqual((len(got["sorite_offered"]), len(got["sorite_used"])), (2, 1))
         self.assertEqual(got["servers"], {"sorite-dev": "connected"})
 
@@ -252,6 +325,9 @@ class Statistics(unittest.TestCase):
         cli = recorded("a", 2, "sorite") | {"transport": "cli"}
         with self.assertRaisesRegex(ValueError, "MCP and CLI"):
             bench.stats.summary([recorded("a", 1, "sorite"), cli], 1)
+        for key, value in (("sorite_start", "warm"), ("sorite_trusts_workspace", True)):
+            with self.assertRaisesRegex(ValueError, "cold and warm"):
+                bench.stats.summary([recorded("a", 1, "sorite"), recorded("a", 2, "sorite") | {key: value}], 1)
 
 
 class Rules(unittest.TestCase):

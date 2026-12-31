@@ -153,7 +153,7 @@ stateDiagram-v2
 |---|---|---|
 | read_range, list_files, search_text | read | paths inside the folder through the [workspace-anchored reader](./security.md#workspace-anchored-reads); no link followed; ignored, secret and excluded files refused. Listing and search run on the [scan pool](./lifecycle.md#background-work-and-stale-results), never on the UI thread: bounded by 50 000 entries, depth 32, 5 000 files, 256 KiB per file, 32 MiB read (files that the text index rules out are not read, and both take a `folder`), the tool's item, output and time limits; open documents are searched as edited. A permission change or folder switch cancels a pending scan and the call reports it as stale. |
 | definitions, references | read | from the language server, for files open in the editor |
-| diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts |
+| diagnostics, project_info, task_results | read | project_info lists the task ids `run_task` accepts; `summary` gives one line a project, `project` one of them. A list too long for one answer becomes the summary |
 | debugger_snapshot | debugger grant | the same snapshot as above |
 | propose_edit | proposal | waits for your review in the normal review dialog; only files the run read, at the revision read |
 | run_task | your approval each time | configured build, check or test tasks by id; the approval shows the command, folder and environment variable names and is bound to the task's configuration and trust |
@@ -257,6 +257,7 @@ inline = "ollama/small"
 | `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` or `api_key_store` is set | Any compatible server; sends `max_tokens` |
 | `local` | Chat Completions streaming | none needed | Ollama, LM Studio; the URL must be loopback |
 
+- **Input read from the provider's cache** is counted apart when the provider reports it, and shown with an agent run's usage. The cost estimate still prices it as ordinary input, so it is too high rather than too low. Sorite does not ask for caching itself: Anthropic caches only on request, OpenAI on its own.
 - Model names come only from configuration. Nothing is assumed from a name: capabilities (`tools`, `structured_output`, `usage`, `context_tokens`, `max_output_tokens`) are configured per model, and a request that needs one the model lacks is refused before sending. The `agent` route requires `tools`.
 - A purpose without a route is unavailable. There is no fallback to another provider or model, also when a model is missing or rate limited.
 - Clients are created on first use. Changing providers or routes makes an open preview stale, so it must be prepared again.

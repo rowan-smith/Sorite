@@ -1,0 +1,332 @@
+diff --git a/crates/core/flags/complete/rg.zsh b/crates/core/flags/complete/rg.zsh
+index c760ab4..e4afd43 100644
+--- a/crates/core/flags/complete/rg.zsh
++++ b/crates/core/flags/complete/rg.zsh
+@@ -350,6 +350,9 @@ _rg() {
+     '--max-filesize=[specify size above which files should be ignored]: :\
+       _numbers -ubytes -dunlimited -l0 "max file size" K M G
+     '
++    '--min-filesize=[specify size below which files should be ignored]: :\
++      _numbers -ubytes -dunlimited -l0 "min file size" K M G
++    '
+     "--no-config[don't load configuration files]"
+     '(-0 --null)'{-0,--null}'[print NUL byte after file names]'
+     '--path-separator=[specify path separator to use when printing file names]:separator'
+diff --git a/crates/core/flags/defs.rs b/crates/core/flags/defs.rs
+index d7d91de..235c13e 100644
+--- a/crates/core/flags/defs.rs
++++ b/crates/core/flags/defs.rs
+@@ -99,6 +99,7 @@ pub(super) const FLAGS: &[&dyn Flag] = &[
+     &MaxCount,
+     &MaxDepth,
+     &MaxFilesize,
++    &MinFilesize,
+     &Mmap,
+     &Multiline,
+     &MultilineDotall,
+@@ -4421,6 +4422,62 @@ fn test_max_filesize() {
+     assert_eq!(Some(1024 * 1024), args.max_filesize);
+ }
+ 
++/// --min-filesize
++#[derive(Debug)]
++struct MinFilesize;
++
++impl Flag for MinFilesize {
++    fn is_switch(&self) -> bool {
++        false
++    }
++    fn name_long(&self) -> &'static str {
++        "min-filesize"
++    }
++    fn doc_variable(&self) -> Option<&'static str> {
++        Some("NUM+SUFFIX?")
++    }
++    fn doc_category(&self) -> Category {
++        Category::Filter
++    }
++    fn doc_short(&self) -> &'static str {
++        r"Ignore files smaller than NUM in size."
++    }
++    fn doc_long(&self) -> &'static str {
++        r"
++Ignore files smaller than \fINUM\fP in size. This does not apply to directories.
++.sp
++The input format accepts suffixes of \fBK\fP, \fBM\fP or \fBG\fP which
++correspond to kilobytes, megabytes and gigabytes, respectively. If no suffix is
++provided the input is treated as bytes.
++.sp
++Examples: \fB\-\-min-filesize 50K\fP or \fB\-\-min\-filesize 80M\fP.
++"
++    }
++
++    fn update(&self, v: FlagValue, args: &mut LowArgs) -> anyhow::Result<()> {
++        let v = v.unwrap_value();
++        args.min_filesize = Some(convert::human_readable_u64(&v)?);
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn test_min_filesize() {
++    let args = parse_low_raw(None::<&str>).unwrap();
++    assert_eq!(None, args.min_filesize);
++
++    let args = parse_low_raw(["--min-filesize", "1024"]).unwrap();
++    assert_eq!(Some(1024), args.min_filesize);
++
++    let args = parse_low_raw(["--min-filesize", "1K"]).unwrap();
++    assert_eq!(Some(1024), args.min_filesize);
++
++    let args =
++        parse_low_raw(["--min-filesize", "1K", "--min-filesize=1M"]).unwrap();
++    assert_eq!(Some(1024 * 1024), args.min_filesize);
++}
++
+ /// --mmap
+ #[derive(Debug)]
+ struct Mmap;
+diff --git a/crates/core/flags/hiargs.rs b/crates/core/flags/hiargs.rs
+index 4acb4b1..2a76d59 100644
+--- a/crates/core/flags/hiargs.rs
++++ b/crates/core/flags/hiargs.rs
+@@ -73,6 +73,7 @@ pub(crate) struct HiArgs {
+     max_count: Option<u64>,
+     max_depth: Option<usize>,
+     max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     mmap_choice: grep::searcher::MmapChoice,
+     mode: Mode,
+     multiline: bool,
+@@ -304,6 +305,7 @@ impl HiArgs {
+             max_count: low.max_count,
+             max_depth: low.max_depth,
+             max_filesize: low.max_filesize,
++            min_filesize: low.min_filesize,
+             mmap_choice,
+             multiline: low.multiline,
+             multiline_dotall: low.multiline_dotall,
+@@ -909,6 +911,7 @@ impl HiArgs {
+             .max_depth(self.max_depth)
+             .follow_links(self.follow)
+             .max_filesize(self.max_filesize)
++            .min_filesize(self.min_filesize)
+             .threads(self.threads)
+             .same_file_system(self.one_file_system)
+             .skip_stdout(matches!(self.mode, Mode::Search(_)))
+diff --git a/crates/core/flags/lowargs.rs b/crates/core/flags/lowargs.rs
+index b7accc0..e6eac28 100644
+--- a/crates/core/flags/lowargs.rs
++++ b/crates/core/flags/lowargs.rs
+@@ -74,6 +74,7 @@ pub(crate) struct LowArgs {
+     pub(crate) max_count: Option<u64>,
+     pub(crate) max_depth: Option<usize>,
+     pub(crate) max_filesize: Option<u64>,
++    pub(crate) min_filesize: Option<u64>,
+     pub(crate) mmap: MmapMode,
+     pub(crate) multiline: bool,
+     pub(crate) multiline_dotall: bool,
+diff --git a/crates/ignore/src/incremental.rs b/crates/ignore/src/incremental.rs
+index ba2fa2a..a3cf390 100644
+--- a/crates/ignore/src/incremental.rs
++++ b/crates/ignore/src/incremental.rs
+@@ -76,6 +76,7 @@ pub(crate) struct IncrementalIgnoreOptions {
+     pub(crate) min_depth: Option<usize>,
+     pub(crate) max_depth: Option<usize>,
+     pub(crate) max_filesize: Option<u64>,
++    pub(crate) min_filesize: Option<u64>,
+     pub(crate) hidden: bool,
+     pub(crate) follow_links: bool,
+ }
+@@ -314,7 +315,8 @@ impl IncrementalIgnore {
+         if !is_dir
+             && !mat.is_ignore()
+             && valid
+-            && let Some(max_filesize) = self.options.max_filesize
++            && (self.options.max_filesize.is_some()
++                || self.options.min_filesize.is_some())
+         {
+             let path = self.root().join(relative);
+             let result = if self.options.follow_links {
+@@ -323,7 +325,16 @@ impl IncrementalIgnore {
+                 path.symlink_metadata()
+             };
+             match result {
+-                Ok(md) if md.len() > max_filesize => {
++                Ok(md)
++                    if self
++                        .options
++                        .max_filesize
++                        .is_some_and(|max| md.len() > max)
++                        || self
++                            .options
++                            .min_filesize
++                            .is_some_and(|min| md.len() < min) =>
++                {
+                     return IncrementalMatch::ignore();
+                 }
+                 Ok(_) => {}
+diff --git a/crates/ignore/src/walk.rs b/crates/ignore/src/walk.rs
+index ed86e0b..9bbaaa9 100644
+--- a/crates/ignore/src/walk.rs
++++ b/crates/ignore/src/walk.rs
+@@ -513,6 +513,7 @@ pub struct WalkBuilder {
+     max_depth: Option<usize>,
+     min_depth: Option<usize>,
+     max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     follow_links: bool,
+     same_file_system: bool,
+     sorter: Option<Sorter>,
+@@ -550,6 +551,7 @@ impl std::fmt::Debug for WalkBuilder {
+             .field("max_depth", &self.max_depth)
+             .field("min_depth", &self.min_depth)
+             .field("max_filesize", &self.max_filesize)
++            .field("min_filesize", &self.min_filesize)
+             .field("follow_links", &self.follow_links)
+             .field("same_file_system", &self.same_file_system)
+             .field("sorter", &"<...>")
+@@ -586,6 +588,7 @@ impl WalkBuilder {
+             max_depth: None,
+             min_depth: None,
+             max_filesize: None,
++            min_filesize: None,
+             follow_links: false,
+             same_file_system: false,
+             sorter: None,
+@@ -660,6 +663,7 @@ impl WalkBuilder {
+             ig: ig_root.clone(),
+             max_depth: self.max_depth,
+             max_filesize: self.max_filesize,
++            min_filesize: self.min_filesize,
+             skip: self.skip.clone(),
+             filter: self.filter.clone(),
+         }
+@@ -700,6 +704,7 @@ impl WalkBuilder {
+             min_depth: self.min_depth,
+             max_depth: self.max_depth,
+             max_filesize: self.max_filesize,
++            min_filesize: self.min_filesize,
+             hidden: self.ig_builder.is_hidden(),
+             follow_links: self.follow_links,
+         };
+@@ -728,6 +733,7 @@ impl WalkBuilder {
+             max_depth: self.max_depth,
+             min_depth: self.min_depth,
+             max_filesize: self.max_filesize,
++            min_filesize: self.min_filesize,
+             follow_links: self.follow_links,
+             same_file_system: self.same_file_system,
+             threads: self.threads,
+@@ -790,6 +796,12 @@ impl WalkBuilder {
+         self
+     }
+ 
++    /// Whether to ignore files below the specified limit.
++    pub fn min_filesize(&mut self, filesize: Option<u64>) -> &mut WalkBuilder {
++        self.min_filesize = filesize;
++        self
++    }
++
+     /// The number of threads to use for traversal.
+     ///
+     /// Note that this only has an effect when using `build_parallel`.
+@@ -1147,6 +1159,7 @@ pub struct Walk {
+     ig: Ignore,
+     max_depth: Option<usize>,
+     max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     skip: Option<Arc<Handle>>,
+     filter: Option<Filter>,
+ }
+@@ -1193,9 +1206,12 @@ impl Walk {
+                 return Ok(true);
+             }
+         }
+-        if self.max_filesize.is_some() && !ent.is_dir() {
++        if (self.max_filesize.is_some() || self.min_filesize.is_some())
++            && !ent.is_dir()
++        {
+             if skip_filesize(
+-                self.max_filesize.unwrap(),
++                self.max_filesize,
++                self.min_filesize,
+                 ent.path(),
+                 &ent.metadata().ok(),
+             ) {
+@@ -1456,6 +1472,7 @@ pub struct WalkParallel {
+     paths: std::vec::IntoIter<PathBuf>,
+     ig_root: Ignore,
+     max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     max_depth: Option<usize>,
+     min_depth: Option<usize>,
+     follow_links: bool,
+@@ -1562,6 +1579,7 @@ impl WalkParallel {
+                 max_depth: self.max_depth,
+                 min_depth: self.min_depth,
+                 max_filesize: self.max_filesize,
++                min_filesize: self.min_filesize,
+                 follow_links: self.follow_links,
+                 skip: self.skip.clone(),
+                 filter: self.filter.clone(),
+@@ -1786,6 +1804,7 @@ struct Worker<'s> {
+     /// The maximum size a searched file can be (in bytes). If a file exceeds
+     /// this size it will be skipped.
+     max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     /// Whether to follow symbolic links or not. When this is enabled, loop
+     /// detection is performed.
+     follow_links: bool,
+@@ -1962,16 +1981,19 @@ impl<'s> Worker<'s> {
+                 return WalkState::Continue;
+             }
+         }
+-        let should_skip_filesize =
+-            if self.max_filesize.is_some() && !dent.is_dir() {
+-                skip_filesize(
+-                    self.max_filesize.unwrap(),
+-                    dent.path(),
+-                    &dent.metadata().ok(),
+-                )
+-            } else {
+-                false
+-            };
++        let should_skip_filesize = if (self.max_filesize.is_some()
++            || self.min_filesize.is_some())
++            && !dent.is_dir()
++        {
++            skip_filesize(
++                self.max_filesize,
++                self.min_filesize,
++                dent.path(),
++                &dent.metadata().ok(),
++            )
++        } else {
++            false
++        };
+         let should_skip_filtered =
+             if let Some(Filter(predicate)) = &self.filter {
+                 !predicate(&dent)
+@@ -2118,7 +2140,8 @@ fn check_symlink_loop(
+ // Before calling this function, make sure that you ensure that is really
+ // necessary as the arguments imply a file stat.
+ fn skip_filesize(
+-    max_filesize: u64,
++    max_filesize: Option<u64>,
++    min_filesize: Option<u64>,
+     path: &Path,
+     ent: &Option<Metadata>,
+ ) -> bool {
+@@ -2128,7 +2151,9 @@ fn skip_filesize(
+     };
+ 
+     if let Some(fs) = filesize {
+-        if fs > max_filesize {
++        if max_filesize.is_some_and(|max| fs > max)
++            || min_filesize.is_some_and(|min| fs < min)
++        {
+             log::debug!("ignoring {}: {} bytes", path.display(), fs);
+             true
+         } else {

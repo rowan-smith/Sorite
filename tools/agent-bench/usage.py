@@ -37,12 +37,47 @@ def messages(lines: Iterable[str]) -> Iterator[dict]:
                 yield value
 
 
+def answer_text(part: dict) -> str:
+    """What a tool answered: a text, or a list of texts."""
+    content = part.get("content")
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
+    return str(content or "")
+
+
+def claude_code_answers(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """Every tool's answers in order: the tool's name and the text."""
+    names: dict[str, str] = {}
+    for m in messages(lines):
+        content = (m.get("message") or {}).get("content") if m.get("type") in ("assistant", "user") else None
+        for part in content if isinstance(content, list) else []:
+            if part.get("type") == "tool_use":
+                names[str(part.get("id"))] = str(part.get("name"))
+            elif part.get("type") == "tool_result" and str(part.get("tool_use_id")) in names:
+                yield names[str(part.get("tool_use_id"))], answer_text(part)
+
+
+def first_named(answers: Iterable[tuple[str, str]], paths: Iterable[str]) -> dict[str, str | None]:
+    """For each file the agent changed, the tool whose answer named it
+    first; ``None`` when no answer did (a new file, or one the statement
+    names). It shows where a file could have been learnt of, not that the
+    answer was the reason: that stays a person's reading."""
+    out: dict[str, str | None] = dict.fromkeys(paths)
+    for tool, text in answers:
+        text = text.replace("\\", "/")
+        for path in [p for p, by in out.items() if by is None]:
+            if path in text:
+                out[path] = tool
+    return out
+
+
 def claude_code(lines: Iterable[str]) -> dict:
     start: dict = {}
     result: dict = {}
     # A response can arrive as several messages; a tool use has one id.
     calls: dict[str, str] = {}
     failed: set[str] = set()
+    sizes: Counter[str] = Counter()
     for m in messages(lines):
         kind = m.get("type")
         if kind == "system" and m.get("subtype") == "init":
@@ -56,8 +91,11 @@ def claude_code(lines: Iterable[str]) -> dict:
             for part in content if isinstance(content, list) else []:
                 if part.get("type") == "tool_use":
                     calls[str(part.get("id"))] = str(part.get("name"))
-                elif part.get("type") == "tool_result" and part.get("is_error"):
-                    failed.add(str(part.get("tool_use_id")))
+                elif part.get("type") == "tool_result":
+                    asked = str(part.get("tool_use_id"))
+                    sizes[calls.get(asked, "unknown")] += len(answer_text(part).encode())
+                    if part.get("is_error"):
+                        failed.add(asked)
     models = result.get("modelUsage") or {}
     tokens = None
     if models:
@@ -82,6 +120,8 @@ def claude_code(lines: Iterable[str]) -> dict:
         "cost_basis": sorted({str(m.get("costBasis", "unknown")) for m in models.values()}) or None,
         # Without an init message this is not this client's output.
         "tool_calls": dict(sorted(used.items())) if start else None,
+        # Bytes of text, not tokens: the client reports none for one answer.
+        "tool_answer_bytes": dict(sorted(sizes.items())) if start else None,
         "tool_calls_failed": len(failed & calls.keys()) if start else None,
         "tool_calls_denied": len(denials) if isinstance(denials, list) else None,
         "sorite_offered": sorted(t for t in offered if t.startswith(prefix)) if isinstance(offered, list) else None,
@@ -91,3 +131,4 @@ def claude_code(lines: Iterable[str]) -> dict:
 
 
 READERS = {"claude-code": claude_code}
+ANSWERS = {"claude-code": claude_code_answers}

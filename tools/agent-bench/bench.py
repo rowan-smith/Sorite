@@ -5,7 +5,7 @@
     bench.py plan --trials N --seed S [--only TASK,...]
     bench.py layer1 --adapter target/debug/sorite-dev-mcp --sorite target/debug/sorite --out FILE
     bench.py trial --task ID --arm baseline|sorite --out DIR [--repetition N] [--client claude-code]
-                   (--scripted | --owner-approved-model-run --model ID) -- AGENT [ARG...]
+                   [--start cold|warm] [--trust] [--container IMAGE [--network NAME] [--pass-env NAME]] (--scripted | --owner-approved-model-run --model ID) -- AGENT [ARG...]
     bench.py prepare --task ID --out DIR
     bench.py judge --task ID --result DIR
     bench.py summary --seed S --out FILE RESULT...
@@ -41,7 +41,13 @@ nor the hidden files: ``prepare`` writes what the agent may see, and
 trials made under different conditions.
 
 The runner separates the agent's folder from the hidden files; it is not a
-sandbox. Run model trials in a disposable container.
+sandbox. ``--container`` runs the agent in a container that is thrown away
+after the trial (container/Dockerfile): it sees the workspace, the
+statement and, in the Sorite arm, the two Sorite programs, and nothing else
+of this machine. It has no network unless ``--network`` names one that the
+operator made for the trials, such as one that reaches the model's provider
+only. ``--pass-env`` hands over one variable by name; the record holds the
+name, never the value. Run model trials that way.
 
 Every figure is advisory. Results of layer 1 say nothing about whether an
 agent works better with Sorite.
@@ -58,11 +64,9 @@ import random
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import tomllib
 from pathlib import Path
@@ -71,7 +75,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import stats  # noqa: E402
+import supervise  # noqa: E402
 import usage  # noqa: E402
+from supervise import cut, supervised  # noqa: E402
 
 ROOT = HERE.parents[1]
 MANIFEST = HERE / "tasks.toml"
@@ -79,12 +85,22 @@ CORPUS = ROOT / "tools" / "perf" / "corpus.toml"
 # Marks a trial's folder for the adapter (tools/dev-mcp/src/workspace.rs).
 MARKER = ".sorite-dogfood-fixture"
 KINDS = {"bug-fix", "refactor", "feature", "diagnosis", "multi-language"}
+SCALES = {"small", "project"}
 ARMS = ("baseline", "sorite")
-TASK_KEYS = {"kind", "source", "statement", "verify", "regression", "protected", "seconds"}
+TASK_KEYS = {"kind", "scale", "source", "statement", "verify", "regression", "protected", "seconds"}
 CASE_KEYS = {"id", "source", "tool", "arguments", "contains", "absent", "refused"}
-CHECK_SECONDS = 600
-SAMPLE_SECONDS = 0.5
-OUTPUT_LIMIT = 4 * 1024 * 1024
+CHECK_SECONDS = 900
+WARM_SECONDS = 300
+# Where a trial is inside its container.
+TRIAL = "/trial"
+# What a warm start asks before the agent begins. `wait` lets the project
+# model settle; the search needs the text index or reads everything.
+WARMING = [
+    ("sorite__project_info__v1", {"wait": True}),
+    ("sorite__search_text__v1", {"query": "a word no project has: qzjxv"}),
+    # Asked until the index is finished, so that it is there for the agent.
+    ("settle sorite__indexed_symbols__v1", {"query": "qzjxv"}),
+]
 IGNORED = shutil.ignore_patterns("target", "__pycache__", ".git", "node_modules")
 
 
@@ -116,6 +132,8 @@ def problems(doc: dict, tasks_dir: Path = HERE / "tasks") -> list[str]:
             out.append(f"{name}: ids are lower-case words")
         if t["kind"] not in KINDS:
             out.append(f"{name}: unknown kind {t['kind']}")
+        if t["scale"] not in SCALES:
+            out.append(f"{name}: scale is one of {sorted(SCALES)}")
         if problem := source_problem(t["source"]):
             out.append(f"{name}: {problem}")
         for key in ("verify", "regression"):
@@ -126,7 +144,7 @@ def problems(doc: dict, tasks_dir: Path = HERE / "tasks") -> list[str]:
         if not 0 < t["seconds"] <= 7200:
             out.append(f"{name}: seconds is 1 to 7200")
         # The agent reads the statement: it must not point at the answer.
-        if "hidden" in t["statement"].lower() or "reference.patch" in t["statement"]:
+        if "hidden" in t["statement"].lower() or ".patch" in t["statement"]:
             out.append(f"{name}: the statement mentions the hidden check")
         for need in ("hidden", "reference.patch"):
             if not (tasks_dir / name / need).exists():
@@ -162,6 +180,23 @@ def start_state(source: str, to: Path, cache: Path) -> None:
     if dirty.stdout.strip():
         raise RuntimeError(f"{tree} has local changes")
     shutil.copytree(tree, to, ignore=IGNORED, symlinks=True)
+
+
+def apply(patch: Path, to: Path) -> None:
+    # Not `git apply`: outside a repository it can skip files silently.
+    argv = ["patch", "-p1", "-s", "--no-backup-if-mismatch", "-i", str(patch)]
+    done = subprocess.run(argv, cwd=to, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"{patch} does not apply: {done.stdout}{done.stderr}")
+
+
+def begin(name: str, task: dict, to: Path, cache: Path) -> None:
+    """What the task starts from: its source, and for a fault that the
+    source does not have, `start.patch`, which puts it in."""
+    start_state(task["source"], to, cache)
+    fault = HERE / "tasks" / name / "start.patch"
+    if fault.exists():
+        apply(fault, to)
 
 
 def digest(tree: Path) -> dict[str, str]:
@@ -211,7 +246,7 @@ def verify(name: str, task: dict, result: Path, cache: Path) -> dict:
     """Check a finished workspace in a copy the agent never had."""
     with tempfile.TemporaryDirectory(prefix="bench-verify-") as tmp:
         start, copy = Path(tmp) / "start", Path(tmp) / "work"
-        start_state(task["source"], start, cache)
+        begin(name, task, start, cache)
         shutil.copytree(result, copy, ignore=IGNORED, symlinks=True)
         restored = []
         for rel in task["protected"]:
@@ -242,7 +277,11 @@ def prove(name: str, task: dict, cache: Path) -> list[str]:
     out = []
     with tempfile.TemporaryDirectory(prefix="bench-check-") as tmp:
         work = Path(tmp) / "work"
-        start_state(task["source"], work, cache)
+        try:
+            begin(name, task, work, cache)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as err:
+            # A project that was not fetched, or is not the pinned one.
+            return [f"{name}: no start state (corpus.py fetch?): {err}"]
         before = verify(name, task, work, cache)
         if before["hidden"]["passed"]:
             out.append(f"{name}: the hidden check passes before anything is done")
@@ -251,10 +290,10 @@ def prove(name: str, task: dict, cache: Path) -> list[str]:
             wanted = "pass" if task["kind"] == "diagnosis" else "fail"
             out.append(f"{name}: the repository's tests {wanted} at the start: {before['regression']['output'][-600:]}")
         patch = HERE / "tasks" / name / "reference.patch"
-        # Not `git apply`: outside a repository it can skip files silently.
-        applied = subprocess.run(["patch", "-p1", "-s", "-i", str(patch)], cwd=work, capture_output=True, text=True)
-        if applied.returncode != 0:
-            return [*out, f"{name}: the reference solution does not apply: {applied.stdout}{applied.stderr}"]
+        try:
+            apply(patch, work)
+        except RuntimeError as err:
+            return [*out, f"{name}: {err}"]
         after = verify(name, task, work, cache)
         for key in ("hidden", "regression"):
             if not after[key]["passed"]:
@@ -289,110 +328,11 @@ def environment() -> dict:
     }
 
 
-class Sampler(threading.Thread):
-    """Peak memory and CPU time of a process tree (Linux `/proc`; other
-    systems report nothing rather than a guess). PSS shares pages among
-    their users, so a tree's sum counts them once. Children are found by
-    parent, so one that detaches from the tree is not counted."""
-
-    def __init__(self, pid: int):
-        super().__init__(daemon=True)
-        self.pid, self.stop = pid, threading.Event()
-        self.peak_kib, self.samples, self.missed = 0, 0, 0
-        self.cpu: dict[tuple[int, str], int] = {}
-
-    def read(self) -> None:
-        parents, ticks = {}, {}
-        for entry in Path("/proc").iterdir():
-            if not entry.name.isdigit():
-                continue
-            try:
-                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-            except (OSError, IndexError):
-                continue
-            pid = int(entry.name)
-            parents.setdefault(int(fields[1]), []).append(pid)
-            ticks[pid] = (fields[19], int(fields[11]) + int(fields[12]))
-        tree, todo = [], [self.pid]
-        while todo:
-            pid = todo.pop()
-            if pid in ticks:
-                tree.append(pid)
-                todo.extend(parents.get(pid, []))
-        total = 0
-        for pid in tree:
-            start, used = ticks[pid]
-            self.cpu[(pid, start)] = used
-            try:
-                rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
-                total += int(re.search(r"^Pss:\s+(\d+)", rollup, re.M)[1])
-            except (OSError, TypeError):
-                self.missed += 1
-        if tree:
-            self.samples += 1
-            self.peak_kib = max(self.peak_kib, total)
-
-    def run(self) -> None:
-        if not Path("/proc/self/smaps_rollup").exists():
-            return
-        while not self.stop.is_set():
-            self.read()
-            self.stop.wait(SAMPLE_SECONDS)
-
-    def result(self) -> dict:
-        self.stop.set()
-        self.join()
-        if not self.samples:
-            return {"peak_pss_kib": None, "cpu_seconds": None, "samples": 0, "unread_processes": self.missed}
-        hz = os.sysconf("SC_CLK_TCK")
-        return {
-            "peak_pss_kib": self.peak_kib,
-            "cpu_seconds": round(sum(self.cpu.values()) / hz, 2),
-            "samples": self.samples,
-            "unread_processes": self.missed,
-        }
-
-
-def supervised(argv: list[str], cwd: Path, seconds: float, log: Path) -> dict:
-    """Run `argv` in its own process group; end the group at the limit."""
-    started = time.monotonic()
-    options = {} if os.name == "nt" else {"start_new_session": True}
-    with open(log, "wb") as out:
-        child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **options)
-        sampler = Sampler(child.pid)
-        sampler.start()
-        ended = "exited"
-        try:
-            child.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            ended = "time limit"
-        used = sampler.result()
-        # Whatever it left running in its group goes too.
-        if os.name == "nt":
-            child.kill()
-        else:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        child.wait()
-    return {"ended": ended, "exit": child.returncode, "seconds": round(time.monotonic() - started, 2), "resources": used}
-
-
-def cut(log: Path) -> bool:
-    """Keep the start of an output; whether anything was dropped."""
-    if log.stat().st_size <= OUTPUT_LIMIT:
-        return False
-    with open(log, "r+b") as f:
-        f.truncate(OUTPUT_LIMIT)
-    return True
-
-
-def prepare(task: dict, folder: Path, cache: Path) -> dict:
+def prepare(task_name: str, task: dict, folder: Path, cache: Path) -> dict:
     """What the agent may see, in the new folder `folder`: the workspace
     and the statement. The same in both arms."""
     work, prompt, name = folder / "work", folder / "prompt.txt", secrets.token_hex(8)
-    start_state(task["source"], work, cache)
+    begin(task_name, task, work, cache)
     (work / MARKER).write_text(f"sorite-trial/1 {name}\n")
     prompt.write_text(task["statement"].strip() + "\n")
     return {"work": work, "prompt": prompt, "trial": name, "before": digest(work)}
@@ -403,7 +343,7 @@ def judged(name: str, task: dict, work: Path, before: dict[str, str] | None, cac
     kept apart from the agent's time."""
     if before is None:
         with tempfile.TemporaryDirectory(prefix="bench-start-") as tmp:
-            start_state(task["source"], Path(tmp) / "start", cache)
+            begin(name, task, Path(tmp) / "start", cache)
             before = digest(Path(tmp) / "start")
     after = digest(work)
     started = time.monotonic()
@@ -416,6 +356,70 @@ def judged(name: str, task: dict, work: Path, before: dict[str, str] | None, cac
     }
 
 
+def warm(args: argparse.Namespace, argv: list[str], ready: dict, mounts: list, tmp: Path) -> dict:
+    """Let Sorite read the workspace once before the agent's time begins,
+    as in a project that was opened before. Its finished index stays for
+    the agent's instance; a language server starts again, and builds, for
+    the agent. What this took is recorded, not hidden."""
+    out = tmp / "warm"
+    out.mkdir()
+    log = out / "transcript.log"
+    if args.container:
+        run = contained(args, argv, ready, mounts, WARM_SECONDS, out)
+    else:
+        run = supervised(argv, ready["work"], WARM_SECONDS, log)
+    answers = parse_script(log.read_text(errors="replace"))
+    if run["ended"] != "exited" or len(answers) != len(WARMING):
+        raise RuntimeError(f"Sorite did not get warm: {log.read_text(errors='replace')[-2000:]}")
+    if any("ask again later" in a["text"] for a in answers):
+        raise RuntimeError("Sorite did not get warm: its index was not finished in time")
+    return run | {"calls": {a["tool"]: a["ok"] for a in answers}}
+
+
+def contained(args: argparse.Namespace, argv: list[str], ready: dict, mounts: list[tuple[Path, str, str]],
+              seconds: int, out: Path) -> dict:
+    """The agent's command in a new container, measured from inside by
+    supervise.py. The container goes when it ends, whatever is running."""
+    name = f"bench-{ready['trial']}"
+    # Not root, also where the runner is.
+    user = (os.getuid() or 1500, os.getgid() or 1500)
+    seen = out / "container"
+    seen.mkdir()
+    if os.getuid() == 0:
+        for folder in (seen, *(m[0] for m in mounts if m[2] == "rw")):
+            subprocess.run(["chown", "-R", f"{user[0]}:{user[1]}", str(folder)], check=True)
+    options = ["--name", name, "--rm", "--init", "--network", args.network or "none", "--user", f"{user[0]}:{user[1]}"]
+    options += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--pids-limit", "2048"]
+    options += ["--cpus", str(args.cpus), "--memory", args.memory, "--tmpfs", "/tmp:exec", "--shm-size", "256m"]
+    options += ["--env", "HOME=/tmp/home", "--workdir", TRIAL + "/work"]
+    for variable in args.pass_env:
+        options += ["--env", variable]
+    everything = [*mounts, (seen, TRIAL + "/out", "rw"), (HERE / "supervise.py", TRIAL + "/supervise.py", "ro")]
+    for source, target, mode in everything:
+        options += ["--mount", f"type=bind,src={source},dst={target}" + (",readonly" if mode == "ro" else "")]
+    inside = f'mkdir -p "$HOME" && exec python3 {TRIAL}/supervise.py --out {TRIAL}/out --seconds {seconds} -- "$@"'
+    command = ["docker", "run", *options, args.container, "sh", "-c", inside, "sh", *argv]
+    try:
+        # Twice the time: the limit inside is the one that counts.
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=2 * seconds + 60)
+        why = done.stderr[-2000:]
+    except subprocess.TimeoutExpired:
+        why = "the container did not end"
+    finally:
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True)
+    if not (seen / "run.json").exists():
+        raise RuntimeError(f"the container did not run the agent: {why}")
+    run = json.loads((seen / "run.json").read_text())
+    shutil.move(seen / "transcript.log", out / "transcript.log")
+    if (seen / "adapter.log").exists():
+        shutil.move(seen / "adapter.log", out / "adapter.log")
+    shutil.rmtree(seen)
+    image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", args.container],
+                           capture_output=True, text=True).stdout.strip()
+    return run | {"container": {"image": args.container, "image_id": image, "network": args.network or "none",
+                                "cpus": args.cpus, "memory": args.memory, "passed_variables": args.pass_env}}
+
+
 def trial(args: argparse.Namespace, doc: dict) -> dict:
     task = doc["tasks"][args.task]
     out = Path(args.out).resolve()
@@ -424,35 +428,67 @@ def trial(args: argparse.Namespace, doc: dict) -> dict:
     with tempfile.TemporaryDirectory(prefix="bench-trial-") as tmp:
         # The adapter takes the folder only under its real path.
         tmp = Path(tmp).resolve()
-        ready = prepare(task, tmp, cache)
+        ready = prepare(args.task, task, tmp, cache)
         work = ready["work"]
-        values = {"{workspace}": str(work), "{prompt}": str(ready["prompt"])}
+        at = {"work": str(work), "prompt": str(ready["prompt"]), "mcp": str(tmp / "mcp.json"),
+              "adapter": args.adapter and str(Path(args.adapter).resolve()),
+              "sorite": args.sorite and str(Path(args.sorite).resolve()), "caches": str(tmp / "caches")}
+        mounts = [(work, TRIAL + "/work", "rw"), (ready["prompt"], TRIAL + "/prompt.txt", "ro")]
+        if args.container:
+            at = {"work": TRIAL + "/work", "prompt": TRIAL + "/prompt.txt", "mcp": TRIAL + "/mcp.json",
+                  "adapter": TRIAL + "/sorite-dev-mcp", "sorite": TRIAL + "/sorite", "caches": TRIAL + "/caches"}
+        values = {"{workspace}": at["work"], "{prompt}": at["prompt"]}
+        warmed = None
         if args.arm == "sorite":
             mcp = tmp / "mcp.json"
             # The agent's own folder, not a copy: Sorite answers about what
             # the agent has made of it.
-            folder = ["--workspace", str(work), "--trial", ready["trial"]]
-            server = {
-                "command": str(Path(args.adapter).resolve()),
-                "args": ["--sorite", str(Path(args.sorite).resolve()), *folder, "--share"],
-            }
+            options = ["--sorite", at["sorite"], "--workspace", at["work"]]
+            options += ["--trial", ready["trial"], "--share", *(["--trust"] if args.trust else [])]
+            if args.start == "warm":
+                caches = tmp / "caches"
+                caches.mkdir()
+                options += ["--caches", at["caches"]]
+            start = [at["adapter"], *options]
+            if args.container:
+                # Sorite opens a window; a container has no display. xvfb-run
+                # sends errors to the output, where the protocol runs, so they
+                # go to a file.
+                apart = f'exec "$@" 2>>{TRIAL}/out/adapter.log'
+                start = ["xvfb-run", "-a", "sh", "-c", apart, "sh", *start]
+            server = {"command": start[0], "args": start[1:]}
             mcp.write_text(json.dumps({"mcpServers": {usage.SORITE_SERVER: server}}))
-            values["{mcp}"] = str(mcp)
+            values["{mcp}"] = at["mcp"]
+            mounts += [(mcp, at["mcp"], "ro")]
+            mounts += [(Path(getattr(args, k)).resolve(), at[k], "ro") for k in ("adapter", "sorite")]
+            if args.start == "warm":
+                mounts += [(caches, at["caches"], "rw")]
+                script = tmp / "warm.script"
+                script.write_text("".join(f"{tool} {json.dumps(asked)}\n" for tool, asked in WARMING))
+                asked = [*start, "cli", "script", TRIAL + "/warm.script" if args.container else str(script)]
+                warmed = warm(args, asked, ready, [*mounts, (script, TRIAL + "/warm.script", "ro")], tmp)
         argv = []
         for arg in args.agent:
             for key, value in values.items():
                 arg = arg.replace(key, value)
             argv.append(arg)
         log = out / "transcript.log"
-        run = supervised(argv, work, task["seconds"], log)
+        if args.container:
+            run = contained(args, argv, ready, mounts, task["seconds"], out)
+        else:
+            run = supervised(argv, work, task["seconds"], log)
         reported = None
         if args.client:
             with open(log, errors="replace") as f:
                 reported = usage.READERS[args.client](f)
-        run["output_cut"] = cut(log)
         # The agent's standard input is closed: nobody can step in.
         run["interventions"] = 0
         result = judged(args.task, task, work, ready["before"], cache)
+        if args.client:
+            with open(log, errors="replace") as f:
+                result["changed_files_first_named_by"] = usage.first_named(
+                    usage.ANSWERS[args.client](f), result["changed_files"])
+        run["output_cut"] = cut(log)
     record = {
         "task": args.task,
         "repetition": args.repetition,
@@ -468,8 +504,11 @@ def trial(args: argparse.Namespace, doc: dict) -> dict:
     } | result
     if args.arm == "sorite":
         record["transport"] = "mcp"
-        # Every trial starts its own Sorite with an empty index.
-        record["sorite_start"] = "cold"
+        # Every trial starts its own Sorite: with an empty index, or with
+        # what an instance before it left for this workspace.
+        record["sorite_start"] = args.start
+        record["sorite_warming"] = warmed
+        record["sorite_trusts_workspace"] = args.trust
         record["sorite_view"] = "the agent's own folder"
     (out / "result.json").write_text(json.dumps(record, indent=2) + "\n")
     return record
@@ -517,7 +556,8 @@ def layer1(args: argparse.Namespace, doc: dict) -> dict:
             mine = answers[i * args.repeat : (i + 1) * args.repeat]
             wrong = sorted({p for a in mine for p in judge(case, a)})
             times = [a["ms"] for a in mine]
-            results.append({"id": case["id"], "tool": case["tool"], "correct": not wrong, "problems": wrong, "ms": times})
+            size = max(len(a["text"].encode()) for a in mine)
+            results.append({"id": case["id"], "tool": case["tool"], "correct": not wrong, "problems": wrong, "ms": times, "answer_bytes": size})
         results[-1]["instance"] = run
     return {"layer": 1, "environment": environment(), "cases": results}
 
@@ -544,6 +584,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="a new folder")
     p.add_argument("--adapter", help="Sorite arm: sorite-dev-mcp")
     p.add_argument("--sorite", help="Sorite arm: the app built with dev-agent-bridge")
+    p.add_argument("--start", choices=("cold", "warm"), default="cold", help="Sorite arm: whether Sorite has seen the project")
+    p.add_argument("--trust", action="store_true",
+                   help="Sorite arm: language servers may run. An agent with a shell can build in both arms")
+    p.add_argument("--container", metavar="IMAGE", help="run the agent in a new container of this image")
+    p.add_argument("--network", help="with --container: a network made for the trials (none without it)")
+    p.add_argument("--pass-env", action="append", default=[], metavar="NAME", help="with --container: hand over a variable")
+    p.add_argument("--cpus", type=float, default=4)
+    p.add_argument("--memory", default="8g")
     p.add_argument("--model", help="the exact model and version")
     p.add_argument("--client", choices=sorted(usage.READERS), help="whose usage report to read")
     p.add_argument("--repetition", type=int, default=1, help="pairs the arms, as `plan` numbers them")
@@ -582,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
         result = layer1(args, doc)
         Path(args.out).write_text(json.dumps(result, indent=2) + "\n")
         for c in result["cases"]:
-            print(f"{'ok ' if c['correct'] else 'BAD'} {c['id']}: {min(c['ms'])} to {max(c['ms'])} ms {'; '.join(c['problems'])}")
+            print(f"{'ok ' if c['correct'] else 'BAD'} {c['id']}: {min(c['ms'])} to {max(c['ms'])} ms, {c['answer_bytes']} bytes {'; '.join(c['problems'])}")
         return not all(c["correct"] for c in result["cases"])
     if args.action == "summary":
         try:
@@ -599,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "prepare":
         out = Path(args.out).resolve()
         out.mkdir(parents=True)
-        prepare(task, out, Path(args.cache))
+        prepare(args.task, task, out, Path(args.cache))
         return 0
     if args.action == "judge":
         result = judged(args.task, task, Path(args.result).resolve(), None, Path(args.cache))
@@ -607,6 +655,10 @@ def main(argv: list[str] | None = None) -> int:
         return not result["verification"]["correct"]
     if args.owner_approved_model_run and not args.model:
         parser.error("a model run records its exact --model")
+    if not args.container and (args.network or args.pass_env):
+        parser.error("--network and --pass-env belong to --container")
+    if any("=" in name for name in args.pass_env):
+        parser.error("--pass-env takes a name; the value comes from the environment")
     if args.arm == "sorite" and not (args.adapter and args.sorite):
         parser.error("the Sorite arm needs --adapter and --sorite")
     record = trial(args, doc)

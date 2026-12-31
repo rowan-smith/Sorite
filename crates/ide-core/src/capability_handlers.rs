@@ -275,10 +275,14 @@ fn tools() -> Vec<Capability> {
         }),
         tool(Tool {
             id: "sorite.project_info",
-            description: "The discovered projects, their targets and the configured tasks with their ids. After changing a project file, ask with `wait`: the project files are then read again first.",
+            description: "The discovered projects, their targets and the configured tasks with their ids. In a large workspace ask with `summary` first (one line a project), then with `project`: an id for all of it, or a path for the package there. After changing a project file, ask with `wait`: the project files are then read again first.",
             input_schema: json!({
                 "type": "object",
-                "properties": {"wait": {"type": "boolean"}},
+                "properties": {
+                    "wait": {"type": "boolean"},
+                    "summary": {"type": "boolean"},
+                    "project": {"type": "string"}
+                },
                 "additionalProperties": false
             }),
             output: "projects, targets and task ids.",

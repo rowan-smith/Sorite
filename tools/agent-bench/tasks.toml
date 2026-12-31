@@ -3,6 +3,7 @@
 #
 # [tasks.<id>]
 #   kind        bug-fix | refactor | feature | diagnosis | multi-language
+#   scale       small (a fixture of a few files) | project (a real one)
 #   source      fixture:<folder under fixtures/> or corpus:<entry in
 #               tools/perf/corpus.toml> (at that entry's pinned commit)
 #   statement   what the agent is told, word for word, in both arms
@@ -15,11 +16,14 @@
 #               a weakened test cannot pass
 #   seconds     wall-clock limit of the agent
 # tasks/<id>/hidden/     files added for `verify`; the agent never sees them
+# tasks/<id>/start.patch     optional: puts the fault into the source that
+#               the task is about; the agent sees only the result
 # tasks/<id>/reference.patch   a correct solution: `check --run` proves the
 #               hidden check fails without it and passes with it
 
 [tasks.python-label]
 kind = "bug-fix"
+scale = "small"
 source = "fixture:docs-workspaces/python"
 statement = """
 In this Python project, calling `label(Item("tea", 500))` from `shop/prices.py` raises a TypeError.
@@ -33,6 +37,7 @@ seconds = 600
 
 [tasks.rust-rename]
 kind = "refactor"
+scale = "small"
 source = "fixture:docs-workspaces/rust"
 statement = """
 In this Rust project, rename the public function `with_vat` to `add_vat` and give it a second parameter, `rate_percent: i64`.
@@ -46,6 +51,7 @@ seconds = 900
 
 [tasks.python-receipt]
 kind = "feature"
+scale = "small"
 source = "fixture:docs-workspaces/python"
 statement = """
 In this Python project, add a module `shop/receipt.py` with a function `receipt(items, percent)` that returns a receipt as text.
@@ -61,6 +67,7 @@ seconds = 900
 
 [tasks.rust-discount]
 kind = "diagnosis"
+scale = "small"
 source = "fixture:docs-workspaces/rust"
 statement = """
 `cargo test` fails in this Rust project. Find out why, and correct the program rather than the test.
@@ -74,6 +81,7 @@ seconds = 900
 
 [tasks.polyglot-rename]
 kind = "multi-language"
+scale = "small"
 source = "fixture:polyglot"
 statement = """
 This workspace has the same small functions in Rust (`rust/`), Python (`python/`) and C# (`dotnet/`).
@@ -84,6 +92,48 @@ verify = ["python3", "hidden_check.py"]
 regression = ["python3", "repository_check.py"]
 protected = []
 seconds = 900
+
+[tasks.requests-redirect-cookie]
+kind = "bug-fix"
+scale = "project"
+source = "corpus:python-small"
+statement = """
+This is the Python library Requests.
+A person signs in to a site with a `requests.Session` that already holds an older session cookie. The answer to the sign-in sets a new value for that cookie and redirects to another page. The session holds the new value afterwards, but the request to that other page was sent with the old one, so the site treats the person as signed out.
+Find the cause and fix it. Cookies must otherwise be sent as before, and never to a site they do not belong to.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["python3", "repository_check.py"]
+protected = ["tests"]
+seconds = 1200
+
+[tasks.ripgrep-min-filesize]
+kind = "feature"
+scale = "project"
+source = "corpus:rust-medium"
+statement = """
+This is ripgrep. It has a flag `--max-filesize` that leaves out files above a size.
+Add its counterpart `--min-filesize`, which leaves out files smaller than the given size, with the same suffixes, the same treatment of folders and the same behaviour when it is given twice. Both can be used together.
+The library crate `ignore` gets the matching method `min_filesize` on `WalkBuilder`; the limit applies wherever the maximum applies.
+The flag has its documentation and its shell completion like every other flag. The existing tests must pass.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["cargo", "test", "--offline", "-q", "--workspace"]
+protected = ["tests"]
+seconds = 2400
+
+[tasks.ripgrep-search-bytes]
+kind = "refactor"
+scale = "project"
+source = "corpus:rust-medium"
+statement = """
+This is ripgrep. Rename the method `search_slice` of `Searcher` in the crate `grep-searcher` to `search_bytes`, everywhere in this workspace: callers, tests, helpers of the same name, and documentation.
+The old name must be gone. Behaviour stays the same, and everything must build, examples included.
+"""
+verify = ["python3", "hidden_check.py"]
+regression = ["cargo", "test", "--offline", "-q", "-p", "grep-searcher", "-p", "grep-printer"]
+protected = ["tests"]
+seconds = 1800
 
 # Layer 1: scripted capability calls with known answers, no model.
 # `contains` must all be in the answer and `absent` must not.
@@ -117,3 +167,21 @@ source = "fixture:docs-workspaces/python"
 tool = "sorite__read_range__v1"
 arguments = { path = "../../etc/hostname", start_line = 1, end_line = 1 }
 refused = true
+
+# A question about projects can be narrowed: the size of an answer is one of
+# the measures.
+[[cases]]
+id = "projects-in-short"
+source = "fixture:polyglot"
+tool = "sorite__project_info__v1"
+arguments = { summary = true, wait = true }
+contains = ["at rust", "at python", "at dotnet"]
+absent = ["target "]
+
+[[cases]]
+id = "one-project"
+source = "fixture:polyglot"
+tool = "sorite__project_info__v1"
+arguments = { project = "python/src/shop/pricing.py" }
+contains = ["at python"]
+absent = ["at rust", "at dotnet"]

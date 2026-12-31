@@ -135,11 +135,17 @@ impl Count {
 pub struct Usage {
     pub input: Count,
     pub output: Count,
+    /// The part of `input` the provider read from its own prompt cache.
+    /// Only what it reported: never an estimate.
+    pub cached: Count,
 }
 
 impl Usage {
     /// Cost in millionths of the pricing currency, only when both counts
-    /// were reported by the provider and the user configured prices.
+    /// were reported by the provider and the user configured prices. Input
+    /// from a prompt cache counts in full: prices for it are not
+    /// configured, so the real cost can be lower (or slightly higher where
+    /// a provider charges for filling its cache).
     pub fn cost_micros(&self, pricing: Option<&Pricing>) -> Option<u64> {
         let pricing = pricing?;
         let input = self.input.actual()?;
@@ -474,12 +480,14 @@ mod tests {
         let actual = Usage {
             input: Count::Actual(1_000_000),
             output: Count::Actual(100_000),
+            cached: Count::Unknown,
         };
         assert_eq!(actual.cost_micros(Some(&pricing)), Some(4_500_000));
         assert_eq!(actual.cost_micros(None), None);
         let estimated = Usage {
             input: Count::Estimated(10),
             output: Count::Unknown,
+            cached: Count::Unknown,
         };
         assert_eq!(estimated.cost_micros(Some(&pricing)), None);
         assert!(estimated.summary(Some(&pricing)).contains("cost unknown"));

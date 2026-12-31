@@ -1699,3 +1699,56 @@ The bound holds, and clearing works. An atlas that has grown stays grown while t
 ### For the owner {#p4h-016-owner}
 
 Confirm that the way of drawing stays, with physical machines as the one open test of it. Nothing waits for the answer.
+
+## P4H-018: preparing the comparison of agents with and without Sorite {#p4h-018}
+
+Prepared on 2026-12-31. **No model was run, nothing was paid and nothing was sent to a provider.** So there is no result about agents here, and none is claimed. The method is in the [specification](./agent-effectiveness-benchmark.md).
+
+### What was added {#p4h-018-what}
+
+| Part | What it does now | How it was checked |
+|---|---|---|
+| Tasks in real projects | A cookie that goes wrong in Requests (fault put in by `start.patch`), `--min-filesize` through three layers of ripgrep, a rename through ripgrep's crates. With the five small ones: eight | `bench.py check --run`: every hidden check fails on the start state and passes with the reference solution; the projects' own tests pass both times. 60 s |
+| Container for the agent | Pinned system and Rust; no network, no rights, a system it cannot write to; only its workspace and statement inside | A test tries to reach the network, to write to the system and to find the hidden checks |
+| Sorite in that container | Window on a hidden display, rust-analyzer included, without a network | A scripted client made six calls about ripgrep over MCP. rust-analyzer was ready after 9 s |
+| Cold and warm start | Sorite may read the workspace before the agent's time begins; the record says so | The first question about a symbol: nothing found yet when cold, the right two places in 0.02 s when warm |
+| Measures | Bytes of each tool's answers, the tool whose answer first named each changed file, tokens read from the provider's cache | From made-up transcripts of the documented form. No real one exists yet |
+| Statistics | Refuse to mix cold with warm, containers, and trusted with untrusted workspaces | Unit tests |
+| Scripted cases without a model | Six, of them two for the shorter project answers | All correct, 10 to 125 ms |
+
+**Found by trying it, and corrected:**
+
+- `xvfb-run` puts errors into the output, where the protocol runs. A client in the container failed at the first line. They go to a file now.
+- The first warm start was not warm. The runner stopped Sorite before its index was finished, and the adapter kept the index in the folder it deletes. Now the runner asks until the index is finished, and a trial stops if it never is. Settings and trust are still written new for each instance.
+- A hidden check left its own test in the project, so that the project's tests failed at the start.
+
+### Changed in Sorite itself {#p4h-018-product}
+
+- **`sorite.project_info` can be narrowed**, for every agent. `summary` gives one line for each project; `project` gives one project by its id, or by a path only the package there. A list too long for one answer becomes the summary, where it was cut in the middle. Tasks are no longer listed twice. In this repository:
+
+  | Question | Before | Now |
+  |---|---|---|
+  | All projects | over 30 KiB, cut | 3.2 KB |
+  | The crate `ide-sys-job` | over 30 KiB, cut | 1.1 KB |
+  | The crate `ide-core`, with its many tests | over 30 KiB, cut | 31 KB |
+
+- **Text search of an agent** reads up to 64 MiB of files that turn out to be no text without counting them against its 32 MiB of text. Pictures used up part of it before.
+- **Tokens read from a provider's cache** are counted and shown with a run's usage, when the provider reports them.
+
+Tests: `a_project_question_can_be_narrowed`, `files_that_are_no_text_leave_room_for_text`, `actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run`, the adapters' usage tests.
+
+### Repeated instructions and prompt caches {#p4h-018-cache}
+
+Every step of an agent run sends the instructions, tools and conversation again. Anthropic's interface caches [only when a request asks for it](https://platform.claude.com/docs/en/build-with-claude/prompt-caching.md), and **Sorite does not ask**, so all of it is ordinary input there. Its price list gives 1.25 times the input price for writing to the five-minute cache, and a tenth or less for reading. OpenAI's caches by itself. What Sorite would save has not been measured and depends on the length and pace of a run. Asking for the cache changes what is requested of a provider, so it is left to the owner.
+
+### Sorite through its own CLI {#p4h-018-cli}
+
+Session 49, in two parts because Sorite was changed between them: 4 and 9 calls, none refused. The first showed that one crate of a Cargo workspace still brought the whole workspace; that led to the change above. The second read how a suspended start on Windows works, for P4H-019: the index named the three functions at once (138 ms) and one range held the whole reasoning (30 ms). **rust-analyzer was not ready after 90 s of waiting**, so `references` found only the declaration, and said that it was incomplete. For that question it was of no use. No saving is claimed.
+
+### What still needs the owner {#p4h-018-owner}
+
+1. **A first run.** It needs a model and version, the way to sign in, a limit for the cost, and consent to send the tasks' public source code to the provider. Suggested: a pilot of two tasks, both arms, twice, so eight runs, to learn the cost and the spread before a larger plan.
+2. **After that approval:** an image with the client at a pinned version, and a network that reaches only the provider.
+3. **Whether Sorite asks Anthropic for prompt caching.** Recommended, after the pilot has measured it.
+
+The package stays in the queue for the runs themselves.

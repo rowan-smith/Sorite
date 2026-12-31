@@ -47,6 +47,9 @@ const MAX_SEARCH_FILE_BYTES: u64 = 256 * 1024;
 const MAX_LOCATION_FILE_BYTES: u64 = 1024 * 1024;
 /// Bytes read from disk by one search, all files together.
 const MAX_SEARCH_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+/// Bytes one search reads from files that turn out to be no text, such as
+/// pictures: they must not use up what text may take.
+const MAX_SEARCH_OTHER_BYTES: u64 = 64 * 1024 * 1024;
 /// Characters of a matching line shown to the model.
 const MAX_PREVIEW_CHARS: usize = 200;
 
@@ -794,16 +797,30 @@ impl ToolSession<'_> {
         })
     }
 
-    fn project_info(&self, limits: &ToolLimits) -> Result<ToolOutput, ToolError> {
-        let mut text = match self.ide.ai_context(&ContextRequest::Projects) {
-            Ok(item) => item.text,
-            Err(HostError::Unavailable(reason)) => format!("Projects: {reason}\n"),
+    fn project_info(
+        &self,
+        asked: &ide_ai::tools::ProjectsInput,
+        limits: &ToolLimits,
+    ) -> Result<ToolOutput, ToolError> {
+        use crate::ai_host::ProjectsAnswer;
+        let (mut text, whole, only, part) = match self.ide.projects_for_tools(asked) {
+            Ok(ProjectsAnswer::Summary(text)) => return Ok(projects_output(text, limits)),
+            Ok(ProjectsAnswer::All(text)) => (text, true, None, Vec::new()),
+            Ok(ProjectsAnswer::One { id, part, text }) => (text, false, Some(id), part),
+            // What was asked about is not known; without a question about
+            // one project the tasks can still be named.
+            Err(HostError::Unavailable(reason)) if asked.project.is_none() && !asked.summary => {
+                (format!("Projects: {reason}\n"), false, None, Vec::new())
+            }
             Err(err) => return Err(unavailable(err)),
         };
         text.push_str("\nTasks sorite.run_task accepts (build, check and test only):\n");
         let mut listed = 0;
         for task in self.ide.task_configs() {
-            if runnable(task.action) {
+            if runnable(task.action)
+                && (only.is_none() || task.project == only)
+                && crate::ai_host::task_in_part(&part, task)
+            {
                 listed += 1;
                 let _ = writeln!(
                     text,
@@ -817,14 +834,19 @@ impl ToolSession<'_> {
         if listed == 0 {
             text.push_str("(none configured)\n");
         }
-        let (content, cut) = bounded(text, limits.max_output_bytes);
-        Ok(ToolOutput {
-            content,
-            items: listed,
-            truncated: cut,
-            files: Vec::new(),
-            debugger: None,
-        })
+        // A list cut in the middle hides projects: rather all of them in
+        // short, and how to ask for one.
+        if whole && text.len() > limits.max_output_bytes {
+            let model = self.ide.project_model();
+            let mut short = String::from(
+                "Too much for one answer, so one line for each project. Ask with `project` for its targets and tasks.\n",
+            );
+            short.push_str(&self.ide.project_summary_text(&model));
+            return Ok(projects_output(short, limits));
+        }
+        let mut out = projects_output(text, limits);
+        out.items = listed;
+        Ok(out)
     }
 
     fn task_results(&self, limits: &ToolLimits) -> Result<ToolOutput, ToolError> {
@@ -912,8 +934,20 @@ impl ToolSession<'_> {
     }
 }
 
+fn projects_output(text: String, limits: &ToolLimits) -> ToolOutput {
+    let items = text.lines().count();
+    let (content, cut) = bounded(text, limits.max_output_bytes);
+    ToolOutput {
+        content,
+        items,
+        truncated: cut,
+        files: Vec::new(),
+        debugger: None,
+    }
+}
+
 /// Tasks an agent may ask to run.
-fn runnable(action: TaskAction) -> bool {
+pub(crate) fn runnable(action: TaskAction) -> bool {
     matches!(
         action,
         TaskAction::Build | TaskAction::Check | TaskAction::Test
@@ -1435,6 +1469,7 @@ impl ScanJob {
         let mut items = 0usize;
         let mut files_seen = 0usize;
         let mut bytes_read = 0u64;
+        let mut other_bytes = 0u64;
         let mut too_large = 0usize;
         let mut limited: Option<std::borrow::Cow<'static, str>> = None;
         let prefilter = self.index.as_ref().and_then(|q| {
@@ -1510,11 +1545,22 @@ impl ScanJob {
                                         {
                                             return Visit::Continue;
                                         }
-                                        if bytes_read >= MAX_SEARCH_TOTAL_BYTES {
+                                        if bytes_read >= MAX_SEARCH_TOTAL_BYTES
+                                            || other_bytes >= MAX_SEARCH_OTHER_BYTES
+                                        {
                                             limited = Some(
                                                 format!(
-                                                    "stopped at the byte limit of {} MiB, before {shown}; search the rest by `folder`",
-                                                    MAX_SEARCH_TOTAL_BYTES >> 20
+                                                    "stopped at the byte limit of {} MiB{}, before {shown}; search the rest by `folder`",
+                                                    if other_bytes >= MAX_SEARCH_OTHER_BYTES {
+                                                        MAX_SEARCH_OTHER_BYTES >> 20
+                                                    } else {
+                                                        MAX_SEARCH_TOTAL_BYTES >> 20
+                                                    },
+                                                    if other_bytes >= MAX_SEARCH_OTHER_BYTES {
+                                                        " of files that are no text"
+                                                    } else {
+                                                        ""
+                                                    }
                                                 )
                                                 .into(),
                                             );
@@ -1526,17 +1572,23 @@ impl ScanJob {
                                         let limit = MAX_SEARCH_FILE_BYTES as usize;
                                         match files.read(rel, limit, &stopped) {
                                             Ok(bytes) => {
-                                                bytes_read += bytes.len() as u64;
+                                                let size = bytes.len() as u64;
                                                 match String::from_utf8(bytes) {
-                                                    Ok(content) => self.search_lines(
-                                                        &shown,
-                                                        content.lines().map(std::borrow::Cow::from),
-                                                        query,
-                                                        &mut text,
-                                                        &mut items,
-                                                        max_items,
-                                                    ),
-                                                    Err(_) => Visit::Continue,
+                                                    Ok(content) => {
+                                                        bytes_read += size;
+                                                        self.search_lines(
+                                                            &shown,
+                                                            content.lines().map(std::borrow::Cow::from),
+                                                            query,
+                                                            &mut text,
+                                                            &mut items,
+                                                            max_items,
+                                                        )
+                                                    }
+                                                    Err(_) => {
+                                                        other_bytes += size;
+                                                        Visit::Continue
+                                                    }
                                                 }
                                             }
                                             Err(AccessError::Cancelled) => Visit::Stop,
@@ -1761,7 +1813,7 @@ pub(crate) fn start_project_info(
         let what = crate::tool_waits::WaitFor::Projects;
         return Ok(s.wait_for(call, what, input, limits, start_project_info));
     }
-    let out = s.project_info(limits)?;
+    let out = s.project_info(&asked, limits)?;
     s.note_evidence(EvidenceKind::Project, None, None);
     done(Ok(out))
 }

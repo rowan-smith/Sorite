@@ -323,3 +323,24 @@ fn revoking_sharing_or_switching_folders_makes_a_pending_scan_stale() {
     assert!(s.poll_tool(1).is_none() && s.poll_tool(2).is_none());
     assert_eq!(s.ide.agent_scans_running(), 0);
 }
+
+/// Pictures do not use up the bytes a search may read of text: before, a
+/// folder of them that came first in the walk ended the search.
+#[test]
+fn files_that_are_no_text_leave_room_for_text() {
+    let mut f = fixture(|root| {
+        fs::create_dir_all(root.join("assets")).unwrap();
+        let picture = vec![0xFFu8; 250 * 1024];
+        for n in 0..140 {
+            fs::write(root.join(format!("assets/{n}.png")), &picture).unwrap();
+        }
+    });
+    let mut tools = AgentTools::new("m");
+    let mut s = ToolSession {
+        ide: &mut f.ide,
+        tools: &mut tools,
+    };
+    let found = run(&mut s, 1, SEARCH, json!({"query": "needle"})).unwrap();
+    assert!(found.content.contains("src/lib.rs"), "{}", found.content);
+    assert!(!found.truncated, "{}", found.content);
+}

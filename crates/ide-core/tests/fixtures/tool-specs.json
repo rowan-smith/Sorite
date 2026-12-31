@@ -193,10 +193,16 @@
   },
   {
     "access": "read",
-    "description": "The discovered projects, their targets and the configured tasks with their ids. After changing a project file, ask with `wait`: the project files are then read again first. Returns: projects, targets and task ids.",
+    "description": "The discovered projects, their targets and the configured tasks with their ids. In a large workspace ask with `summary` first (one line a project), then with `project`: an id for all of it, or a path for the package there. After changing a project file, ask with `wait`: the project files are then read again first. Returns: projects, targets and task ids.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
+        "project": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "boolean"
+        },
         "wait": {
           "type": "boolean"
         }

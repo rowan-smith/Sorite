@@ -176,6 +176,9 @@ impl AiProvider for AnthropicProvider {
                             .unwrap_or(0)
                             + reported["cache_read_input_tokens"].as_u64().unwrap_or(0);
                         usage.input = Count::Actual(input + cached);
+                        usage.cached = reported["cache_read_input_tokens"]
+                            .as_u64()
+                            .map_or(Count::Unknown, Count::Actual);
                     }
                     if let Some(output) = reported["output_tokens"].as_u64() {
                         usage.output = Count::Actual(output);
