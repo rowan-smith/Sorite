@@ -2386,7 +2386,7 @@ Still waiting from earlier, and nothing depends on it: database tools (P4-028, P
 
 For Phase 4E the owner set [rules for performance and architecture](./phase-4e.md#performance-rules). The workloads of this report are its baselines.
 
-**The pilot of P4H-018** {#p4h-018-pilot}
+### The pilot of P4H-018 {#p4h-018-pilot}
 
 - Both arms keep the ordinary development tools. Sorite's abilities are the main thing that differs.
 - Sessions of their own, the same revisions of each task, the same model and settings, a random order, and checks of correctness that do not depend on the agent.
@@ -2399,10 +2399,16 @@ For Phase 4E the owner set [rules for performance and architecture](./phase-4e.m
 
 **Both experimental window hosts are gone.** Searched before removing them: outside their own folder only two lines of the review rules and an example in a measuring script named them. They included the product's shell by path; nothing included theirs. The frozen WebView, the browser architecture (session host and transport) and every test stay as they were. What was learned is in [ADR 0028](../adr/0028-rendering-runtime-independence.md). GitHub's four alerts end when this reaches `main`.
 
-**How a terminal ended is now said.** {#p4h-017-terminal} `TerminalExit` keeps the signal's name and an error while waiting. Both had become "exit code 1", which no program had given. The terminal says "Exited (signal: Hangup)", its tab "(ended)", and a task run in a terminal no longer claims an exit code then. The frozen WebView still shows the code. Test: `a_signal_that_ends_the_program_is_named`.
+#### How a terminal ended is now said {#p4h-017-terminal}
+
+`TerminalExit` keeps the signal's name and an error while waiting. Both had become "exit code 1", which no program had given. The terminal says "Exited (signal: Hangup)", its tab "(ended)", and a task run in a terminal no longer claims an exit code then. The frozen WebView still shows the code. Test: `a_signal_that_ends_the_program_is_named`.
 
 **A likely cause of the terminals that end at once on macOS, found by reading.** Sorite waits for the *end* of the shell, and when the wait answers it kills what is left of its group, then reads how it ended. On macOS that wait was seen to answer for a program that is only **stopped or continued** ([AG-012](./agentic-operation-validation.md)). Tasks knew that since December; terminals did not. Such an answer would make Sorite itself kill a healthy shell. That fits what was seen: code 1, an empty screen, "not killed by Sorite", and no failure when terminals were opened without this part. Tasks, terminals and supervised programs now share one wait that takes only a real end for an end (`a_stopped_program_goes_on`). **Whether it was the cause, CI's macOS has to show:** the results are added here, and the defect stays open until then.
 
-**The frozen WebView's check for kept documents** {#p4h-017-webview} now judges the memory after the engine was made to collect, still with 80 MiB as the limit. Before that it waits up to two more minutes for WebKit to clean up by itself and reports after how many seconds it had. More than 80 MiB after 30 s without work is shown as a warning in CI, with that time, so a very late cleaning up stays visible. A run without figures fails. Tests: `tools/ci/test_memory_cycles.py`.
+#### The frozen WebView's check for kept documents {#p4h-017-webview}
 
-**A new advisory, fixed.** RUSTSEC-2026-0752 came out on 2026-12-31: a program that *offers* a D-Bus service with `zbus` can lock up when it adds or removes an object during a call. In Sorite only the accessibility tree offers one. `zbus` 5.19.3 corrects it, and every program Sorite builds now has it. Its changes were read: no `unsafe`, no new package. No exception was needed.
+It now judges the memory after the engine was made to collect, still with 80 MiB as the limit. Before that it waits up to two more minutes for WebKit to clean up by itself and reports after how many seconds it had. More than 80 MiB after 30 s without work is shown as a warning in CI, with that time, so a very late cleaning up stays visible. A run without figures fails. Tests: `tools/ci/test_memory_cycles.py`.
+
+#### A new advisory, fixed {#p4h-017-advisory}
+
+RUSTSEC-2026-0752 came out on 2026-12-31: a program that *offers* a D-Bus service with `zbus` can lock up when it adds or removes an object during a call. In Sorite only the accessibility tree offers one. `zbus` 5.19.3 corrects it, and every program Sorite builds now has it. Its changes were read: no `unsafe`, no new package. No exception was needed.
