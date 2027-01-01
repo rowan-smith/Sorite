@@ -671,7 +671,7 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
             }
             match other {
                 Intent::Type(t) => ide.edit(id, EditCommand::Type(t)),
-                Intent::Paste(t) => ide.edit(id, EditCommand::Insert(t)),
+                Intent::Paste(t) => ide.paste(id, t),
                 Intent::Newline => ide.edit(id, EditCommand::Newline),
                 Intent::Backspace => ide.edit(id, EditCommand::Backspace),
                 Intent::Delete => ide.edit(id, EditCommand::DeleteForward),

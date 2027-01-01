@@ -3966,6 +3966,32 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// JSON from the clipboard in a YAML file, and a text in a string.
+fn paste_special(theme: &str, string: bool) {
+    let on = "enabled_extensions = [\"sorite.smart-paste\"]\n";
+    let ws = Workspace::new().settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    let (name, text, line, column, clip) = if string {
+        let code = "import sqlite3\n\n\ndef late(db: sqlite3.Connection) -> list:\n    return db.execute('').fetchall()\n";
+        let sql = "select id, 'late' as state\nfrom orders\nwhere due < date('now')";
+        ("orders.py", code, 5, 24, sql)
+    } else {
+        let yaml = "services:\n  web:\n    image: shop:1.4\n    \n  db:\n    image: postgres:17\n";
+        let json = "{\n  // from the old file\n  \"environment\": { \"PORT\": 8080, \"DEBUG\": \"no\" },\n  \"ports\": [\"8080:8080\"]\n}";
+        ("compose.yaml", yaml, 4, 5, json)
+    };
+    std::fs::write(ws.path(name), text).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path(name));
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, line, Some(column));
+    settle(&mut h);
+    h.state_mut().paste_special(clip.into());
+    wait_until(&mut h, "the ways", |app| app.dialog.is_some());
+    settle(&mut h);
+    let name = if string { "string" } else { "data" };
+    shoot(&mut h, &format!("guides/smart-paste/{name}"), theme);
+}
+
 /// A workflow with two schedules. In the first picture one is explained,
 /// in the second the other, which is wrong, is open.
 fn cron_studio(theme: &str, wrong: bool) {
@@ -5953,6 +5979,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/smart-paste/data", |t| paste_special(t, false), BOTH),
+    (
+        "guides/smart-paste/string",
+        |t| paste_special(t, true),
+        BOTH,
+    ),
     ("guides/cron-studio/window", |t| cron_studio(t, false), BOTH),
     ("guides/cron-studio/problem", |t| cron_studio(t, true), BOTH),
     (

@@ -147,6 +147,8 @@ pub mod data_tools;
 pub mod regex_play;
 #[path = "schedules.rs"]
 pub mod schedules;
+#[path = "smart_paste.rs"]
+pub mod smart_paste;
 #[path = "tables.rs"]
 pub mod tables;
 
@@ -278,6 +280,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
     include_str!("../../../extensions/editor/icon-preview/extension.toml"),
     include_str!("../../../extensions/productivity/cron-studio/extension.toml"),
+    include_str!("../../../extensions/editor/smart-paste/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
@@ -640,6 +643,8 @@ enum PendingJob {
     /// A question of the Regex Playground (P4E-009): a try, or a look for
     /// the pattern at a place.
     Regex,
+    /// The ways to paste a text (P4E-051).
+    Paste,
     /// Records of a CSV file (P4E-052).
     Table,
     /// A journalled save of a transaction (or the resolution of an
@@ -669,6 +674,7 @@ impl PendingJob {
             | PendingJob::Picture
             | PendingJob::Data
             | PendingJob::Regex
+            | PendingJob::Paste
             | PendingJob::Table
             | PendingJob::SaveSet(_) => None,
         }
@@ -818,6 +824,8 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The Regex Playground (P4E-009).
     regex_play: regex_play::RegexPlay,
+    /// Smart Paste (P4E-051).
+    smart_paste: smart_paste::SmartPaste,
     /// Cron Studio (P4E-062).
     schedules: schedules::Schedules,
     /// The last question to the Data Tools (P4E-007).
@@ -1180,6 +1188,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
+            smart_paste: smart_paste::SmartPaste::default(),
             schedules: schedules::Schedules::default(),
             data_tools: data_tools::DataTools::default(),
             tables: tables::Tables::default(),
@@ -1282,6 +1291,7 @@ impl Ide {
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.schedules_sync();
+        ide.smart_paste_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();
@@ -3973,6 +3983,10 @@ impl Ide {
                 continue; // cancelled
             };
             match (pending, outcome) {
+                (PendingJob::Paste, outcome) => {
+                    self.finish_paste(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 // Also when it was skipped: the next question waits for it.
                 (PendingJob::Regex, outcome) => {
                     self.finish_regex(outcome);

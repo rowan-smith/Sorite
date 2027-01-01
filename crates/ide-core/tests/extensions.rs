@@ -308,6 +308,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.rainbow-brackets",
             "sorite.rainbow-csv",
             "sorite.rainbow-indents",
+            "sorite.smart-paste",
             "sorite.solarized",
             "sorite.unicode-inspector"
         ]

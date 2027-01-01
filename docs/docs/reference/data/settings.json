@@ -1060,6 +1060,20 @@
     ]
   },
   {
+    "default": false,
+    "description": "An ordinary paste of several lines at the beginning of a line takes the indentation of that place. Off, it changes nothing.",
+    "extension": "sorite.smart-paste",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.smart-paste\".adapt",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Adapt the indentation of every paste",
+    "type": "boolean"
+  },
+  {
     "default": "generic",
     "description": "How SQL files are read: quoting, comments, parameters, batch separators and keywords. Generic SQL reports only what every dialect agrees on.",
     "extension": "sorite.sql",

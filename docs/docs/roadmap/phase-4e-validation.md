@@ -1048,6 +1048,12 @@ Session 62. Two questions: does every rename and move in Sorite reach the bookma
 - A bookmark belongs to a saved file in the open workspace. 2,000 at most.
 - The frozen WebView has neither the window nor the marks.
 
+### Continuous integration {#p4e-036-ci}
+
+Push runs 53167784765 (`70d4a6e7`) and 53170880241 (`70826a77`) passed. The extended run 53170931208 on `70826a77` covers the first part of P4E-007, P4E-052 and this package. Everything passed on Linux and macOS, and on Windows everything but one test:
+
+- `what_is_typed_is_saved_nowhere` (Data Tools) reads every file that Sorite keeps and could not read one: another handle had a part of it locked (error 33). The test had closed the workspace just before. Windows [does not say when it unlocks a file](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex) whose handle was closed with a lock held, which is how Sorite gives up the lock of its recovery folder. That this was the file is likely, not proven: the test did not name it. It now waits up to 5 seconds for such a file, names it when it stays locked, and still reads every one.
+
 ## P4E-009: Regex Playground, first part {#p4e-009}
 
 2027-01-01. Extends `sorite.regex`, which stays on as before. The first part has Rust's engine, as decision D-6 orders it. The engines of other languages need the owner's answer to [ADR 0121](../adr/0121-regex-engines-of-other-languages.md), so the package stays open.
@@ -1190,3 +1196,61 @@ Session 64. One question: which windows name an icon that the desktop does not k
 - In YAML, a schedule over several lines, with escapes or with `{{ }}` is left out.
 - A crontab is known by its name only. The crontabs of `/etc` with a user's name before the command show that name as part of the command.
 - The frozen WebView does not have the window.
+
+## P4E-051: Smart Paste {#p4e-051}
+
+2027-01-01. New bundled extension `sorite.smart-paste`, off until switched on. Complete.
+
+### In short {#p4e-051-summary}
+
+- **Paste Special…** shows each way that fits the place, with a look at the result: escaped for the string at the caret, as a new string, with the indentation there, as the JSON, YAML or TOML of the file, escaped for markup, or as it is. [Guide](../guides/smart-paste.md).
+- **An ordinary paste is unchanged.** A setting, off at first, lets it take the indentation of its place.
+- **Several carets** each get their own text, in one step for undo.
+
+### What was asked and what shows it {#p4e-051-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Escaping by the language's own rules, also raw strings | `a_text_is_escaped_as_the_string_at_the_caret_needs_it` (Rust, Python, JavaScript, Java, C#, JSON), `a_new_string_is_written_by_the_language` (with TypeScript and C++), `what_a_string_cannot_hold_is_said` |
+| Indentation, tabs and spaces | the tests of `smart_paste.rs` |
+| Conversion, with losses | `data_becomes_that_of_the_file_and_losses_are_said` |
+| Several carets, one undo | `each_caret_gets_its_own_indentation_in_one_step` |
+| Ordinary paste unchanged | `an_ordinary_paste_stays_as_it_was_until_the_setting_is_on` |
+| A file that changed meanwhile | `a_changed_file_gets_nothing` |
+| Preview, keys, names for a screen reader | `a_text_is_pasted_the_way_that_was_chosen` |
+| Off is dead, the clipboard is never shown | `off_leaves_nothing_and_the_clipboard_is_never_shown` |
+
+CRLF: text from the clipboard has always been taken over with the line breaks of the editor, and a file is saved with its own. Smart Paste comes after that step and changes nothing about it.
+
+### Cost {#p4e-051-cost}
+
+Development build, Linux, one machine, one run, in a Rust file of 60,000 lines (`what_it_costs`): 0.17 s until the ways for one line are there, 0.25 s for a text of 1 MiB. Most of that is reading the file to find the string. It runs in the background while the editor goes on.
+
+Off or unused: one comparison for each ordinary paste, no timer, no memory, no program. The text of the clipboard is dropped when the dialog closes. No new dependency and no new crate. The memory and start of the whole program were not measured apart.
+
+### Found on the way {#p4e-051-found}
+
+- **Rust's strings took line breaks as they are** when a text was written into them. That is right for the compiler, but pulls a string of one line over several. Smart Paste writes `\n` there, and checks that the string still means the same.
+- **A place without colours yet counts as a string.** In the first moments of a file nothing is known about its strings, and a paste into one must not change. The test found it.
+
+### Sorite's own CLI {#p4e-051-cli}
+
+Session 65. One question: does every paste into the editor take the same way, so that the setting holds for all of them? Four searches, 0.5 s, 13 KiB, no language server. The answer is yes: the keys, the menu and the middle mouse button of Linux all end in one action of the editor. What helped: every place of a name at once, for one folder at a time. What was in the way: names of tests among the answers, which cannot be left out.
+
+### Decided on the way {#p4e-051-decided}
+
+- **Every string is read again** with the text in it before the way is offered. That also covers places such as the middle of an escape or of a `${…}`.
+- **Reuse only**: strings by the languages' own literals (ADR 0096), data by Data Tools, steps of indentation by the editor's own detection. Data Tools need not be on.
+- **Ctrl+Shift+V** in the editor. The terminal keeps it for its own paste.
+- **No step for other extensions.** The plan named a shared step before text is pasted (G-P). One user does not need one, so none was made.
+
+### Questions for the owner {#p4e-051-owner}
+
+- Should Smart Paste be on from the start? The package proposed it. It adds one command and one key, and changes no ordinary paste.
+
+### Limits {#p4e-051-limits}
+
+- XML is escaped, not converted.
+- Strings of SQL, Go, shell and other languages without a reader of literals are not known.
+- In a file with a syntax error near the caret the string may not be found; the ways for strings are missing then.
+- The frozen WebView does not have the dialog.

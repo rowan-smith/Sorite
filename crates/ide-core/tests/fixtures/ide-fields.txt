@@ -199,6 +199,9 @@ data_tools
 # Own state of the Regex Playground (P4E-009): the last question and its
 # answer, and where the pattern came from. Emptied when the extension goes off.
 regex_play
+# Own state of Smart Paste (P4E-051): whether it is on, and the ways to
+# paste the text that was asked about last. Emptied when it goes off.
+smart_paste
 # Own state of Cron Studio (P4E-062): the schedules of open files, and the
 # one that was taken. Emptied when the extension goes off.
 schedules

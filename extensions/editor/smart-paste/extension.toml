@@ -1,0 +1,31 @@
+# Bundled and off until it is switched on. What the clipboard holds, written
+# the way the place at the caret needs it. The command is the core's and
+# there while this is on. Data only: no code runs from this file, and the
+# clipboard is read only when the person pastes.
+manifest_version = 5
+id = "sorite.smart-paste"
+name = "Smart Paste"
+version = "0.1.0"
+publisher = "sorite"
+description = "Pastes with the indentation of the place, escaped for the string at the caret, as a new string, or as JSON, YAML or TOML. You see each result before you choose."
+categories = ["editor"]
+tags = ["paste", "clipboard", "indentation", "escape"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.settings]]
+id = "adapt"
+title = "Adapt the indentation of every paste"
+description = "An ordinary paste of several lines at the beginning of a line takes the indentation of that place. Off, it changes nothing."
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = false } }

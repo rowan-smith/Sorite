@@ -123,6 +123,8 @@ pub(crate) enum Job {
     /// Try a pattern in the Regex Playground, and find the pattern that a
     /// text holds at a place (P4E-009).
     Regex(Box<crate::regex_play::Work>),
+    /// Work out the ways to paste a text (P4E-051).
+    Paste(Box<crate::smart_paste::Work>),
     /// Ask one of the Data Tools (P4E-007).
     Data(std::sync::Arc<crate::data_tools::Request>),
     /// Find the records of a CSV file (P4E-052).
@@ -210,6 +212,7 @@ pub(crate) enum Outcome {
     Picture(crate::pictures::PictureOutcome),
     Data(crate::data_tools::Answer),
     Regex(Box<crate::regex_play::Done>),
+    Paste(Box<crate::smart_paste::Ways>),
     Table(Option<ide_text::delimited::Index>),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
@@ -540,6 +543,7 @@ fn run(job: Job) -> Outcome {
         Job::IconPack(job) => Outcome::IconPack(job.run()),
         Job::Picture(job) => Outcome::Picture(job.run()),
         Job::Data(request) => Outcome::Data(request.run()),
+        Job::Paste(work) => Outcome::Paste(Box::new(work.run())),
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
         Job::Table(job) => Outcome::Table(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),

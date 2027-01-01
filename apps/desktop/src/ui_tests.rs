@@ -1392,6 +1392,78 @@ fn the_todo_explorer_lists_opens_and_changes() {
 
 /// P4E-036: a line is marked, named, numbered, stays with its line, is found
 /// from the window and by number, and goes with the extension.
+/// Paste Special (P4E-051): each way is shown before it is chosen, and one
+/// undo takes it back.
+#[test]
+fn a_text_is_pasted_the_way_that_was_chosen() {
+    use ide_core::smart_paste as core;
+    let f = fixture();
+    let file = f.root.join("note.rs");
+    fs::write(&file, "fn a() {\n    let b = \"\";\n}\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    let wait =
+        |h: &mut Harness<'static, SoriteApp>, what: &str, done: &dyn Fn(&SoriteApp) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !done(h.state()) {
+                assert!(std::time::Instant::now() < end, "waited for {what}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frames(h, 1);
+            }
+            frames(h, 3);
+        };
+    h.state_mut().open_path_for_test(&file);
+    wait(&mut h, "the file", &|app| app.active().is_some());
+    let doc = h.state().active().unwrap();
+    // Off, there is no such command.
+    h.state_mut().run_command(core::PASTE, &ctx);
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Paste Special").is_none());
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+
+    let text = |h: &Harness<'static, SoriteApp>| {
+        let doc = h.state().active().unwrap();
+        h.state().ide.document(doc).unwrap().text.text()
+    };
+    h.state_mut().ide.go_to_line(doc, 2, Some(14));
+    frames(&mut h, 2);
+    h.state_mut().paste_special("say \"hi\"".into());
+    wait(&mut h, "the dialog", &|app| app.dialog.is_some());
+    h.get_by_label("Paste Special");
+    h.get_by_label("Escaped for This String");
+    h.get_by_label("say \\\"hi\\\"");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.get_by_label("say \"hi\"");
+    h.key_press(Key::ArrowUp);
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    let after = "fn a() {\n    let b = \"say \\\"hi\\\"\";\n}\n";
+    assert_eq!(text(&h), after);
+    // Typing goes on behind it.
+    h.event(egui::Event::Text("!".into()));
+    frames(&mut h, 3);
+    assert_eq!(text(&h), after.replace("\\\"\"", "\\\"!\""));
+    h.state_mut().ide.undo(doc);
+    h.state_mut().ide.undo(doc);
+    frames(&mut h, 2);
+    assert_eq!(text(&h), "fn a() {\n    let b = \"\";\n}\n");
+
+    // Escape forgets the text.
+    h.state_mut().paste_special("a\nb".into());
+    wait(&mut h, "the dialog", &|app| app.dialog.is_some());
+    h.key_press(Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none() && h.state().ide.paste_ways().is_none());
+}
+
 /// Cron Studio (P4E-062): a schedule of a workflow is explained in its
 /// file and in the window, changed there, and put back after a review.
 #[test]

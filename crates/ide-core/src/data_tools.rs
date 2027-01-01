@@ -287,6 +287,40 @@ fn text_of(node: &Node, target: Target, mut notes: Vec<String>) -> Result<Answer
     })
 }
 
+/// A text of another format written as `target`, with what that does not
+/// say any more (P4E-051). `None` when it is of that format already, or of
+/// none.
+pub(crate) fn converted(
+    text: &str,
+    target: Target,
+) -> Result<Option<(String, Vec<String>)>, String> {
+    if text.len() > MAX_INPUT {
+        return Ok(None);
+    }
+    let input = |format| Input {
+        text: text.into(),
+        format,
+        offset: 0,
+    };
+    let Ok(data) = read(&input(None)) else {
+        return Ok(None);
+    };
+    let begins = text.trim_start().starts_with(['{', '[']) && !looks_like_toml(text);
+    let same = match target {
+        Target::Json => begins,
+        Target::Toml => !begins && read(&input(Some(Format::Toml))).is_ok(),
+        // Nearly all JSON is YAML too, but nobody writes it there so.
+        Target::Yaml => !begins && read(&input(Some(Format::Toml))).is_err(),
+    };
+    if same || !data.node.value.is_container() {
+        return Ok(None);
+    }
+    let written = convert::write(&data.node, target)?;
+    let mut notes = data.notes;
+    notes.extend(written.lost);
+    Ok(Some((written.text, notes)))
+}
+
 /// The beginning of a value, on one line.
 fn look(value: &Value) -> String {
     let mut out = String::new();

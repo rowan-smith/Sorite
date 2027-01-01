@@ -1125,6 +1125,17 @@ Mark blanks at the start of a line whose depth depends on the tab size: a tab af
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.rainbow-indents`, which is off by default
 
+### Adapt the indentation of every paste
+
+`extensions."sorite.smart-paste".adapt`
+
+An ordinary paste of several lines at the beginning of a line takes the indentation of that place. Off, it changes nothing.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.smart-paste`, which is off by default
+
 ### SQL dialect
 
 `extensions."sorite.sql".dialect`

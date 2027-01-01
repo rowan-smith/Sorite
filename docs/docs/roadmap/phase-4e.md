@@ -116,7 +116,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-048 | Sorite Error Lens (`sorite.error-lens`): Inline diagnostic messages, severity and quick fixes (P1, proposed) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-048); on or off at first waits for the owner |
 | P4E-049 | Sorite Coverage Lens (`sorite.coverage-lens`): Line and branch coverage overlays and associated tests (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
 | P4E-050 | Sorite Unicode Inspector (`sorite.unicode-inspector`): Invisible characters, suspicious code points and encoding inspection (P1, proposed) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-050); on or off at first waits for the owner |
-| P4E-051 | Sorite Smart Paste (`sorite.smart-paste`): Context-aware indentation, escaping and format transformations (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-051 | Sorite Smart Paste (`sorite.smart-paste`): Context-aware indentation, escaping and format transformations (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-051) |
 | P4E-052 | Sorite Rainbow CSV (`sorite.rainbow-csv`): Column colours, CSV navigation, alignment and validation (P2, proposed) | 2026-12-19 | [Done but for alignment in the editor](./phase-4e-validation.md#p4e-052); off until the owner decides |
 | P4E-053 | Sorite Network Detective (`sorite.network-detective`): DNS, TCP, TLS, proxy, port and connection diagnostics (P1, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-054 | Sorite Build Detective (`sorite.build-detective`): Build reports, timing, cache and incremental rebuild investigation (P1, proposed) | 2026-12-19 | Planned; see package for decisions |

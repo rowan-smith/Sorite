@@ -59,6 +59,8 @@ fn compare_summary(disk: &str, mine: &str) -> String {
 }
 
 enum Dialog {
+    /// Paste Special: the ways to paste what the clipboard holds.
+    Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
     OpenFolder {
         input: String,
     },
@@ -1491,6 +1493,7 @@ impl SoriteApp {
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
             || self.run_cron_studio_command(id)
+            || self.run_smart_paste_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
         {
@@ -2178,6 +2181,7 @@ impl SoriteApp {
         self.rest_data_tools();
         self.rest_regex_play();
         self.follow_cron_studio();
+        self.follow_smart_paste();
         self.rest_bookmarks();
         let active = self.active();
         if let Some(wait) = self.ide.follow_table(active, Instant::now()) {
@@ -3682,6 +3686,9 @@ impl SoriteApp {
                 } else if keep_open {
                     next = Some(Dialog::InspectArtifact { input });
                 }
+            }
+            Dialog::Paste(ways, picker) => {
+                next = self.paste_dialog(ctx, modal, ways, picker);
             }
             Dialog::ArtifactChoice(choice, picker) => {
                 next = self.artifact_choice_dialog(ctx, modal, choice, picker);
@@ -5353,6 +5360,8 @@ mod markers_ui;
 mod regex_play_ui;
 #[path = "run_files_ui.rs"]
 mod run_files_ui;
+#[path = "smart_paste_ui.rs"]
+mod smart_paste_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;

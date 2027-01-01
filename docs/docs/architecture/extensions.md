@@ -375,6 +375,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.rainbow-csv` | The CSV and TSV file types, and the [colours of their columns](../guides/csv.md), what is wrong in them, where the caret is, and steps from column to column. Off until switched on. Format 5. |
 | `sorite.bookmarks-plus` | [Bookmarks](../guides/bookmarks.md) with names, groups, numbers and notes, their window and commands. The core keeps them. Off until switched on. Format 5. |
 | `sorite.cron` | [Cron Studio](../guides/cron-studio.md): schedules of workflows, CronJobs, pipelines and crontabs explained in the file and in a window with their runs. `ide-cron` reads them, `ide_core::schedules` finds them. Off until switched on. Format 5. |
+| `sorite.smart-paste` | [Paste Special](../guides/smart-paste.md): the ways to paste a text at its place, by `ide_core::smart_paste`. Off until switched on. Format 5. |
 | `sorite.solarized` | Solarized light and dark editor themes. |
 | `sorite.keymap-intellij` | The IntelliJ keymap (JetBrains default keys for Windows and Linux), chosen with `keymap = "sorite.keymap-intellij/intellij"`. |
 | `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |

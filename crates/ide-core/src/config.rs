@@ -1390,6 +1390,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.git-lens",
     "sorite.icon-preview",
     "sorite.cron",
+    "sorite.smart-paste",
     "sorite.data-tools",
     "sorite.dependency-version-lens",
     "sorite.colour-preview",
