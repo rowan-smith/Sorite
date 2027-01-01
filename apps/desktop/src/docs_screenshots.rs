@@ -4018,6 +4018,65 @@ fn csv_table(theme: &str) {
     shoot(&mut h, "guides/csv/table", theme);
 }
 
+/// A shop with six bookmarks, and its source open.
+fn bookmarked_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    use ide_core::bookmarks::Words;
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.bookmarks-plus\"]\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    for (file, marks) in [
+        ("src/main.rs", vec![(2, "", "", "", None)]),
+        (
+            "src/lib.rs",
+            vec![
+                (
+                    4,
+                    "VAT rate",
+                    "Prices",
+                    "One rate for now.\nBooks need the lower one.",
+                    Some(1),
+                ),
+                (10, "", "Prices", "", None),
+                (
+                    15,
+                    "Discounts",
+                    "Prices",
+                    "Ask Ines about rounding",
+                    Some(2),
+                ),
+                (26, "", "Tests", "", None),
+                (36, "Rounds down", "Tests", "", None),
+            ],
+        ),
+    ] {
+        open_file(&mut h, &ws.path(file));
+        let doc = h.state().active().unwrap();
+        for (line, name, group, note, number) in marks {
+            let ide = &mut h.state_mut().ide;
+            let id = ide.toggle_bookmark(doc, line - 1).unwrap().unwrap();
+            let words = Words {
+                name: name.into(),
+                group: group.into(),
+                note: note.into(),
+                number,
+            };
+            ide.describe_bookmark(id, words);
+        }
+    }
+    wait_for_server(&mut h);
+    (ws, h)
+}
+
+/// The Bookmarks window with the words of one, and the marks beside lines.
+fn bookmarks_window(theme: &str) {
+    let (_ws, mut h) = bookmarked_shop(theme);
+    command(&mut h, ide_core::bookmarks::SHOW);
+    h.get_by_label_contains("1, VAT rate").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/bookmarks/window", theme);
+}
+
 /// Error Lens: what rust-analyzer says about a function being written, at
 /// the end of each line.
 fn error_lens(theme: &str) {
@@ -5827,6 +5886,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/data-tools/compare", data_compare, BOTH),
     ("guides/csv/columns", csv_columns, BOTH),
     ("guides/csv/table", csv_table, BOTH),
+    ("guides/bookmarks/window", bookmarks_window, BOTH),
     ("guides/todo-explorer/window", todo_explorer, BOTH),
     ("guides/todo-explorer/menu", todo_menu, BOTH),
     ("guides/editor-appearance/error-lens", error_lens, BOTH),

@@ -143,6 +143,8 @@ pub enum MarkShape {
     Chevron(bool),
     /// A sample of a colour, outlined in this one.
     Swatch(Rgba),
+    /// A ribbon with a notch at its lower end (a bookmark).
+    Ribbon,
     /// A bar the line's full height (lines added or changed).
     Bar,
     /// A triangle on the line's bottom edge, or its top edge (`true`):

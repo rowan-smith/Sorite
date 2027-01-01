@@ -63,6 +63,9 @@ fn a_process_ended_while_being_sampled_reads_as_ended() {
         let child = sleeper();
         let pid = child.id();
         let stop = Arc::new(AtomicBool::new(false));
+        // Ended only once it is being read: a busy machine may not start
+        // the thread for a long time.
+        let (reading, started) = std::sync::mpsc::channel();
         let reader = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
@@ -84,11 +87,15 @@ fn a_process_ended_while_being_sampled_reads_as_ended() {
                         Err(e) => panic!("{e}"),
                     }
                     reads += 1;
+                    if reads == 1 {
+                        let _ = reading.send(());
+                    }
                     assert!(reads < 1_000_000, "never seen to end");
                 }
                 reads
             })
         };
+        started.recv().expect("the process was never read");
         std::thread::sleep(Duration::from_millis(50));
         end(child);
         stop.store(true, Ordering::Relaxed);

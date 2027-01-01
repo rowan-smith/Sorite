@@ -449,6 +449,8 @@ pub struct SoriteApp {
     pub(crate) references: ide_workbench::model::references::References,
     /// The TODO Explorer (P4E-035).
     pub(crate) markers: ide_workbench::model::markers::MarkersModel,
+    /// The Bookmarks window (P4E-036).
+    pub(crate) bookmarks: ide_workbench::model::bookmarks::BookmarksModel,
     /// The Data Tools window (P4E-007).
     pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
     data_lines: data_tools_ui::Lines,
@@ -648,6 +650,7 @@ impl SoriteApp {
             problems: Default::default(),
             references: Default::default(),
             markers: Default::default(),
+            bookmarks: Default::default(),
             data_tools: Default::default(),
             data_lines: Default::default(),
             change_preview: None,
@@ -1478,6 +1481,7 @@ impl SoriteApp {
             || self.run_markers_command(id)
             || self.run_data_tools_command(id)
             || self.run_table_command(id)
+            || self.run_bookmarks_command(id)
         {
             return;
         }
@@ -2161,6 +2165,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_data_tools();
+        self.rest_bookmarks();
         let active = self.active();
         if let Some(wait) = self.ide.follow_table(active, Instant::now()) {
             ctx.request_repaint_after(wait);
@@ -5275,6 +5280,7 @@ impl eframe::App for SoriteApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.bookmarks.keep(&mut self.ide);
         // The arrangement is written before the core shuts down (which
         // waits for the session writer).
         self.save_session(true);
@@ -5320,6 +5326,8 @@ mod ai_management_ui;
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]
 mod ai_workbench_ui;
+#[path = "bookmarks_ui.rs"]
+mod bookmarks_ui;
 #[path = "data_tools_ui.rs"]
 mod data_tools_ui;
 #[path = "fonts_ui.rs"]

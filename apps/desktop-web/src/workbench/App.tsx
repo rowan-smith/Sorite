@@ -361,6 +361,7 @@ export function App({ transport }: { transport: Transport }) {
       case "documentation":
       case "sorite.todo-highlights.explorer":
       case "sorite.data-tools.tools":
+      case "sorite.bookmarks-plus.list":
         return false;
       default: {
         // Only views in the core's list; contributed ones by their own

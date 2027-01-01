@@ -1390,6 +1390,124 @@ fn the_todo_explorer_lists_opens_and_changes() {
     assert!(!h.state().shell_view_shown(ide_core::markers::VIEW));
 }
 
+/// P4E-036: a line is marked, named, numbered, stays with its line, is found
+/// from the window and by number, and goes with the extension.
+#[test]
+fn bookmarks_are_named_followed_and_listed() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::bookmarks as core;
+    let f = fixture();
+    let main = f.root.join("src/main.rs");
+    fs::write(&main, "fn main() {\n    start();\n    stop();\n}\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().open_path_for_test(&main);
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 3, None);
+    h.state_mut().run_command(core::EDIT, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("1 bookmark");
+    h.get_by_label("No Group 1 bookmark");
+    let name = h.get(by().label("Name").role(Role::TextInput));
+    assert!(name.is_focused(), "the name can be written at once");
+    h.event(egui::Event::Text("Shutdown".into()));
+    frames(&mut h, 2);
+    h.get(by().label("Group").role(Role::TextInput)).click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("Exit".into()));
+    frames(&mut h, 2);
+    h.get(by().label("Note").role(Role::MultilineTextInput))
+        .click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("Ask Ada".into()));
+    frames(&mut h, 2);
+    h.get(by().label("Number").role(Role::ComboBox)).click();
+    frames(&mut h, 2);
+    h.get(by().label("4").role(Role::Button)).click();
+    frames(&mut h, 3);
+    h.get_by_label("Exit 1 bookmark");
+    h.get_by_label("4, Shutdown, src/main.rs:3");
+    assert_eq!(h.state().ide.bookmarks()[0].words.note, "Ask Ada");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // It follows its line.
+    h.state_mut().ide.go_to_line(doc, 1, None);
+    let ide = &mut h.state_mut().ide;
+    ide.edit(doc, ide_core::text::EditCommand::Type("// new\n".into()));
+    frames(&mut h, 3);
+    h.get_by_label("4, Shutdown, src/main.rs:4");
+    h.state_mut()
+        .run_command(&format!("{}4", core::GO_TO), &ctx);
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()).0, 3);
+    h.state_mut().ide.go_to_line(doc, 1, None);
+    h.state_mut().run_command(core::TOGGLE, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("// new, src/main.rs:1");
+    h.state_mut().run_command(core::NEXT, &ctx);
+    assert_eq!(caret(h.state()).0, 3);
+    h.state_mut().run_command(core::NEXT, &ctx);
+    assert_eq!(caret(h.state()).0, 0, "round and round");
+
+    // By number, by words, and a group at a time.
+    h.state_mut().bookmarks.filter = "ada".into();
+    frames(&mut h, 2);
+    h.get_by_label("1 of 2 bookmarks");
+    h.state_mut().bookmarks.filter.clear();
+    frames(&mut h, 2);
+    h.get_by_label("Exit 1 bookmark").click();
+    frames(&mut h, 2);
+    h.get_by_label("Export Group").click();
+    frames(&mut h, 3);
+    let list = active_text(h.state());
+    assert!(list.contains("Shutdown") && !list.contains("// new"));
+    h.get_by_label("Exit 1 bookmark").click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Remove These Bookmarks").click();
+    frames(&mut h, 2);
+    h.get_by_label("1 bookmark");
+    // The list brings it back.
+    h.state_mut().run_command(core::IMPORT, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("2 bookmarks");
+
+    // A line that is gone is said to be, and no other is shown for it.
+    h.state_mut().show_document(doc);
+    let ide = &mut h.state_mut().ide;
+    let all = ide.document(doc).unwrap().text.len_chars();
+    ide.set_selection(
+        doc,
+        ide_core::text::Selection {
+            anchor: 0,
+            head: all,
+        },
+    );
+    ide.edit(doc, ide_core::text::EditCommand::Type("empty\n".into()));
+    frames(&mut h, 3);
+    let lost = h.state().ide.bookmarks().iter();
+    let lost: Vec<_> = lost.map(|b| (b.standing, b.text.clone())).collect();
+    assert!(lost.iter().all(|l| l.0 == core::Standing::Lost), "{lost:?}");
+    h.get_by_label("Shutdown, src/main.rs:1, line not found")
+        .click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().active(), Some(doc));
+
+    // Off: the window goes with its commands; nothing is thrown away.
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(core::VIEW));
+}
+
 /// P4E-007: a tool asks about the active file or a part of it, follows
 /// changes, goes to a value, and puts its text where the other stood.
 #[test]

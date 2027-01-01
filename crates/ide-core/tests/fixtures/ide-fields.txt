@@ -200,3 +200,7 @@ data_tools
 # table stand. Emptied when no table is shown and when the extension goes
 # off; its job reports to it alone.
 tables
+# Own state of Bookmarks Plus (P4E-036): the person's bookmarks of the open
+# workspace, read from and written to <config>/bookmarks.toml. Empty while
+# the extension is off.
+bookmarks

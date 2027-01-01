@@ -26,6 +26,9 @@
 agent_sessions.rs disk
 analysis.rs text
 artifacts.rs disk
+# bookmarks.rs saves the person's bookmarks to <config>/bookmarks.toml; an
+# export is a new document without a file, which the person saves.
+bookmarks.rs disk
 breakpoints.rs disk
 # build_outputs.rs empties the folder below Sorite's cache that one agent run
 # builds in, never a folder of the person (ADR 0118).

@@ -837,6 +837,14 @@ Reading, checking and drawing happen on background threads. Only icons in view a
 
 Session 59. Two questions. Does anything else draw SVG, or call the checked renderer in another way? And, for Data Tools that comes next, which parsers and encoders are there already? Seven calls, 1.4 s, 6 KiB, no language server. It confirmed one renderer with two callers, and found that Base64 is written twice: a decoder in the debugger and an encoder in the HTTP client, which Data Tools should share. Limits: a folder `.` is refused, where leaving the folder out is what works, and a search of everything stopped at 32 MiB in the data of the documentation and said so.
 
+### CI {#p4e-032-ci}
+
+On `95b912a1`. In the push run [53159092614](https://github.com/rowan-smith/Sorite/actions/runs/53159092614) everything that ran passed; the macOS Rust job never got a machine and is unverified there. The extended run [53159707368](https://github.com/rowan-smith/Sorite/actions/runs/53159707368) passed on Linux and macOS, real tools included. On Windows three tests failed, none because of Sorite:
+
+- **`files_read_right_after_a_change_are_confirmed_together`**: the early end of the wait that [the runs before](#p4e-041-ci) had found. Its correction came after this commit.
+- **`a_click_on_an_icon_shows_it_larger`: the test did not wait.** It waited for two drawings before it clicked the one beside the line number, but the popup opened before had drawn the second. Shown on Linux: two are there before the setting changes. It now waits for one more than those.
+- **`a_process_ended_while_being_sampled_reads_as_ended`: the test ended the process too early.** It gave the reading thread 50 ms to open the process. That thread came later, and was told rightly that the process had ended. The process is now ended only after its first reading.
+
 ### Questions for the owner {#p4e-032-owner}
 
 - Should Icon Preview be on from the start? The package proposed it. It is off for now, like the other additions to the editor, because it puts room before the names of icons.
@@ -898,6 +906,10 @@ Session 60. One question: what is there already for the parts that come next, XM
 
 - **Base64 stays where it is written.** Session 59 suggested to share it. There are five small copies, and they differ on purpose: the debugger refuses what Data Tools reads, the HTTP client encodes from a shifted start to find secrets, the source maps have another use of the digits. Sharing them would tie five crates together for about twenty lines each.
 - **The folder is `extensions/productivity/`**, not the proposed `tools/`, because a folder has to be one of the known categories.
+
+### CI {#p4e-007-ci}
+
+The push run [53162552471](https://github.com/rowan-smith/Sorite/actions/runs/53162552471) on `ccec65d9` passed on Linux, macOS and Windows.
 
 ### Questions for the owner {#p4e-007-owner}
 
@@ -976,3 +988,62 @@ Session 61, three searches of `crates/`, 0.12 to 0.13 s each in Sorite, no langu
 - Lines over 4,096 characters have no colours, records over 1 MiB no column, files over 64 MiB no reading, and the table takes 32 MiB.
 - After two million records the reading stops and says so.
 - The frozen WebView shows the colours only.
+
+## P4E-036: Bookmarks Plus {#p4e-036}
+
+2027-01-01. A new extension, `sorite.bookmarks-plus`, off until the owner decides. Sorite had no bookmarks before, so there was nothing to take over.
+
+### In short {#p4e-036-summary}
+
+- **Marked lines** with a name, a group, a number from 0 to 9 and a note. A ribbon or the number stands left of the line, beside a breakpoint if there is one. [Guide](../guides/bookmarks.md).
+- **They stay with their line** through edits, undo, and renames and moves in Sorite. After a change from elsewhere the line is looked for by what it said.
+- **No guessed line.** When the line cannot be told, the bookmark says so, and choosing it opens the file only.
+- **A window** with a filter, groups and the words of the chosen bookmark, and commands to mark, name, step and go to a number.
+- **Sharing** as a text that the person saves and opens: paths inside the folder, all entries or none.
+
+### What was asked and what shows it {#p4e-036-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Names, numbers, groups, notes, search, next and previous, marks beside the line | `bookmarks_are_named_followed_and_listed`, `a_number_has_one_bookmark` |
+| Anchors that follow edits, renames and moves | `a_bookmark_stays_with_its_line`, `moved_lines_and_files_are_kept` |
+| Missing or ambiguous lines are said, not guessed | `a_file_changed_elsewhere_keeps_what_can_be_found`, `bookmarks_are_named_followed_and_listed` |
+| Import and export with checks, no way out of the folder | `a_list_is_shared_and_checked` |
+| Kept over a restart; a damaged or newer file is left alone | `a_damaged_file_is_left_alone`, and the restarts in the other tests |
+| Off is dead, and keeps them | `off_means_gone_but_kept` |
+| Accessible | every control of the window has a name; rows are a tree with level and state |
+
+### Cost {#p4e-036-cost}
+
+Optimised build, Linux, one machine, three runs: the most a workspace can have, 2,000 bookmarks, all in one file of 100,000 lines (`what_bookmarks_cost`).
+
+| | None | 2,000 |
+|---|---|---|
+| A line typed above all of them, median | 0.006 ms | 0.098 ms |
+| The same, 95 of 100 | 0.007 to 0.019 ms | 0.117 ms |
+| The marks of a file, each frame | nothing | 0.03 ms |
+| Import, with the check of each line | | 31 to 34 ms |
+
+Off: the file is not read, and there is no timer and no work for an edit. On and without bookmarks: one small read when a folder opens. It starts no program and no language server. The memory and start of the whole program were not measured apart.
+
+### Sorite's own CLI {#p4e-036-cli}
+
+Session 62. Two questions: does every rename and move in Sorite reach the bookmarks, and who else keeps lines of files? Seven searches, 1.0 s, 12 KiB, no language server. The answer to the first is yes: the two places that move open documents, the Explorer's and the one for reviewed changes, tell the bookmarks too. To the second: breakpoints are kept by line number and nothing moves them (see below). What was in the way: a search for a function name also lists 80 uses in tests, and there is no way to ask for uses outside tests.
+
+### Decided on the way {#p4e-036-decided}
+
+- **Kept with the person's settings, not in the project**, as breakpoints are. A shared list is a file only when the person makes one.
+- **Numbers are not shared**: they are the person's keys.
+- **The form stands beside the list.** The first version was below it and hid the note, which the test of the window found.
+- Keys: `Ctrl+Alt+K`, `Ctrl+Alt+N`, `Ctrl+Alt+P`. They give way to keys that are taken.
+
+### Questions for the owner {#p4e-036-owner}
+
+- Should Bookmarks Plus be on from the start? The package proposed it. It costs next to nothing and adds three keys and one window.
+
+### Limits {#p4e-036-limits}
+
+- **Breakpoints do not move with edits.** Found here, not changed here: a breakpoint stays at its line number when lines are added above it while no debugger runs. The way bookmarks follow could serve them too.
+- A click beside the line number sets a breakpoint, also on a marked line. Bookmarks are set by key, command or window.
+- A bookmark belongs to a saved file in the open workspace. 2,000 at most.
+- The frozen WebView has neither the window nor the marks.

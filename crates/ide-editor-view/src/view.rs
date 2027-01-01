@@ -2661,6 +2661,17 @@ impl View {
                     dy += 1.0;
                 }
             }
+            MarkShape::Ribbon => {
+                let half = (r * 0.7).round().max(2.0);
+                let mut dy = -r;
+                while dy < r {
+                    // The notch: as deep as half the ribbon is wide.
+                    let gap = (dy + 1.0 - (r - half)).max(0.0);
+                    row(dy, cx - half, cx - gap);
+                    row(dy, cx + gap, cx + half);
+                    dy += 1.0;
+                }
+            }
             MarkShape::Diamond(filled) => {
                 let mut dy = -r;
                 while dy < r {

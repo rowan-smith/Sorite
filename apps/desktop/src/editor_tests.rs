@@ -2124,6 +2124,7 @@ fn a_click_on_an_icon_shows_it_larger() {
     h.key_press(Key::Escape);
     frames(&mut h, 2);
     assert!(h.state().picture.is_none());
+    let drawn = h.state().editor.pictures.len();
 
     h.state_mut()
         .ide
@@ -2134,8 +2135,9 @@ fn a_click_on_an_icon_shows_it_larger() {
             SettingData::Text("gutter".into()),
         )
         .unwrap();
+    // The popup drew some of its own, which must not count.
     wait_until(&mut h, "the smaller icon", |app| {
-        app.editor.pictures.len() >= 2
+        app.editor.pictures.len() > drawn
     });
     frames(&mut h, 3);
     assert!(

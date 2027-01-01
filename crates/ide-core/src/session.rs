@@ -139,6 +139,8 @@ pub mod analysis;
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
+#[path = "bookmarks.rs"]
+pub mod bookmarks;
 #[path = "data_tools.rs"]
 pub mod data_tools;
 #[path = "tables.rs"]
@@ -272,6 +274,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
     include_str!("../../../extensions/editor/icon-preview/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
+    include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -807,6 +810,7 @@ pub struct Ide {
     /// The last question to the Data Tools (P4E-007).
     data_tools: data_tools::DataTools,
     tables: tables::Tables,
+    bookmarks: bookmarks::Bookmarks,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -1164,6 +1168,7 @@ impl Ide {
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             data_tools: data_tools::DataTools::default(),
             tables: tables::Tables::default(),
+            bookmarks: bookmarks::Bookmarks::default(),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
                 &base_languages,
@@ -1261,6 +1266,7 @@ impl Ide {
         ide.markers_sync();
         ide.data_tools_sync();
         ide.tables_sync();
+        ide.bookmarks_sync();
         ide.services_follow_extensions();
         ide.scan_interrupted_changes();
         ide
@@ -2161,6 +2167,7 @@ impl Ide {
         // Any edit makes outstanding answers about this document stale.
         self.semantics_document_changed(id, false);
         self.debug_document_touched();
+        self.bookmarks_follow(id, changes);
         if self.documents.get(&id).is_some_and(OpenDocument::is_dirty) {
             // An edit (a reload leaves it clean): the text is someone's.
             self.analysis_adopt(id);
@@ -3651,6 +3658,7 @@ impl Ide {
         self.resources_tick();
         self.reclaim_tick(now);
         self.decorations_tick();
+        self.bookmarks_tick(now);
         self.tests_tick(now);
         self.coverage_tick();
         self.profiling_tick();
@@ -6180,6 +6188,7 @@ impl Ide {
     /// The set of open folders changed (added, removed, closed).
     pub(crate) fn subsystems_roots_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
+        self.bookmarks_roots_changed();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

@@ -292,6 +292,7 @@ impl Ide {
             FileOp::CreateFolder(_) => {}
             FileOp::Rename { from, to } => {
                 self.history_moved(from, to);
+                self.bookmarks_moved(from, to);
                 let moved: Vec<_> = self
                     .documents
                     .values()

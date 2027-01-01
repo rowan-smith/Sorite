@@ -296,6 +296,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     assert_eq!(
         ids,
         [
+            "sorite.bookmarks-plus",
             "sorite.colour-preview",
             "sorite.data-tools",
             "sorite.dependency-version-lens",

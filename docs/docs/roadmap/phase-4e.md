@@ -101,7 +101,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-033 | Sorite Indent Guides (`sorite.rainbow-indents`): Extend Rainbow Indents with semantic scope-aware guides (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-033); off by default, as before |
 | P4E-034 | Sorite Git Lens (`sorite.git-lens`): Inline blame, revision context and symbol history (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-034); off until the owner decides |
 | P4E-035 | Sorite TODO Explorer (`sorite.todo-highlights`): Extend existing TODO Highlights into comment and task explorer (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-035); on by default, as before |
-| P4E-036 | Sorite Bookmarks Plus (`sorite.bookmarks-plus`): Named bookmarks, groups and workspace navigation (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-036 | Sorite Bookmarks Plus (`sorite.bookmarks-plus`): Named bookmarks, groups and workspace navigation (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-036); off until the owner decides |
 | P4E-037 | Sorite Image Inspector (`sorite.image-inspector`): Image dimensions, metadata, transparency and asset previews (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-038 | Sorite Font Inspector (`sorite.font-inspector`): Font previews, glyph exploration and missing-glyph diagnostics (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-039 | Sorite Project Scaffolder and File Templates (`sorite.scaffolding`): Framework-aware project wizard and contextual file templates (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |

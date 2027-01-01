@@ -1409,6 +1409,7 @@ impl Ide {
                 ide.relocate_document(id, new);
             }
             ide.history_moved(from, to);
+            ide.bookmarks_moved(from, to);
         };
         match (done, undo) {
             (Done::Moved { from, to }, false) => relocate(self, from, to),

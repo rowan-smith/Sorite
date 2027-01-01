@@ -483,6 +483,8 @@ struct Extras {
     /// The debugger's marks of this file: the one debugger state the
     /// toolbar and the Debugger read too (NF-017).
     debug: DebugMarks,
+    /// The bookmarks of this file with their numbers, by line (P4E-036).
+    bookmarks: Vec<(usize, Option<u8>)>,
     /// Indentation guides when the setting is on: the indent unit in
     /// columns and the guide colour.
     guides: Option<(u8, Rgba)>,
@@ -560,6 +562,7 @@ impl Extras {
         let mut out = Self {
             theme,
             debug: DebugMarks::default(),
+            bookmarks: Vec::new(),
             guides: None,
             snippet: Vec::new(),
             found: None,
@@ -588,6 +591,7 @@ impl Extras {
             out.guides = Some((unit, guide_color(&out.theme)));
         }
         out.debug = ide_workbench::model::debug::marks(ide, &doc.path);
+        out.bookmarks = ide.bookmark_lines(&doc.path);
         out
     }
 }
@@ -1238,6 +1242,20 @@ impl Source for AppSource<'_> {
                 color: rgba(theme.error),
                 column: 1,
             });
+        }
+        // A bookmark takes what breakpoints and the debugger leave free.
+        if let Ok(at) = e.bookmarks.binary_search_by_key(&line, |b| b.0) {
+            let free = |column: &u8| out.gutter.iter().all(|m| m.column != *column);
+            if let Some(column) = [0, 1].into_iter().find(free) {
+                let digit = e.bookmarks[at]
+                    .1
+                    .and_then(|n| char::from_digit(n.into(), 10));
+                out.gutter.push(Mark {
+                    shape: digit.map_or(MarkShape::Ribbon, MarkShape::Glyph),
+                    color: rgba(theme.info),
+                    column,
+                });
+            }
         }
         self.placed_guides(line, out);
         if let Some((unit, color)) = e.guides.filter(|_| out.placed_guides.is_empty()) {

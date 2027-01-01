@@ -25,7 +25,7 @@ pub const MAX_WORKSPACES: usize = 32;
 /// Source breakpoints per workspace.
 pub const MAX_BREAKPOINTS: usize = 4_096;
 /// Largest file read.
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// A source breakpoint as the person set it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -281,7 +281,7 @@ impl Subsystem for BreakpointStore {
 }
 
 /// A file's text, `None` when it does not exist; bounded, never a link.
-fn read_small(path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn read_small(path: &Path) -> Result<Option<String>, String> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),

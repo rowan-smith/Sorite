@@ -217,6 +217,11 @@ impl ConfigPaths {
         self.dir.join("run-configurations.toml")
     }
 
+    /// Bookmarks per workspace (P4E-036).
+    pub fn bookmarks(&self) -> PathBuf {
+        self.dir.join("bookmarks.toml")
+    }
+
     /// Breakpoints per workspace (019).
     pub fn breakpoints(&self) -> PathBuf {
         self.dir.join("breakpoints.toml")
@@ -1378,6 +1383,7 @@ impl WorkspaceExtensions {
 
 pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     RAINBOW_BRACKETS,
+    "sorite.bookmarks-plus",
     "sorite.rainbow-csv",
     "sorite.rainbow-indents",
     "sorite.error-lens",

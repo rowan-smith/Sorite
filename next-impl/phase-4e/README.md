@@ -126,7 +126,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 036: Sorite Bookmarks Plus, `sorite.bookmarks-plus` (`036-bookmarks-plus.md`; P2; depends: P4E-001; P4-010/023/032; existing bookmark and session state if delivered)
 - 037: Sorite Image Inspector, `sorite.image-inspector` (`037-image-inspector.md`; P2; depends: P4E-001; NF-021; P4-023; shared asset decoder contract)
 - 038: Sorite Font Inspector, `sorite.font-inspector` (`038-font-inspector.md`; P2; depends: P4E-001; NF-021; P4-023; shared asset decoder/rendering)
 - 039: Sorite Project Scaffolder and File Templates, `sorite.scaffolding` (`039-scaffolding.md`; P1; depends: P4E-001; P4-007–009/013/020–023/037; existing project creation and live templates)

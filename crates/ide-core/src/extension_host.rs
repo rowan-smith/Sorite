@@ -127,6 +127,7 @@ impl Ide {
         self.markers_sync();
         self.data_tools_sync();
         self.tables_sync();
+        self.bookmarks_sync();
         self.toolchains_deactivate_unowned();
         // What a disabled, invalid or ungranted extension registered on
         // screen goes with it (its views, tab types and status items).

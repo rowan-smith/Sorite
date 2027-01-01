@@ -1,0 +1,22 @@
+# Bundled and off until it is switched on. Marked lines with a name, a group,
+# a number and a note. The bookmarks, their window and commands are the
+# core's and there while this is on. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.bookmarks-plus"
+name = "Bookmarks Plus"
+version = "0.1.0"
+publisher = "sorite"
+description = "Marks lines to come back to, with names, groups, numbers and notes. They stay with their line while you edit and are kept for each workspace."
+categories = ["productivity"]
+tags = ["bookmarks", "navigation"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

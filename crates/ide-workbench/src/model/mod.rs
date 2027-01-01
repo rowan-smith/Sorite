@@ -16,6 +16,7 @@ pub mod app_menu;
 pub mod architecture;
 pub mod artifacts;
 pub mod badges;
+pub mod bookmarks;
 pub mod brackets;
 pub mod breadcrumbs;
 pub mod change_impact;

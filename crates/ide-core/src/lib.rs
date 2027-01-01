@@ -113,7 +113,7 @@ pub use session::{
 pub use session::{ToolchainReach, ToolchainUse, tables};
 pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
-    architecture, change_impact, coverage, credentials, data_tools, debug, dependencies,
+    architecture, bookmarks, change_impact, coverage, credentials, data_tools, debug, dependencies,
     documentation, extension_data, extension_diagnostics, extension_disable, extension_packages,
     extension_scopes, extension_suggestions, extension_surfaces, feature_owners, fileops,
     frameworks, guidance, history, history_context, hosting, http_client, inspection_registry,
