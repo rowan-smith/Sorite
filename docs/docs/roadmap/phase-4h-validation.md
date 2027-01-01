@@ -2419,6 +2419,18 @@ So the wrong answer and what Sorite did with it are certain. **That it caused th
 
 It now judges the memory after the engine was made to collect, still with 80 MiB as the limit. Before that it waits up to two more minutes for WebKit to clean up by itself and reports after how many seconds it had. More than 80 MiB after 30 s without work is shown as a warning in CI, with that time, so a very late cleaning up stays visible. A run without figures fails. Tests: `tools/ci/test_memory_cycles.py`.
 
+#### A deleted file missing from local history {#p4h-017-history}
+
+Run 53101269656 failed once on Linux, in the WebView job: twenty seconds after a file was deleted, local history still did not list it. This was a defect of Sorite, not of the test or the machine:
+
+| Found by reading the code | Now |
+|---|---|
+| A list of the stored copies that was read before a delete and arrived after it was kept for good. The deleted file was missing until something else changed the history. | What was read before a change is thrown away and read again. The same holds for a rename and for clearing. |
+| While the store was busy, each question queued another reading of the whole store. This made the first fault likelier, and a full queue drops copies. | One reading waits, however often it is asked for. |
+| Clearing a folder's history before the session had read it removed nothing and said nothing. | What is stored decides, and the copies are removed. |
+
+Each has a test that fails without its correction. The limits and waiting times of the failed test are unchanged. That this order of events is what happened in the run is likely, not proven: the run's output does not show it.
+
 #### A new advisory, fixed {#p4h-017-advisory}
 
 RUSTSEC-2026-0752 came out on 2026-12-31: a program that *offers* a D-Bus service with `zbus` can lock up when it adds or removes an object during a call. In Sorite only the accessibility tree offers one. `zbus` 5.19.3 corrects it, and every program Sorite builds now has it. Its changes were read: no `unsafe`, no new package. No exception was needed.

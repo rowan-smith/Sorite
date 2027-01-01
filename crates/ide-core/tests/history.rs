@@ -344,3 +344,22 @@ fn a_copy_is_compared_with_the_editor_and_the_disk() {
         "{refused:?}"
     );
 }
+
+/// Clearing a folder in a new session, before anything asked for its
+/// history, removes the stored copies.
+#[test]
+fn clearing_a_folder_removes_copies_the_session_has_not_read() {
+    let mut f = fixture("");
+    f.enable();
+    let a = f.root.join("src/a.txt");
+    f.ide.open_file(&a).unwrap();
+    assert_eq!(f.history(&a).len(), 1);
+
+    f.ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    f.ide.open_workspace(&f.root).unwrap();
+    let root = f.root.clone();
+    f.ide.clear_history(Some(&root));
+    assert!(f.history(&a).is_empty());
+    let left = fs::read_dir(f.config.join("history/files")).map_or(0, |d| d.count());
+    assert_eq!(left, 0);
+}

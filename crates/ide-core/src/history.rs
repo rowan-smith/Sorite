@@ -269,8 +269,9 @@ pub(crate) enum HistoryJob {
     },
     Clear {
         dir: PathBuf,
-        /// `None`: everything.
-        keys: Option<Vec<String>>,
+        /// Copies of the files under this folder; `None`: everything.
+        root: Option<PathBuf>,
+        limits: Limits,
     },
 }
 
@@ -282,6 +283,7 @@ pub(crate) enum HistoryOutcome {
     Written(Option<Written>),
     Scanned(Index),
     Read(Result<String, String>),
+    Cleared(Result<(), String>),
     Done(Result<(), String>),
 }
 
@@ -303,11 +305,14 @@ impl HistoryJob {
             HistoryJob::Move { dir, from, to } => {
                 HistoryOutcome::Done(move_paths(&dir, &from, &to))
             }
-            HistoryJob::Clear { dir, keys } => HistoryOutcome::Done(match keys {
+            // What is stored decides, not what the session has read so far.
+            HistoryJob::Clear { dir, root, limits } => HistoryOutcome::Cleared(match root {
                 None => remove_dir_if_exists(&dir.join("files")),
-                Some(keys) => keys
+                Some(root) => scan(&dir, limits)
+                    .keys
                     .iter()
-                    .try_for_each(|k| remove_dir_if_exists(&dir.join("files").join(k))),
+                    .filter(|(_, k)| k.path.starts_with(&root))
+                    .try_for_each(|(k, _)| remove_dir_if_exists(&dir.join("files").join(k))),
             }),
         }
     }
@@ -593,7 +598,11 @@ pub(crate) struct HistoryState {
     enabled: BTreeSet<PathBuf>,
     loaded_enabled: bool,
     index: Option<Index>,
+    /// A scan waits for its turn or runs.
     scanning: bool,
+    /// The store changed since that scan was asked for: what it read may be
+    /// old, so the next question reads again.
+    scan_outdated: bool,
     texts: Vec<(String, Result<String, String>)>,
     reading: BTreeSet<String>,
     /// Writes, moves, clears and scans run one at a time, in order.
@@ -768,6 +777,7 @@ impl Ide {
                 }
             }
         }
+        self.history.scan_outdated |= self.history.scanning;
         let dir = self.history_dir().join("files");
         if fs::symlink_metadata(&dir).is_ok() {
             self.submit_history(HistoryJob::Move {
@@ -808,6 +818,7 @@ impl Ide {
         }
         if self.history.store_busy {
             if self.history.queue.len() < MAX_QUEUED {
+                self.history.scanning |= matches!(job, HistoryJob::Scan { .. });
                 self.history.queue.push_back(job);
             } else {
                 log::warn!("local history is behind; a copy was skipped");
@@ -832,14 +843,17 @@ impl Ide {
                         read: read.and_then(|f| self.entry_id_of(&f)),
                     },
                 );
-                if scan {
-                    self.history.scanning = true;
-                }
+                self.history.scanning |= scan;
                 self.history.store_busy |= store;
             }
             // Busy: a copy is skipped (history is best effort), a request
             // is asked again by the view.
-            Err(err) => log::debug!("local history job skipped: {err}"),
+            Err(err) => {
+                log::debug!("local history job skipped: {err}");
+                if scan {
+                    self.history.scanning = false;
+                }
+            }
         }
     }
 
@@ -1038,37 +1052,18 @@ impl Ide {
     pub fn clear_history(&mut self, root: Option<&Path>) {
         self.history.version += 1;
         self.mark(crate::invalidations::Invalidation::History);
-        let keys = root.map(|root| {
-            self.history
-                .index
-                .as_ref()
-                .map(|i| {
-                    i.keys
-                        .iter()
-                        .filter(|(_, k)| k.path.starts_with(root))
-                        .map(|(key, _)| key.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        });
-        if let (Some(index), Some(keys)) = (&mut self.history.index, &keys) {
-            for key in keys {
-                index.keys.remove(key);
-            }
+        match (&mut self.history.index, root) {
+            (Some(index), Some(root)) => index.keys.retain(|_, k| !k.path.starts_with(root)),
+            (index, None) => *index = Some(Index::default()),
+            (None, Some(_)) => {}
         }
-        if keys.is_none() {
-            self.history.index = Some(Index::default());
-        }
-        let clear_unloaded = root.is_some() && self.history.index.is_none();
+        self.history.scan_outdated |= self.history.scanning;
         self.history.texts.clear();
         self.submit_history(HistoryJob::Clear {
             dir: self.history_dir(),
-            keys,
+            root: root.map(Path::to_path_buf),
+            limits: self.history_settings().limits(),
         });
-        if clear_unloaded {
-            // Without the index the keys are unknown: read, then clear.
-            self.ensure_history_index();
-        }
     }
 
     pub(crate) fn finish_history(
@@ -1079,9 +1074,16 @@ impl Ide {
     ) {
         self.history.version += 1;
         self.mark(crate::invalidations::Invalidation::History);
+        let mut outdated = false;
+        if matches!(outcome, HistoryOutcome::Scanned(_)) {
+            self.history.scanning = false;
+            outdated = std::mem::take(&mut self.history.scan_outdated);
+        }
         if !matches!(outcome, HistoryOutcome::Read(_)) {
             self.history.store_busy = false;
-            if let Some(next) = self.history.queue.pop_front() {
+            while !self.history.store_busy
+                && let Some(next) = self.history.queue.pop_front()
+            {
                 self.start_history(next);
             }
         }
@@ -1101,8 +1103,7 @@ impl Ide {
             }
             HistoryOutcome::Written(None) => {}
             HistoryOutcome::Scanned(index) => {
-                self.history.scanning = false;
-                self.history.index = Some(index);
+                self.history.index = (!outdated).then_some(index);
                 events.push(IdeEvent::Changed);
             }
             HistoryOutcome::Read(result) => {
@@ -1116,6 +1117,14 @@ impl Ide {
                 }
                 events.push(IdeEvent::Changed);
             }
+            HistoryOutcome::Cleared(result) => {
+                if let Err(err) = result {
+                    log::warn!("local history: {err}");
+                }
+                // A copy written just before is gone as well: read again.
+                self.history.index = None;
+                events.push(IdeEvent::Changed);
+            }
             HistoryOutcome::Done(Err(err)) => log::warn!("local history: {err}"),
             HistoryOutcome::Done(Ok(())) => {}
         }
@@ -1126,8 +1135,67 @@ impl Ide {
     pub(crate) fn history_deleted(&mut self) {
         self.history.version += 1;
         self.mark(crate::invalidations::Invalidation::History);
-        if !self.history.scanning {
-            self.history.index = None;
+        self.history.index = None;
+        self.history.scan_outdated |= self.history.scanning;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IdeOptions, config::ConfigPaths};
+
+    /// A scan that read the store before a delete ends after it: what it
+    /// read must not hide the deleted file (seen in CI run 53101269656).
+    #[test]
+    fn a_scan_from_before_a_delete_does_not_hide_the_deleted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = crate::workspace::canonicalize(dir.path()).unwrap();
+        let root = base.join("project");
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("a.txt");
+        fs::write(&file, "a\n").unwrap();
+        let mut ide = crate::Ide::new(IdeOptions::new(ConfigPaths::at(&base.join("config"))));
+        ide.open_workspace(&root).unwrap();
+        ide.set_history_enabled(&root, true).unwrap();
+        let limits = ide.history_settings().limits();
+
+        ide.history.scanning = true;
+        let before = scan(&ide.history_dir(), limits);
+        let capture = Capture {
+            key: key_of(&file),
+            path: file.clone(),
+            label: "Deleted".into(),
+            source: Source::Disk,
+            deleted: true,
+        };
+        write_capture(&ide.history_dir(), capture, limits).unwrap();
+        fs::remove_file(&file).unwrap();
+        ide.history_deleted();
+        ide.finish_history(None, HistoryOutcome::Scanned(before), &mut Vec::new());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let listed = loop {
+            if let Some(files) = ide.deleted_with_history() {
+                break files;
+            }
+            assert!(std::time::Instant::now() < deadline, "never read again");
+            ide.wait_for_background(Duration::from_millis(20));
+            ide.poll(std::time::Instant::now());
+        };
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].0, file);
+    }
+
+    /// Questions asked while the store is busy wait for one scan.
+    #[test]
+    fn many_questions_queue_one_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ide = crate::Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
+        ide.history.store_busy = true;
+        for _ in 0..20 {
+            assert!(ide.deleted_with_history().is_none());
         }
+        assert_eq!(ide.history.queue.len(), 1);
     }
 }
