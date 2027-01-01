@@ -257,6 +257,7 @@ use semantics::SemanticState;
 const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
     include_str!("../../../extensions/editor/error-lens/extension.toml"),
+    include_str!("../../../extensions/version-control/git-lens/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -3039,11 +3040,17 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return Vec::new();
         };
-        if !self.decorations.has_lines() || doc.diagnostics.is_empty() {
+        if !self.decorations.has_lines() {
             return Vec::new();
         }
+        let caret_line = doc
+            .text
+            .char_to_line(doc.selection.head.min(doc.text.len_chars()));
+        let caret_change = (self.decorations.reads_changes() && lines.contains(&caret_line))
+            .then(|| self.last_change(id, caret_line))
+            .flatten();
         let problems = crate::decorations::problems_on(&doc.text, &doc.diagnostics, &lines);
-        if problems.is_empty() {
+        if problems.is_empty() && caret_change.is_none() {
             return Vec::new();
         }
         let language = doc.language.as_str();
@@ -3051,6 +3058,10 @@ impl Ide {
         let facts = ide_contracts::decorations::Facts {
             problems: &problems,
             caret_line: input.caret_line,
+            caret_change,
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(i64::MAX)),
         };
         self.decorations.of_lines(
             language,

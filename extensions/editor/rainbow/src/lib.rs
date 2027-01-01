@@ -19,6 +19,7 @@ pub use ide_contracts::decorations::{LineProvider, ScanProvider};
 pub mod brackets;
 pub mod colours;
 pub mod error_lens;
+pub mod git_lens;
 pub mod indents;
 mod lexical;
 pub mod literals;
@@ -39,7 +40,7 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
 
 /// Every provider of line decorations (version 3) compiled into this build.
 pub fn line_providers() -> Vec<Arc<dyn LineProvider>> {
-    vec![Arc::new(error_lens::ErrorLens)]
+    vec![Arc::new(error_lens::ErrorLens), Arc::new(git_lens::GitLens)]
 }
 
 #[cfg(test)]

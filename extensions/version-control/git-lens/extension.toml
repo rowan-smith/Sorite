@@ -1,0 +1,77 @@
+# Bundled, disabled by default until the owner decides (P4E-034). Shows who
+# changed the caret's line last, from the compiled-in provider in
+# ide-editor-decorations. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.git-lens"
+name = "Git Lens"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shows who changed the line you are on last, when and why, with a click to the change."
+categories = ["version-control"]
+tags = ["version-control", "editor", "history"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Any file can be under version control; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 3
+provider = "sorite.git-lens/change"
+
+[[contributes.setting_groups]]
+id = "note"
+title = "The note"
+order = 1
+
+[[contributes.settings]]
+id = "author"
+title = "Name the author"
+group = "note"
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "date"
+title = "Date"
+description = "How long ago, the day, or none."
+group = "note"
+order = 2
+scopes = ["workspace", "language"]
+value = { enum = { default = "ago", values = ["ago", "day", "none"] } }
+
+[[contributes.settings]]
+id = "summary"
+title = "First line of the message"
+group = "note"
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "uncommitted"
+title = "Say when a line is in no commit yet"
+group = "note"
+order = 4
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "length"
+title = "Longest note"
+description = "Characters after which the note is cut."
+group = "note"
+order = 5
+value = { integer = { default = 100, min = 20, max = 400 } }

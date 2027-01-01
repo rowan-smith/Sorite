@@ -3181,6 +3181,36 @@ fn vcs_blame(theme: &str) {
     shoot(&mut h, "guides/version-control/blame", theme);
 }
 
+/// Git Lens: who changed the caret's line, and its popup.
+fn vcs_lens(theme: &str) {
+    let ws = shop_repo(theme);
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.git-lens", true)
+        .unwrap();
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let doc = h.state().active().unwrap();
+    let at = {
+        let app = h.state_mut();
+        let text = app.ide.document(doc).unwrap().text.text();
+        let at = text[..text.find("net * 12").unwrap()].chars().count();
+        app.ide
+            .set_selection(doc, ide_core::text::Selection::caret(at));
+        app.views.entry(doc).or_default().request_focus = true;
+        at
+    };
+    wait_until(&mut h, "the last change", |app| {
+        let line = app.ide.document(doc).unwrap().text.char_to_line(at);
+        app.ide.last_change(doc, line).is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/line-change", theme);
+    command(&mut h, "vcs.lineChange");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/line-change-popup", theme);
+}
+
 /// An uncommitted change opened as a diff.
 fn vcs_diff(theme: &str) {
     let ws = shop_repo(theme);
@@ -5554,6 +5584,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/http-client/response", http_client, DARK),
     ("guides/version-control/history", vcs_history, DARK),
     ("guides/version-control/blame", vcs_blame, DARK),
+    ("guides/version-control/line-change", vcs_lens, BOTH),
     ("guides/version-control/diff", vcs_diff, BOTH),
     (
         "guides/debugging/run-configurations",

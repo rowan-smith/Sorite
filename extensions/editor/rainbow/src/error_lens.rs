@@ -3,7 +3,7 @@
 //! and finds nothing itself.
 
 use ide_contracts::decorations::{
-    Facts, LineDecoration, LineForm, LineProvider, Problem, ScanContext, Tone,
+    About, Facts, LineDecoration, LineForm, LineProvider, Problem, ScanContext, Tone,
 };
 
 #[derive(Debug)]
@@ -54,7 +54,7 @@ impl LineProvider for ErrorLens {
                 push(LineForm::Note {
                     text: note(line, named, length),
                     tone: first.tone,
-                    about: Some(first.at),
+                    about: Some(About::Problem(first.at)),
                 });
             }
         }
@@ -127,6 +127,7 @@ mod tests {
         let facts = Facts {
             problems,
             caret_line,
+            ..Facts::default()
         };
         ErrorLens.decorate(&cx, &facts, &mut out);
         out
@@ -164,7 +165,7 @@ mod tests {
             LineForm::Note { about, .. } => about,
             _ => None,
         });
-        assert_eq!(about, Some(20));
+        assert_eq!(about, Some(About::Problem(20)));
         let text = |s: &str| SettingValue::Text(s.into());
         assert_eq!(
             notes(&lens(&problems, None, &[("severity", text("hint"))])).len(),

@@ -10,7 +10,7 @@ use ide_contracts::ContractVersion;
 /// ([`CONTRACT_ID`]). A provider written for a newer version is refused;
 /// older ones are accepted. 1.1 added line-range history (P4-032); 1.2
 /// the status report's [`StatusReport::head`] (AW-012).
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 2);
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 3);
 
 /// The provider contract's id.
 pub const CONTRACT_ID: &str = "sorite.vcs.provider";

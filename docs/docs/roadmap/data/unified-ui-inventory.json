@@ -2199,6 +2199,13 @@
    "package": "P4-035",
    "note": "Suggestions with reasons, every profile, import and export; model::extension_profiles"
   },
+  "vcs.lineChange": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, click on the note after the line",
+   "place": "Editor: a popup at the line",
+   "package": "P4E-034",
+   "note": "With Git Lens on; line_change_ui.rs on model::line_change"
+  },
   "vcs.symbolHistory": {
    "native": "working",
    "native_entry": "palette, editor context menu, History section button",

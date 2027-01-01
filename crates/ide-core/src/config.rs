@@ -1380,6 +1380,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     RAINBOW_BRACKETS,
     "sorite.rainbow-indents",
     "sorite.error-lens",
+    "sorite.git-lens",
     "sorite.colour-preview",
     "sorite.literal-hints",
     "sorite.unicode-inspector",

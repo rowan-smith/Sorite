@@ -833,6 +833,55 @@ Add who reported the problem and the name of the rule.
 - **Scopes:** user
 - **Note:** from the extension `sorite.error-lens`, which is off by default
 
+### Name the author
+
+`extensions."sorite.git-lens".author`
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.git-lens`, which is off by default
+
+### Date
+
+`extensions."sorite.git-lens".date`
+
+How long ago, the day, or none.
+
+- **Type:** enum: `ago`, `day`, `none`
+- **Default:** `ago`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.git-lens`, which is off by default
+
+### Longest note
+
+`extensions."sorite.git-lens".length`
+
+Characters after which the note is cut.
+
+- **Type:** integer
+- **Default:** `100`
+- **Scopes:** user
+- **Note:** from the extension `sorite.git-lens`, which is off by default
+
+### First line of the message
+
+`extensions."sorite.git-lens".summary`
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.git-lens`, which is off by default
+
+### Say when a line is in no commit yet
+
+`extensions."sorite.git-lens".uncommitted`
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.git-lens`, which is off by default
+
 ### Durations
 
 `extensions."sorite.literal-hints".durations`

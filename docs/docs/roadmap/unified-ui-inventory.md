@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 389 working, 0 partial, 0 missing.
+Totals: 390 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -293,6 +293,7 @@ Totals: 389 working, 0 partial, 0 missing.
 | Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | working | Editor tab menu; Git tool window | NF-019 |
 | Show File History | `vcs.fileHistory` | palette, editor context menu, Project and Version Control tool window menus | page command (palette) | working | Project tool window and editor: context menu | NF-019 |
 | Show Repository History | `vcs.history` | palette, Version Control tool window History button | page command (palette) | working | Git tool window: History | NF-019 |
+| Show Who Changed the Line | `vcs.lineChange` | palette, editor context menu, click on the note after the line | none (native shell only) | working | Editor: a popup at the line | P4E-034 |
 | Open in Merge Editor | `vcs.merge` | palette, editor context menu, Version Control tool window file menu | page command (palette) | working | Editor workspace: merge editor tab | NF-019 |
 | Go to Next Change | `vcs.nextChange` | none | page command (palette) | working | Editor: keys; gutter | NF-019 |
 | Go to Next Conflict | `vcs.nextConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |

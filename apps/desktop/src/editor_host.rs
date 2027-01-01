@@ -22,7 +22,7 @@ use eframe::egui::{
 };
 use ide_core::contracts::characters::{Concern, label};
 use ide_core::contracts::decorations::{
-    ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, SwatchPlace, Tone,
+    About, ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, SwatchPlace, Tone,
 };
 use ide_core::decorations::{Decoration, DecorationKind};
 use ide_core::documents::DocumentId;
@@ -405,6 +405,8 @@ pub struct EditorOutput {
     pub number_at: Option<(usize, Pos2)>,
     /// The mark of a character was clicked: where the character is.
     pub character_at: Option<(usize, Pos2)>,
+    /// The note of the caret line's last change was pressed, here.
+    pub change_at: Option<Pos2>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -605,9 +607,20 @@ impl AppSource<'_> {
     }
 
     /// The notes of `line` in full and where the first of them points.
-    fn note(&self, line: usize) -> Option<(String, Tone, Option<usize>)> {
-        let mut whole: Option<(String, Tone, Option<usize>)> = None;
-        for form in self.on_line(line) {
+    fn note(&self, line: usize) -> Option<(String, Tone, Option<About>)> {
+        let mut whole: Option<(String, Tone, Option<About>)> = None;
+        let mut forms = self.on_line(line);
+        // A problem comes before who wrote the line.
+        forms.sort_by_key(|f| {
+            matches!(
+                f,
+                LineForm::Note {
+                    about: Some(About::Change),
+                    ..
+                }
+            )
+        });
+        for form in forms {
             if let LineForm::Note { text, tone, about } = form {
                 match &mut whole {
                     Some((all, ..)) => {
@@ -1473,6 +1486,9 @@ pub fn show(
         let now = Instant::now();
         state.folding.update(ide, id, now);
         ide.request_caret_block(id);
+        if response.has_focus() {
+            ide.follow_last_change(id);
+        }
         // Ask the server for folding ranges at the end of a typing pause.
         if let Some(at) = state.folding.next_update() {
             ctx.request_repaint_after(at.saturating_duration_since(now));
@@ -1774,9 +1790,12 @@ pub fn show(
                 output.character_at = Some((at, p));
             } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
                 output.colour_at = Some((at, p));
-            } else if let Some(at) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
-                // A problem's note: the caret goes there and its fixes open.
-                output.fix_at = Some(at);
+            } else if let Some(about) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
+                match about {
+                    // The caret goes there and its fixes open.
+                    About::Problem(at) => output.fix_at = Some(at),
+                    About::Change => output.change_at = Some(p),
+                }
             } else {
                 let pv = &mut state.panes[pane];
                 let clicks = match pv.last_press {

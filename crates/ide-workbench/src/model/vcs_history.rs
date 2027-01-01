@@ -585,6 +585,7 @@ mod tests {
                 subject: if i == 0 { "first" } else { "second" }.into(),
                 path: PathBuf::from("a.txt"),
                 previous: None,
+                cut_off: false,
             })
             .collect()
     }

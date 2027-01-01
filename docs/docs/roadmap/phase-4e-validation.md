@@ -669,3 +669,57 @@ Both stay as they are until there is an answer.
 - While you stay in Sorite, a change in a closed folder, by a task for example, shows after **Read All Files Again**.
 - The list holds 5,000 markers and leaves out files over 2 MiB, as Find in Files does. It says both.
 - The frozen WebView shows the marks as the old background and has no list.
+
+## P4E-034: Git Lens {#p4e-034}
+
+2027-01-01. Done. A new extension, `sorite.git-lens`, off until the owner decides.
+
+### In short {#p4e-034-summary}
+
+- **The line you are on says who changed it last**, when and with which message. [Guide](../guides/version-control.md#git-lens).
+- **A click opens the details**: the change against the commit before, the commit in the history, the history of the symbol, and a review that the message names.
+- **No second reader of Git.** The note and the column of line annotations share the core's answer, its limits and its lane ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#last-change)).
+- **Typing no longer starts Git, for the column either.** Each pause did before. Sorite asks about the file on disk once and then only compares the texts.
+- **It names no one it cannot know.** In a shallow copy Git gives every older line to the oldest commit there is, and Git's own output does not say which of the two it means. Sorite reads which commits are cut off.
+
+### What was asked and what shows it {#p4e-034-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Author, age or date, message, as settings | `a_note_says_who_when_and_why_as_asked_for`, `times_are_in_the_largest_unit_that_fits` |
+| Staged and unsaved lines, a rename, other line ends, an unknown file, compared with Git | `git_lens_agrees_with_git` |
+| Shallow history and `.mailmap` | `a_cut_off_history_and_other_names_are_told`, `where_the_history_is_cut_off_no_one_is_named` |
+| No Git for each line or edit, and the column beside it | `the_carets_line_says_who_changed_it_and_edits_do_not_ask_again` |
+| Only the file with the focus | `passing_by_asks_nothing` |
+| Off is dead | `git_lens_is_dead_while_off_and_leaves_nothing` |
+| The real window: popup, keyboard, comparison | `git_lens_says_who_changed_the_line_and_shows_the_change`, and the two scenes of the guide in light and dark |
+
+Several folders and submodules are repositories of their own in Sorite. There is no test of the note for them.
+
+### Cost {#p4e-034-cost}
+
+Optimised build, Linux, one machine (`what_the_last_change_costs`): files of 500 and 20,000 lines with 20 commits each.
+
+| | 500 lines | 20,000 lines |
+|---|---|---|
+| The first answer, after the 0.4 s in which nothing is asked | 85 ms | 147 ms |
+| After an edit, beyond the same wait, without a program | 15 ms | 16 ms |
+| A frame, on | 0.007 ms | 0.005 ms |
+| A frame, off | nothing measurable | nothing measurable |
+
+Off, version control is not even looked for. On, it is one Git process for a file you stay in.
+
+### Sorite's own CLI {#p4e-034-cli}
+
+Session 57 was asked for this package before it began; what it answered and where it fell short is [with TODO Explorer](#p4e-035-cli).
+
+### Question for the owner {#p4e-034-owner}
+
+- Should Git Lens be on from the start? The plan proposed on, with the note in the line off. The note is what the extension is, so it is off as a whole for now.
+
+### Limits {#p4e-034-limits}
+
+- Only the line of the caret has a note. For every line there is the column, **Toggle Line Annotations (Blame)**. The column still names the author of the oldest commit in a shallow copy.
+- There is no link to the commit on the website of its host, only to reviews that the message names.
+- The note says who changed the line last, not who wrote the code around it. A commit that only moved or reformatted a line counts as its last change, as in Git.
+- The frozen WebView does not show the note.

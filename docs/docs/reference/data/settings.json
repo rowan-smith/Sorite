@@ -655,6 +655,84 @@
   },
   {
     "default": true,
+    "description": "",
+    "extension": "sorite.git-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.git-lens\".author",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Name the author",
+    "type": "boolean"
+  },
+  {
+    "default": "ago",
+    "description": "How long ago, the day, or none.",
+    "extension": "sorite.git-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.git-lens\".date",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Date",
+    "type": "enum",
+    "values": [
+      "ago",
+      "day",
+      "none"
+    ]
+  },
+  {
+    "default": 100,
+    "description": "Characters after which the note is cut.",
+    "extension": "sorite.git-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.git-lens\".length",
+    "scopes": [
+      "user"
+    ],
+    "title": "Longest note",
+    "type": "integer"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.git-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.git-lens\".summary",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "First line of the message",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.git-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.git-lens\".uncommitted",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Say when a line is in no commit yet",
+    "type": "boolean"
+  },
+  {
+    "default": true,
     "description": "A length of time in larger units, such as 1 min 30 s.",
     "extension": "sorite.literal-hints",
     "extensionEnabledByDefault": false,

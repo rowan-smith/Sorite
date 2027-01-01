@@ -2625,6 +2625,16 @@
   },
   {
     "category": "Version Control",
+    "id": "vcs.lineChange",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Who Changed the Line",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
     "id": "vcs.merge",
     "shortcut": {},
     "source": "frontend native",

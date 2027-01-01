@@ -346,6 +346,38 @@ pub enum Tone {
     Hint,
 }
 
+/// Who changed a line last, as version control says for the text that is
+/// open now. It says nothing about who wrote the rest of a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastChange<'a> {
+    Revision {
+        /// Short id for people.
+        id: &'a str,
+        author: &'a str,
+        /// Seconds since the Unix epoch.
+        time: i64,
+        /// First line of the message.
+        subject: &'a str,
+        /// The history here begins with it: the line is from this revision
+        /// or an earlier one, which may be someone else's.
+        cut_off: bool,
+    },
+    /// Saved, but in no revision yet.
+    Uncommitted,
+    /// Not saved yet.
+    Unsaved,
+}
+
+/// What choosing a note does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// A problem at this char offset: the caret goes there and its fixes
+    /// are offered.
+    Problem(usize),
+    /// The last change of the line: what is known of it opens.
+    Change,
+}
+
 /// A problem that a language server, compiler or analyser reported for the
 /// open document, where it is now. Providers show it; they never judge it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,6 +403,11 @@ pub struct Facts<'a> {
     pub problems: &'a [Problem<'a>],
     /// The line of the caret, when it is known.
     pub caret_line: Option<usize>,
+    /// Who changed that line last, for providers that
+    /// [read it](LineProvider::reads_changes), once it is known.
+    pub caret_change: Option<LastChange<'a>>,
+    /// The time now, in seconds since the Unix epoch.
+    pub now: i64,
 }
 
 /// What a line decoration draws.
@@ -380,9 +417,7 @@ pub enum LineForm {
     Note {
         text: String,
         tone: Tone,
-        /// Char offset the note is about: choosing it puts the caret there
-        /// and offers the fixes for it.
-        about: Option<usize>,
+        about: Option<About>,
     },
     /// The whole line tinted.
     Tint(Tone),
@@ -405,6 +440,12 @@ pub struct LineDecoration {
 pub trait LineProvider: Send + Sync + std::fmt::Debug {
     /// `extension/name`, as manifests bind it.
     fn id(&self) -> &str;
+
+    /// Whether it needs [`Facts::caret_change`]. Only then does the host
+    /// ask version control, for the document being edited.
+    fn reads_changes(&self) -> bool {
+        false
+    }
 
     /// Decorate the lines of `facts`.
     fn decorate(&self, cx: &ScanContext, facts: &Facts, out: &mut Vec<LineDecoration>);

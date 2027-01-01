@@ -55,6 +55,7 @@ pub mod http_requests;
 pub mod icons;
 pub mod keymap;
 pub mod layouts;
+pub mod line_change;
 pub mod markdown_preview;
 pub mod markers;
 pub mod menus;

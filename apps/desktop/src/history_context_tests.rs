@@ -100,3 +100,69 @@ fn the_history_section_reads_only_while_open_and_opens_a_symbols_history() {
     );
     assert!(h.query_all_by_label("History of total in lib.rs").count() >= 1);
 }
+
+/// Git Lens (P4E-034): off there is nothing; on, the caret's line says who
+/// changed it, and its popup leads to the change.
+#[test]
+fn git_lens_says_who_changed_the_line_and_shows_the_change() {
+    let ws = Workspace::new()
+        .file(
+            "config/settings.toml",
+            "enabled_extensions = [\"sorite.git-lens\"]\n",
+        )
+        .file("lib.rs", "pub fn total() -> i64 {\n    1\n}\n");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Add total"]);
+    std::fs::write(ws.path("lib.rs"), "pub fn total() -> i64 {\n    2\n}\n").unwrap();
+    git(&ws.root, &["commit", "-q", "-am", "Change total"]);
+    let mut h = ws.open_file("lib.rs");
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.git-lens", true)
+        .unwrap();
+    let doc = h.state().active().unwrap();
+    let caret = |h: &mut egui_kittest::Harness<'static, super::SoriteApp>, at: usize| {
+        let app = h.state_mut();
+        app.ide
+            .set_selection(doc, ide_core::text::Selection::caret(at));
+        app.views.entry(doc).or_default().request_focus = true;
+    };
+    caret(&mut h, 26);
+    frames(&mut h, 3);
+    wait_until(&mut h, "the last change", |app| {
+        app.ide.last_change(doc, 1).is_some()
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("vcs.lineChange", &ctx);
+    frames(&mut h, 4);
+    h.get_by_label("Last change of line 2");
+    h.get_by_label("Change total");
+    assert!(h.get_by_label("Show the Change").is_focused());
+    // Another line, another change; Escape closes.
+    h.key_press(eframe::egui::Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Last change of line 2").is_none());
+    caret(&mut h, 2);
+    h.state_mut().run_command("vcs.lineChange", &ctx);
+    frames(&mut h, 4);
+    h.get_by_label("Add total");
+    h.key_press(eframe::egui::Key::Escape);
+    frames(&mut h, 2);
+
+    caret(&mut h, 26);
+    h.state_mut().run_command("vcs.lineChange", &ctx);
+    frames(&mut h, 4);
+    h.get_by_label("Show the Change").click();
+    wait_until(&mut h, "the comparison", |app| {
+        let Some(TabKey::Comparison(id)) = app.shell.groups.groups[app.shell.groups.active].active
+        else {
+            return false;
+        };
+        matches!(
+            app.ide.vcs_comparison(id),
+            Some(ide_core::vcs::diff::ComparisonState::Ready(_))
+        )
+    });
+    assert!(h.query_by_label("Last change of line 2").is_none());
+}

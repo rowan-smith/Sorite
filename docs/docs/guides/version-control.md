@@ -109,6 +109,39 @@ The section reads history only while it is open, after the caret rests for 400 m
 
 ![Line annotations beside a Rust file: the commit, author and time of each line.](/img/docs/guides/version-control/blame-dark.png)
 
+## Who changed this line (Git Lens) {#git-lens}
+
+Turn on **Git Lens** in **Extensions** to see, at the end of the line you are on, who changed it last, how long ago and with which message.
+
+<ThemedImage
+  alt="The caret's line in a Rust file with its author, how long ago and the commit's message after it"
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/line-change-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/line-change-dark.png'),
+  }}
+/>
+
+Click the note, or run **Show Who Changed the Line** from the command palette or the editor's context menu, for the whole of it:
+
+- **Show the Change** compares the file in that commit with the one before.
+- **Show in History** opens the repository's history at the commit.
+- **History of the Symbol** lists every commit that changed the function or type around the caret. The note is about one line, not about who wrote the rest.
+- A pull or merge request that the message names is a link, when Sorite knows where the repository is hosted. Nothing is downloaded for it.
+
+<ThemedImage
+  alt="The popup of a line's last change: message, author, time, id and what can be done"
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/line-change-popup-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/line-change-popup-dark.png'),
+  }}
+/>
+
+A line that is in no commit says *Not committed yet* or *Not saved yet*. In **Settings**, **Extensions**, **Git Lens** you choose whether the note has the author, the date (how long ago, the day, or none) and the message, and how long it may be.
+
+In a shallow copy, one made with only part of the history, Git gives every older line to the oldest commit it has. The note then says *or earlier* and names no one, because that commit's author may not have written the line. Names follow the repository's `.mailmap`.
+
+Git is asked once for a file you stay in, not for files you only pass through, and not again while you type. It is asked again when the file on disk or the repository changes.
+
 ## Merging conflicts
 
 A file with conflicts shows as a conflict in the Version Control tool window and in the Project tool window's file menu. **Open in Merge Editor** opens the file with the merge pane above it:

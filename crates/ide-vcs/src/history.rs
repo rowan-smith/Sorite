@@ -204,6 +204,10 @@ pub struct AnnotatedRevision {
     /// The revision before it, for "changes in this revision" (absent for
     /// the first revision of the file).
     pub previous: Option<(String, PathBuf)>,
+    /// The history here begins with this revision although there is an
+    /// older one elsewhere (a shallow copy): its lines are from it or from
+    /// an earlier one.
+    pub cut_off: bool,
 }
 
 /// Which revision last changed each line.

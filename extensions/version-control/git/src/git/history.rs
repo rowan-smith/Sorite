@@ -7,10 +7,11 @@
 //! (`--skip`/`-n`); the cursor carries the skip count, the graph lanes and,
 //! for a file, its name before the renames seen so far.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::changes::{Git, HEAD, relative, valid_revision};
+use super::files::read_bounded;
 use crate::diff;
 use crate::history::{
     AnnotateTarget, AnnotatedRevision, Annotation, EMPTY_REVISION, GraphRow, HistoryPage,
@@ -23,6 +24,9 @@ const BRANCH: &str = "git.branch";
 const REMOTE: &str = "git.remote";
 const TAG: &str = "git.tag";
 const DETACHED_HEAD: &str = "git.head";
+
+/// Of the file that names the oldest commits of a shallow copy.
+const MAX_SHALLOW_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Record start, field separator.
 const RS: u8 = 0x1e;
@@ -496,7 +500,18 @@ pub(super) fn annotate(
     };
     // Blaming the working tree reads it through any filter it names.
     git.confirm_filters()?;
-    parse_blame(&git.repo.root, &out)
+    let mut annotation = parse_blame(&git.repo.root, &out)?;
+    // A shallow copy names its oldest commits here. Git gives them every
+    // line that is older, in the same words as a first commit's own.
+    let shallow = git.repo.common_storage.join("shallow");
+    if let Some(oldest) = read_bounded(&shallow, MAX_SHALLOW_BYTES) {
+        let oldest = String::from_utf8_lossy(&oldest);
+        let oldest: HashSet<&str> = oldest.lines().map(str::trim).collect();
+        for r in &mut annotation.revisions {
+            r.cut_off = oldest.contains(r.id.as_str());
+        }
+    }
+    Ok(annotation)
 }
 
 fn line_count(text: &str) -> usize {
@@ -581,6 +596,7 @@ fn parse_blame(root: &Path, out: &[u8]) -> Result<Annotation, VcsError> {
             subject: m.subject.clone(),
             path: join(root, &m.path),
             previous: m.previous.as_ref().map(|(s, p)| (s.clone(), join(root, p))),
+            cut_off: false,
         });
     }
     let total = lines.iter().map(|(n, _)| *n).max().unwrap_or(0);

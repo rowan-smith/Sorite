@@ -10,8 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ide_contracts::decorations::{About, LastChange, LineForm};
 use ide_core::config::ConfigPaths;
 use ide_core::text::{EditCommand, Selection};
 use ide_core::vcs::RepoStatus;
@@ -58,9 +60,10 @@ fn commit(dir: &Path, file: &str, text: &str, message: &str) {
 }
 
 /// Linear history of three changes (`c3` newest); every file's lines are
-/// attributed to `c1` except the last, which is `c3`'s.
-#[derive(Debug)]
-struct Synthetic;
+/// attributed to `c1` except the last, which is `c3`'s. It counts how often
+/// it was asked for an annotation.
+#[derive(Debug, Default)]
+struct Synthetic(Arc<AtomicUsize>);
 
 fn change(n: usize) -> RevisionInfo {
     RevisionInfo {
@@ -189,6 +192,7 @@ impl VcsProvider for Synthetic {
         target: &AnnotateTarget,
         _: &StatusContext,
     ) -> Result<Annotation, VcsError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
         let text = match target {
             AnnotateTarget::Working(Some(t)) => t.clone(),
             _ => "a\nb\n".into(),
@@ -202,6 +206,7 @@ impl VcsProvider for Synthetic {
             subject: format!("change {n}"),
             path: repo.root.join("f.txt"),
             previous: None,
+            cut_off: false,
         };
         Ok(Annotation {
             lines: (0..n).map(|i| Some(u32::from(i + 1 == n))).collect(),
@@ -213,6 +218,8 @@ impl VcsProvider for Synthetic {
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
+    /// Annotations the synthetic provider was asked for.
+    asked: Arc<AtomicUsize>,
     ide: Ide,
 }
 
@@ -238,12 +245,14 @@ fn fixture() -> Fixture {
         ..WatchLimits::default()
     };
     options.vcs.debounce = Duration::from_millis(20);
-    options.vcs_providers = vec![Arc::new(Synthetic)];
+    let asked = Arc::new(AtomicUsize::new(0));
+    options.vcs_providers = vec![Arc::new(Synthetic(Arc::clone(&asked)))];
     let mut ide = Ide::new(options);
     ide.open_workspace(&root).unwrap();
     Fixture {
         _dir: dir,
         root,
+        asked,
         ide,
     }
 }
@@ -493,4 +502,281 @@ fn annotations_mark_unsaved_and_uncommitted_lines_and_follow_edits() {
     f.settle("the annotation dropped", |ide| {
         ide.vcs_document_annotation(doc).is_none() && ide.vcs_history_running() == 0
     });
+}
+
+const GIT_LENS: &str = "sorite.git-lens";
+
+/// The note at the end of a line, with the focus on `doc`.
+fn notes(ide: &mut Ide, doc: ide_core::documents::DocumentId) -> Vec<(usize, String)> {
+    ide.follow_last_change(doc);
+    ide.line_decorations(doc, 0..100)
+        .into_iter()
+        .filter_map(|d| match d.form {
+            LineForm::Note {
+                text,
+                about: Some(About::Change),
+                ..
+            } => Some((d.line, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Off, as it is at first, version control is not even looked for.
+#[test]
+fn git_lens_is_dead_while_off_and_leaves_nothing() {
+    let mut f = fixture();
+    let doc = f.ide.open_file(&f.root.join("depot/f.txt")).unwrap();
+    for _ in 0..50 {
+        assert!(notes(&mut f.ide, doc).is_empty());
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(5));
+    }
+    assert!(f.ide.vcs_repositories().is_empty());
+    assert_eq!(f.asked.load(Ordering::SeqCst), 0);
+
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    f.ide.follow_last_change(doc);
+    f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
+    assert_eq!(notes(&mut f.ide, doc).len(), 1);
+    // The column beside the text is a question of its own.
+    assert!(f.ide.vcs_document_annotation(doc).is_none());
+
+    f.ide.set_extension_enabled(GIT_LENS, false).unwrap();
+    assert!(notes(&mut f.ide, doc).is_empty());
+    f.settle("everything dropped", |ide| ide.last_changes(doc).is_none());
+}
+
+#[test]
+fn the_carets_line_says_who_changed_it_and_edits_do_not_ask_again() {
+    let mut f = fixture();
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    let path = f.root.join("depot/f.txt");
+    fs::write(&path, "a\nb\nc\n").unwrap();
+    let doc = f.ide.open_file(&path).unwrap();
+    f.ide.follow_last_change(doc);
+    f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
+    let said = notes(&mut f.ide, doc);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.ends_with("· change 1"), "{said:?}");
+    // Status and discovery may settle after the first answer.
+    f.ready();
+    for _ in 0..20 {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(20));
+    }
+    let asked = f.asked.load(Ordering::SeqCst);
+
+    // While the text is newer than the answer there is none; then the
+    // lines have moved, and the provider was not asked again.
+    f.ide.set_selection(doc, Selection::caret(0));
+    f.ide.edit(doc, EditCommand::Type("new\n".into()));
+    assert!(notes(&mut f.ide, doc).is_empty());
+    f.settle("the lines moved", |ide| {
+        ide.last_change(doc, 0) == Some(LastChange::Unsaved)
+    });
+    assert_eq!(
+        notes(&mut f.ide, doc),
+        [(1, notes(&mut f.ide, doc)[0].1.clone())]
+    );
+    let subject = |ide: &Ide, line| match ide.last_change(doc, line) {
+        Some(LastChange::Revision { subject, .. }) => subject.to_owned(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(subject(&f.ide, 1), "change 1");
+    assert_eq!(subject(&f.ide, 3), "change 3");
+    assert_eq!(f.asked.load(Ordering::SeqCst), asked);
+
+    // With the column on as well, nothing more is asked, and the note
+    // stays when the column goes.
+    f.ide.vcs_set_annotate(doc, true).unwrap();
+    assert!(f.ide.vcs_document_annotation(doc).is_some());
+    f.ide.vcs_set_annotate(doc, false).unwrap();
+    assert!(f.ide.vcs_document_annotation(doc).is_none());
+    assert_eq!(notes(&mut f.ide, doc).len(), 1);
+}
+
+/// Only the document with the focus is asked about, and only once it has
+/// stayed there for a moment.
+#[test]
+fn passing_by_asks_nothing() {
+    let mut f = fixture();
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    f.ready();
+    let mut docs = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        let path = f.root.join("depot").join(name);
+        fs::write(&path, "x\n").unwrap();
+        docs.push(f.ide.open_file(&path).unwrap());
+    }
+    for &doc in &docs {
+        f.ide.follow_last_change(doc);
+        f.ide.poll(Instant::now());
+    }
+    let last = docs[3];
+    f.settle("the last one", |ide| ide.last_change(last, 0).is_some());
+    for &doc in &docs[..3] {
+        assert!(f.ide.last_change(doc, 0).is_none());
+    }
+    f.ide.follow_last_change(docs[0]);
+    f.settle("back to the first", |ide| {
+        ide.last_change(docs[0], 0).is_some()
+    });
+}
+
+/// The real thing: a renamed file with other line ends, staged and unsaved
+/// lines, and a file Git does not know.
+#[test]
+fn git_lens_agrees_with_git() {
+    let mut f = fixture();
+    let app = f.root.join("app");
+    commit(
+        &app,
+        "old.txt",
+        "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
+        "first",
+    );
+    git(&app, &["mv", "old.txt", "new.txt"]);
+    git(&app, &["commit", "-q", "-m", "renamed"]);
+    commit(
+        &app,
+        "new.txt",
+        "one\r\nTWO\r\nthree\r\nfour\r\nfive\r\n",
+        "louder",
+    );
+    fs::write(
+        app.join("new.txt"),
+        "one\r\nTWO\r\nTHREE\r\nfour\r\nfive\r\n",
+    )
+    .unwrap();
+    git(&app, &["add", "new.txt"]);
+    fs::write(app.join("unknown.txt"), "x\n").unwrap();
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    let doc = f.ide.open_file(&app.join("new.txt")).unwrap();
+    f.ide.set_selection(doc, Selection::caret(0));
+    f.ide.edit(doc, EditCommand::Type("zero\n".into()));
+    f.ide.follow_last_change(doc);
+    f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
+    let said: Vec<String> = (0..6)
+        .map(|line| match f.ide.last_change(doc, line) {
+            Some(LastChange::Revision {
+                subject, author, ..
+            }) => format!("{author}: {subject}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Some(Unsaved)",
+            "t: first",
+            "t: louder",
+            "Some(Uncommitted)",
+            "t: first",
+            "t: first",
+        ]
+    );
+    let blame = git(&app, &["blame", "-s", "--", "new.txt"]);
+    assert_eq!(
+        blame.lines().filter(|l| l.starts_with("0000000")).count(),
+        1
+    );
+
+    let unknown = f.ide.open_file(&app.join("unknown.txt")).unwrap();
+    f.ide.follow_last_change(unknown);
+    f.settle("the unknown file", |ide| {
+        ide.last_change(unknown, 0) == Some(LastChange::Uncommitted)
+    });
+}
+
+/// A shallow copy gives every older line to its oldest commit; whoever made
+/// that one is not said to have written them. Names go through `.mailmap`.
+#[test]
+fn a_cut_off_history_and_other_names_are_told() {
+    let mut f = fixture();
+    let app = f.root.join("app");
+    commit(&app, "s.txt", "old\n", "first");
+    commit(&app, "s.txt", "old\nmiddle\n", "second");
+    commit(&app, "s.txt", "old\nmiddle\nnew\n", "third");
+    let email = git(&app, &["log", "-1", "--format=%ae"]);
+    fs::write(
+        app.join(".mailmap"),
+        format!("Full Name <{}>\n", email.trim()),
+    )
+    .unwrap();
+    let head = git(&app, &["rev-parse", "HEAD~1"]);
+    let doc = f.ide.open_file(&app.join("s.txt")).unwrap();
+    let cut = |ide: &Ide, line| match ide.last_change(doc, line) {
+        Some(LastChange::Revision {
+            cut_off, author, ..
+        }) => (cut_off, author.to_owned()),
+        other => panic!("{other:?}"),
+    };
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    f.ide.follow_last_change(doc);
+    f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
+    for line in 0..3 {
+        assert_eq!(cut(&f.ide, line), (false, "Full Name".to_owned()));
+    }
+    // What `git fetch --depth` leaves behind.
+    f.ide.set_extension_enabled(GIT_LENS, false).unwrap();
+    f.settle("everything dropped", |ide| ide.last_changes(doc).is_none());
+    fs::write(app.join(".git/shallow"), head).unwrap();
+    f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+    f.ide.follow_last_change(doc);
+    f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
+    let said: Vec<bool> = (0..3).map(|line| cut(&f.ide, line).0).collect();
+    assert_eq!(said, [true, true, false]);
+}
+
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_the_last_change_costs() {
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let mut f = fixture();
+    let app = f.root.join("app");
+    for lines in [500, 20_000] {
+        let name = format!("big{lines}.rs");
+        for commit_no in 0..20 {
+            let text: String = (0..lines)
+                .map(|n| {
+                    format!(
+                        "let line_{n} = {};\n",
+                        if n % 20 <= commit_no { n } else { 0 }
+                    )
+                })
+                .collect();
+            commit(&app, &name, &text, &format!("number {commit_no}"));
+        }
+        f.ready();
+        let doc = f.ide.open_file(&app.join(&name)).unwrap();
+        f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
+        let t = Instant::now();
+        f.ide.follow_last_change(doc);
+        f.settle("the first", |ide| ide.last_change(doc, 0).is_some());
+        println!(
+            "{lines} lines: known after {:.0} ms, 400 of them waiting",
+            ms(t)
+        );
+        let mut times = Vec::new();
+        for n in 0..5 {
+            f.ide.set_selection(doc, Selection::caret(0));
+            f.ide.edit(doc, EditCommand::Type(format!("// {n}\n")));
+            let t = Instant::now();
+            f.settle("the edit", |ide| ide.last_change(doc, 0).is_some());
+            times.push(ms(t) - 400.0);
+        }
+        times.sort_by(f64::total_cmp);
+        println!("{lines} lines: an edit, {:.0} ms after the pause", times[2]);
+        for on in [true, false] {
+            f.ide.set_extension_enabled(GIT_LENS, on).unwrap();
+            let t = Instant::now();
+            for _ in 0..1_000 {
+                f.ide.follow_last_change(doc);
+                std::hint::black_box(f.ide.line_decorations(doc, 0..60));
+            }
+            println!("{lines} lines: a frame, on {on}: {:.1} µs", ms(t));
+        }
+    }
 }

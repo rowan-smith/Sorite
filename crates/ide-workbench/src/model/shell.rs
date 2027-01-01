@@ -242,6 +242,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Extensions",
             &[],
         ),
+        // P4E-034: the last change of the caret's line.
+        (
+            "vcs.lineChange",
+            "Show Who Changed the Line",
+            "Version Control",
+            &[Editor],
+        ),
         // P4-032: the revisions that changed the symbol at the caret.
         (
             "vcs.symbolHistory",
@@ -392,6 +399,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.inspectCharacters",
     "editor.surroundWith",
     "vcs.annotate",
+    "vcs.lineChange",
     "vcs.fileHistory",
     "vcs.symbolHistory",
     "vcs.revertChange",

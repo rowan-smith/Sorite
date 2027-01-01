@@ -179,3 +179,15 @@ P4E-035 extends TODO Highlights. The id, the command and enablement (on) stay; t
 - **The text index answers a choice.** `TODO|FIXME` used to read every file, because no single piece of text is in all matches. Now each branch is asked for. Find in Files and agents' searches gain the same.
 - **The window is the core's**, registered while the extension is on, as the AI workbench's are. A declarative view has no filter, no grouping and no reviewed change; making one that has them was not needed for a single user of it.
 - **`insert_comment`** is a new declarative action (manifest format 7): text written as a comment of the document's language.
+
+## Who changed a line last (2027-01-01) {#last-change}
+
+P4E-034 adds Git Lens, `sorite.git-lens/change`, a line provider of contract 3.
+
+- **`Facts.caret_change`** is the last change of the caret's line (`LastChange`: a revision, in no revision yet, or not saved yet), and `Facts.now` the time. Only the caret's line: for all of them there is the column of line annotations.
+- **`LineProvider::reads_changes`** says that a provider needs it. Only then does the host ask version control, so a window without such an extension starts nothing for it.
+- **`About`** replaces the place a note was about: a problem, whose fixes open, or the change of the line, whose popup opens. The provider names what it is about; the frontend decides what choosing it does.
+- **One owner of annotations.** The column and the note share the core's annotation of a document, its limits and its lane. The note's is wanted for the document with the focus alone, after it has had it for 0.4 s.
+- **A cut-off history names no one.** In a shallow copy Git gives every older line to the oldest commit there is, in the same words as a first commit's own. `AnnotatedRevision::cut_off` (version control contract 1.3) tells the two apart, and the note then says "or earlier" instead of a name.
+- **The provider is asked about the file on disk, not about the editor's text.** Its answer stands until the file or the repository changes. An edit compares the editor's text with the file, without a program. Before, each pause in typing started one, for the column too.
+

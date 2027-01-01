@@ -69,7 +69,7 @@ enum Act {
     CloseAnnotation,
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -357,9 +357,15 @@ impl SoriteApp {
         }
         if response.clicked()
             && let Some(rev) = revision
-            && let Some(id) = self.open_history(&repo_root, true)
         {
-            self.history_tabs.pages.page(id).wanted = Some(rev);
+            self.show_revision(&repo_root, rev);
+        }
+    }
+
+    /// Open the history of the repository at `root` with `revision` chosen.
+    pub(super) fn show_revision(&mut self, root: &Path, revision: String) {
+        if let Some(id) = self.open_history(root, true) {
+            self.history_tabs.pages.page(id).wanted = Some(revision);
         }
     }
 

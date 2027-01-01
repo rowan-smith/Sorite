@@ -281,6 +281,11 @@ impl Decorations {
         !self.bound_lines.is_empty()
     }
 
+    /// Whether an extension that is on shows who changed a line last.
+    pub(crate) fn reads_changes(&self) -> bool {
+        self.bound_lines.iter().any(|p| p.reads_changes())
+    }
+
     /// The line decorations of `facts` on `lines`, by line, at most one of
     /// each form for a line and provider.
     pub(crate) fn of_lines(

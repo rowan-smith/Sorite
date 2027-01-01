@@ -10,9 +10,16 @@
 //! *unsaved* (the buffer differs from disk there) or *uncommitted* (saved
 //! but in no revision yet). They are recomputed after edits stop and when
 //! the repository changes, cancelled when no longer wanted, and bounded.
+//! The provider is asked about the file on disk, once until the file or
+//! the repository changes; an edit only compares the editor's text with it.
+//!
+//! An annotation is wanted for its column, or for the last change of the
+//! caret's line ([`Ide::follow_last_change`]), or both.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -126,7 +133,22 @@ struct ViewEntry {
     cancel: Option<Cancel>,
 }
 
+/// What the provider said about the file on disk.
+#[derive(Clone)]
+struct Saved {
+    key: RepoKey,
+    /// The repository's epoch, and the text on disk.
+    epoch: u64,
+    text: u64,
+    annotation: Arc<Annotation>,
+}
+
 struct AnnotationEntry {
+    /// Shown as a column beside the document.
+    column: bool,
+    /// Asked for the last change of the caret's line.
+    lens: bool,
+    saved: Option<Saved>,
     key: Option<RepoKey>,
     state: Option<AnnotationState>,
     /// Buffer revision and repository epoch of the last start.
@@ -149,7 +171,7 @@ enum Message {
     Annotated {
         doc: DocumentId,
         started: (u64, u64),
-        result: Result<DocumentAnnotation, VcsError>,
+        result: Result<(DocumentAnnotation, Option<Saved>), VcsError>,
     },
     RevisionAnnotated {
         id: u64,
@@ -164,6 +186,9 @@ pub(crate) struct HistoryState {
     detail_order: VecDeque<(PathBuf, String)>,
     annotations: BTreeMap<DocumentId, AnnotationEntry>,
     annotation_order: VecDeque<DocumentId>,
+    /// The document whose caret line is followed. Others that were keep
+    /// what they have and are not brought up to date.
+    followed: Option<DocumentId>,
     revision_annotations: BTreeMap<u64, (RevisionAnnotationState, Cancel)>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
@@ -183,6 +208,7 @@ impl Default for HistoryState {
             detail_order: VecDeque::new(),
             annotations: BTreeMap::new(),
             annotation_order: VecDeque::new(),
+            followed: None,
             revision_annotations: BTreeMap::new(),
             tx,
             rx,
@@ -209,6 +235,7 @@ impl HistoryState {
         }
         self.annotations.clear();
         self.annotation_order.clear();
+        self.followed = None;
         for (_, c) in self.revision_annotations.values() {
             c.cancel();
         }
@@ -245,35 +272,76 @@ fn line_count(text: &str) -> usize {
     }
 }
 
-/// Mark the lines the provider could not attribute: unsaved where the
-/// buffer differs from the file on disk, uncommitted elsewhere.
+/// Where each line of `buffer` is from, when `annotation` is that of
+/// `disk`: unsaved where the buffer differs from the file, uncommitted
+/// where the provider could not attribute the line on disk.
 fn origins(
     annotation: &Annotation,
     disk: Option<&str>,
     buffer: &str,
     cancel: &Cancel,
 ) -> Result<Vec<LineOrigin>, VcsError> {
-    let lines = line_count(buffer);
-    let mut unsaved = vec![false; lines];
-    if let Some(disk) = disk
-        && disk != buffer
-    {
-        let d = diff::diff_texts(disk, buffer, DiffLimits::default(), cancel)?;
-        for h in d.hunks {
-            for flag in unsaved.iter_mut().take(h.new_end()).skip(h.new_start) {
-                *flag = true;
-            }
-        }
-    } else if disk.is_none() {
-        unsaved.iter_mut().for_each(|f| *f = true);
+    let count = line_count(buffer);
+    let Some(disk) = disk else {
+        return Ok(vec![LineOrigin::Unsaved; count]);
+    };
+    let on_disk = |line: usize| match annotation.lines.get(line).copied().flatten() {
+        Some(r) => LineOrigin::Revision(r),
+        None => LineOrigin::Uncommitted,
+    };
+    if disk == buffer {
+        return Ok((0..count).map(on_disk).collect());
     }
-    Ok((0..lines)
-        .map(|i| match annotation.lines.get(i).copied().flatten() {
-            Some(r) if !unsaved[i] => LineOrigin::Revision(r),
-            _ if unsaved[i] => LineOrigin::Unsaved,
-            _ => LineOrigin::Uncommitted,
-        })
-        .collect())
+    let mut lines = Vec::with_capacity(count);
+    let mut old = 0;
+    for h in diff::diff_texts(disk, buffer, DiffLimits::default(), cancel)?.hunks {
+        lines.extend((old..h.old_start).map(on_disk));
+        lines.extend((0..h.new_len).map(|_| LineOrigin::Unsaved));
+        old = h.old_end();
+    }
+    let rest = count.saturating_sub(lines.len());
+    lines.extend((old..old + rest).map(on_disk));
+    lines.truncate(count);
+    Ok(lines)
+}
+
+/// A new entry; nothing runs before `pending_since` and the debounce.
+fn annotation_entry(column: bool, pending_since: Instant) -> AnnotationEntry {
+    AnnotationEntry {
+        column,
+        lens: !column,
+        saved: None,
+        key: None,
+        state: Some(AnnotationState::Loading),
+        started: None,
+        running: None,
+        pending_since: Some(pending_since),
+    }
+}
+
+impl HistoryState {
+    /// Add an entry; the oldest over the limit goes.
+    fn add_annotation(&mut self, doc: DocumentId, entry: AnnotationEntry) {
+        while self.annotation_order.len() >= MAX_ANNOTATIONS {
+            let Some(old) = self.annotation_order.pop_front() else {
+                break;
+            };
+            self.drop_annotation(old);
+        }
+        self.annotations.insert(doc, entry);
+        self.annotation_order.push_back(doc);
+        self.changed_annotations.push(doc);
+    }
+
+    fn drop_annotation(&mut self, doc: DocumentId) {
+        if let Some(a) = self.annotations.remove(&doc)
+            && let Some(c) = a.running
+        {
+            c.cancel();
+        }
+        self.annotation_order.retain(|d| *d != doc);
+        self.changed_annotations.push(doc);
+    }
 }
 
 impl Ide {
@@ -582,12 +650,10 @@ impl Ide {
         self.vcs_activate();
         let h = &mut self.vcs.history;
         if !on {
-            if let Some(a) = h.annotations.remove(&doc)
-                && let Some(c) = a.running
-            {
-                c.cancel();
+            match h.annotations.get_mut(&doc) {
+                Some(a) if a.lens => a.column = false,
+                _ => h.drop_annotation(doc),
             }
-            h.annotation_order.retain(|d| *d != doc);
             h.changed_annotations.push(doc);
             return Ok(());
         }
@@ -597,41 +663,103 @@ impl Ide {
         if document.untitled {
             return Err("save the file first".into());
         }
-        if h.annotations.contains_key(&doc) {
-            return Ok(());
+        if let Some(a) = h.annotations.get_mut(&doc) {
+            a.column = true;
+            h.changed_annotations.push(doc);
+        } else {
+            let at_once = Instant::now() - ANNOTATE_DEBOUNCE;
+            h.add_annotation(doc, annotation_entry(true, at_once));
         }
-        while h.annotation_order.len() >= MAX_ANNOTATIONS {
-            if let Some(old) = h.annotation_order.pop_front()
-                && let Some(a) = h.annotations.remove(&old)
-            {
-                if let Some(c) = a.running {
-                    c.cancel();
-                }
-                h.changed_annotations.push(old);
-            }
-        }
-        h.annotations.insert(
-            doc,
-            AnnotationEntry {
-                key: None,
-                state: Some(AnnotationState::Loading),
-                started: None,
-                running: None,
-                pending_since: Some(Instant::now() - ANNOTATE_DEBOUNCE),
-            },
-        );
-        h.annotation_order.push_back(doc);
-        h.changed_annotations.push(doc);
         (self.vcs.waker)();
         Ok(())
     }
 
+    /// The annotation shown beside `doc`, if it was asked for.
     pub fn vcs_document_annotation(&self, doc: DocumentId) -> Option<&AnnotationState> {
-        self.vcs
-            .history
-            .annotations
-            .get(&doc)
-            .and_then(|a| a.state.as_ref())
+        let a = self.vcs.history.annotations.get(&doc)?;
+        a.state.as_ref().filter(|_| a.column)
+    }
+
+    /// As a frontend that shows `doc` with the focus: learn who changed its
+    /// lines last, once it has stayed there for a moment. Does nothing while
+    /// no extension shows it ([`LineProvider::reads_changes`]).
+    ///
+    /// [`LineProvider::reads_changes`]: ide_contracts::decorations::LineProvider::reads_changes
+    pub fn follow_last_change(&mut self, doc: DocumentId) {
+        if !self.decorations.reads_changes()
+            || (self.vcs.history.followed == Some(doc)
+                && self.vcs.history.annotations.contains_key(&doc))
+            || self.documents.get(&doc).is_none_or(|d| d.untitled)
+        {
+            return;
+        }
+        self.vcs_activate();
+        let h = &mut self.vcs.history;
+        h.followed = Some(doc);
+        match h.annotations.get_mut(&doc) {
+            Some(a) => a.lens = true,
+            None => h.add_annotation(doc, annotation_entry(false, Instant::now())),
+        }
+        (self.vcs.waker)();
+    }
+
+    /// What is known of the last change of each line of `doc`, for its
+    /// column or for the caret's line. For the text of an earlier moment
+    /// while `revision` is not the document's.
+    pub fn last_changes(&self, doc: DocumentId) -> Option<&AnnotationState> {
+        self.vcs.history.annotations.get(&doc)?.state.as_ref()
+    }
+
+    /// Who changed 0-based `line` of `doc` last, when that is known for its
+    /// text as it is now.
+    pub fn last_change(
+        &self,
+        doc: DocumentId,
+        line: usize,
+    ) -> Option<ide_contracts::decorations::LastChange<'_>> {
+        use ide_contracts::decorations::LastChange;
+        let Some(AnnotationState::Ready(known)) = self.last_changes(doc) else {
+            return None;
+        };
+        if known.revision != self.documents.get(&doc)?.revision().0 {
+            return None;
+        }
+        Some(match known.lines.get(line)? {
+            LineOrigin::Revision(r) => {
+                let r = known.revisions.get(*r as usize)?;
+                LastChange::Revision {
+                    id: &r.short_id,
+                    author: &r.author,
+                    time: r.time,
+                    subject: &r.subject,
+                    cut_off: r.cut_off,
+                }
+            }
+            LineOrigin::Uncommitted => LastChange::Uncommitted,
+            LineOrigin::Unsaved => LastChange::Unsaved,
+        })
+    }
+
+    /// The reviews that `message` of a revision names, as (label, web
+    /// address), when the repository's host is known. Nothing is fetched.
+    pub fn vcs_named_reviews(&self, repo_root: &Path, message: &str) -> Vec<(String, String)> {
+        self.hosting_review_linker(repo_root)
+            .map(|(provider, repo)| provider.review_references(&repo, message))
+            .unwrap_or_default()
+    }
+
+    /// Compare what `revision` did to its file with the one before.
+    pub fn vcs_compare_last_change(&mut self, revision: &AnnotatedRevision) -> Result<u64, String> {
+        let (before, old_path) = match &revision.previous {
+            Some((id, path)) => (id.clone(), Some(path.clone())),
+            None => (ide_vcs::history::EMPTY_REVISION.to_owned(), None),
+        };
+        self.vcs_compare_named(
+            &revision.path,
+            old_path.filter(|p| *p != revision.path),
+            crate::vcs::diff::DiffSide::Revision(before),
+            crate::vcs::diff::DiffSide::Revision(revision.id.clone()),
+        )
     }
 
     /// Annotate `path` as it was in `revision` (with its text). Returns an
@@ -816,7 +944,10 @@ impl Ide {
                 }
                 a.running = None;
                 a.state = Some(match result {
-                    Ok(ann) => AnnotationState::Ready(Box::new(ann)),
+                    Ok((ann, saved)) => {
+                        a.saved = saved;
+                        AnnotationState::Ready(Box::new(ann))
+                    }
                     Err(VcsError::Cancelled) => return false,
                     Err(e) => AnnotationState::Failed(e.to_string()),
                 });
@@ -840,13 +971,29 @@ impl Ide {
 
     fn vcs_annotation_tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
+        if self.vcs.history.annotations.is_empty() {
+            return false;
+        }
+        if !self.decorations.reads_changes() {
+            self.vcs.history.followed = None;
+        }
+        let lens_on = self.decorations.reads_changes();
         let docs: Vec<DocumentId> = self.vcs.history.annotations.keys().copied().collect();
         for doc in docs {
-            let Some(document) = self.documents.get(&doc) else {
-                let _ = self.vcs_set_annotate(doc, false);
+            let h = &mut self.vcs.history;
+            let a = h.annotations.get_mut(&doc).expect("exists");
+            a.lens &= lens_on;
+            let (column, lens) = (a.column, a.lens);
+            let Some(document) = self.documents.get(&doc).filter(|_| column || lens) else {
+                h.drop_annotation(doc);
                 changed = true;
                 continue;
             };
+            if !column && h.followed != Some(doc) {
+                // Brought up to date when it has the focus again.
+                h.annotations.get_mut(&doc).expect("exists").pending_since = None;
+                continue;
+            }
             let revision = document.text.revision().0;
             let path = document.path.clone();
             let owner = self.vcs.owner_with(&path, Capability::Annotation);
@@ -877,7 +1024,8 @@ impl Ide {
                 c.cancel();
             }
             a.pending_since = None;
-            a.key = Some(key);
+            a.key = Some(key.clone());
+            let saved = a.saved.clone();
             a.started = Some((revision, epoch));
             let cancel = Cancel::new();
             a.running = Some(cancel.clone());
@@ -899,20 +1047,41 @@ impl Ide {
                         Content::Missing => None,
                         _ => return Err(VcsError::Refused("the file is not text".into())),
                     };
-                    let annotation = provider.annotate(
-                        &repo,
-                        &path,
-                        &AnnotateTarget::Working(Some(buffer.clone())),
-                        &ctx,
-                    )?;
-                    let lines = origins(&annotation, disk.as_deref(), &buffer, &ctx.cancel)?;
-                    Ok(DocumentAnnotation {
+                    let saved = match &disk {
+                        None => None,
+                        Some(disk) => {
+                            let mut text = DefaultHasher::new();
+                            disk.hash(&mut text);
+                            let text = text.finish();
+                            let same =
+                                |s: &Saved| s.key == key && s.epoch == started.1 && s.text == text;
+                            Some(match saved.filter(same) {
+                                Some(saved) => saved,
+                                None => Saved {
+                                    annotation: Arc::new(provider.annotate(
+                                        &repo,
+                                        &path,
+                                        &AnnotateTarget::Working(Some(disk.clone())),
+                                        &ctx,
+                                    )?),
+                                    key,
+                                    epoch: started.1,
+                                    text,
+                                },
+                            })
+                        }
+                    };
+                    let none = Annotation::default();
+                    let annotation = saved.as_ref().map_or(&none, |s| &s.annotation);
+                    let lines = origins(annotation, disk.as_deref(), &buffer, &ctx.cancel)?;
+                    let shown = DocumentAnnotation {
                         revision,
                         provider: repo.provider.clone(),
                         repo_root: repo.root.clone(),
                         lines,
-                        revisions: annotation.revisions,
-                    })
+                        revisions: annotation.revisions.clone(),
+                    };
+                    Ok((shown, saved))
                 })();
                 let _ = tx.send(Message::Annotated {
                     doc,
@@ -957,6 +1126,24 @@ mod tests {
                 LineOrigin::Unsaved,
                 LineOrigin::Uncommitted,
                 LineOrigin::Revision(0)
+            ]
+        );
+        // Lines that moved keep their origin.
+        let moved = origins(
+            &annotation,
+            Some("a\nb\nx\nd\n"),
+            "new\na\nx\nd\nlast\n",
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            moved,
+            [
+                LineOrigin::Unsaved,
+                LineOrigin::Revision(0),
+                LineOrigin::Uncommitted,
+                LineOrigin::Revision(0),
+                LineOrigin::Unsaved,
             ]
         );
         // A file not on disk yet: everything is unsaved.
