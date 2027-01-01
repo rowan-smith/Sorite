@@ -103,19 +103,23 @@ Settings come from EditorConfig first, then `[language.<id>]`, then `[editor]`.
 2. the user's `[schemas.associations]` glob → schema
 3. the project's `.sorite/schemas.toml` `[associations]` (paths relative to the project folder)
 4. a bundled file pattern
-5. content (Kubernetes `apiVersion` and `kind`)
+5. content (`openapi`; Kubernetes `apiVersion` and `kind`)
+
+For OpenAPI, content comes before the bundled file pattern.
 
 The status bar shows the schema and why it applies.
 
 **Loading.** Bundled schemas are compiled in. Local files must be inside a workspace folder and at most 4 MiB. Remote schemas are only ever read from the download cache. Downloading needs a native confirmation: `schema_download` asks the user. Downloads are HTTPS only (or HTTP to loopback) and refuse private, link-local and unresolvable destinations. A download follows at most 3 redirects and 16 referenced documents, at most 4 MiB each, with a 20 s timeout. Document text is never sent anywhere.
 
-**Validation** is JSON Schema (draft 4 to 2020-12 keywords that matter for editing). It runs on the worker with bounds: 500,000 steps, `$ref` depth 64, 200 problems and 250 ms. Recursive references are cut off and reported as `schema-incomplete`. YAML and TOML values are validated with their own types.
+**Validation** is JSON Schema (draft 4 to 2020-12 keywords that matter for editing, `$dynamicRef` and `unevaluatedProperties` among them). It runs on the worker with bounds: 500,000 steps, `$ref` depth 64, 200 problems and 250 ms. Recursive references are cut off and reported as `schema-incomplete`. YAML and TOML values are validated with their own types.
+
+`crates/ide-schemas/tests/standards.rs` runs the cases of the OpenAPI Initiative and of the JSON Schema Test Suite, which are downloaded by hand. All 117 OpenAPI documents are judged as their authors do, but for four whose rules are newer than the published schemas. What the JSON Schema cases show as missing: `format`, addresses (`$id`) inside a schema, equal lists and objects in `uniqueItems`, and numbers such as `1.0` where a whole number is asked for.
 
 ### Bundled schemas and notices
 
 Each third-party schema is the unmodified upstream file, only minified. `bundled.rs` records its source URL, licence and the SHA-256 of the downloaded bytes. A bundled schema may reference another bundled schema by URL; nothing is downloaded for it.
 
-**OpenAPI.** Files named `openapi.json`, `openapi.yaml`, `openapi.yml` or `*.openapi.*` get Sorite's OpenAPI selector. It applies the OpenAPI Initiative's 3.0 schema only when the document's own `openapi` field is `3.0.x`. OpenAPI 3.1 and Swagger 2.0 documents are not checked, because the 3.1 schema needs `$dynamicRef`, which the validator does not support yet (P4-023).
+**OpenAPI.** A document is checked by the schema of the version in its own `openapi` field, whatever the file is called: 3.0, 3.1 or 3.2. In 3.1 and 3.2 the schemas inside the document are checked too, as JSON Schema 2020-12 with the OpenAPI words, unless `jsonSchemaDialect` names another dialect. Swagger 2.0 documents are not checked. A file named like an OpenAPI document (`openapi.yaml`, `*.openapi.json`) that has no version yet gets completion for `openapi`.
 
 | Schema | Upstream | Licence |
 |---|---|---|
@@ -124,8 +128,9 @@ Each third-party schema is the unmodified upstream file, only minified. `bundled
 | CMake presets | Kitware CMake | BSD-3-Clause |
 | vcpkg | microsoft/vcpkg-tool | MIT |
 | Kubernetes Service, ConfigMap (v1.31) | yannh/kubernetes-json-schema, from the Kubernetes OpenAPI | Apache-2.0 |
-| OpenAPI 3.0 (2024-10-18) | OpenAPI Initiative (spec.openapis.org) | Apache-2.0 |
-| Sorite settings, Sorite extension manifest, OpenAPI selector | written for Sorite | Sorite's licence |
+| OpenAPI 3.0 (2024-10-18), 3.1 and 3.2 (2025-11-23, each in four parts) | OpenAPI Initiative (spec.openapis.org) | Apache-2.0 |
+| JSON Schema 2020-12 (eight parts) | json-schema.org | BSD-3-Clause |
+| Sorite settings, Sorite extension manifest, OpenAPI selectors | written for Sorite | Sorite's licence |
 
 Grammars and parsers: tree-sitter-json 0.24, tree-sitter-yaml 0.7, tree-sitter-toml-ng 0.7 and tree-sitter-md 0.5 (all MIT); saphyr-parser 0.4 (MIT OR Apache-2.0); toml_edit 0.25 (MIT OR Apache-2.0); pulldown-cmark 0.13 (MIT). `cargo deny` checks every licence.
 

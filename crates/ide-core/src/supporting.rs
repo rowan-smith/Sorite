@@ -327,7 +327,7 @@ impl Ide {
                 let b = ide_schemas::bundled::find(id)
                     .ok_or_else(|| format!("no built-in schema `{id}`"))?;
                 let root = b.value();
-                let others = built_in_refs(b.base_url(), &root);
+                let others = ide_schemas::bundled::companions(b.base_url(), &root);
                 Ok(SchemaSet {
                     main: SchemaDoc {
                         id: b.base_url().to_owned(),
@@ -371,7 +371,7 @@ impl Ide {
                 // As for a built-in one: nothing is downloaded for it.
                 let id = format!("extension:/{path}");
                 Ok(SchemaSet {
-                    others: built_in_refs(&id, &root),
+                    others: ide_schemas::bundled::companions(&id, &root),
                     main: SchemaDoc { id, root },
                 })
             }
@@ -391,7 +391,7 @@ impl Ide {
                         .get("$id")
                         .and_then(serde_json::Value::as_str)
                         .map_or(base, str::to_owned);
-                    for r in schema_refs(&value) {
+                    for r in ide_schemas::bundled::schema_refs(&value) {
                         let absolute = structured::schema::join_url(&base, &r);
                         let absolute = absolute.split('#').next().unwrap_or("").to_owned();
                         if absolute.is_empty()
@@ -1278,54 +1278,6 @@ impl Ide {
         self.supporting.structured_pending.extend(ids);
         events.push(crate::IdeEvent::Changed);
     }
-}
-
-/// The built-in schemas that `root`, known as `base`, names by address
-/// (a selector such as the OpenAPI one refers to the upstream schema by
-/// URL). Built-in only: nothing is downloaded for them.
-fn built_in_refs(base: &str, root: &serde_json::Value) -> Vec<SchemaDoc> {
-    let mut others: Vec<SchemaDoc> = Vec::new();
-    for r in schema_refs(root) {
-        let absolute = structured::schema::join_url(base, &r);
-        let absolute = absolute.split('#').next().unwrap_or("").to_owned();
-        if absolute.is_empty() || absolute == base || others.iter().any(|d| d.id == absolute) {
-            continue;
-        }
-        if let Some(other) = ide_schemas::bundled::find(&absolute) {
-            others.push(SchemaDoc {
-                id: absolute,
-                root: other.value(),
-            });
-        }
-    }
-    others
-}
-
-/// `$ref` values that point to other documents (bounded walk).
-fn schema_refs(value: &serde_json::Value) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![value];
-    let mut steps = 0;
-    while let Some(v) = stack.pop() {
-        steps += 1;
-        if steps > 200_000 || out.len() > 64 {
-            break;
-        }
-        match v {
-            serde_json::Value::Object(map) => {
-                if let Some(serde_json::Value::String(r)) = map.get("$ref")
-                    && !r.starts_with('#')
-                    && !out.contains(r)
-                {
-                    out.push(r.clone());
-                }
-                stack.extend(map.values());
-            }
-            serde_json::Value::Array(list) => stack.extend(list),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// What a cached project association file was read from.

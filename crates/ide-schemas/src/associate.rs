@@ -44,7 +44,8 @@ pub enum Provenance {
     Bundled(String),
     /// An enabled extension's entry with this pattern.
     Extension { extension: String, glob: String },
-    /// The document's content (Kubernetes `apiVersion` and `kind`).
+    /// The document's content (`openapi`, or Kubernetes `apiVersion` and
+    /// `kind`).
     Content(String),
 }
 
@@ -301,6 +302,11 @@ impl Associations {
             });
         }
         if let Some((pattern, b)) = self.bundled.iter().find(|(p, _)| p.matches(path)) {
+            if b.id == "openapi"
+                && let Some(found) = openapi(format, head)
+            {
+                return Some(found);
+            }
             return Some(Association {
                 schema: SchemaRef::Bundled(b.id),
                 provenance: Provenance::Bundled(pattern.glob.clone()),
@@ -324,10 +330,11 @@ impl Associations {
                 reference: format!("{}/{}", s.extension, s.id),
             });
         }
-        if format == Format::Yaml {
-            return kubernetes(head);
+        let found = openapi(format, head);
+        match format {
+            Format::Yaml => found.or_else(|| kubernetes(head)),
+            _ => found,
         }
-        None
     }
 }
 
@@ -388,6 +395,80 @@ pub fn document_reference(format: Format, text: &str) -> Option<String> {
     }?;
     let reference = found.get(1)?.as_str().to_owned();
     (!reference.contains("json-schema.org/")).then_some(reference)
+}
+
+/// The version of an OpenAPI document, by its own `openapi` field
+/// (`3.1.0`), or of a Swagger document (`2.0`). Only the beginning of the
+/// text is looked at.
+pub fn openapi_version(format: Format, text: &str) -> Option<String> {
+    static YAML: OnceLock<Regex> = OnceLock::new();
+    let text = head(text);
+    let version = match format {
+        Format::Yaml => YAML
+            .get_or_init(|| {
+                Regex::new(
+                    r#"(?m)^["']?(?:openapi|swagger)["']?[ \t]*:[ \t]+["']?(\d+\.\d+[^\s"'#]*)"#,
+                )
+                .expect("valid")
+            })
+            .captures(text)?
+            .get(1)?
+            .as_str()
+            .to_owned(),
+        Format::Json | Format::Jsonc => top_level_text(text, &["openapi", "swagger"])?,
+        _ => return None,
+    };
+    (version.len() <= 32 && version.starts_with(|c: char| c.is_ascii_digit())).then_some(version)
+}
+
+/// The text of the first member of a JSON object that has one of these
+/// names, as far as `text` goes. Nested objects are passed over.
+fn top_level_text(text: &str, names: &[&str]) -> Option<String> {
+    let mut depth = 0;
+    let mut name: Option<String> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth -= 1,
+            ',' if depth == 1 => name = None,
+            '"' => {
+                let mut s = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => s.extend(chars.next()),
+                        c => s.push(c),
+                    }
+                }
+                if depth == 1 {
+                    match &name {
+                        None => name = Some(s),
+                        Some(n) if names.contains(&n.as_str()) => return Some(s),
+                        Some(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// OpenAPI documents that have a bundled schema, by their version.
+fn openapi(format: Format, text: &str) -> Option<Association> {
+    let version = openapi_version(format, text)?;
+    let id = match version.split('.').collect::<Vec<_>>()[..] {
+        ["3", "0", ..] => "openapi-3.0",
+        ["3", "1", ..] => "openapi-3.1",
+        ["3", "2", ..] => "openapi-3.2",
+        _ => return None,
+    };
+    Some(Association {
+        schema: SchemaRef::Bundled(id),
+        provenance: Provenance::Content(format!("`openapi: {version}`")),
+        reference: id.to_owned(),
+    })
 }
 
 /// Kubernetes objects the bundled schemas cover, by `apiVersion` and `kind`.

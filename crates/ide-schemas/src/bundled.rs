@@ -6,6 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use ide_languages::structured::schema::{SchemaDoc, join_url};
 use serde_json::Value;
 
 /// One bundled schema.
@@ -45,6 +46,8 @@ macro_rules! schema {
 }
 
 const SCHEMASTORE: &str = "Apache-2.0 (SchemaStore)";
+const OPENAPI: &str = "Apache-2.0 (OpenAPI Initiative, OAI/OpenAPI-Specification)";
+const JSON_SCHEMA: &str = "BSD-3-Clause (JSON Schema Specification Authors)";
 
 /// Every bundled schema.
 pub static BUNDLED: &[Bundled] = &[
@@ -147,15 +150,86 @@ pub static BUNDLED: &[Bundled] = &[
         urls: ["https://sorite.dev/schemas/settings.json"],
         files: [],
         source: "Sorite", license: "Sorite's licence", sha256: ""),
-    // OpenAPI: the upstream 3.0 schema is reached only through Sorite's
-    // selector, which checks a document against it only when its own
-    // `openapi` field says 3.0.x, so 3.1 documents are never flagged by the
-    // 3.0 rules (3.1's schema needs `$dynamicRef`, not supported yet).
+    // OpenAPI: a document is checked by the version that it says it has
+    // (`associate.rs`). For 3.1 and 3.2, Sorite's selector takes the schema
+    // that also checks Schema Objects, unless the document names a dialect
+    // of its own for them.
     schema!("openapi-3.0", "OpenAPI 3.0", "openapi-3.0.json",
         urls: ["https://spec.openapis.org/oas/3.0/schema/2024-10-18"],
         files: [],
-        source: "https://spec.openapis.org/oas/3.0/schema/2024-10-18", license: "Apache-2.0 (OpenAPI Initiative, OAI/OpenAPI-Specification)",
+        source: "https://spec.openapis.org/oas/3.0/schema/2024-10-18", license: OPENAPI,
         sha256: "2385f5bbb8c37878daae73baeabe7f34b2f022a4a8c049329ee61f71796f039c"),
+    schema!("openapi-3.1", "OpenAPI 3.1", "sorite-openapi-3.1.json",
+        urls: ["https://sorite.dev/schemas/openapi-3.1.json"], files: [],
+        source: "Sorite", license: "Sorite's licence", sha256: ""),
+    schema!("openapi-3.1-schema", "OpenAPI 3.1 (schema)", "openapi-3.1-schema.json",
+        urls: ["https://spec.openapis.org/oas/3.1/schema/2025-11-23"], files: [],
+        source: "https://spec.openapis.org/oas/3.1/schema/2025-11-23", license: OPENAPI,
+        sha256: "1b8ccc6e34234b17536f2dd0eb3597142a32bd108438cd42471a5fca4c1a07ef"),
+    schema!("openapi-3.1-schema-base", "OpenAPI 3.1 (schema-base)", "openapi-3.1-schema-base.json",
+        urls: ["https://spec.openapis.org/oas/3.1/schema-base/2025-11-23"], files: [],
+        source: "https://spec.openapis.org/oas/3.1/schema-base/2025-11-23", license: OPENAPI,
+        sha256: "ab0bde84a429f43f280624f645a19d05c90b626e63862d7278074a465a20ff54"),
+    schema!("openapi-3.1-dialect", "OpenAPI 3.1 (dialect)", "openapi-3.1-dialect.json",
+        urls: ["https://spec.openapis.org/oas/3.1/dialect/2024-11-10"], files: [],
+        source: "https://spec.openapis.org/oas/3.1/dialect/2024-11-10", license: OPENAPI,
+        sha256: "647f32dfff64949d5020a28ecd1af4ffeffb1e9c695f861a52255a8004e07460"),
+    schema!("openapi-3.1-meta", "OpenAPI 3.1 (meta)", "openapi-3.1-meta.json",
+        urls: ["https://spec.openapis.org/oas/3.1/meta/2024-11-10"], files: [],
+        source: "https://spec.openapis.org/oas/3.1/meta/2024-11-10", license: OPENAPI,
+        sha256: "80706a9a404affedbf84ac4dc1328c9ce0d2a00804cdfc4d95c0ddd0053121dd"),
+    schema!("openapi-3.2", "OpenAPI 3.2", "sorite-openapi-3.2.json",
+        urls: ["https://sorite.dev/schemas/openapi-3.2.json"], files: [],
+        source: "Sorite", license: "Sorite's licence", sha256: ""),
+    schema!("openapi-3.2-schema", "OpenAPI 3.2 (schema)", "openapi-3.2-schema.json",
+        urls: ["https://spec.openapis.org/oas/3.2/schema/2025-11-23"], files: [],
+        source: "https://spec.openapis.org/oas/3.2/schema/2025-11-23", license: OPENAPI,
+        sha256: "7d48f01f37eeae4799041b371ad5f533f9f533fd2b0caa1011a8ba27c5b48b70"),
+    schema!("openapi-3.2-schema-base", "OpenAPI 3.2 (schema-base)", "openapi-3.2-schema-base.json",
+        urls: ["https://spec.openapis.org/oas/3.2/schema-base/2025-11-23"], files: [],
+        source: "https://spec.openapis.org/oas/3.2/schema-base/2025-11-23", license: OPENAPI,
+        sha256: "423daa88e2285fa343856c08502fe63fd8aa3674cd5b4ef88746ba6f82647af3"),
+    schema!("openapi-3.2-dialect", "OpenAPI 3.2 (dialect)", "openapi-3.2-dialect.json",
+        urls: ["https://spec.openapis.org/oas/3.2/dialect/2025-09-17"], files: [],
+        source: "https://spec.openapis.org/oas/3.2/dialect/2025-09-17", license: OPENAPI,
+        sha256: "4e2c989f3d1e6489d41bc1ca4ade11743278c612b82fba9144c6116c79f1c273"),
+    schema!("openapi-3.2-meta", "OpenAPI 3.2 (meta)", "openapi-3.2-meta.json",
+        urls: ["https://spec.openapis.org/oas/3.2/meta/2025-09-17"], files: [],
+        source: "https://spec.openapis.org/oas/3.2/meta/2025-09-17", license: OPENAPI,
+        sha256: "a1959c0aa1f9a7ce58f2b75699be5bc5187c8a25901fe04a227f1d9419ba4e9c"),
+    schema!("json-schema-2020-12", "JSON Schema 2020-12", "json-schema-2020-12-schema.json",
+        urls: ["https://json-schema.org/draft/2020-12/schema"], files: [],
+        source: "https://json-schema.org/draft/2020-12/schema", license: JSON_SCHEMA,
+        sha256: "41da76f5afb7ce062d248f762463a92f7ca47e4e0f905b224ba6afeef91ded0f"),
+    schema!("json-schema-2020-12-core", "JSON Schema 2020-12 (core)", "json-schema-2020-12-core.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/core"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/core", license: JSON_SCHEMA,
+        sha256: "21f79d143fab1f180245c331e5657057045b36794d41fe151e6e4fed65035299"),
+    schema!("json-schema-2020-12-applicator", "JSON Schema 2020-12 (applicator)", "json-schema-2020-12-applicator.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/applicator"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/applicator", license: JSON_SCHEMA,
+        sha256: "bf273b26f9f735b93ece78f2b61b36676e1d122ce78ab37ad5a2e45dfa1ca2b1"),
+    schema!("json-schema-2020-12-unevaluated", "JSON Schema 2020-12 (unevaluated)", "json-schema-2020-12-unevaluated.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/unevaluated"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/unevaluated", license: JSON_SCHEMA,
+        sha256: "fc99f32188da41689a9382af174dd42e8b255e4374965c157b8286556b4ab2bc"),
+    schema!("json-schema-2020-12-validation", "JSON Schema 2020-12 (validation)", "json-schema-2020-12-validation.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/validation"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/validation", license: JSON_SCHEMA,
+        sha256: "e921c5b79264d3689af01c1af1ffdf692e09f1c45df90a0f08eb7288c9acdeab"),
+    schema!("json-schema-2020-12-meta-data", "JSON Schema 2020-12 (meta-data)", "json-schema-2020-12-meta-data.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/meta-data"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/meta-data", license: JSON_SCHEMA,
+        sha256: "c664d438a84d58889c8edecd248ce2f945a4bc0e3b087323b11303dc136abfbe"),
+    schema!("json-schema-2020-12-format-annotation", "JSON Schema 2020-12 (format-annotation)", "json-schema-2020-12-format-annotation.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/format-annotation"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/format-annotation", license: JSON_SCHEMA,
+        sha256: "5c79404f831dd905c0f40fefac7c6f3e51bf3729b4a876a5c2020178d97f3bcc"),
+    schema!("json-schema-2020-12-content", "JSON Schema 2020-12 (content)", "json-schema-2020-12-content.json",
+        urls: ["https://json-schema.org/draft/2020-12/meta/content"], files: [],
+        source: "https://json-schema.org/draft/2020-12/meta/content", license: JSON_SCHEMA,
+        sha256: "a10456605b2b5bb12a1b4dcfc0300f02f54d3e8bb3646bed7724583866627682"),
+    // A file with the name of an OpenAPI document and no version yet.
     schema!("openapi", "OpenAPI document", "sorite-openapi.json",
         urls: ["https://sorite.dev/schemas/openapi.json"],
         files: ["openapi.json", "openapi.yaml", "openapi.yml", "*.openapi.json", "*.openapi.yaml", "*.openapi.yml"],
@@ -207,6 +281,70 @@ pub fn find(reference: &str) -> Option<&'static Bundled> {
     BUNDLED
         .iter()
         .find(|b| b.id == r || b.urls.iter().any(|u| u.trim_end_matches('#') == r))
+}
+
+/// The built-in schemas that `root`, known as `base`, names by address,
+/// and those that they name (the schema of OpenAPI 3.1 takes the one of
+/// JSON Schema, which is in eight parts). Built-in only: nothing is
+/// downloaded for them.
+pub fn companions(base: &str, root: &Value) -> Vec<SchemaDoc> {
+    let mut others: Vec<SchemaDoc> = Vec::new();
+    let mut next = 0;
+    let add = |base: &str, root: &Value, others: &mut Vec<SchemaDoc>| {
+        for r in schema_refs(root) {
+            let absolute = join_url(base, &r);
+            let absolute = absolute.split('#').next().unwrap_or("").to_owned();
+            if absolute.is_empty()
+                || absolute == base
+                || others.len() >= MAX_BUILT_IN_REFS
+                || others.iter().any(|d| d.id == absolute)
+            {
+                continue;
+            }
+            if let Some(other) = find(&absolute) {
+                others.push(SchemaDoc {
+                    id: absolute,
+                    root: other.value(),
+                });
+            }
+        }
+    };
+    add(base, root, &mut others);
+    while let Some(doc) = others.get(next).cloned() {
+        add(&doc.id, &doc.root, &mut others);
+        next += 1;
+    }
+    others
+}
+
+/// Most built-in schemas taken for one document.
+const MAX_BUILT_IN_REFS: usize = 32;
+
+/// `$ref` values that point to other documents (bounded walk).
+pub fn schema_refs(value: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![value];
+    let mut steps = 0;
+    while let Some(v) = stack.pop() {
+        steps += 1;
+        if steps > 200_000 || out.len() > 64 {
+            break;
+        }
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::String(r)) = map.get("$ref")
+                    && !r.starts_with('#')
+                    && !out.contains(r)
+                {
+                    out.push(r.clone());
+                }
+                stack.extend(map.values());
+            }
+            Value::Array(list) => stack.extend(list),
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]

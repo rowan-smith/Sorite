@@ -1116,48 +1116,69 @@ fn project_schema_associations_rank_below_the_users_and_follow_edits() {
     });
 }
 
-/// OpenAPI documents (language extensions and inspectors plan, B-1): the
-/// bundled selector checks a document against the OpenAPI Initiative's 3.0
-/// schema only when its own `openapi` field says 3.0.x.
+/// An OpenAPI document is checked by the schema of the version that it says
+/// it has, whatever the file is called.
 #[test]
 fn openapi_documents_are_checked_by_their_declared_version() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("ws");
     fs::create_dir_all(root.join("v31")).unwrap();
-    let valid = "openapi: 3.0.3\ninfo:\n  title: Shop\n  version: '1.0'\npaths:\n  /orders/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: The order\n";
-    fs::write(root.join("openapi.yaml"), valid).unwrap();
-    // Missing `info`, and an operation key OpenAPI does not define.
-    fs::write(
-        root.join("broken.openapi.yaml"),
-        "openapi: 3.0.0\npaths:\n  /orders:\n    fetch:\n      responses: {}\n",
-    )
-    .unwrap();
-    // 3.1 is not checked by the 3.0 rules (no false problems).
-    fs::write(
-        root.join("v31/openapi.json"),
-        r#"{"openapi": "3.1.0", "info": {"title": "Shop", "version": "1"}, "webhooks": {}}"#,
-    )
-    .unwrap();
+    let body = |version: &str, schema: &str| {
+        format!(
+            "openapi: {version}\ninfo:\n  title: Shop\n  version: '1.0'\npaths:\n  /orders/{{id}}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            {schema}\n      responses:\n        '200':\n          description: The order\n"
+        )
+    };
+    let files = [
+        // `nullable` is a word of 3.0 only, a list of types one of 3.1.
+        ("openapi.yaml", body("3.0.3", "nullable: true"), "OpenAPI 3.0", 0),
+        ("shop.yaml", body("3.1.1", "type: [integer, 'null']"), "OpenAPI 3.1", 0),
+        ("new.yml", body("3.2.0", "type: [integer, 'null']"), "OpenAPI 3.2", 0),
+        ("mixed.yaml", body("3.0.3", "type: [integer, 'null']"), "OpenAPI 3.0", 1),
+        ("wrong.yaml", body("3.1.0", "type: whole"), "OpenAPI 3.1", 1),
+        // Missing `info`, and an operation key OpenAPI does not define.
+        (
+            "broken.openapi.yaml",
+            "openapi: 3.0.0\npaths:\n  /orders:\n    fetch:\n      responses: {}\n".into(),
+            "OpenAPI 3.0",
+            2,
+        ),
+        (
+            "v31/openapi.json",
+            r#"{"openapi": "3.1.0", "info": {"title": "Shop", "version": "1"}, "webhooks": {}, "path": {}}"#.into(),
+            "OpenAPI 3.1",
+            1,
+        ),
+        ("v31/new.openapi.yaml", "info: {}\n".into(), "OpenAPI document", 0),
+    ];
+    for (name, text, _, _) in &files {
+        fs::write(root.join(name), text).unwrap();
+    }
     let mut ide = new_ide(&dir.path().join("config"), "");
     ide.open_workspace(&root).unwrap();
-    let ok = ide.open_file(&root.join("openapi.yaml")).unwrap();
-    let broken = ide.open_file(&root.join("broken.openapi.yaml")).unwrap();
-    let v31 = ide.open_file(&root.join("v31/openapi.json")).unwrap();
+    let docs = files
+        .each_ref()
+        .map(|f| ide.open_file(&root.join(f.0)).unwrap());
     settle(&mut ide);
-    assert!(codes(&ide, ok).is_empty(), "{:?}", problems(&ide, ok));
-    let status = ide.schema_status(ok).unwrap();
-    assert_eq!(status.name, "OpenAPI document");
-    let broken_problems = problems(&ide, broken);
+    for (doc, (name, _, schema, least)) in docs.into_iter().zip(&files) {
+        let found = problems(&ide, doc);
+        assert_eq!(ide.schema_status(doc).unwrap().name, *schema, "{name}");
+        assert!(
+            found.len() >= *least && (*least > 0 || found.is_empty()),
+            "{name}: {found:?}"
+        );
+        assert!(
+            found.iter().all(|(_, c)| c.as_deref() == Some("schema")),
+            "{name}: {found:?}"
+        );
+    }
+    let missing = problems(&ide, docs[5]);
     assert!(
-        broken_problems.len() >= 2
-            && broken_problems
-                .iter()
-                .all(|(_, c)| c.as_deref() == Some("schema")),
-        "{broken_problems:?}"
+        missing.iter().any(|(m, _)| m.contains("info")),
+        "{missing:?}"
     );
+    let misspelt = problems(&ide, docs[6]);
     assert!(
-        broken_problems.iter().any(|(m, _)| m.contains("info")),
-        "{broken_problems:?}"
+        misspelt[0].0.contains("did you mean `paths`?"),
+        "{misspelt:?}"
     );
-    assert!(codes(&ide, v31).is_empty(), "{:?}", problems(&ide, v31));
 }
