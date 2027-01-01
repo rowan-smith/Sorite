@@ -1399,6 +1399,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.smart-paste",
     "sorite.data-tools",
     "sorite.dependency-version-lens",
+    "sorite.clipboard-history",
     "sorite.colour-preview",
     "sorite.literal-hints",
     "sorite.unicode-inspector",

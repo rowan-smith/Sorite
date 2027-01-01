@@ -297,6 +297,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
         ids,
         [
             "sorite.bookmarks-plus",
+            "sorite.clipboard-history",
             "sorite.colour-preview",
             "sorite.cron",
             "sorite.data-tools",

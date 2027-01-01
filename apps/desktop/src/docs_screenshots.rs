@@ -3966,6 +3966,33 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// Paste from History over a file, with what was copied in two files.
+fn clipboard_history(theme: &str) {
+    let on = "enabled_extensions = [\"sorite.clipboard-history\"]\n";
+    let ws = example(theme, "rust").settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    let main = h.state().active().unwrap();
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    let lib = h.state().active().unwrap();
+    wait_for_server(&mut h);
+    let ide = &mut h.state_mut().ide;
+    ide.copied(main, "use shop::discount;");
+    let pinned = ide.clips().next().unwrap().id;
+    ide.pin_clip(pinned, true).unwrap();
+    ide.copied(lib, "price.net * (100 + rate) / 100");
+    ide.copied(main, "println!(\"{total}\");");
+    ide.copied(
+        lib,
+        "/// What a customer pays in the sale.\npub fn sale_price(net: u32) -> u32 {\n    net - net * 15 / 100\n}",
+    );
+    ide.copied(lib, "password = \"correct horse battery\"");
+    command(&mut h, ide_core::clipboard_history::PASTE);
+    h.key_press(egui::Key::ArrowDown);
+    settle(&mut h);
+    shoot(&mut h, "guides/clipboard-history/list", theme);
+}
+
 /// The Scratchpads window under a query, and the dialog for a new one.
 fn scratchpads(theme: &str, new: bool) {
     use ide_core::scratchpads::{Keep, NEW, SHOW};
@@ -6029,6 +6056,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/clipboard-history/list", clipboard_history, BOTH),
     ("guides/scratchpads/window", |t| scratchpads(t, false), BOTH),
     ("guides/scratchpads/new", |t| scratchpads(t, true), BOTH),
     ("guides/smart-paste/data", |t| paste_special(t, false), BOTH),

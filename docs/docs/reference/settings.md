@@ -749,6 +749,28 @@ Offer pull and merge requests for repositories whose remotes are on github.com, 
 
 ## Bundled extensions
 
+### Hide the texts
+
+`extensions."sorite.clipboard-history".hide`
+
+The list shows the file and length of each text, and the text only while you hold Alt.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.clipboard-history`, which is off by default
+
+### Files that are left out
+
+`extensions."sorite.clipboard-history".leave_out`
+
+Copies from these files are not listed, such as *.sqlite or docs/internal. Files that usually hold secrets, such as .env, are always left out.
+
+- **Type:** list
+- **Default:** `[]`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.clipboard-history`, which is off by default
+
 ### Show colours written as a name
 
 `extensions."sorite.colour-preview".names`

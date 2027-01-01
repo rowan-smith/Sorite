@@ -141,6 +141,8 @@ pub mod package_ops;
 
 #[path = "bookmarks.rs"]
 pub mod bookmarks;
+#[path = "clipboard_history.rs"]
+pub mod clipboard_history;
 #[path = "data_tools.rs"]
 pub mod data_tools;
 #[path = "regex_play.rs"]
@@ -285,6 +287,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/smart-paste/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
+    include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
     include_str!("../../../extensions/productivity/scratchpad/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
@@ -830,6 +833,8 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The Regex Playground (P4E-009).
     regex_play: regex_play::RegexPlay,
+    /// Clipboard History (P4E-043).
+    clipboard_history: clipboard_history::ClipboardHistory,
     /// Scratchpad (P4E-044).
     scratchpads: scratchpads::Scratchpads,
     /// Smart Paste (P4E-051).
@@ -1196,6 +1201,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
+            clipboard_history: clipboard_history::ClipboardHistory::default(),
             scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
             schedules: schedules::Schedules::default(),
@@ -1302,6 +1308,7 @@ impl Ide {
         ide.schedules_sync();
         ide.smart_paste_sync();
         ide.scratchpads_sync();
+        ide.clipboard_history_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();

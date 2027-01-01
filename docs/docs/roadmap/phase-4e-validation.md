@@ -1123,6 +1123,16 @@ Session 63. One question: does the fault of the stopped question exist elsewhere
 - The opened pattern belongs to the text as it was. After an edit of that file it has to be opened again before it can go back.
 - The frozen WebView does not have the window.
 
+### Continuous integration {#p4e-009-ci}
+
+The extended run 53182265350 on `493efde8` covers this package and P4E-062. Linux passed. On Windows everything passed but one test:
+
+- `the_engine_is_named_as_it_is` compares the engine's name in the window with the version in `Cargo.lock`. It looked for two lines with a line feed between them, and Git on Windows checks that file out with CRLF. The product was right and the test was not. It reads both line endings now.
+
+On macOS the preview host and the WebView passed. The Rust tests were not run: GitHub never gave that job a machine. They are not verified there.
+
+Of the push runs, 53176215203 (`91c6945e`) had its macOS Rust job cancelled, and 53182222207 (`493efde8`) failed only because the macOS extension host job never got a machine. Neither had a failing test.
+
 ## P4E-062: Cron Studio {#p4e-062}
 
 2027-01-01. New bundled extension `sorite.cron`, off until switched on. Everything the package asks works in UTC. Time zones need a library, so the package file stays until the owner has answered.
@@ -1196,6 +1206,10 @@ Session 64. One question: which windows name an icon that the desktop does not k
 - In YAML, a schedule over several lines, with escapes or with `{{ }}` is left out.
 - A crontab is known by its name only. The crontabs of `/etc` with a user's name before the command show that name as part of the command.
 - The frozen WebView does not have the window.
+
+### Continuous integration {#p4e-062-ci}
+
+The extended run 53182265350 covers it: see [P4E-009](#p4e-009-ci). Its tests passed on Linux and Windows; on macOS they were not run.
 
 ## P4E-051: Smart Paste {#p4e-051}
 
@@ -1309,3 +1323,45 @@ Session 66. One question: where does Sorite show the person the folder of a file
 - In a folder that holds Sorite's own settings, such as the home folder, scratches are files of that folder.
 - Scratches are not encrypted.
 - The frozen WebView does not have the window.
+
+## P4E-043: Clipboard History {#p4e-043}
+
+2027-01-01. New bundled extension `sorite.clipboard-history`, off until switched on, as the package asks. Complete.
+
+### In short {#p4e-043-summary}
+
+- **Paste from History…** lists what was copied or cut in Sorite's editors, finds it by its text and pastes it again. [Guide](../guides/clipboard-history.md).
+- **In memory only**, at most 50 texts and 4 MiB. Nothing watches the system's clipboard.
+- **Texts that look like secrets are not kept**, nor those from files that hold some or that the person names.
+
+### What was asked and what shows it {#p4e-043-evidence}
+
+| Asked | Shown by |
+|---|---|
+| A bounded list, nothing twice, pinned texts | `the_newest_is_first_and_nothing_is_there_twice`, `the_oldest_go_and_the_pinned_stay`, `its_memory_has_a_bound_also_when_all_is_pinned` |
+| No capture of secrets, exclusions | `secrets_are_not_kept` |
+| Nothing written down; off forgets it | `nothing_is_written_down_and_off_forgets_it` looks for the text in every file after the end of the session |
+| Search, preview, hidden texts, clearing, one undo, names for a screen reader | `a_text_copied_before_is_pasted_again` |
+
+Large or other contents: an editor copies only text. A text of more than 256 KiB is copied as always and not listed.
+
+### Cost {#p4e-043-cost}
+
+Development build, Linux, one machine, one run (`what_it_costs`): keeping a copy takes 0.1 ms for a line, 5.5 ms for 64 KiB and 22 ms for 256 KiB, nearly all of it to look for secrets. A limit of 1 MiB took 84 ms in the window's own thread, so the limit is 256 KiB. Off: one comparison for each copy. No timer, no program, no new dependency and no new crate. The memory and start of the whole program were not measured apart.
+
+### Sorite's own CLI {#p4e-043-cli}
+
+Session 67. One question: how many places put a text on the clipboard, and which of them are editors? Three searches, 0.5 s, 3 KiB, no language server. 21 places, one of them the editor: both its keys and its menu go through it, so one line there is enough and the terminal is never read. What helped: the whole list at once. What was in the way: one file over 256 KiB was not searched, which the answer said; it holds tests.
+
+### Decided on the way {#p4e-043-decided}
+
+- **Left out, not masked.** The package called detection advisory. A list that shows a masked secret still holds it, so it is not kept at all.
+- **The same rules as for AI.** What counts as a secret or its file is decided by the code that guards model context and logs, not by a second list.
+- **A dialog, no window.** It is needed for a moment and has no state worth a place on screen.
+
+### Limits {#p4e-043-limits}
+
+- Keeping the list after a restart, and copies from other programs, are not part of the approved plan and were not made.
+- A secret of an unknown form is kept in memory until it is removed or the program ends.
+- A whole line that was copied without a selection is pasted at the caret, not above the line.
+- The frozen WebView does not have the dialog.

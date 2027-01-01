@@ -682,7 +682,8 @@ mod tests {
 
     #[test]
     fn the_engine_is_named_as_it_is() {
-        let lock = include_str!("../../../../Cargo.lock");
+        // Git on Windows may check it out with CRLF.
+        let lock = include_str!("../../../../Cargo.lock").replace('\r', "");
         let (major_minor, _) = lock
             .split_once("name = \"regex\"\nversion = \"")
             .and_then(|(_, rest)| rest.split_once('"'))

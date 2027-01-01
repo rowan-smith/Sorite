@@ -113,17 +113,17 @@ pub use session::{
 pub use session::{ToolchainReach, ToolchainUse, tables};
 pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
-    architecture, bookmarks, change_impact, coverage, credentials, data_tools, debug, dependencies,
-    documentation, extension_data, extension_diagnostics, extension_disable, extension_packages,
-    extension_scopes, extension_suggestions, extension_surfaces, feature_owners, fileops,
-    frameworks, guidance, history, history_context, hosting, http_client, inspection_registry,
-    markers, package_ops, pictures, prediction, prediction_insight, profiling, project_model,
-    project_requirements, project_setup, project_templates, queries, recent_projects, recovery,
-    refactoring, regex_play, replica, requirements, resource_monitor, resources, roots, schedules,
-    scratchpads, search, search_targets, semantics, services, settings_catalogue,
-    settings_transfer, smart_paste, structural_search, symbols, tasks, templates, terminals,
-    test_explorer, tool_discovery, toolchain_install, transaction, transaction_save, unused_code,
-    vcs, watch, workspace_analysis, workspace_session,
+    architecture, bookmarks, change_impact, clipboard_history, coverage, credentials, data_tools,
+    debug, dependencies, documentation, extension_data, extension_diagnostics, extension_disable,
+    extension_packages, extension_scopes, extension_suggestions, extension_surfaces,
+    feature_owners, fileops, frameworks, guidance, history, history_context, hosting, http_client,
+    inspection_registry, markers, package_ops, pictures, prediction, prediction_insight, profiling,
+    project_model, project_requirements, project_setup, project_templates, queries,
+    recent_projects, recovery, refactoring, regex_play, replica, requirements, resource_monitor,
+    resources, roots, schedules, scratchpads, search, search_targets, semantics, services,
+    settings_catalogue, settings_transfer, smart_paste, structural_search, symbols, tasks,
+    templates, terminals, test_explorer, tool_discovery, toolchain_install, transaction,
+    transaction_save, unused_code, vcs, watch, workspace_analysis, workspace_session,
 };
 
 pub use ide_ai as ai;

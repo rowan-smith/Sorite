@@ -69,6 +69,8 @@ enum Dialog {
         input: String,
         problem: Option<String>,
     },
+    /// Paste from History: the filter of the texts.
+    ClipboardHistory(Picker),
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
     OpenFolder {
@@ -1507,6 +1509,7 @@ impl SoriteApp {
             || self.run_regex_play_command(id)
             || self.run_cron_studio_command(id)
             || self.run_smart_paste_command(id)
+            || self.run_clipboard_history_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
             || self.run_scratchpads_command(id)
@@ -3713,6 +3716,9 @@ impl SoriteApp {
             } => {
                 next = self.rename_scratch_dialog(ctx, modal, path, input, problem);
             }
+            Dialog::ClipboardHistory(picker) => {
+                next = self.clipboard_history_dialog(ctx, modal, picker);
+            }
             Dialog::Paste(ways, picker) => {
                 next = self.paste_dialog(ctx, modal, ways, picker);
             }
@@ -5374,6 +5380,8 @@ mod ai_ui;
 mod ai_workbench_ui;
 #[path = "bookmarks_ui.rs"]
 mod bookmarks_ui;
+#[path = "clipboard_history_ui.rs"]
+mod clipboard_history_ui;
 #[path = "cron_studio_ui.rs"]
 mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]

@@ -528,6 +528,32 @@
     "type": "boolean"
   },
   {
+    "default": false,
+    "description": "The list shows the file and length of each text, and the text only while you hold Alt.",
+    "extension": "sorite.clipboard-history",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.clipboard-history\".hide",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Hide the texts",
+    "type": "boolean"
+  },
+  {
+    "default": [],
+    "description": "Copies from these files are not listed, such as *.sqlite or docs/internal. Files that usually hold secrets, such as .env, are always left out.",
+    "extension": "sorite.clipboard-history",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.clipboard-history\".leave_out",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Files that are left out",
+    "type": "list"
+  },
+  {
     "default": true,
     "description": "Such as red or rebeccapurple.",
     "extension": "sorite.colour-preview",

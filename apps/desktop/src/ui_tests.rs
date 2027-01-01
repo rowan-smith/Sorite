@@ -7879,3 +7879,74 @@ fn a_scratch_is_made_listed_renamed_and_brought_back() {
     assert!(!h.state().ide.has_unsaved_documents());
     assert_eq!(fs::read_to_string(path).unwrap(), "# 42");
 }
+
+#[test]
+fn a_text_copied_before_is_pasted_again() {
+    use ide_core::clipboard_history as core;
+    use ide_core::text::Selection;
+    let f = fixture();
+    let main = f.root.join("src/main.rs");
+    fs::write(&main, "first\nsecond\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, true).unwrap();
+    h.state_mut().open_path_for_test(&main);
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    for (anchor, head) in [(0, 5), (6, 12)] {
+        let ide = &mut h.state_mut().ide;
+        ide.set_selection(doc, Selection { anchor, head });
+        frames(&mut h, 2);
+        h.state_mut().run_command("edit.copy", &ctx);
+        frames(&mut h, 2);
+    }
+    let texts: Vec<_> = h.state().ide.clips().map(|c| c.text.to_string()).collect();
+    assert_eq!(texts, ["second", "first"]);
+
+    h.state_mut()
+        .ide
+        .set_selection(doc, Selection { anchor: 0, head: 0 });
+    h.state_mut().run_command(core::PASTE, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("second · main.rs");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    h.event(egui::Event::Text("fir".into()));
+    frames(&mut h, 2);
+    assert!(h.query_by_label("second · main.rs").is_none());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+    frames(&mut h, 2);
+    h.get_by_label("Pinned · first · main.rs");
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 4);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(active_text(h.state()), "firstfirst\nsecond\n");
+    h.state_mut().ide.undo(doc);
+    assert_eq!(active_text(h.state()), "first\nsecond\n", "one step");
+
+    // Hidden texts, then one removed and all of them.
+    let on = ide_core::extensions::settings::SettingData::Bool(true);
+    let layer = ide_core::extensions::settings::SettingLayer::User;
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_setting(core::EXTENSION, "hide", layer, on)
+        .unwrap();
+    h.state_mut().run_command(core::PASTE, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("6 characters · main.rs");
+    h.get_by_label("Hold Alt to see the text.");
+    h.get_by_label("Remove").click();
+    // The dialog is smaller now, and is put in the middle again.
+    frames(&mut h, 4);
+    assert_eq!(h.state().ide.clips().len(), 1);
+    h.get_by_label("Clear All").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.clips().len(), 0);
+    h.get_by_label_contains("Nothing yet.");
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+}

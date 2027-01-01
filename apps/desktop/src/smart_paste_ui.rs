@@ -78,7 +78,7 @@ impl SoriteApp {
                 for note in &way.notes {
                     said(ui, c.warning, note);
                 }
-                look(ui, &ways.before, way);
+                look(ui, &ways.before, way.text());
             }
         });
         match picked {
@@ -100,8 +100,8 @@ impl SoriteApp {
     }
 }
 
-/// The beginning of what the first caret gets.
-fn look(ui: &mut egui::Ui, before: &str, way: &Way) {
+/// The beginning of a text that can be pasted, after `before`.
+pub(super) fn look(ui: &mut egui::Ui, before: &str, text: &str) {
     let c = style::colors(ui.ctx());
     egui::ScrollArea::both()
         .id_salt("paste-look")
@@ -109,7 +109,7 @@ fn look(ui: &mut egui::Ui, before: &str, way: &Way) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let mut lines = way.text().split('\n');
+            let mut lines = text.split('\n');
             for (number, line) in lines.by_ref().take(MAX_LINES).enumerate() {
                 let before = if number == 0 { before } else { "" };
                 let short: String = line.chars().take(MAX_CHARS).collect();

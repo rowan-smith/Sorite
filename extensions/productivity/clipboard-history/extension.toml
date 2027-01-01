@@ -1,0 +1,39 @@
+# Bundled and off until it is switched on. What was copied in an editor of
+# Sorite, to paste it again. The list is the core's, in memory only, and there
+# while this is on. Nothing watches the system's clipboard. Data only: no code
+# runs from this file.
+manifest_version = 5
+id = "sorite.clipboard-history"
+name = "Clipboard History"
+version = "0.1.0"
+publisher = "sorite"
+description = "Pastes again what you copied before. Only copies made in Sorite's editors, in memory only, without texts that look like secrets."
+categories = ["productivity"]
+tags = ["clipboard", "copy", "paste", "history"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.settings]]
+id = "hide"
+title = "Hide the texts"
+description = "The list shows the file and length of each text, and the text only while you hold Alt."
+order = 1
+scopes = ["workspace"]
+value = { bool = { default = false } }
+
+[[contributes.settings]]
+id = "leave_out"
+title = "Files that are left out"
+description = "Copies from these files are not listed, such as *.sqlite or docs/internal. Files that usually hold secrets, such as .env, are always left out."
+order = 2
+scopes = ["workspace"]
+value = { list = { default = [], max_items = 50, max_length = 200 } }

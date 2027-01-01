@@ -2234,6 +2234,7 @@ pub fn show(
         let (clip, _) = view.copy(&src!());
         shared.linewise_clip = clip.linewise.then(|| clip.text.clone());
         ctx.copy_text(crate::clipboard::to_system(&clip.text));
+        ide.copied(id, &clip.text);
         if cut && let Some(intent) = view.cut(shared, &src!()) {
             doc::apply(ide, id, &mut view, intent);
             view.reveal(shared, &src!());
