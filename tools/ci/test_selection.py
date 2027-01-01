@@ -399,6 +399,21 @@ class Ranges(unittest.TestCase):
         self.assertIsInstance(files, list)
 
 
+class Room(unittest.TestCase):
+    def test_programs_already_run_make_way_only_when_the_disk_is_filling(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deps = Path(folder)
+            names = ["suite-1", "suite-2.exe", "suite-2.pdb", "libcore-1.rlib", "macro-1.so", "suite-1.d"]
+            for name in [*names, "small"]:
+                with open(deps / name, "wb") as f:
+                    f.truncate(1000 if name == "small" else 11_000_000)
+            self.assertEqual(ci.make_room(deps, room=0), 0)
+            self.assertEqual(ci.make_room(deps, room=1 << 62), 3)
+            left = sorted(f.name for f in deps.iterdir())
+            self.assertEqual(left, ["libcore-1.rlib", "macro-1.so", "small", "suite-1.d"])
+            self.assertEqual(ci.make_room(deps / "missing", room=1 << 62), 0)
+
+
 class Tiers(unittest.TestCase):
     def test_repository_targets_are_all_classified(self):
         tiers = ci.load_tiers(WS)

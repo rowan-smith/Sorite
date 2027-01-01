@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -526,6 +527,29 @@ def write_outputs(result: dict, path: str) -> None:
             out.write(f"{key}={text}\n")
 
 
+# Below this much free space the test programs that were run make way.
+ROOM = 15 * 1000**3
+
+
+def make_room(deps: Path, room: int = ROOM) -> int:
+    """Delete test programs already run when the disk is getting full, and
+    say how many. A command that needs one again links it again. Extended
+    53106713888 filled the disk while it linked its last test program, after
+    every test had passed."""
+    if not deps.is_dir() or shutil.disk_usage(deps).free >= room:
+        return 0
+    old = [
+        f
+        for f in deps.iterdir()
+        if f.suffix in ("", ".exe", ".pdb") and f.is_file() and f.stat().st_size > 10_000_000
+    ]
+    for f in old:
+        f.unlink()
+    free = shutil.disk_usage(deps).free // 1000**3
+    print(f"made room: {len(old)} test programs deleted, {free} GB free", flush=True)
+    return len(old)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -565,6 +589,8 @@ def main(argv: list[str]) -> int:
         for cmd in commands:
             print("+ " + " ".join(cmd), flush=True)
             if not args.dry_run:
+                if os.environ.get("CI"):
+                    make_room(ROOT / "target/debug/deps")
                 subprocess.run(cmd, cwd=ROOT, check=True)
         if not commands:
             print("no tests selected")
