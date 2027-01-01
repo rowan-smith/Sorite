@@ -730,6 +730,8 @@ mod tests {
 
     #[test]
     fn a_drawing_that_does_not_end_costs_its_pack_not_the_others() {
+        // Longer than anything here waits.
+        const LONG: Duration = Duration::from_secs(25);
         let dir = tempfile::tempdir().unwrap();
         // Packs 1 and 3 do not come back before the test ends; the files of
         // pack 2 are drawn.
@@ -747,14 +749,29 @@ mod tests {
                     rgba: vec![0; (side * side * 4) as usize],
                 })
             }),
-            Duration::from_millis(200),
+            LONG,
         );
+        // Nothing else can look stuck, however slow this machine is: the
+        // test says when too much time has passed for the drawing of `pack`.
+        let too_long = |pack: u32| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(d) = i.state().drawing.as_mut().filter(|d| d.pack == pack) {
+                    d.since = d.since.checked_sub(LONG * WAITING).unwrap();
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{i:?}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
         let packs = || {
             [1, 2, 3]
                 .map(|n| test_pack(&dir.path().join(n.to_string()), n, 2))
                 .to_vec()
         };
         i.publish(packs());
+        i.get(asset(1, 0), 16, Variant::Dark);
+        too_long(1);
         assert!(matches!(settled(&i, asset(1, 0), 16), IconImage::Failed));
         assert_eq!(i.take_notices().len(), 1);
         // Its other icons are not tried either; another pack goes on, on a
@@ -764,6 +781,8 @@ mod tests {
         assert_eq!(i.state().threads_started, 2);
         // The second time there is no third thread, and what was drawn
         // stays.
+        i.get(asset(3, 0), 16, Variant::Dark);
+        too_long(3);
         assert!(matches!(settled(&i, asset(3, 0), 16), IconImage::Failed));
         assert_eq!(i.take_notices().len(), 1);
         assert!(matches!(settled(&i, asset(2, 1), 16), IconImage::Failed));

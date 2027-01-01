@@ -723,6 +723,46 @@ fn files_read_right_after_a_change_are_confirmed_together() {
     assert_eq!((second.count(), s.confirmations), (0, 0), "{s:?}");
 }
 
+/// Times of files are compared in whole seconds. Files on both sides of a
+/// second had their second look when it was too early for the later ones,
+/// which then waited for a third (extended run 53134238601 on Windows).
+#[test]
+fn files_on_both_sides_of_a_second_are_confirmed_together() {
+    let mut f = fixture(0);
+    let into_the_second = || {
+        let now = std::time::SystemTime::now();
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_millis()
+    };
+    while !(900..950).contains(&into_the_second()) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    write(&f.root, "before.txt", "a\n");
+    // The times of files may be some milliseconds behind the clock.
+    while !(20..500).contains(&into_the_second()) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    write(&f.root, "after.txt", "b\n");
+    f.ide.open_workspace(&f.root).unwrap();
+    until(&mut f.ide, "the second look", |ide| {
+        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0)
+    });
+    f.ide.shutdown();
+    // One that was left would be confirmed at once by then.
+    std::thread::sleep(Duration::from_secs(1));
+    let base = f.root.parent().unwrap().to_path_buf();
+    f.ide = Ide::new(IdeOptions::new(ConfigPaths::at(
+        f.dir.path().join("unused"),
+    )));
+    let second = LineCounter::new();
+    let mut ide = ide_with(&base, &second);
+    ide.open_workspace(&f.root).unwrap();
+    until(&mut ide, "indexing", idle);
+    let s = status(&ide).unwrap();
+    assert_eq!((second.count(), s.confirmations), (0, 0), "{s:?}");
+}
+
 /// Bounded stress: files change from another thread while the
 /// coordinator runs with several workers; once the writer stops and a
 /// rescan finishes, the index equals the disk. The seed is fixed.

@@ -44,6 +44,10 @@ pub const FILES_FAMILY: FamilySpec = FamilySpec {
 /// within the same modification time; its stamp is not trusted to prove
 /// it unchanged (the "racy" case), and it is indexed again.
 const RACY: Duration = Duration::from_secs(2);
+/// Later than [`RACY`] that freshly changed files are looked at again:
+/// [`racy`] compares whole seconds, so a file changed early in a second is
+/// racy for nearly one second more.
+const WHOLE_SECOND: Duration = Duration::from_millis(1100);
 
 /// Racy files remembered for confirmation at most.
 const MAX_RACY_FILES: usize = 10_000;
@@ -886,10 +890,7 @@ impl Coordinator {
                 let due = self
                     .racy_since
                     .filter(|_| !self.racy_files.is_empty())
-                    .map(|t| {
-                        (t + RACY + Duration::from_millis(100))
-                            .saturating_duration_since(Instant::now())
-                    });
+                    .map(|t| (t + RACY + WHOLE_SECOND).saturating_duration_since(Instant::now()));
                 let got = match due {
                     None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(d) => self.rx.recv_timeout(d),

@@ -591,6 +591,11 @@ Question, for the TODO Explorer that comes next: what does Sorite already have f
 
 The push run [53134025335](https://github.com/rowan-smith/Sorite/actions/runs/53134025335) on `0f8800a6` failed in one test on Linux, `the_foundations_cost_nothing_until_used_and_leave_nothing_behind`: it found a thread `index-store` in a window where nothing was used. The cause is a race in the test, not Indent Guides and not a worker that stays. That thread opens the index on disk once and ends; the test looked after a fixed 300 ms. With each write to the disk held up by 250 ms the old test fails 5 times in 5, with the same message. The test now waits until that one errand has ended, at most 10 s, and its list of allowed threads is the same as before. With the same slow disk it passes.
 
+The extended run [53134238601](https://github.com/rowan-smith/Sorite/actions/runs/53134238601) on `0f8800a6` passed on Linux and macOS. On Windows two tests failed, neither about Indent Guides:
+
+- **`files_read_right_after_a_change_are_confirmed_together`: a small defect in the index.** A file read within two seconds of a change is looked at once more later. Times are compared in whole seconds, but the second look came after 2.1 s. So when files were written on both sides of a full second, the later ones were looked at too early and needed a third look. Nothing wrong was ever shown; it cost one more write. The second look now comes after 3.1 s. `files_on_both_sides_of_a_second_are_confirmed_together` failed in the same way before, on Linux too.
+- **`a_drawing_that_does_not_end_costs_its_pack_not_the_others`: the test.** It took 200 ms for "too long". Linux counts the time a thread worked, Windows and macOS only the time that passed, so a pause of the machine was enough to condemn a good icon pack. The test now says itself when the time is over, and the two drawings that end cannot be late. In the product the limit is 2 s and unchanged. Without a count of the work, a pause of 2 s in the middle of a drawing can still set an icon pack aside until Sorite starts again on Windows and macOS.
+
 ### Limits {#p4e-033-limits}
 
 - Languages without a grammar in Sorite have the active scope from their indentation, as before.
