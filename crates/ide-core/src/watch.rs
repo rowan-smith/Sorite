@@ -445,6 +445,8 @@ impl Ide {
         self.toolchains_active().len().hash(&mut h);
         self.project_model_watched_inputs().0.hash(&mut h);
         self.guidance_scan_shown().hash(&mut h);
+        let pictures = self.pictures.folders();
+        pictures.hash(&mut h);
         let inputs = h.finish();
         if inputs != self.watch.inputs {
             self.watch.inputs = inputs;
@@ -581,6 +583,8 @@ impl Ide {
         wanted.extend(self.services_watch_folders().into_iter().map(|d| (d, true)));
         // Agent files, while their page is open (bounded by the scan).
         wanted.extend(self.guidance_watch_folders().map(|d| (d.clone(), true)));
+        // The SVG files that the lines on the screen name (P4E-032).
+        wanted.extend(self.pictures.folders().into_iter().map(|d| (d, true)));
         wanted
     }
 
@@ -755,6 +759,7 @@ impl Ide {
         self.agents_disk_changed(&changed, rescan);
         self.toolchains_paths_changed(&changed);
         self.requirements_paths_changed(&changed);
+        self.pictures.changed(&changed, rescan);
         self.run_configs_paths_changed(&changed, rescan);
         self.inspection_paths_changed(&changed, rescan);
         self.architecture_paths_changed(&changed, rescan);

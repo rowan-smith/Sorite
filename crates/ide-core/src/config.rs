@@ -1381,6 +1381,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.rainbow-indents",
     "sorite.error-lens",
     "sorite.git-lens",
+    "sorite.icon-preview",
     "sorite.dependency-version-lens",
     "sorite.colour-preview",
     "sorite.literal-hints",

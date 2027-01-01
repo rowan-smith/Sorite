@@ -3974,6 +3974,69 @@ fn colours_change(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/colours-change", theme);
 }
 
+/// The shop's bar: icons from files and one written in place.
+const SHOP_BAR: &str = "\
+<!doctype html>
+<title>Shop</title>
+<style>
+  .fresh { background-image: url(icons/leaf.svg); }
+</style>
+<nav>
+  <img src=\"icons/basket.svg\" alt=\"Basket\">
+  <img src=\"icons/heart.svg\" alt=\"Saved\">
+  <svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\">
+    <circle cx=\"11\" cy=\"11\" r=\"7\" />
+    <path d=\"M16 16l5 5\" stroke-linecap=\"round\" />
+  </svg>
+  <a class=\"fresh\" href=\"/fresh\">Fresh</a>
+</nav>
+";
+
+fn shop_bar(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let svg = |body: &str| {
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">{body}</svg>\n")
+    };
+    let ws = themed(theme)
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.icon-preview\"]\n"
+        ))
+        .file("bar.html", SHOP_BAR)
+        .file(
+            "icons/basket.svg",
+            &svg("<path fill=\"#d98324\" d=\"M2 10h20l-3 11H5z\"/><path fill=\"none\" stroke=\"#8a4f14\" stroke-width=\"2\" d=\"M7 10l4-7M17 10l-4-7\"/>"),
+        )
+        .file(
+            "icons/heart.svg",
+            &svg("<path fill=\"#e5484d\" d=\"M12 21C5 16 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 8-10 13z\"/>"),
+        )
+        .file(
+            "icons/leaf.svg",
+            &svg("<path fill=\"#3a9d5d\" d=\"M3 21C3 9 10 3 21 3c0 11-6 18-18 18z\"/><path stroke=\"#1f6b3b\" stroke-width=\"2\" d=\"M3 21L14 10\"/>"),
+        );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("bar.html"));
+    wait_until(&mut h, "the icons", |app| app.editor.pictures.len() == 4);
+    settle(&mut h);
+    (ws, h)
+}
+
+fn icons(theme: &str) {
+    let (_ws, mut h) = shop_bar(theme);
+    shoot(&mut h, "guides/editor-appearance/icons", theme);
+}
+
+/// The first icon, larger, with what is known of it.
+fn icons_larger(theme: &str) {
+    let (_ws, mut h) = shop_bar(theme);
+    caret_on(&mut h, 7, "icons");
+    command(&mut h, "editor.pictureAtCaret");
+    wait_until(&mut h, "the large icon", |app| {
+        app.editor.pictures.len() == 5
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/icons-larger", theme);
+}
+
 /// A client of the shop's price service, with hints after its numbers.
 const PRICE_CLIENT: &str = "\
 //! Asks the price service and keeps its answers.
@@ -5625,6 +5688,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         colours_change,
         BOTH,
     ),
+    ("guides/editor-appearance/icons", icons, BOTH),
+    ("guides/editor-appearance/icons-larger", icons_larger, BOTH),
     ("guides/editor-appearance/numbers", numbers, BOTH),
     (
         "guides/editor-appearance/numbers-explain",

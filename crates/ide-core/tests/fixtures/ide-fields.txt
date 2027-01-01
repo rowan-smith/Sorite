@@ -189,3 +189,7 @@ mcp_inspection
 # A Subsystem (DS-002, ADR 0067): service connections, what was read of
 # their resources, and the operations on them.
 service_connections
+# Own state of Icon Preview (P4E-032): the drawn icons in view, with their
+# limits. Its jobs report to it alone, and it is emptied when the extension
+# goes off. It reads no other feature's state.
+pictures

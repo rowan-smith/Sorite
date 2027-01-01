@@ -139,6 +139,9 @@ pub mod analysis;
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
+#[path = "pictures.rs"]
+pub mod pictures;
+
 #[path = "requirements.rs"]
 pub mod requirements;
 
@@ -262,6 +265,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/error-lens/extension.toml"),
     include_str!("../../../extensions/version-control/git-lens/extension.toml"),
     include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
+    include_str!("../../../extensions/editor/icon-preview/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -616,6 +620,7 @@ enum PendingJob {
     ExtensionPackage,
     /// The mapping file of a chosen icon pack, by id (P4-035).
     IconPack(String),
+    Picture,
     /// A journalled save of a transaction (or the resolution of an
     /// interrupted one).
     SaveSet(transaction_save::SavePending),
@@ -640,6 +645,7 @@ impl PendingJob {
             | PendingJob::Resources { .. }
             | PendingJob::ExtensionPackage
             | PendingJob::IconPack(_)
+            | PendingJob::Picture
             | PendingJob::SaveSet(_) => None,
         }
     }
@@ -785,6 +791,7 @@ pub struct Ide {
     pub(crate) appearance: crate::appearance::Appearance,
     /// Icons of contributed packs, drawn on a thread of their own.
     icon_images: Arc<crate::icon_images::IconImages>,
+    pictures: pictures::Pictures,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -1139,6 +1146,7 @@ impl Ide {
             subjects: crate::subjects::Subjects::default(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
+            pictures: pictures::Pictures::new(Arc::clone(&waker)),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
                 &base_languages,
@@ -1940,6 +1948,7 @@ impl Ide {
         }
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
+        self.pictures.closed(id);
         self.decorations.document_closed(id.0);
         self.debug_document_touched();
         if !doc.diagnostics.is_empty() || self.semantic.diagnostics.has_files() {
@@ -3636,6 +3645,7 @@ impl Ide {
         #[cfg(feature = "extension-modules")]
         self.extension_modules_tick(now);
         self.icon_packs_tick();
+        self.pictures_tick();
         self.extension_suggestions_tick();
         self.agent_cleanup_tick(now);
         self.flush_structured();
@@ -4108,6 +4118,10 @@ impl Ide {
                 }
                 (PendingJob::ExtensionPackage, outcome) => {
                     self.finish_extension_package(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Picture, outcome) => {
+                    self.finish_picture(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::IconPack(id), outcome) => {
@@ -5495,6 +5509,10 @@ impl Ide {
         if self.decorations.bind(&computed) {
             if !self.decorations.reads_requirements() {
                 self.dependencies.drop_lens();
+            }
+            if !self.decorations.reads_pictures() {
+                self.pictures.clear();
+                self.icon_images.drop_texts();
             }
             self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
         }

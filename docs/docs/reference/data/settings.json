@@ -778,6 +778,53 @@
   },
   {
     "default": true,
+    "description": "In quotes, url(…), Markdown links and attributes, when there is such a file in the folder.",
+    "extension": "sorite.icon-preview",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.icon-preview\".files",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Show SVG files that a line names",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "An <svg> element in HTML, Markdown, JSX and component files.",
+    "extension": "sorite.icon-preview",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.icon-preview\".markup",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Show SVG that a file writes",
+    "type": "boolean"
+  },
+  {
+    "default": "text",
+    "description": "Beside the text that names them, beside the line number (the first of a line), or both.",
+    "extension": "sorite.icon-preview",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.icon-preview\".place",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Where icons are shown",
+    "type": "enum",
+    "values": [
+      "text",
+      "gutter",
+      "both"
+    ]
+  },
+  {
+    "default": true,
     "description": "A length of time in larger units, such as 1 min 30 s.",
     "extension": "sorite.literal-hints",
     "extensionEnabledByDefault": false,

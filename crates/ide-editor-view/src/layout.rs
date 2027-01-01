@@ -503,6 +503,13 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Sides of a picture in the text, where it has room of three columns,
+    /// and beside the line number, in pixels.
+    pub fn picture_sides(&self) -> [u32; 2] {
+        let row = self.style.row_h * 0.9;
+        [self.char_w * 2.5, self.char_w * 1.5].map(|room| row.min(room).round() as u32)
+    }
+
     pub fn new(style: Style, colors: Colors) -> Self {
         let mut shared = Self {
             style,

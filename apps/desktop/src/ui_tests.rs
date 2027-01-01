@@ -4622,6 +4622,9 @@ mod test_explorer;
 #[path = "dependencies_tests.rs"]
 mod dependencies;
 
+#[path = "picture_tests.rs"]
+mod picture;
+
 #[path = "profiler_tests.rs"]
 mod profiler;
 
@@ -4682,6 +4685,7 @@ fn views_reach_files_only_through_the_core() {
         "resources_tests.rs",
         "test_explorer_tests.rs",
         "dependencies_tests.rs",
+        "picture_tests.rs",
         "profiler_tests.rs",
         "elsewhere_tests.rs",
         "http_tests.rs",

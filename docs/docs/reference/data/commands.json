@@ -917,6 +917,16 @@
     ]
   },
   {
+    "category": "Editor",
+    "id": "editor.pictureAtCaret",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Icon at Caret",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "Language",
     "id": "editor.showHover",
     "shortcut": {

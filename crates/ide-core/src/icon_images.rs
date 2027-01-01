@@ -13,7 +13,9 @@
 //!   thrown away.
 //! - Everything kept is bounded, and pixels are found by the content of
 //!   the file, so nothing of an earlier pack can be shown for another.
-//! - No pack chosen, no thread, no memory.
+//! - No pack chosen and no picture of a document shown (P4E-032), no
+//!   thread, no memory. Those pictures go the same way, as one more pack
+//!   that has no folder.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -60,11 +62,46 @@ type Key = (Digest, u32);
 /// Checks the bytes of a file and draws them at a size.
 type Draw = dyn Fn(&[u8], u32) -> Result<Raster, String> + Send + Sync;
 
+/// The pictures of documents, where packs have their serial.
+const DOCUMENTS: u32 = u32::MAX;
+
+/// Where the text of a drawing comes from.
+#[derive(Debug, Clone)]
+enum Source {
+    Pack {
+        pack: Arc<LoadedPack>,
+        asset: PackAsset,
+        variant: Variant,
+    },
+    Text(Arc<[u8]>),
+}
+
+impl Source {
+    fn serial(&self) -> u32 {
+        match self {
+            Source::Pack { asset, .. } => asset.pack,
+            Source::Text(_) => DOCUMENTS,
+        }
+    }
+
+    fn read(&self) -> Result<Vec<u8>, String> {
+        match self {
+            Source::Pack {
+                pack,
+                asset,
+                variant,
+            } => pack
+                .file(*asset, *variant)
+                .ok_or_else(|| "not in the pack".to_owned())
+                .and_then(|file| file.read(&pack.folder)),
+            Source::Text(text) => Ok(text.to_vec()),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Request {
-    pack: Arc<LoadedPack>,
-    asset: PackAsset,
-    variant: Variant,
+    source: Source,
     key: Key,
     /// The frame that last asked.
     frame: u64,
@@ -98,7 +135,8 @@ struct State {
     drawing: Option<Drawing>,
     images: HashMap<Key, Kept>,
     bytes: usize,
-    failed: HashSet<Digest>,
+    /// And why.
+    failed: HashMap<Digest, String>,
     failed_order: VecDeque<Digest>,
     slow: HashSet<Digest>,
     /// Loads of packs set aside.
@@ -188,7 +226,8 @@ impl IconImages {
         s.failed_order.clear();
         s.slow.clear();
         s.problems.clear();
-        s.degraded.retain(|d| packs.iter().any(|p| p.serial == *d));
+        s.degraded
+            .retain(|d| *d == DOCUMENTS || packs.iter().any(|p| p.serial == *d));
         s.packs = packs;
         drop(s);
         // An idle thread ends when there is no pack left.
@@ -220,12 +259,51 @@ impl IconImages {
             return IconImage::Failed;
         };
         let key = (file.sha256, side);
+        let source = Source::Pack {
+            pack,
+            asset,
+            variant,
+        };
+        self.ask(s, key, source)
+    }
+
+    /// The same for the text of a picture in a document, by its digest.
+    pub(crate) fn get_text(
+        self: &Arc<Self>,
+        digest: Digest,
+        text: &Arc<[u8]>,
+        side: u32,
+    ) -> IconImage {
+        let mut s = self.state();
+        self.check_stuck(&mut s, Instant::now());
+        let key = (digest, side.clamp(1, MAX_PIXELS));
+        self.ask(s, key, Source::Text(Arc::clone(text)))
+    }
+
+    /// Why a text could not be drawn, when that is so.
+    pub(crate) fn refused(&self, digest: &Digest) -> Option<String> {
+        self.state().failed.get(digest).cloned()
+    }
+
+    /// Nothing shows pictures of documents any more: theirs go.
+    pub(crate) fn drop_texts(&self) {
+        let mut s = self.state();
+        s.pending.retain(|r| !matches!(r.source, Source::Text(_)));
+        if s.packs.is_empty() {
+            s.images.clear();
+            s.bytes = 0;
+            s.failed.clear();
+            s.failed_order.clear();
+        }
+    }
+
+    fn ask(self: &Arc<Self>, mut s: MutexGuard<'_, State>, key: Key, source: Source) -> IconImage {
         let frame = s.frame;
         if let Some(kept) = s.images.get_mut(&key) {
             kept.used = frame;
             return IconImage::Ready(kept.raster.clone());
         }
-        if s.degraded.contains(&asset.pack) || s.failed.contains(&key.0) {
+        if s.degraded.contains(&source.serial()) || s.failed.contains_key(&key.0) {
             return IconImage::Failed;
         }
         if s.drawing.is_some_and(|d| d.key == key) {
@@ -248,13 +326,7 @@ impl IconImages {
             }
         }
         s.new_in_frame += 1;
-        s.pending.push_back(Request {
-            pack,
-            asset,
-            variant,
-            key,
-            frame,
-        });
+        s.pending.push_back(Request { source, key, frame });
         self.start(&mut s);
         drop(s);
         self.work.notify_one();
@@ -290,15 +362,20 @@ impl IconImages {
         // It cannot be stopped; without the ticket its result is ignored.
         s.thread = None;
         s.degraded.insert(serial);
-        s.pending.retain(|r| r.asset.pack != serial);
+        s.pending.retain(|r| r.source.serial() != serial);
         s.notices.push(
-            "An icon of the chosen icon pack takes too long to draw. Sorite's own icons are shown for that pack until Sorite starts again."
-                .to_owned(),
+            if serial == DOCUMENTS {
+                "An SVG in a document takes too long to draw. Icon Preview draws none until Sorite starts again."
+            } else {
+                "An icon of the chosen icon pack takes too long to draw. Sorite's own icons are shown for that pack until Sorite starts again."
+            }
+            .to_owned(),
         );
         if std::mem::replace(&mut s.replaced, true) {
             // Twice: no contributed icons any more in this session.
             let all: Vec<u32> = s.packs.iter().map(|p| p.serial).collect();
             s.degraded.extend(all);
+            s.degraded.insert(DOCUMENTS);
             s.pending.clear();
         } else if !s.pending.is_empty() {
             self.start(s);
@@ -333,10 +410,8 @@ impl IconImages {
             };
             let clock = Clock::start();
             let result = request
-                .pack
-                .file(request.asset, request.variant)
-                .ok_or_else(|| "not in the pack".to_owned())
-                .and_then(|file| file.read(&request.pack.folder))
+                .source
+                .read()
                 .and_then(|bytes| (self.draw)(&bytes, request.key.1));
             let took = clock.elapsed();
             let mut s = self.state();
@@ -359,14 +434,14 @@ impl IconImages {
             if s.thread != Some(ticket) {
                 return None;
             }
-            if s.closed || s.packs.is_empty() {
+            if s.closed || s.packs.is_empty() && s.pending.is_empty() {
                 s.thread = None;
                 return None;
             }
             if let Some(request) = s.pending.pop_front() {
                 s.drawing = Some(Drawing {
                     key: request.key,
-                    pack: request.asset.pack,
+                    pack: request.source.serial(),
                     since: Instant::now(),
                     worker,
                     worked: worker.worked(),
@@ -476,7 +551,7 @@ impl State {
 
     fn fail(&mut self, request: &Request, why: &str) {
         let digest = request.key.0;
-        if !self.failed.insert(digest) {
+        if self.failed.insert(digest, why.to_owned()).is_some() {
             return;
         }
         self.failed_order.push_back(digest);
@@ -486,7 +561,12 @@ impl State {
             self.failed.remove(&oldest);
         }
         if self.problems.len() < MAX_PROBLEMS
-            && let Some(file) = request.pack.file(request.asset, request.variant)
+            && let Source::Pack {
+                pack,
+                asset,
+                variant,
+            } = &request.source
+            && let Some(file) = pack.file(*asset, *variant)
         {
             // The reason may name the file already.
             let text = if why.contains(&*file.path) {
@@ -494,7 +574,7 @@ impl State {
             } else {
                 format!("{}: {why}", file.path)
             };
-            self.problems.push((request.pack.folder.clone(), text));
+            self.problems.push((pack.folder.clone(), text));
         }
     }
 }
@@ -679,7 +759,12 @@ mod tests {
             assert!(i.stats().pending <= MAX_PENDING.min((usize::from(frame) + 1) * 32));
         }
         // The newest rows took the places of those that are gone.
-        let waiting: Vec<u16> = i.state().pending.iter().map(|r| r.asset.asset).collect();
+        let waiting: Vec<u16> = (i.state().pending.iter())
+            .filter_map(|r| match &r.source {
+                Source::Pack { asset, .. } => Some(asset.asset),
+                Source::Text(_) => None,
+            })
+            .collect();
         assert!(
             waiting.contains(&120) && waiting.contains(&151),
             "{waiting:?}"

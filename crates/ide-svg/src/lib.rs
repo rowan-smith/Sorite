@@ -15,6 +15,9 @@
 #![forbid(unsafe_code)]
 
 mod check;
+mod markup;
+
+pub use markup::element;
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, Node, Tree};
@@ -116,32 +119,90 @@ impl Raster {
         }
         self
     }
+
+    /// Whether everything drawn is black: an icon that leaves its colour to
+    /// what is around it, or says nothing about it.
+    pub fn is_black(&self) -> bool {
+        self.rgba
+            .chunks_exact(4)
+            .all(|pixel| pixel[..3].iter().all(|c| *c <= 8))
+    }
+}
+
+/// The bounded document that `bytes` are, not yet checked.
+fn document(bytes: &[u8]) -> Result<usvg::roxmltree::Document<'_>, Refusal> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Refusal::new(format!(
+            "larger than {} KiB",
+            MAX_BYTES / 1024
+        )));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Refusal::new("not UTF-8 text"))?;
+    usvg::roxmltree::Document::parse_with_options(
+        text,
+        usvg::roxmltree::ParsingOptions {
+            allow_dtd: false,
+            // Elements, and text and comments between them.
+            nodes_limit: MAX_ELEMENTS as u32 * 4,
+            ..usvg::roxmltree::ParsingOptions::default()
+        },
+    )
+    .map_err(|e| match e {
+        usvg::roxmltree::Error::DtdDetected => Refusal::new("has a document type"),
+        usvg::roxmltree::Error::NodesLimitReached => Refusal::new("has too many elements"),
+        _ => Refusal::new("not well-formed XML"),
+    })
+}
+
+/// What a checked icon is made of, for people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Described {
+    /// Its `viewBox`, or its size where it has none.
+    pub view: String,
+    /// The colours written in it, each once, in their order; at most
+    /// [`MAX_COLOURS`]. Black is left out where it is only the default.
+    pub colours: Vec<String>,
+}
+
+/// Most colours named by [`describe`].
+pub const MAX_COLOURS: usize = 8;
+
+/// Check `bytes` and say what is in them, without drawing.
+pub fn describe(bytes: &[u8]) -> Result<Described, Refusal> {
+    let document = document(bytes)?;
+    check::document(&document)?;
+    let root = document.root_element();
+    let view = match root.attribute("viewBox") {
+        Some(view) => view.split_whitespace().collect::<Vec<_>>().join(" "),
+        None => ["width", "height"]
+            .map(|side| root.attribute(side).unwrap_or("?").trim())
+            .join(" × "),
+    };
+    let mut colours: Vec<String> = Vec::new();
+    for node in document
+        .descendants()
+        .filter(usvg::roxmltree::Node::is_element)
+    {
+        for name in ["fill", "stroke", "stop-color", "color"] {
+            let Some(value) = node.attribute(name).map(str::trim) else {
+                continue;
+            };
+            let colour = !value.is_empty()
+                && value.len() <= 64
+                && !value.starts_with("url(")
+                && !matches!(value, "none" | "inherit" | "transparent");
+            if colour && colours.len() < MAX_COLOURS && !colours.iter().any(|c| c == value) {
+                colours.push(value.chars().filter(|c| !c.is_control()).collect());
+            }
+        }
+    }
+    Ok(Described { view, colours })
 }
 
 impl Icon {
     /// Check `bytes` and keep what is needed to draw them.
     pub fn parse(bytes: &[u8]) -> Result<Self, Refusal> {
-        if bytes.len() > MAX_BYTES {
-            return Err(Refusal::new(format!(
-                "larger than {} KiB",
-                MAX_BYTES / 1024
-            )));
-        }
-        let text = std::str::from_utf8(bytes).map_err(|_| Refusal::new("not UTF-8 text"))?;
-        let document = usvg::roxmltree::Document::parse_with_options(
-            text,
-            usvg::roxmltree::ParsingOptions {
-                allow_dtd: false,
-                // Elements, and text and comments between them.
-                nodes_limit: MAX_ELEMENTS as u32 * 4,
-                ..usvg::roxmltree::ParsingOptions::default()
-            },
-        )
-        .map_err(|e| match e {
-            usvg::roxmltree::Error::DtdDetected => Refusal::new("has a document type"),
-            usvg::roxmltree::Error::NodesLimitReached => Refusal::new("has too many elements"),
-            _ => Refusal::new("not well-formed XML"),
-        })?;
+        let document = document(bytes)?;
         let load = check::document(&document)?;
         let tree = Tree::from_xmltree(
             &document,

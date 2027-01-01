@@ -613,6 +613,11 @@ impl View {
         (col >= 0.0 && col < f32::from(self.mark_cols)).then_some(col as u8)
     }
 
+    /// The middle of a mark column, in view pixels.
+    pub fn mark_centre(&self, sh: &Shared, column: u8) -> f32 {
+        (sh.char_w * (f32::from(column) + 0.75)).round()
+    }
+
     /// Width of the gutter in view pixels, as of the last frame.
     pub fn gutter_width(&self) -> f32 {
         self.gutter

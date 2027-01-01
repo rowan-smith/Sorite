@@ -724,6 +724,10 @@ Session 57 was asked for this package before it began; what it answered and wher
 
 - Should Git Lens be on from the start? The plan proposed on, with the note in the line off. The note is what the extension is, so it is off as a whole for now.
 
+### CI {#p4e-034-ci}
+
+The push run [53145785097](https://github.com/rowan-smith/Sorite/actions/runs/53145785097) on `d53a7c64`: everything that ran passed on Linux, Windows and macOS, except the list of panels in the frozen WebView, the defect of [TODO Explorer's runs](#p4e-035-ci) whose correction came after this commit.
+
 ### Limits {#p4e-034-limits}
 
 - Only the line of the caret has a note. For every line there is the column, **Toggle Line Annotations (Blame)**. The column still names the author of the oldest commit in a shallow copy.
@@ -785,3 +789,56 @@ Session 58. Two questions. Who else plans a change by a package's bare name, as 
 - Newer versions and advisories exist only where the package manager can say so: [what each ecosystem does](../architecture/package-operations.md#what-each-ecosystem-does). Go has no dependency support in Sorite yet.
 - Gradle, vcpkg and requirements files use the same path, but the test of all ecosystems does not include them.
 - The frozen WebView does not show the notes.
+
+## P4E-032: Icon Preview {#p4e-032}
+
+2027-01-01. Done. A new extension, `sorite.icon-preview`, off until the owner decides.
+
+### In short {#p4e-032-summary}
+
+- **The SVG that a line names or writes is drawn beside it**: files beside the open one, those a web project serves, those of installed packages, and `<svg>` elements in pages and components. [Guide](../guides/editor-appearance.md#icon-preview).
+- **A click, or Show Icon at Caret, shows it larger** on a light and a dark ground, with its box, its colours and its file, or says why it cannot be drawn.
+- **Nothing new draws SVG.** It is the checked renderer of icon packs, with its refusals and limits ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#pictures)).
+- **Nothing is fetched, run or read outside the open folder**, links included.
+
+### What was asked and what shows it {#p4e-032-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Local SVG and references that can be resolved without running anything | `a_path_means_the_file_that_the_project_would_use` |
+| No scripts, outside references, `foreignObject` or unbounded work | `nothing_outside_is_read_and_a_refusal_is_said`, `what_it_holds_is_still_checked`, and the corpus and random inputs of `ide-svg` |
+| Parts that a program decides are not guessed | `what_a_program_decides_is_not_guessed`, `a_component_writes_its_names_another_way` |
+| Stale places, changes in the text and on disk | `an_element_is_drawn_as_it_is_written_and_follows_the_text`, `a_change_on_disk_is_followed`, `a_name_without_a_file_shows_nothing_and_an_edit_closes_the_popup` |
+| Off is dead | `off_is_dead` |
+| The real window: drawing, click in the text and beside the line number, keyboard, names for screen readers, opening the file | `a_named_icon_is_drawn_and_opens_larger`, `a_click_on_an_icon_shows_it_larger`, and the two scenes of the guide in both themes |
+
+### Cost {#p4e-032-cost}
+
+Optimised build, Linux, one machine (`what_icon_preview_costs`): a page with one icon on each line, 40 lines in view. These are the questions to the core; the time the graphics card takes is not in them.
+
+| | 40 icons | 1,000 icons |
+|---|---|---|
+| All icons in view, from turning it on | 22 ms | 22 ms |
+| A frame, on | 0.06 ms | 0.07 ms |
+| A frame, off (the other decorations) | 0.02 ms | 0.03 ms |
+| The slowest frame while going through the whole file | 0.10 ms | 0.84 ms |
+
+Reading, checking and drawing happen on background threads. Only icons in view are read. At most 256 icons and 4 MiB of them are known at a time, and turning it off drops them all. It starts no program.
+
+### Sorite's own CLI {#p4e-032-cli}
+
+Session 59. Two questions. Does anything else draw SVG, or call the checked renderer in another way? And, for Data Tools that comes next, which parsers and encoders are there already? Seven calls, 1.4 s, 6 KiB, no language server. It confirmed one renderer with two callers, and found that Base64 is written twice: a decoder in the debugger and an encoder in the HTTP client, which Data Tools should share. Limits: a folder `.` is refused, where leaving the folder out is what works, and a search of everything stopped at 32 MiB in the data of the documentation and said so.
+
+### Questions for the owner {#p4e-032-owner}
+
+- Should Icon Preview be on from the start? The package proposed it. It is off for now, like the other additions to the editor, because it puts room before the names of icons.
+- Which icon libraries should come first? Those that install SVG files already work by their path. Libraries that give components, such as lucide-react, need a reader for each, and none is there.
+
+### Limits {#p4e-032-limits}
+
+- Short forms of paths such as `@/icons` are not followed.
+- An `<svg>` with a style sheet or a picture in it is refused.
+- A colour that a program decides is shown as the colour of the text.
+- There is no command to copy an icon's text; **Open File** leads to it.
+- Plain text files show no icons, as a path there is often only an example.
+- The frozen WebView does not show them.

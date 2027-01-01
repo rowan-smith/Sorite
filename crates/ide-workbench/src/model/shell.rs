@@ -256,6 +256,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Workspace",
             &[Editor],
         ),
+        // P4E-032: the SVG that the caret's line names or writes.
+        (
+            "editor.pictureAtCaret",
+            "Show Icon at Caret",
+            "Editor",
+            &[Editor],
+        ),
         // P4-032: the revisions that changed the symbol at the caret.
         (
             "vcs.symbolHistory",
@@ -408,6 +415,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "vcs.annotate",
     "vcs.lineChange",
     "dependencies.atCaret",
+    "editor.pictureAtCaret",
     "vcs.fileHistory",
     "vcs.symbolHistory",
     "vcs.revertChange",

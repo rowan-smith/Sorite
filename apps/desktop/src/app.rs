@@ -461,6 +461,8 @@ pub struct SoriteApp {
     pub(crate) line_change: Option<line_change_ui::Popup>,
     /// What is known of the dependency at a line, while it is open.
     pub(crate) requirement: Option<requirement_ui::Popup>,
+    /// The SVG that a line names or writes (P4E-032).
+    pub(crate) picture: Option<picture_ui::Popup>,
     /// A test run mark's menu (Run, Debug): where it was opened.
     pub(crate) test_menu: Option<(ChangePopup, u64)>,
     /// The theme's id, its own colours and the icon size last applied.
@@ -649,6 +651,7 @@ impl SoriteApp {
             character_popup: None,
             line_change: None,
             requirement: None,
+            picture: None,
             test_menu: None,
             applied_theme: None,
             applied_fonts: None,
@@ -1794,6 +1797,7 @@ impl SoriteApp {
             "extensions.showProfiles" => self.show_extension_profiles(),
             "vcs.lineChange" => self.show_line_change_at_caret(),
             "dependencies.atCaret" => self.show_requirement_at_caret(),
+            "editor.pictureAtCaret" => self.show_picture_at_caret(),
             "vcs.symbolHistory" => self.show_symbol_history(),
             "vcs.merge" => {
                 if let Some(path) = self
@@ -3439,6 +3443,15 @@ impl SoriteApp {
             {
                 popup.at = Some(caret.left_bottom());
             }
+            if let (Some(popup), Some(caret)) = (self.picture.as_mut(), out.caret_rect)
+                && popup.at.is_none()
+                && popup.doc == doc
+            {
+                popup.at = Some(caret.left_bottom());
+            }
+            if let Some((offset, at)) = out.picture_at {
+                self.show_picture(doc, offset, Some(at));
+            }
             if let Some((offset, at)) = out.requirement_at {
                 self.show_requirement(doc, offset, Some(at));
             }
@@ -3503,6 +3516,7 @@ impl SoriteApp {
         self.show_character_popup(&ui.ctx().clone());
         self.show_line_change_popup(&ui.ctx().clone());
         self.show_requirement_popup(&ui.ctx().clone());
+        self.show_picture_popup(&ui.ctx().clone());
         self.test_mark_menu(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
@@ -5202,6 +5216,8 @@ impl eframe::App for SoriteApp {
         }
         self.process_events(&ctx);
         crate::pack_icons::begin_frame(&ctx, &self.ide);
+        self.ide.begin_pictures();
+        self.editor.pictures.begin_frame();
         #[cfg(feature = "dev-agent-bridge")]
         self.bridge_frame(&ctx);
         self.open_shown_restored();
@@ -5362,6 +5378,8 @@ mod number_ui;
 
 #[path = "line_change_ui.rs"]
 mod line_change_ui;
+#[path = "picture_ui.rs"]
+pub(crate) mod picture_ui;
 #[path = "requirement_ui.rs"]
 mod requirement_ui;
 

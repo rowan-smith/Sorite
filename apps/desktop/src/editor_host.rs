@@ -10,9 +10,10 @@
 
 use ide_workbench::model::debug::{BreakpointKind, Marks as DebugMarks};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::app::fonts_ui::TextLook;
@@ -26,6 +27,8 @@ use ide_core::contracts::decorations::{
 };
 use ide_core::decorations::{Decoration, DecorationKind};
 use ide_core::documents::DocumentId;
+use ide_core::icon_images::Raster;
+use ide_core::pictures::Picture;
 use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
@@ -107,6 +110,8 @@ pub struct Host {
     /// Bumped by the app when the core's test tree or results change:
     /// editors read their run marks again.
     pub tests_generation: u64,
+    /// The pictures drawn beside the text (P4E-032).
+    pub(crate) pictures: crate::app::picture_ui::Textures,
 }
 
 impl Default for Host {
@@ -134,6 +139,7 @@ impl Host {
             primary_offered: None,
             coverage_generation: 0,
             tests_generation: 0,
+            pictures: Default::default(),
         }
     }
 
@@ -409,6 +415,8 @@ pub struct EditorOutput {
     pub change_at: Option<Pos2>,
     /// The note of a dependency was pressed: where it is written.
     pub requirement_at: Option<(usize, Pos2)>,
+    /// The picture at this char was clicked there.
+    pub picture_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -509,7 +517,14 @@ struct Extras {
     /// only (`Ide::colour_role`: the user's override, the theme, the
     /// role's fallback).
     roles: RefCell<HashMap<RoleRef, Rgba>>,
+    /// Side of a picture in the text and beside the line number, in pixels,
+    /// and those of this frame by line, first byte and whether it stands
+    /// beside the number.
+    picture_sides: [u32; 2],
+    pictures: RefCell<Pictures>,
 }
+
+type Pictures = BTreeMap<(usize, usize, bool), Arc<Raster>>;
 
 /// Coverage marks of a document: line and state, sorted by line.
 type CoverageLines = Rc<Vec<(usize, ide_core::coverage::LineState)>>;
@@ -559,6 +574,8 @@ impl Extras {
             on_lines: RefCell::default(),
             lines: RefCell::default(),
             roles: RefCell::default(),
+            picture_sides: [0; 2],
+            pictures: RefCell::default(),
         };
         let Some(doc) = ide.document(id) else {
             return out;
@@ -647,6 +664,49 @@ impl AppSource<'_> {
                 }) if place(*at) => Some((bytes.start, *colour)),
                 _ => None,
             })
+    }
+
+    /// Take the picture that begins at `byte` of `line` into this frame;
+    /// whether it is there.
+    fn picture(&self, line: usize, byte: usize, gutter: bool) -> bool {
+        let key = (line, byte, gutter);
+        if self.extras.pictures.borrow().contains_key(&key) {
+            return true;
+        }
+        let ide = self.core.ide;
+        let Some(document) = ide.document(self.core.id) else {
+            return false;
+        };
+        let rope = document.text.rope();
+        let start = rope.byte_to_char(rope.line_to_byte(line) + byte);
+        let side = self.extras.picture_sides[usize::from(gutter)];
+        let found = self.decorations(line).iter().find_map(|d| match d.kind {
+            DecorationKind::Computed(ComputedKind::Picture { source, .. })
+                if d.range.start == start =>
+            {
+                Some(ide.picture(self.core.id, d.range.clone(), source, side))
+            }
+            _ => None,
+        });
+        let Some(Picture::Ready(raster)) = found else {
+            return false;
+        };
+        self.extras.pictures.borrow_mut().insert(key, raster);
+        true
+    }
+
+    /// Where the first picture of `line` begins that stands beside its
+    /// number.
+    fn gutter_picture(&self, line: usize) -> Option<usize> {
+        let of = self.line_decorations(line);
+        of.iter().find_map(|(bytes, kind)| match kind {
+            DecorationKind::Computed(ComputedKind::Picture { place, .. })
+                if *place != SwatchPlace::Text =>
+            {
+                Some(bytes.start)
+            }
+            _ => None,
+        })
     }
 
     /// The decorations of `line` in byte offsets of the line.
@@ -973,6 +1033,24 @@ impl Source for AppSource<'_> {
                         });
                     }
                 }
+                // An SVG the text names or writes: room for it, once it is
+                // there. It is drawn there when the text is.
+                DecorationKind::Computed(ComputedKind::Picture { place, .. }) => {
+                    if place != SwatchPlace::Gutter
+                        && bytes.start >= range.start
+                        && self.picture(line, bytes.start, false)
+                    {
+                        out.inlays.push(Inlay {
+                            at: bytes.start,
+                            text: " ".repeat(PICTURE_COLUMNS),
+                            color: rgba(theme.gutter_foreground),
+                            caret_before: false,
+                            underline: false,
+                            background: None,
+                            swatch: None,
+                        });
+                    }
+                }
                 // Code the build does not compile: faded, over every other
                 // colour (pushed last).
                 DecorationKind::Inactive => {
@@ -1253,6 +1331,11 @@ impl Source for AppSource<'_> {
                 column: 1,
             });
         }
+        if out.gutter.iter().all(|m| m.column != 1)
+            && let Some(byte) = self.gutter_picture(line)
+        {
+            self.picture(line, byte, true);
+        }
         out.note = self.note(line).map(|(text, tone, _)| LineNote {
             text,
             color: tone_colour(theme, tone),
@@ -1375,6 +1458,7 @@ pub fn show(
         .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
     shared.set_style(style);
     let mut extras = Extras::read(ide, id);
+    extras.picture_sides = shared.picture_sides();
     shared.set_colors(colors_of(&extras.theme));
     state.changes.update(ide, id);
     let revision = ide.document(id).map(|d| d.revision().0);
@@ -1791,6 +1875,12 @@ pub fn show(
                 .and_then(|pos| at_char(ide, id, pos))
             {
                 output.character_at = Some((at, p));
+            } else if let Some(at) = (x >= view.gutter_width())
+                .then(|| picture_at(&mut view, shared, &src!(), x, y))
+                .flatten()
+                .and_then(|pos| at_char(ide, id, pos))
+            {
+                output.picture_at = Some((at, p));
             } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
                 output.colour_at = Some((at, p));
             } else if let Some(about) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
@@ -1925,6 +2015,16 @@ pub fn show(
             state.folding.toggle(&mut view, &src!(), tab, line);
             doc::push_selections(ide, id, &view);
             state.agreed = doc::selection_state(ide, id);
+        } else if let Some(at) = (column == Some(1))
+            .then(|| {
+                let src = src!();
+                let byte = src.gutter_picture(line)?;
+                src.picture(line, byte, true).then_some(byte)
+            })
+            .flatten()
+            .and_then(|byte| at_char(ide, id, ide_editor_view::Pos::new(line, byte)))
+        {
+            output.picture_at = pointer.map(|p| (at, p));
         } else if let Some(at) = (column == Some(1))
             .then(|| gutter_swatch(&src!(), line))
             .flatten()
@@ -2211,6 +2311,33 @@ pub fn show(
         },
         has_focus && caret_on,
     );
+    // The pictures of the lines drawn just now, in the room left for them.
+    let drawn = extras.pictures.borrow().clone();
+    if !drawn.is_empty() {
+        let text = color(extras.theme.foreground);
+        let beside = ui.painter_at(rect);
+        let left = to_screen(view.gutter_width(), 0.0).x;
+        let inside = ui.painter_at(rect.with_min_x(left.min(rect.max.x)));
+        let sticky = view.sticky_lines().len() as f32;
+        for ((line, byte, gutter), raster) in drawn {
+            let pos = ide_editor_view::Pos::new(line, if gutter { 0 } else { byte });
+            let Some((end, top, h)) = view.point_of(shared, &src!(), pos) else {
+                continue;
+            };
+            let side = raster.side as f32;
+            if !gutter && top < sticky * h {
+                continue;
+            }
+            let (painter, x) = if gutter {
+                (&beside, view.mark_centre(shared, 1) - side / 2.0)
+            } else {
+                (&inside, end - PICTURE_COLUMNS as f32 * shared.char_w)
+            };
+            let corner = to_screen(x, top + (h - side) / 2.0);
+            let at = Rect::from_min_size(corner, Vec2::splat(side / ppp));
+            host.pictures.paint(painter, at, &raster, text);
+        }
+    }
     if let Some((x, y, w, h)) = caret {
         output.caret_rect = Some(Rect::from_min_size(
             to_screen(x, y),
@@ -2936,6 +3063,35 @@ fn at_char(ide: &Ide, id: DocumentId, pos: ide_editor_view::Pos) -> Option<usize
 
 /// Columns that the sample of a colour takes before its text.
 const SWATCH_COLUMNS: usize = 2;
+
+/// Columns that a picture takes before its text.
+const PICTURE_COLUMNS: usize = 3;
+
+/// The start of the text whose picture is under the pointer.
+fn picture_at(
+    view: &mut View,
+    shared: &mut Shared,
+    src: &AppSource<'_>,
+    x: f32,
+    y: f32,
+) -> Option<ide_editor_view::Pos> {
+    let line = view.line_at(y)?;
+    for (bytes, kind) in src.line_decorations(line).iter() {
+        let DecorationKind::Computed(ComputedKind::Picture { place, .. }) = kind else {
+            continue;
+        };
+        let pos = ide_editor_view::Pos::new(line, bytes.start);
+        if *place != SwatchPlace::Gutter
+            && src.picture(line, bytes.start, false)
+            && let Some((end, top, h)) = view.point_of(shared, src, pos)
+            && (end - PICTURE_COLUMNS as f32 * shared.char_w..end).contains(&x)
+            && (top..top + h).contains(&y)
+        {
+            return Some(pos);
+        }
+    }
+    None
+}
 
 /// Where the text starts whose colour sample is under the pointer.
 fn swatch_at(

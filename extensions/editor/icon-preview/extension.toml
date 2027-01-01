@@ -1,0 +1,55 @@
+# Bundled, disabled by default (P4E-032). The SVG icons that a file names or
+# writes, found by the compiled-in provider in ide-editor-decorations and
+# drawn by the core. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.icon-preview"
+name = "Icon Preview"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shows the SVG icon that a line names or writes, beside it. Click one to see it larger, with its size and colours."
+categories = ["editor"]
+tags = ["editor", "svg", "icons"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Icons are named in files of every language; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.icon-preview/pictures"
+
+[[contributes.settings]]
+id = "place"
+title = "Where icons are shown"
+description = "Beside the text that names them, beside the line number (the first of a line), or both."
+order = 1
+scopes = ["workspace", "language"]
+value = { enum = { default = "text", values = ["text", "gutter", "both"] } }
+
+[[contributes.settings]]
+id = "files"
+title = "Show SVG files that a line names"
+description = "In quotes, url(…), Markdown links and attributes, when there is such a file in the folder."
+order = 2
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "markup"
+title = "Show SVG that a file writes"
+description = "An <svg> element in HTML, Markdown, JSX and component files."
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

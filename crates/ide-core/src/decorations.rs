@@ -287,6 +287,10 @@ impl Decorations {
     }
 
     /// Whether an extension that is on shows what is known of packages.
+    pub(crate) fn reads_pictures(&self) -> bool {
+        self.bound.iter().any(|p| p.reads_pictures())
+    }
+
     pub(crate) fn reads_requirements(&self) -> bool {
         self.bound_lines.iter().any(|p| p.reads_requirements())
     }

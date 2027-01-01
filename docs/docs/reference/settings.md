@@ -915,6 +915,39 @@ Characters after which the note is cut.
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.git-lens`, which is off by default
 
+### Show SVG files that a line names
+
+`extensions."sorite.icon-preview".files`
+
+In quotes, url(…), Markdown links and attributes, when there is such a file in the folder.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.icon-preview`, which is off by default
+
+### Show SVG that a file writes
+
+`extensions."sorite.icon-preview".markup`
+
+An &lt;svg&gt; element in HTML, Markdown, JSX and component files.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.icon-preview`, which is off by default
+
+### Where icons are shown
+
+`extensions."sorite.icon-preview".place`
+
+Beside the text that names them, beside the line number (the first of a line), or both.
+
+- **Type:** enum: `text`, `gutter`, `both`
+- **Default:** `text`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.icon-preview`, which is off by default
+
 ### Durations
 
 `extensions."sorite.literal-hints".durations`

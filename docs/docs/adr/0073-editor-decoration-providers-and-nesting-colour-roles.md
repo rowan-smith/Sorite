@@ -201,3 +201,14 @@ P4E-041 adds Dependency Version Lens, `sorite.dependency-version-lens/versions`,
 - **Names.** Provider contract 3.59 has a language provider say what its package manager calls a package (`managed_name`: Maven's coordinates) and when two names mean one (`same_package`: Python and NuGet). The Dependencies window uses it for changes as well; before, it asked Maven projects for a change by the artifact's name alone, which was refused.
 - **Edits.** The graph keeps the line each requirement was read from. While the file is edited, a requirement is where the same line stands now; a changed line has none until it is saved.
 - **Off** drops what was read for it, unless the Dependencies window asked too.
+
+## Pictures in the text (2027-01-01) {#pictures}
+
+P4E-032 adds Icon Preview, `sorite.icon-preview/pictures`, a scan provider.
+
+- **`ComputedKind::Picture`** says that the characters name an SVG file (`PictureSource::File`) or begin an `<svg>` element (`Markup`), and where the drawing goes. It has no bytes and no path: a provider reads no files, so it cannot know whether the file is there. Where it is not, nothing is drawn. `ScanProvider::reads_pictures` says that a provider can give them; without such a provider the host keeps nothing.
+- **The host decides which file a name means**, reads it on the background lanes, and never outside the folder that is open. Links are followed first and the result is checked.
+- **One renderer.** Files and elements go through the checked renderer of icon packs ([ADR 0065](./0065-appearance-packs-and-semantic-icons.md)): no scripts, style sheets, pictures, links outside the document or document types, with its limits on size, elements and work. An element of a page is first written as a document: names as JSX writes them, listeners and classes left out. What a program decides is never guessed.
+- **One cache of drawings**, shared with icon packs, and bounds for what is known: 256 pictures, 4 MiB, 32 watched folders. Only what the window draws is asked for.
+- **Colour.** A drawing that is all black, or takes `currentColor`, is drawn in the colour of the text, which is readable in every theme.
+- **Drawn by the host over room left in the line.** The editor view has no new kind of picture; the room is an inlay of three columns.

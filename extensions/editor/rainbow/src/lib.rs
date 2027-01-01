@@ -24,6 +24,7 @@ pub mod indents;
 mod lexical;
 pub mod literals;
 pub mod markers;
+pub mod pictures;
 pub mod suspects;
 pub mod version_lens;
 
@@ -36,6 +37,7 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
         Arc::new(literals::Literals),
         Arc::new(suspects::Suspects),
         Arc::new(markers::Markers),
+        Arc::new(pictures::Pictures),
     ]
 }
 

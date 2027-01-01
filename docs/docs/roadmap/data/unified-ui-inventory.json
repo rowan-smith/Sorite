@@ -2206,6 +2206,13 @@
    "package": "P4E-041",
    "note": "With Dependency Version Lens on; requirement_ui.rs on model::requirement"
   },
+  "editor.pictureAtCaret": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, click on the icon beside the text",
+   "place": "Editor: a popup at the line",
+   "package": "P4E-032",
+   "note": "With Icon Preview on; picture_ui.rs on model::picture"
+  },
   "vcs.lineChange": {
    "native": "working",
    "native_entry": "palette, editor context menu, click on the note after the line",

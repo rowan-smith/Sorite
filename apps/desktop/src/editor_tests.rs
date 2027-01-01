@@ -2101,6 +2101,65 @@ fn a_colours_sample_opens_its_picker() {
     assert!(h.state().colour_change.is_none());
 }
 
+/// A click on an icon opens its popup, before its text and beside the line
+/// number, where it sets no breakpoint; the caret stays (P4E-032).
+#[test]
+fn a_click_on_an_icon_shows_it_larger() {
+    use ide_core::extensions::settings::{SettingData, SettingLayer};
+    let page = "<nav>\n  <svg viewBox=\"0 0 8 8\"><path d=\"M0 0h8v8z\"/></svg>\n</nav>\n";
+    let on = "enabled_extensions = [\"sorite.icon-preview\"]\n";
+    let (_dir, mut h) = editor_in("a.html", page, on, None);
+    wait_until(&mut h, "the icon", |app| app.editor.pictures.len() == 1);
+    caret(&mut h, 0);
+    let click = |h: &mut Harness<'static, SoriteApp>, at: egui::Pos2| {
+        pointer(h, at, Some(true), Modifiers::NONE);
+        pointer(h, at, Some(false), Modifiers::NONE);
+        frames(h, 3);
+    };
+    let (start, next) = (char_point(&h, 1, 2), char_point(&h, 1, 3));
+    let column = next.x - start.x;
+    click(&mut h, egui::pos2(start.x - column * 2.0, start.y));
+    assert_eq!(core_selection(&h), (0, 0), "the caret stays");
+    h.get_by_label("SVG in this file");
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().picture.is_none());
+
+    h.state_mut()
+        .ide
+        .set_extension_setting(
+            "sorite.icon-preview",
+            "place",
+            SettingLayer::User,
+            SettingData::Text("gutter".into()),
+        )
+        .unwrap();
+    wait_until(&mut h, "the smaller icon", |app| {
+        app.editor.pictures.len() >= 2
+    });
+    frames(&mut h, 3);
+    assert!(
+        char_point(&h, 1, 2).x < start.x - column * 2.0,
+        "no room in the text"
+    );
+    let left = h
+        .get_by_role(Role::MultilineTextInput)
+        .accesskit_node()
+        .bounding_box()
+        .unwrap()
+        .x0 as f32;
+    click(&mut h, egui::pos2(left + column * 1.75, start.y));
+    assert!(h.state().picture.is_some());
+    let path = h.state().ide.document(doc_id(&h)).unwrap().path.clone();
+    let set = h
+        .state()
+        .ide
+        .breakpoints()
+        .get(&path)
+        .map_or(0, |b| b.len());
+    assert_eq!(set, 0);
+}
+
 /// Beside the line number, a click on the sample opens the picker and sets
 /// no breakpoint; the same place on a line without a colour still does.
 #[test]

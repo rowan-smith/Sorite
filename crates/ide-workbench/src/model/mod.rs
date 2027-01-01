@@ -65,6 +65,7 @@ pub mod notifications;
 pub mod numbers;
 pub mod output;
 pub mod palette;
+pub mod picture;
 pub mod problems;
 pub mod profiler;
 pub mod program_monitor;

@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 391 working, 0 partial, 0 missing.
+Totals: 392 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -95,6 +95,12 @@ Totals: 391 working, 0 partial, 0 missing.
 | Surround With Template… | `editor.surroundWith` | palette, application menu, editor context menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
 | Toggle Block Comment | `editor.toggleBlockComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
 | Toggle Line Comment | `editor.toggleLineComment` | palette, application menu, key | none (native shell only) | working | Editor: keys | P4-023 |
+
+### Editor
+
+| Command | Id | Native today | WebView today | State | Unified place | Package |
+|---|---|---|---|---|---|---|
+| Show Icon at Caret | `editor.pictureAtCaret` | palette, editor context menu, click on the icon beside the text | none (native shell only) | working | Editor: a popup at the line | P4E-032 |
 
 ### Extensions
 

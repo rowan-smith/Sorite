@@ -175,6 +175,55 @@ The change is one step: **Undo** brings the old colour back. If the text changed
 Colours that only a tool can work out have no sample: variables such as `var(--brand)`, Tailwind classes, `color()`, `color-mix()` and texts put together in code. Other languages are not read yet. A colour outside what ordinary screens show (sRGB) is shown as the nearest one, and the popup says so. `lab()` and `lch()` are read, but a changed one is written as `oklab()` or `oklch()` unless you type it. A breakpoint or another mark in the same place beside the line number hides the sample there. The WebView workbench shows no samples.
 :::
 
+## Icon Preview {#icon-preview}
+
+The SVG icon that a line names or writes is drawn beside it, so you see which icon it is without opening the file.
+
+<ThemedImage
+  alt="A page that names three SVG files and writes a fourth icon itself. A small leaf, basket and heart stand before the files' names, and a magnifying glass before the svg element."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/icons-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/icons-dark.png'),
+  }}
+/>
+
+| Shown | Where it is looked for |
+|---|---|
+| A file that a text names, such as `./icons/home.svg` | beside the file you have open, then in the folder's root |
+| One that starts with `/`, as web projects write it | `public`, `static` and the folder itself, from the open file's folder upwards |
+| One in an installed package, such as `bootstrap-icons/icons/house.svg` | `node_modules`, from the open file's folder upwards |
+| An `<svg>` in HTML, Markdown, JSX, Vue and Svelte | the file itself, as you type it |
+
+Files are read only inside the folder you opened, and nothing is fetched. When an icon changes on disk, its drawing follows.
+
+### See it larger {#icon-larger}
+
+Click an icon, or put the caret on its line and choose **Show Icon at Caret** from the editor's menu or the command palette.
+
+<ThemedImage
+  alt="The popup of basket.svg: the icon on a light and on a dark ground, its box, its two colours, its file, and a button that opens the file."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/icons-larger-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/icons-larger-dark.png'),
+  }}
+/>
+
+The popup shows the icon on a light and on a dark ground, its box and its colours. **Open File** goes to the file. Where an icon cannot be drawn, the popup says why. An icon without colours of its own takes the colour of the text around it, as it does in a page.
+
+### Settings {#icon-preview-settings}
+
+| Setting | Default | Effect |
+|---|---|---|
+| Where icons are shown | text | before the `text`, in the `gutter` beside the line number (the first of a line), or `both` |
+| Show SVG files that a line names | on | files that are there |
+| Show SVG that a file writes | on | `<svg>` elements |
+
+Each can differ per workspace and per language.
+
+:::note[Known limits]
+Only SVG is drawn, not PNG or icon fonts. Icons that a library gives as components, such as `<Home />` from lucide-react, have no file to show, and short forms of paths such as `@/icons/home.svg` are not followed. An `<svg>` whose shape a program puts together is not drawn; where a program decides only its colour, it has the colour of the text. SVGs with scripts, style sheets, pictures or anything from outside the file are refused. Plain text files show none. The WebView workbench shows no icons.
+:::
+
 ## Literal Hints {#literal-hints}
 
 After a number, the editor says what it means: `90_000` milliseconds are `1 min 30 s`, status `429` is `Too Many Requests`.

@@ -105,6 +105,15 @@ pub enum SwatchPlace {
     Both,
 }
 
+/// What of a text is a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PictureSource {
+    /// The range is a path as the text writes it.
+    File,
+    /// The range begins an element `<svg` that the text itself writes.
+    Markup,
+}
+
 /// How much a marker in a comment asks for attention.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Urgency {
@@ -134,6 +143,13 @@ pub enum ComputedKind {
         notation: crate::colour::Notation,
         /// sRGB cannot show it: `colour` is the nearest.
         clipped: bool,
+        place: SwatchPlace,
+    },
+    /// The range names an SVG file or begins an `<svg>`: the host looks for
+    /// it, checks it, and draws it small beside the text. It draws nothing
+    /// where there is no such file.
+    Picture {
+        source: PictureSource,
         place: SwatchPlace,
     },
     /// The range writes a whole number whose unit the code says: what it
@@ -316,6 +332,10 @@ pub trait ScanProvider: Send + Sync + std::fmt::Debug {
 
     /// A fixed sample `(language, text)` the host decorates for settings
     /// previews, also while the extension is disabled.
+    fn reads_pictures(&self) -> bool {
+        false
+    }
+
     fn preview(&self) -> Option<(&'static str, &'static str)> {
         None
     }

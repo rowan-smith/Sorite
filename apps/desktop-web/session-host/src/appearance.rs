@@ -249,6 +249,7 @@ impl Owner {
                             | ComputedKind::MixedIndentation
                             | ComputedKind::Marker { .. }
                             | ComputedKind::Swatch { .. }
+                            | ComputedKind::Picture { .. }
                             | ComputedKind::Explained { .. }
                             | ComputedKind::Suspect { .. } => None,
                         };

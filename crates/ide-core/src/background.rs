@@ -117,6 +117,9 @@ pub(crate) enum Job {
     ExtensionPackage(crate::session::extension_packages::PackageJob),
     /// Read the mapping file of a chosen icon pack (P4-035).
     IconPack(crate::icon_packs::LoadJob),
+    /// Look for an SVG file a document names, or check one it writes
+    /// (P4E-032).
+    Picture(crate::pictures::PictureJob),
     /// Write a transaction's documents as one journalled change, or
     /// resolve an interrupted one.
     SaveSet(crate::session::transaction_save::SaveSetJob),
@@ -197,6 +200,7 @@ pub(crate) enum Outcome {
     Resources(crate::session::resources::ResourceOutcome),
     ExtensionPackage(crate::session::extension_packages::PackageOutcome),
     IconPack(crate::icon_packs::LoadOutcome),
+    Picture(crate::pictures::PictureOutcome),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
     Skipped,
@@ -524,6 +528,7 @@ fn run(job: Job) -> Outcome {
         Job::Resources(job) => Outcome::Resources(job.run()),
         Job::ExtensionPackage(job) => Outcome::ExtensionPackage(job.run()),
         Job::IconPack(job) => Outcome::IconPack(job.run()),
+        Job::Picture(job) => Outcome::Picture(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {
