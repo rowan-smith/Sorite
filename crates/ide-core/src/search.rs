@@ -596,7 +596,12 @@ impl Ide {
     /// The listed files of the open folders (exclusions honoured); empty
     /// until [`Ide::request_file_list`] has brought them.
     pub(crate) fn listed_files(&self) -> &[PathBuf] {
-        self.search.files.as_deref().unwrap_or_default()
+        self.search.files.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// [`Ide::listed_files`] for a job.
+    pub(crate) fn listed_files_shared(&self) -> Arc<Vec<PathBuf>> {
+        self.search.files.clone().unwrap_or_default()
     }
 
     /// Files matching a quick-open query, best first. Empty until the list
@@ -992,7 +997,7 @@ impl Ide {
             SearchOutput::Files(files, _, from_index) => {
                 self.mark(crate::invalidations::Invalidation::Search);
                 self.search.listing = false;
-                self.search.files = Some(files);
+                self.search.files = Some(Arc::new(files));
                 self.search.files_from_index = from_index;
                 self.search.files_stale = std::mem::take(&mut self.search.relist);
             }
@@ -1084,7 +1089,7 @@ fn expand(query: &SearchQuery, found: &str, replacement: &str) -> Result<String,
 pub(crate) struct SearchStateHolder {
     state: SearchState,
     cancel: Option<Arc<AtomicBool>>,
-    files: Option<Vec<PathBuf>>,
+    files: Option<Arc<Vec<PathBuf>>>,
     /// The folder changed since `files` was listed: still served (quick
     /// open stays usable) while a new listing runs.
     files_stale: bool,

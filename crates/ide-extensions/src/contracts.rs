@@ -41,7 +41,7 @@ pub struct ContractSpec {
 /// version 1.1, answered through `sorite.vcs.history`; AW-012: the status
 /// report's revision identity, version 1.2; P4E-034: where a shallow copy's
 /// history ends, version 1.3).
-pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 3), ("sorite.vcs.history", 1)];
+pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 4), ("sorite.vcs.history", 1)];
 
 /// The language roles of manifest formats 1 and 2 (`languages.providers`)
 /// map one to one onto these contracts. Their version is the language

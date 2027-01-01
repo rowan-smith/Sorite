@@ -131,6 +131,7 @@ impl Ide {
         self.smart_paste_sync();
         self.scratchpads_sync();
         self.clipboard_history_sync();
+        self.ignore_files_sync();
         self.tables_sync();
         self.bookmarks_sync();
         self.toolchains_deactivate_unowned();

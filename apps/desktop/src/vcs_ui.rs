@@ -90,16 +90,7 @@ impl SoriteApp {
             VcsAsk::WhyIgnored => {
                 let why = self.ide.vcs_explain_ignore(path, is_dir);
                 let tracked = self.ide.exclusions().status(path, is_dir).tracked;
-                let shown = |p: &Path| -> String {
-                    match self.ide.owner_root(p) {
-                        Some(w) => p
-                            .strip_prefix(w.root())
-                            .unwrap_or(p)
-                            .to_string_lossy()
-                            .into_owned(),
-                        None => p.display().to_string(),
-                    }
-                };
+                let shown = |p: &Path| self.shown_path(p);
                 let name = shown(path);
                 let source = why.as_ref().map(|w| shown(&w.source)).unwrap_or_default();
                 let via = why

@@ -145,6 +145,8 @@ pub mod bookmarks;
 pub mod clipboard_history;
 #[path = "data_tools.rs"]
 pub mod data_tools;
+#[path = "ignore_files.rs"]
+pub mod ignore_files;
 #[path = "regex_play.rs"]
 pub mod regex_play;
 #[path = "schedules.rs"]
@@ -288,6 +290,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
+    include_str!("../../../extensions/version-control/gitignore/extension.toml"),
     include_str!("../../../extensions/productivity/scratchpad/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
@@ -651,6 +654,8 @@ enum PendingJob {
     Regex,
     /// The ways to paste a text (P4E-051).
     Paste,
+    /// What ignore rules would hide (P4E-029).
+    IgnoreRules,
     /// The list of scratches (P4E-044).
     Scratches,
     /// Records of a CSV file (P4E-052).
@@ -683,6 +688,7 @@ impl PendingJob {
             | PendingJob::Data
             | PendingJob::Regex
             | PendingJob::Paste
+            | PendingJob::IgnoreRules
             | PendingJob::Scratches
             | PendingJob::Table
             | PendingJob::SaveSet(_) => None,
@@ -843,6 +849,8 @@ pub struct Ide {
     schedules: schedules::Schedules,
     /// The last question to the Data Tools (P4E-007).
     data_tools: data_tools::DataTools,
+    /// Gitignore Generator (P4E-029).
+    ignore_files: ignore_files::IgnoreFiles,
     tables: tables::Tables,
     bookmarks: bookmarks::Bookmarks,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -1206,6 +1214,7 @@ impl Ide {
             smart_paste: smart_paste::SmartPaste::default(),
             schedules: schedules::Schedules::default(),
             data_tools: data_tools::DataTools::default(),
+            ignore_files: ignore_files::IgnoreFiles::default(),
             tables: tables::Tables::default(),
             bookmarks: bookmarks::Bookmarks::default(),
             appearance: crate::appearance::Appearance::new(
@@ -1309,6 +1318,7 @@ impl Ide {
         ide.smart_paste_sync();
         ide.scratchpads_sync();
         ide.clipboard_history_sync();
+        ide.ignore_files_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();
@@ -4017,6 +4027,10 @@ impl Ide {
             match (pending, outcome) {
                 (PendingJob::Scratches, outcome) => {
                     self.finish_scratches(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::IgnoreRules, outcome) => {
+                    self.finish_ignore_effect(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Paste, outcome) => {

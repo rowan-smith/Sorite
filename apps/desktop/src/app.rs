@@ -71,6 +71,9 @@ enum Dialog {
     },
     /// Paste from History: the filter of the texts.
     ClipboardHistory(Picker),
+    /// Templates for a `.gitignore` (P4E-029).
+    GenerateIgnoreFile(Box<ignore_files_ui::Generate>),
+    TestIgnoreRules(Box<ignore_files_ui::Test>),
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
     OpenFolder {
@@ -1510,6 +1513,7 @@ impl SoriteApp {
             || self.run_cron_studio_command(id)
             || self.run_smart_paste_command(id)
             || self.run_clipboard_history_command(id)
+            || self.run_ignore_files_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
             || self.run_scratchpads_command(id)
@@ -3716,6 +3720,12 @@ impl SoriteApp {
             } => {
                 next = self.rename_scratch_dialog(ctx, modal, path, input, problem);
             }
+            Dialog::GenerateIgnoreFile(g) => {
+                next = self.generate_ignore_file_dialog(ctx, modal, g);
+            }
+            Dialog::TestIgnoreRules(t) => {
+                next = self.test_ignore_rules_dialog(ctx, modal, t);
+            }
             Dialog::ClipboardHistory(picker) => {
                 next = self.clipboard_history_dialog(ctx, modal, picker);
             }
@@ -5388,6 +5398,8 @@ mod cron_studio_ui;
 mod data_tools_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
+#[path = "ignore_files_ui.rs"]
+mod ignore_files_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
 #[path = "regex_play_ui.rs"]

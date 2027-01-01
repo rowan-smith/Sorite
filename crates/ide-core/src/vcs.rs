@@ -760,45 +760,14 @@ impl Ide {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let (target, edit) =
-            if let Some(doc) = self.documents.values().find(|d| d.path == proposal.file) {
-                let text = doc.text.text().to_string();
-                let prefix = if text.is_empty() || text.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
-                };
-                let end = doc.text.len_chars();
-                (
-                    ChangeTarget::Document {
-                        id: doc.id,
-                        revision: doc.revision(),
-                    },
-                    TextChange::chars(end..end, format!("{prefix}{}\n", proposal.line)),
-                )
-            } else if proposal.file.exists() {
-                let text = read_small(&proposal.file)?;
-                let prefix = if text.is_empty() || text.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
-                };
-                let end = text.chars().count();
-                (
-                    ChangeTarget::File {
-                        path: proposal.file.clone(),
-                        version: None,
-                    },
-                    TextChange::chars(end..end, format!("{prefix}{}\n", proposal.line)),
-                )
-            } else {
-                (
-                    ChangeTarget::NewFile {
-                        path: proposal.file.clone(),
-                    },
-                    TextChange::chars(0..0, format!("{}\n", proposal.line)),
-                )
-            };
+        let (target, text) = self.end_of(&proposal.file)?;
+        let prefix = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        let end = text.chars().count();
+        let edit = TextChange::chars(end..end, format!("{prefix}{}\n", proposal.line));
         Ok(EditProposal {
             kind: Default::default(),
             title: format!("Ignore {name}"),
@@ -811,6 +780,27 @@ impl Ide {
                 edits: vec![edit],
             }],
         })
+    }
+
+    /// A rule file as the editor has it, else as the disk has it (empty
+    /// when it is not there), and what a change of it is addressed to.
+    pub(crate) fn end_of(&self, file: &Path) -> Result<(ChangeTarget, String), String> {
+        let path = file.to_path_buf();
+        if let Some(doc) = self.documents.values().find(|d| d.path == file) {
+            let target = ChangeTarget::Document {
+                id: doc.id,
+                revision: doc.revision(),
+            };
+            Ok((target, doc.text.text().to_string()))
+        } else if file.exists() {
+            let target = ChangeTarget::File {
+                path,
+                version: None,
+            };
+            Ok((target, read_small(file)?))
+        } else {
+            Ok((ChangeTarget::NewFile { path }, String::new()))
+        }
     }
 
     /// Read every repository's status again now.

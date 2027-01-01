@@ -225,4 +225,10 @@ pub trait IgnoreRules: Send + Sync + Debug {
     fn generated(&self, _path: &Path) -> Option<bool> {
         None
     }
+    /// The same rules, as they would be if the rule file `file` had
+    /// `text`. Nothing is written, and these rules do not change. `None`
+    /// when the provider cannot say, or `file` is no rule file of it.
+    fn supposing(&self, _file: &Path, _text: &str) -> Option<Arc<dyn IgnoreRules>> {
+        None
+    }
 }

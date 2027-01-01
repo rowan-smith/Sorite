@@ -61,6 +61,7 @@ ide-editor-decorations = { workspace = true, optional = true }
 # Queries, conversion and other tools over text (P4E-007).
 ide-cron.workspace = true
 ide-data-tools.workspace = true
+ide-ignore-files.workspace = true
 tempfile.workspace = true
 
 [features]

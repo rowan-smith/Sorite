@@ -376,6 +376,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.bookmarks-plus` | [Bookmarks](../guides/bookmarks.md) with names, groups, numbers and notes, their window and commands. The core keeps them. Off until switched on. Format 5. |
 | `sorite.cron` | [Cron Studio](../guides/cron-studio.md): schedules of workflows, CronJobs, pipelines and crontabs explained in the file and in a window with their runs. `ide-cron` reads them, `ide_core::schedules` finds them. Off until switched on. Format 5. |
 | `sorite.clipboard-history` | [Paste from History](../guides/clipboard-history.md): what was copied in an editor, in memory only, by `ide_core::clipboard_history`. Off until switched on. Format 5. |
+| `sorite.gitignore` | [Generate .gitignore and Test Ignore Rules](../guides/gitignore.md): templates and how they are added by `ide-ignore-files`, the rest by `ide_core::ignore_files`. What is ignored is the Git extension's answer. Off until switched on. Format 5. |
 | `sorite.scratchpad` | [Scratchpads](../guides/scratchpads.md): files below `<config>/scratchpads` that save themselves, by `ide_core::scratchpads`. Off until switched on. Format 5. |
 | `sorite.smart-paste` | [Paste Special](../guides/smart-paste.md): the ways to paste a text at its place, by `ide_core::smart_paste`. Off until switched on. Format 5. |
 | `sorite.solarized` | Solarized light and dark editor themes. |

@@ -172,6 +172,64 @@ fn a_rust_workspace_shows_its_packages_targets_and_files() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Projects that share a folder, or lie in one another: every row has a
+/// key of its own, or the keyboard and a screen reader see one row where
+/// there are two.
+#[test]
+fn a_file_is_listed_once_whatever_projects_share_its_folder() {
+    let d = dir("shared");
+    let ws = d.join("ws");
+    write(
+        &ws.join("App.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+    );
+    for package in ["package.json", "apps/web/package.json"] {
+        write(
+            &ws.join(package),
+            "{\"name\":\"web\",\"version\":\"1.0.0\"}\n",
+        );
+    }
+    write(&ws.join("apps/web/a.js"), "\n");
+    write(&ws.join("apps/notes.md"), "\n");
+    let mut ide = open(&d, &[&ws]);
+    let mut e = Explorer::new(View::Project);
+    settle(&mut ide, &mut e, &Groups::default());
+    expand(&mut ide, &mut e, "apps");
+    let shown = rows(&ide, &e);
+    let mut keys: Vec<_> = (0..e.len())
+        .map(|i| e.row(&ide, i, None).unwrap().key.rel)
+        .collect();
+    let count = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), count, "{shown:#?}");
+    let projects = (0..count)
+        .filter(|i| e.row(&ide, *i, None).unwrap().kind == Kind::Project)
+        .count();
+    assert_eq!(projects, 3, "{shown:#?}");
+    // The nested project has its own files and the folder above the rest.
+    for name in ["a.js", "notes.md", "App.csproj"] {
+        find(&ide, &e, name);
+    }
+    assert!(
+        shown
+            .iter()
+            .any(|r| r.contains("The files of this folder are under csharp above.")),
+        "{shown:#?}"
+    );
+    // A file is found below the project that lists it.
+    let first = e.row(&ide, 0, None).unwrap().key;
+    e.toggle(&first, Some(false));
+    settle(&mut ide, &mut e, &Groups::default());
+    let root = ide.roots()[0].id();
+    for file in ["App.csproj", "apps/web/a.js"] {
+        e.reveal(Key::new(root, file), false);
+        settle(&mut ide, &mut e, &Groups::default());
+        assert!(e.focus_index(&ide).is_some(), "{file}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// An ecosystem, its language id and its files.
 type Fixture = (
     &'static str,

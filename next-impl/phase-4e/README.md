@@ -121,7 +121,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 028: Sorite Debug Insights, `sorite.debug-insights` (`028-debug-insights.md`; P1; depends: P4E-001; P4-025/026/027; AG production gates; ADR 0073; optional P4E-011)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 029: Sorite Gitignore Generator, `sorite.gitignore` (`029-gitignore.md`; P1; depends: P4E-001; P4-007–009/013/023; EM-009)
 - 030: Sorite Minecraft Development, `sorite.java.minecraft` (`030-minecraft.md`; P2; depends: P4E-001; P4-009/021/037; P4E-039 scaffolding contract; ADR 0063; optional DS local services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)

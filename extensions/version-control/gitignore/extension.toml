@@ -1,0 +1,23 @@
+# Bundled and off until it is switched on. Templates and how they are
+# added are ide-ignore-files, which the core calls; the dialogs are the
+# core's and there while this is on. Git's own rules stay with the Git
+# extension. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.gitignore"
+name = "Gitignore Generator"
+version = "0.1.0"
+publisher = "sorite"
+description = "Writes and extends .gitignore files for what your project uses, shows which files a rule would hide before you add it, and tests paths against the rules."
+categories = ["version-control"]
+tags = ["git", "gitignore", "ignore", "templates"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

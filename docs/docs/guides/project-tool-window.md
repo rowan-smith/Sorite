@@ -38,5 +38,5 @@ The project view is built from what each language's project support reads **with
 - Depth differs by ecosystem. Some report packages and their references; some report targets without references; facts that need a build to be known (for example a conditional property) are listed as *not known without building* rather than guessed.
 - Dependencies from package registries (crates, NuGet, Maven, npm packages) are not listed yet.
 - A folder no project support describes says so, and the view shows its files.
-- A project inside another project appears at the top level as well as among the outer project's files.
+- Each file is listed once, with the nearest project. A project inside another project has its own row at the top level, and its folder is not repeated among the outer project's files. When two projects share a folder, the first lists the files and the second says so. **All Files** shows the folders as they are.
 - Projects are found once a folder opens and again when the folders change; a large folder can hit the discovery limits, and the view then says some projects may be missing.

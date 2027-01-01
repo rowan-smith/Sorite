@@ -7950,3 +7950,71 @@ fn a_text_copied_before_is_pasted_again() {
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
 }
+
+/// P4E-029: the templates that the files ask for are chosen, what a rule
+/// would hide is said before it is added, and the change is reviewed.
+#[test]
+fn ignore_rules_are_chosen_reviewed_and_tested() {
+    use ide_core::ignore_files as core;
+    let f = fixture();
+    fs::write(f.root.join("package.json"), "{}\n").unwrap();
+    fs::write(f.root.join("App.csproj"), "<Project />\n").unwrap();
+    fs::create_dir_all(f.root.join("scripts/bin")).unwrap();
+    fs::write(f.root.join("scripts/bin/run.sh"), "echo\n").unwrap();
+    git_in(&f.root, &["init", "-q"]);
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(core::EXTENSION, true)
+        .unwrap();
+    h.state_mut().run_command(core::GENERATE, &ctx);
+    wait_until(&mut h, "what it would hide", |app| {
+        app.ide.ignore_effect().is_some()
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Creates .gitignore with 9 rules.");
+    h.get_by_label_contains("Hides 1 file that Git shows now: scripts/bin/run.sh.");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    h.get_by_label(".NET").click();
+    frames(&mut h, 4);
+    wait_until(&mut h, "the other answer", |app| {
+        app.ide.ignore_effect().is_some_and(|e| e.hidden_count == 0)
+    });
+    frames(&mut h, 4);
+    h.get_by_label("Creates .gitignore with 5 rules.");
+    h.get_by_label_contains("Hides none of the files");
+    h.get_by_label("Review Change…").click();
+    frames(&mut h, 4);
+    assert!(matches!(h.state().dialog, Some(Dialog::Review(_))));
+    assert!(!f.root.join(".gitignore").exists(), "only proposed");
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 4);
+    assert!(h.state().dialog.is_none());
+    let doc = h
+        .state()
+        .ide
+        .documents()
+        .find(|d| d.path.ends_with(".gitignore"))
+        .unwrap();
+    let text = doc.text.text().to_string();
+    assert!(text.starts_with("# Node.js\nnode_modules/\n"), "{text}");
+
+    // Not saved yet: paths are tested with what the editor has.
+    h.state_mut().run_command(core::TEST, &ctx);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("node_modules/a.js".into()));
+    frames(&mut h, 3);
+    h.get_by_label_contains("node_modules/a.js is ignored by");
+    h.get_by_label_contains(".gitignore line 2 (it applies to the folder node_modules)");
+    h.event(egui::Event::Text("/../../..".into()));
+    frames(&mut h, 3);
+    h.get_by_label_contains("is not a path within the folder.");
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+}

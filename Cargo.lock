@@ -2245,6 +2245,7 @@ dependencies = [
  "ide-hosting-github",
  "ide-hosting-gitlab",
  "ide-http",
+ "ide-ignore-files",
  "ide-index-store",
  "ide-languages",
  "ide-process",
@@ -2415,6 +2416,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "ide-ignore-files"
+version = "0.1.0"
 
 [[package]]
 name = "ide-index-store"

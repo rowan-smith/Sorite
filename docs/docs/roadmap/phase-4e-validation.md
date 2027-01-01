@@ -1365,3 +1365,61 @@ Session 67. One question: how many places put a text on the clipboard, and which
 - A secret of an unknown form is kept in memory until it is removed or the program ends.
 - A whole line that was copied without a selection is pasted at the caret, not above the line.
 - The frozen WebView does not have the dialog.
+
+## P4E-029: Gitignore Generator {#p4e-029}
+
+2027-01-01. New bundled extension `sorite.gitignore`, off until switched on. `.gitignore` is complete; the other files the package names are a question for the owner.
+
+### In short {#p4e-029-summary}
+
+- **Generate .gitignore…** chooses from 26 templates by the names of the files, for the folder or for a project below it, adds only what is missing and goes through the review. [Guide](../guides/gitignore.md).
+- **What the rules hide is said before they are added**: files that Git shows now, and files that stay because they are in the repository.
+- **Test Ignore Rules…** says for any path which rule decides, also with a `.gitignore` that is not saved yet.
+
+### What was asked and what shows it {#p4e-029-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Templates by what the project uses, offline, with their sources | `a_projects_files_ask_for_templates`, `the_files_say_which_templates_and_places`, `the_catalogue_is_sound` |
+| No rules for secrets or other files without being asked | the same: the template for `.env` is never suggested |
+| Comments, order, negation, escapes and line ends stay; only the same rule counts as there | `what_is_there_stays_and_is_not_repeated`, `a_rule_that_was_taken_back_is_left_out`, `what_is_taken_back_in_follows_what_hides_it`, `a_files_own_lines_and_line_ends_stay` |
+| Root and nested files | `the_files_say_which_templates_and_places` |
+| What changes, review and undo; Git's state is not touched | `what_rules_would_hide_is_said_before_they_are_added` compares with `git status` before and after; `an_open_file_is_added_to_as_it_is_and_undone_at_once` |
+| Tracked, ignored, neither; nested rules, precedence | `paths_are_tested_with_the_rules_as_they_are_edited`, and as before `ignore_explanations_match_git_check_ignore` |
+| Rules that are not written yet decide as Git would | `supposed_rules_decide_as_git_would_with_them` compares with `git check-ignore` |
+| Honest without Git | `outside_a_repository_it_does_not_guess` |
+| Off leaves nothing | `off_it_has_no_commands_and_keeps_nothing` |
+| The dialogs, names for a screen reader | `ignore_rules_are_chosen_reviewed_and_tested` |
+
+The templates were also held against what tools leave behind. On Linux, one small project each was built or checked with Cargo, .NET, Python (`venv`, setuptools, pytest, mypy, Ruff), Go, TypeScript with npm, Gradle, Maven, CMake and GCC. With the eleven templates for them, Git showed the 23 files that were written by hand or belong in the repository (lock files), and none of the 143 others. The templates for Next.js, Vite, PHP, Ruby, Swift, Dart, Terraform, the editors and the systems follow the documents they name and were not run.
+
+### Cost {#p4e-029-cost}
+
+Nothing runs until a command is called. In a repository of 20,001 files, in a development build on the Linux virtual machine: finding the places when the dialog opens 36 ms, once; choosing suggestions for a folder 56 ms, once for each folder; making the new text 1.4 ms for each change. What the rules would hide is worked out away from the window, 161 ms. A release build was not measured. Nothing is kept after the dialog closes.
+
+### Found on the way {#p4e-029-found}
+
+- **The Project window listed a file twice** when two projects share a folder, such as a `package.json` beside a `.csproj`, or when a folder with a project was opened below another project. Both rows had one identity, so they were selected together, and a screen reader had two rows with one id. The test of the new dialogs hit it: egui marks such a clash in development builds. It has been so since the window shows projects, and the guide even said that an inner project is listed twice. Now a file is listed once, with the nearest project, and the second project of a folder says where its files are (`a_file_is_listed_once_whatever_projects_share_its_folder`).
+
+### Sorite's own CLI {#p4e-029-cli}
+
+Session 68. One question: who besides Git answers for a rule file that is not written yet, and who reads the shared list of files? Four searches, 0.8 s, 2 KiB, no language server. Only Git answers it; every other provider has the contract's default, which is no answer, so the dialogs must and do say that they cannot tell. Three older features use the list and were not touched by sharing it. What was in the way: as before, new files that are not in Git yet are missing from the copy that is searched, so the callers in this package's own file were not listed.
+
+### Decided on the way {#p4e-029-decided}
+
+- **Git's rules stay in the Git extension.** The version control contract is 1.4: a provider can answer as if a rule file had another text (`IgnoreRules::supposing`). There is no second matcher, and a provider that cannot do it says nothing.
+- **Written for Sorite, not copied.** The well-known collection [github/gitignore](https://github.com/github/gitignore) is free to use (CC0), but has many rules that could hide sources. Each template here has only what its tool writes, and names the document that says so.
+- **No guess at equal rules.** `/target` and `target/` both stay.
+- **The opposite of a rule in the file wins.** A rule at the end would otherwise undo it silently.
+
+### Questions for the owner {#p4e-029-owner}
+
+1. On or off by default. The package proposes on. It costs nothing until its command is run.
+2. The other files. `.dockerignore`, `.gitattributes` and `.editorconfig` have other rules each. Proposed: none now; `.dockerignore` with the container files when that is next worked on.
+
+### Limits {#p4e-029-limits}
+
+- Only files that Sorite lists are looked at. Folders left out of searches are not.
+- A file that a template takes back in, and that was hidden before, is not named.
+- A tested path that matches several rules names the one that decides, not those it overrules.
+- The frozen WebView does not have the dialogs.

@@ -443,6 +443,10 @@ pub struct Explorer {
     /// Fingerprints computed (the scan the invalidation gate saves).
     pub project_scans: u64,
     expansion: u64,
+    /// Folders that have a project's row, while the focused view is made:
+    /// what is in them is listed there and nowhere else. A key twice in
+    /// the rows would be one row for the keyboard and a screen reader.
+    owned: HashSet<Key>,
     view: View,
     /// Follow Active File: the tree selects the active editor's file.
     pub follow: bool,
@@ -672,6 +676,9 @@ impl Explorer {
         }
         while let Some((id, depth, parent)) = pending.pop() {
             let node = tree.node(id);
+            if !self.owned.is_empty() && self.owned.contains(&parent.child(&node.name)) {
+                continue;
+            }
             self.flat.push(Flat::File {
                 root: index,
                 node: id,
@@ -813,8 +820,14 @@ impl Explorer {
                 continue;
             }
             let covered = mine.iter().any(|(k, _)| k.rel.is_empty());
+            self.owned = mine.iter().map(|(dir, _)| dir.clone()).collect();
+            let mut listed: Option<(Key, &str)> = None;
             for (dir, project) in mine {
-                self.project(ide, index, dir, project, base, load);
+                // Projects of one folder follow each other: the first has
+                // the files.
+                let with = listed.take().filter(|(of, _)| *of == dir).map(|w| w.1);
+                self.project(ide, dir.clone(), project, with, base, load);
+                listed = Some((dir, with.unwrap_or(project.language.as_str())));
             }
             if !covered {
                 // Files outside every project: the folder itself, closed
@@ -828,18 +841,22 @@ impl Explorer {
                     self.walk(ide, index, root.tree.root(), top, base + 1, load);
                 }
             }
+            self.owned.clear();
         }
     }
 
     fn project(
         &mut self,
         ide: &Ide,
-        index: usize,
         dir: Key,
         p: &ProjectDescriptor,
+        files_with: Option<&str>,
         depth: u16,
         load: &mut Vec<(RootId, NodeId)>,
     ) {
+        let Some(index) = ide.roots().iter().position(|r| r.id() == dir.root) else {
+            return;
+        };
         let root = &ide.roots()[index];
         let id = root.id();
         let base = format!("/p/{}", escape(&p.id));
@@ -1063,6 +1080,11 @@ impl Explorer {
                     }
                 }
             }
+        }
+        if let Some(other) = files_with {
+            let text = format!("The files of this folder are under {other} above.");
+            self.note(id, &text, depth + 1);
+            return;
         }
         match find_dir(&root.tree, &dir.rel) {
             Ok(node) => self.walk(ide, index, node, dir, depth + 1, load),
@@ -1511,6 +1533,8 @@ impl Explorer {
                 .filter(|i| i.kind == Kind::Project)
                 .filter_map(|i| i.place.clone().map(|p| (i.key.clone(), p)))
                 .filter(|(_, p)| key.within(p) && key != p)
+                // Of several in one folder, the first has the files.
+                .rev()
                 .max_by_key(|(_, p)| p.rel.len());
             match project {
                 Some((pkey, place)) => {

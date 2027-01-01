@@ -3993,6 +3993,48 @@ fn clipboard_history(theme: &str) {
     shoot(&mut h, "guides/clipboard-history/list", theme);
 }
 
+/// Generate .gitignore for a folder with three kinds of projects, and the
+/// test of some paths against the rules.
+fn ignore_files(theme: &str, test: bool) {
+    use ide_core::ignore_files::{GENERATE, TEST};
+    let on = "enabled_extensions = [\"sorite.gitignore\"]\n";
+    let ws = example(theme, "rust")
+        .settings(&format!("theme = \"builtin.{theme}\"\n{on}"))
+        .file(
+            ".gitignore",
+            "# What we keep out\n/target\n*.log\n!audit.log\n",
+        )
+        .file("web/package.json", "{ \"name\": \"shop-web\" }\n")
+        .file("web/tsconfig.json", "{}\n")
+        .file(
+            "labels/Labels.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+        )
+        .file("scripts/bin/release.sh", "#!/bin/sh\n")
+        .file("scripts/bin/check.sh", "#!/bin/sh\n")
+        .file("old.log", "started\n");
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["add", "-f", "old.log"]);
+    git(&ws.root, &["rm", "-q", "--cached", "scripts/bin/check.sh"]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with VAT"]);
+    let mut h = launch_trusted(&ws);
+    if test {
+        command(&mut h, TEST);
+        let paths = "target/debug/shop\nold.log\nlogs/audit.log\nlogs/today.log\nsrc/lib.rs";
+        h.event(egui::Event::Text(paths.into()));
+        settle(&mut h);
+        shoot(&mut h, "guides/gitignore/test", theme);
+    } else {
+        command(&mut h, GENERATE);
+        wait_until(&mut h, "what it would hide", |app| {
+            app.ide.ignore_effect().is_some()
+        });
+        settle(&mut h);
+        shoot(&mut h, "guides/gitignore/generate", theme);
+    }
+}
+
 /// The Scratchpads window under a query, and the dialog for a new one.
 fn scratchpads(theme: &str, new: bool) {
     use ide_core::scratchpads::{Keep, NEW, SHOW};
@@ -6057,6 +6099,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
     ("guides/clipboard-history/list", clipboard_history, BOTH),
+    (
+        "guides/gitignore/generate",
+        |t| ignore_files(t, false),
+        BOTH,
+    ),
+    ("guides/gitignore/test", |t| ignore_files(t, true), BOTH),
     ("guides/scratchpads/window", |t| scratchpads(t, false), BOTH),
     ("guides/scratchpads/new", |t| scratchpads(t, true), BOTH),
     ("guides/smart-paste/data", |t| paste_special(t, false), BOTH),

@@ -125,6 +125,8 @@ pub(crate) enum Job {
     Regex(Box<crate::regex_play::Work>),
     /// Work out the ways to paste a text (P4E-051).
     Paste(Box<crate::smart_paste::Work>),
+    /// What ignore rules would hide (P4E-029).
+    IgnoreRules(Box<crate::ignore_files::Work>),
     /// List the scratches below a folder, at a time in seconds since 1970.
     Scratches(PathBuf, u64),
     /// Ask one of the Data Tools (P4E-007).
@@ -215,6 +217,7 @@ pub(crate) enum Outcome {
     Data(crate::data_tools::Answer),
     Regex(Box<crate::regex_play::Done>),
     Paste(Box<crate::smart_paste::Ways>),
+    IgnoreRules(Box<crate::ignore_files::Effect>),
     Scratches(Box<crate::scratchpads::Found>),
     Table(Option<ide_text::delimited::Index>),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
@@ -547,6 +550,7 @@ fn run(job: Job) -> Outcome {
         Job::Picture(job) => Outcome::Picture(job.run()),
         Job::Data(request) => Outcome::Data(request.run()),
         Job::Paste(work) => Outcome::Paste(Box::new(work.run())),
+        Job::IgnoreRules(work) => Outcome::IgnoreRules(Box::new(work.run())),
         Job::Scratches(base, now) => {
             Outcome::Scratches(Box::new(crate::scratchpads::look(&base, now)))
         }

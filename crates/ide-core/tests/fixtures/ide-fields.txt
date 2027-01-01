@@ -220,3 +220,6 @@ scratchpads
 # Own state of Clipboard History (P4E-043): what was copied in an editor, in
 # memory only. Emptied when it goes off.
 clipboard_history
+# Own state of Gitignore Generator (P4E-029): the last draft and what it
+# would hide. Emptied when its dialog closes and when it goes off.
+ignore_files

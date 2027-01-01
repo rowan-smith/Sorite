@@ -304,6 +304,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.dependency-version-lens",
             "sorite.error-lens",
             "sorite.git-lens",
+            "sorite.gitignore",
             "sorite.icon-preview",
             "sorite.literal-hints",
             "sorite.rainbow-brackets",

@@ -627,3 +627,60 @@ fn generated_attributes_match_git_check_attr() {
     write(&loose, "x\n");
     assert_eq!(rules.generated(&loose), None);
 }
+
+/// Rules with another text in a rule file decide as Git does once the
+/// file has it, and change nothing until then.
+#[test]
+fn supposed_rules_decide_as_git_would_with_them() {
+    let (_t, base) = temp();
+    let ws = base.join("ws");
+    repo(&ws);
+    write(&ws.join(".gitignore"), "*.log\n");
+    write(&ws.join("sub/.gitignore"), "!*.log\n");
+    let paths = [
+        "a.log",
+        "b.tmp",
+        "sub/c.log",
+        "sub/d.tmp",
+        "out/e.rs",
+        "new/f.rs",
+    ];
+    for p in paths {
+        write(&ws.join(p), "x\n");
+    }
+    let rules = provider().ignore_rules().unwrap();
+    let now = |r: &dyn ide_vcs::IgnoreRules| {
+        paths.map(|p| r.status(&ws.join(p), false).unwrap().ignored_by_rule)
+    };
+    assert_eq!(now(&*rules), [true, false, false, false, false, false]);
+
+    let file = ws.join(".gitignore");
+    let text = "*.tmp\nout/\n!sub/d.tmp\n";
+    let then = rules.supposing(&file, text).unwrap();
+    // A second file on top of the first, which is not there yet.
+    let third = ws.join("new/.gitignore");
+    let both = then.supposing(&third, "*.rs\n").unwrap();
+    let supposed = now(&*both);
+    assert_eq!(now(&*rules), [true, false, false, false, false, false]);
+    assert!(!third.exists());
+
+    write(&file, text);
+    write(&third, "*.rs\n");
+    let git = paths.map(|p| {
+        std::process::Command::new("git")
+            .current_dir(&ws)
+            .args(["check-ignore", "-q", "--no-index", p])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &base)
+            .env("XDG_CONFIG_HOME", base.join(".xdg"))
+            .status()
+            .unwrap()
+            .success()
+    });
+    assert_eq!(supposed, git);
+    assert_eq!(git, [false, true, false, false, true, true]);
+    let why = both.explain(&ws.join("out/e.rs"), false).unwrap();
+    assert_eq!((why.line, why.pattern.as_str()), (2, "out/"));
+    // Only a rule file can be supposed.
+    assert!(rules.supposing(&ws.join("a.log"), "x").is_none());
+}

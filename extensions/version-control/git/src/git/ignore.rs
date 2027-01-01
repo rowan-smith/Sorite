@@ -88,6 +88,8 @@ pub struct GitIgnore {
 #[derive(Debug)]
 struct Inner {
     global: GlobalExcludes,
+    /// Rule files that are taken to have this text, whatever the disk says.
+    supposed: HashMap<PathBuf, String>,
     state: Mutex<State>,
 }
 
@@ -112,6 +114,7 @@ impl GitIgnore {
         Self {
             inner: Arc::new(Inner {
                 global,
+                supposed: HashMap::new(),
                 state: Mutex::new(State::default()),
             }),
         }
@@ -223,8 +226,12 @@ impl GitIgnore {
         // Never read rules through a link: a folder reached through one
         // (its canonical path differs) is beyond Git's reach too.
         let real = canonicalize(dir).is_ok_and(|c| c == dir);
+        let file = dir.join(".gitignore");
         let rules = real
-            .then(|| read_rules(dir, &dir.join(".gitignore"), repo.case_insensitive))
+            .then(|| match self.inner.supposed.get(&file) {
+                Some(text) => parse_rules(dir, &file, text, repo.case_insensitive),
+                None => read_rules(dir, &file, repo.case_insensitive),
+            })
             .flatten()
             .map(Arc::new);
         if state.gitignores.len() >= MAX_CACHED_DIRS {
@@ -392,6 +399,29 @@ impl IgnoreRules for GitIgnore {
         })
     }
 
+    fn supposing(&self, file: &Path, text: &str) -> Option<Arc<dyn IgnoreRules>> {
+        if file.file_name()? != ".gitignore" || text.len() as u64 > MAX_RULE_FILE_BYTES {
+            return None;
+        }
+        let mut supposed = self.inner.supposed.clone();
+        supposed.insert(file.to_path_buf(), text.to_owned());
+        // What a rule file does not change, an index above all, is not read
+        // again.
+        let known = self.lock();
+        let state = State {
+            global: known.global.clone(),
+            repos: known.repos.clone(),
+            ..State::default()
+        };
+        Some(Arc::new(Self {
+            inner: Arc::new(Inner {
+                global: self.inner.global.clone(),
+                supposed,
+                state: Mutex::new(state),
+            }),
+        }))
+    }
+
     fn generated(&self, path: &Path) -> Option<bool> {
         let mut state = self.lock();
         let repo = self.repo_for(&mut state, path, false)?;
@@ -491,6 +521,10 @@ fn open_repo(root: &Path, dot_git: &Path) -> Option<Repo> {
 fn read_rules(root: &Path, file: &Path, case_insensitive: bool) -> Option<Rules> {
     let bytes = read_bounded(file, MAX_RULE_FILE_BYTES)?;
     let text = String::from_utf8_lossy(&bytes);
+    parse_rules(root, file, &text, case_insensitive)
+}
+
+fn parse_rules(root: &Path, file: &Path, text: &str, case_insensitive: bool) -> Option<Rules> {
     let mut builder = GitignoreBuilder::new(root);
     builder.case_insensitive(case_insensitive).ok()?;
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();

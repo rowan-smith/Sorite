@@ -293,6 +293,19 @@ impl Exclusions {
         rules.propose(path, is_dir)
     }
 
+    /// The rules that decide below the folder of `file`, as they would be
+    /// if that rule file had `text`. `None` when no provider decides there
+    /// or it cannot say.
+    pub fn supposing(&self, file: &Path, text: &str) -> Option<Arc<dyn IgnoreRules>> {
+        let (rules, _) = self.deciding(file, false)?;
+        rules.supposing(file, text)
+    }
+
+    /// The rules that decide for `path`.
+    pub fn deciding_rules(&self, path: &Path) -> Option<Arc<dyn IgnoreRules>> {
+        self.deciding(path, false).map(|(rules, _)| rules.clone())
+    }
+
     /// Whether `consumer` visits `path`.
     pub fn visits(&self, consumer: Consumer, path: &Path, is_dir: bool) -> bool {
         // Cheap checks first: most consumers skip excluded names without

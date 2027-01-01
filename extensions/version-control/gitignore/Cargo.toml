@@ -1,0 +1,12 @@
+[package]
+name = "ide-ignore-files"
+description = "Gitignore Generator (P4E-029): templates of ignore rules, which of them a project's files ask for, and how they are added to a file that has rules. Functions over text and names that are given; nothing is read or written."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
