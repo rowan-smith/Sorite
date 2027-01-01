@@ -62,3 +62,7 @@ From /docs/docs/roadmap/phase-4-validation.md#p4-043-assigned.
 
 - Edges of a graph in an answer, and running a generated test, are measured before anything is built (P4-034).
 - Chosen instructions are on in product builds since 2026-12-27: their repeated tokens, prompt caches and effect on tasks are measured here, after the separate approval of model runs.
+
+## Amendment 2027-01-01: the pilot (owner)
+
+Source: /docs/docs/roadmap/phase-4h-validation.md#p4h-017-decided, rules in #p4h-018-pilot there. **Approved: preparation only.** Before any paid request, present for a separate approval: the exact model and version, client and sign-in, proposed tasks, estimated cost, an enforceable spending limit, and what source is shared. Keep ordinary development tools in both arms. Record failures, timeouts and incomplete runs. The pilot validates the method and the cost, not productivity. Anthropic's prompt cache may be tried as an experiment only after the pilot has measured how well agents do.

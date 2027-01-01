@@ -182,6 +182,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 071: Sorite Aspire, `sorite.dotnet.aspire` (`071-aspire.md`; P2; depends: P4E-001; P4-020/037/038; DS Stage A–C; P4E-011; optional P4E-002/003/016/020/024)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
+- 072: Language servers, modes, provider choice and memory (`072-language-server-optimisation.md`; P0; depends: P4E-001; **before the first extension that depends on a language server**; owner request 2027-01-01)
 - 900: Phase 4E acceptance (`900-acceptance.md`; depends: every other Phase 4E package complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4E. Phase 5 does not start without the owner's approval.
 
@@ -192,6 +193,16 @@ Numbers record the order ideas arrived. P4E-001 sets the execution order from th
 The editor/productivity batch P4E-027–047 covers all 25 owner-selected ideas. React includes Render Inspector; Project Scaffolder includes File Templates; Literal Hints includes HTTP, timestamp and unit hints. P4E-033 and P4E-035 extend existing extension identities. Schedule shared scaffolding contract (039) before dependent framework slices (030, 031, 047); optional cross-extension integrations never create circular hard prerequisites. P4E-001 should prioritise low-risk vertical slices early, confirm proposed checkpoints, and resolve remaining contract gaps.
 
 The P4E-048–071 batch covers the 24 owner-selected extensions. P4E-049 is the shared editor coverage projection (P4E-014 remains the comparison/investigation surface); P4E-052 uses P4E-007's CSV parser via a shared contract; P4E-058 extends the existing byte/artifact viewer, not a separate binary parser. P4E-059 uses the existing schema engine. P4E-061 projects Phase 4 DI facts and P4E-002 graph components; framework-specific providers remain authoritative. P4E-064 owns local mock runtime lifecycle; P4E-017 retains API contracts and fixtures. Existing live mock-server approval remains required. P4E-031 establishes shared preview/component presentation contracts for 066–068; 039 provides scaffolding; 061 consumes optional framework facts without circular prerequisites. Schedule contract slices before consumers. P4E-001 should propose staged delivery (small editor/local tools, common contracts, framework tooling, advanced investigation and effectful services), confirm checkpoints and preserve all existing acceptance gates.
+
+## Amendment 2027-01-01: performance and architecture (owner)
+
+The owner accepted Phase 4H and authorised Phase 4E on 2027-01-01 (/docs/docs/roadmap/phase-4h-validation.md#p4h-017-decided). Binding for every package, in full in /docs/docs/roadmap/phase-4e.md#performance-rules:
+
+- The workloads of P4H-017 are regression baselines throughout the phase.
+- Each language or framework extension demonstrates: negligible inactive startup and memory; lazy activation and bounded resources; correct disablement and reclamation; reuse of shared parsing, indexing, project models, execution and semantic providers; no unnecessary background process, duplicate index or continuously running worker; correct behaviour in polyglot workspaces; correctness verified for each capability.
+- Measure the overhead of each extension **and** the cumulative overhead of many installed but inactive ones. For active language services measure the complete process tree.
+- No correctness is traded for memory. No language-specific IDE architecture, no duplicated shared subsystem.
+- The open terminal defect on macOS (#p4h-019-terminal there) and all outstanding physical, accessibility, reliability, security and distribution checks stay required.
 
 ## Identifiers
 

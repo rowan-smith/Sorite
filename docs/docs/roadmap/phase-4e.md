@@ -4,7 +4,7 @@ title: Phase 4E — First-party extensions
 
 # Sorite — Phase 4E: first-party extensions
 
-Status: planned. Requested by the owner on 2026-12-19; nothing on this page is implemented. Phase 4E runs between [Phase 4H](./phase-4h.md) and [Phase 5](./phase-5.md): it starts after the owner accepts Phase 4H (P4H-017), and Phase 5 starts after the owner accepts Phase 4E (P4E-900). The work queue is `/next-impl/phase-4e/`.
+Status: **started on 2027-01-01**, when the owner accepted [Phase 4H](./phase-4h.md) ([decision](./phase-4h-validation.md#p4h-017-decided)). Requested on 2026-12-19. Phase 4E runs between Phase 4H and [Phase 5](./phase-5.md); Phase 5 starts after the owner accepts Phase 4E (P4E-900). The work queue is `/next-impl/phase-4e/`.
 
 ## Objective
 
@@ -22,6 +22,24 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 - Measurements against the Phase 4H baseline are advisory and never a CI gate.
 - **Product documentation with real screenshots is a completion requirement**, as for every phase ([Phase-end product documentation](../development/product-documentation.md)).
 - Owner-run and physical-hardware checks are deferred to FINAL-000 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+## Rules for performance and architecture {#performance-rules}
+
+Set by the owner on 2027-01-01, when Phase 4H was [accepted](./phase-4h-validation.md#p4h-017-decided). What Phase 4H gained is kept, and the workloads of [its report](./phase-4h-validation.md#p4h-017) are the baselines throughout Phase 4E.
+
+**Every extension for a language or framework shows that it:**
+
+- costs next to nothing in start time and memory while inactive;
+- starts only when needed, and has a limit on what it uses;
+- ends correctly when it is turned off, and gives back what it held;
+- uses the shared parsing, indexes, project models, execution and semantic providers;
+- leaves no needless background process, second index or worker that runs all the time;
+- behaves correctly in a workspace with several languages;
+- is correct in each ability it offers, checked ability by ability.
+
+**Measured:** the cost of each extension alone, and the cost of all of them together when many are installed and inactive. With an active language service the whole process tree counts, not only Sorite's own process.
+
+**Limits:** no correctness is given up for less memory. No language gets an IDE architecture of its own, and no shared subsystem is built twice. The figures stay advisory; a regression is not carried on without the owner's acceptance.
 
 ## Packages
 
@@ -97,6 +115,7 @@ The owner supplies extension ideas over time. Each idea becomes one package in t
 | P4E-069 | Sorite Spring Boot (`sorite.java.spring`): Beans, injection, endpoints, configuration and application workflows (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-070 | Sorite Django (`sorite.python.django`): Models, URL routing, templates, migrations and management commands (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-071 | Sorite Aspire (`sorite.dotnet.aspire`): Distributed application topology, resources, health, traces and local orchestration (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
+| P4E-072 | Language servers: Economy, Adaptive and Full modes, choice of provider for each ability, memory and idle life, C# across target frameworks. Shared parts, not an extension | 2027-01-01 | Planned; runs before the first extension that needs a server |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 P4E-019 is reserved for the previously proposed Terraform package; not counted as a planned extension until its specification is recorded.
@@ -143,7 +162,6 @@ The owner may add checkpoints as the queue grows; P4E-001 proposes them once the
 | Decision | Needed by |
 |---|---|
 | Default enablement of each extension where the package leaves it open | each package |
-| Whether to run Phase 4E or go straight to Phase 5 if no extension ideas are queued when Phase 4H is accepted | P4H-017 |
 
 ## Amendment 2026-12-23: contextual extension profiles and recommendations
 

@@ -2350,7 +2350,7 @@ Session 51, for a question that P4H-011 left: does the resource monitor cost mor
 
 ### For the owner {#p4h-017-owner}
 
-Phase 4H ends here. **Nothing below is in force without an answer, and Phase 4E does not begin without one.**
+Phase 4H ends here. These were the questions; the [answers](#p4h-017-decided) came on 2027-01-01.
 
 | # | Question | Recommended |
 |---|---|---|
@@ -2366,3 +2366,31 @@ Phase 4H ends here. **Nothing below is in force without an answer, and Phase 4E 
 | 10 | The check of the frozen WebView's memory: judge what is left [after the engine was made to clean up](#p4h-019-webview), not before | Yes. It then finds held files, which it is for, and nothing else. Until you say so the limit stays |
 
 Still waiting from earlier, and nothing depends on it: database tools (P4-028, P4-029), where P4-035B belongs, a picture for the program's icon, and the change to ADR 0066 that DS-018 needs.
+
+### Decided by the owner on 2027-01-01 {#p4h-017-decided}
+
+**Phase 4H is accepted with its open findings, and Phase 4E may begin. This is not an approval of a production release.** All outstanding checks stay required: physical machines, accessibility, reliability, security and distribution.
+
+| # | Decision |
+|---|---|
+| 1 | Phase 4H accepted. The [terminal that ends at once on macOS](#p4h-019-terminal) stays open: say the signal and a failed wait at the next good moment, without weakening the test |
+| 2 | All eleven decisions of [ADR 0120](../adr/0120-distribution-architecture.md) accepted, with glibc 2.34 as the oldest. The limits of the preview window on RHEL and its relatives stay documented. **No purchase, certificate, signing, publication or distribution to others is authorised** |
+| 3 | The native way of drawing stays |
+| 4 | The pilot of eight runs may be **prepared**. Before any paid request the owner approves, apart from this: exact model and version, client and sign-in, tasks, expected cost, a spending limit that is enforced, and what source is shared. Rules for the pilot: [P4H-018](#p4h-018-pilot) |
+| 5 | Measure how well agents do first, then try Anthropic's prompt cache as an experiment |
+| 6 | Loading less ahead stays an experiment, off. It is judged as part of an Economy mode (P4E-072) |
+| 7 | Both unused window hosts are removed once nothing that is kept depends on them, and what was learned from them stays documented. Every exception for `unsafe` code is looked at on its own; there is no blanket one |
+| 8 | The [gap while a program starts paused](#p4h-019-gap) on Windows is deferred, with its description and its tests |
+| 9 | The package on language servers joins Phase 4E, before the first extension that depends on one: P4E-072 |
+| 10 | The frozen WebView's check for kept documents may judge the memory **after** the engine cleaned up. Ordinary cleaning up is measured apart, so that a very late one is not hidden |
+
+For Phase 4E the owner set [rules for performance and architecture](./phase-4e.md#performance-rules). The workloads of this report are its baselines.
+
+**The pilot of P4H-018** {#p4h-018-pilot}
+
+- Both arms keep the ordinary development tools. Sorite's abilities are the main thing that differs.
+- Sessions of their own, the same revisions of each task, the same model and settings, a random order, and checks of correctness that do not depend on the agent.
+- Runs that fail, run out of time or stay incomplete are recorded, never thrown away.
+- Measured: correctness and regressions; time to completion; input, output and cached tokens; cost, and cost for each task solved; delay of tools and failed calls; language servers started without need; the highest and the remaining use of the whole process tree; the cost of preparing, cold and warm.
+- Eight runs test the method and show the cost. They prove no gain in productivity.
+- Phase 4E does not wait for it.

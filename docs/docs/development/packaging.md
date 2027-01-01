@@ -114,7 +114,7 @@ Each step after "now" needs an explicit owner decision under ADR 0029. Nothing i
 |---|---|
 | First version | `0.1.0-alpha.1` (approved) |
 | Channels | `dev` (CI artifacts), `preview` (each build owner-approved) (approved) |
-| Installers | [Proposed in ADR 0120](../adr/0120-distribution-architecture.md), waiting for the owner |
+| Installers | Designed in [ADR 0120](../adr/0120-distribution-architecture.md), accepted 2027-01-01. Not built; signing and publishing are not authorised |
 | Signing and notarisation | Deferred to Phase 4H; needs certificates and an owner-held process |
 | Update notifications, crash reporting | Explicit opt-in only; no auto-update or telemetry by default |
 

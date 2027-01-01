@@ -55,8 +55,8 @@ One sequential order covers all remaining work. Finish each queue before the nex
 | 1 | `phase-3/` (removed) | 001–039 with 013A–013E | **accepted 2026-12-18** (revision `29b47db9`); queue directory removed at final approval |
 | 1A | `platform-foundations/` | PF-001 to PF-016 with PF-006A (Phase 3A) | interleaved with Phase 3: see below |
 | 2 | `phase-4/` | P4-001 to P4-043 | **authorised 2026-12-18** after Phase 3 was squash-merged into `main` (`b2cf944c`). Start from /docs/docs/roadmap/phase-4-handoff.md; owner brief in `phase-4/README.md` (amendment 2026-12-18) |
-| 3 | `phase-4h/` | P4H-001 to P4H-017 | owner accepts Phase 4 (P4-043) |
-| 4 | `phase-4e/` | P4E-001, owner extension packages P4E-002 onward, P4E-900 | owner accepts Phase 4H (P4H-017); see "First-party extensions queue" below |
+| 3 | `phase-4h/` | P4H-001 to P4H-019 | **accepted 2027-01-01**; P4H-018 stays for paid runs that need a separate approval |
+| 4 | `phase-4e/` | P4E-001, owner extension packages P4E-002 onward, P4E-900 | **authorised 2027-01-01** with the acceptance of Phase 4H; see "First-party extensions queue" below |
 | 5 | `phase-5/` | P5-001 to P5-020 | owner accepts Phase 4E (P4E-900) |
 | 6 | `phase-5-final/` | FINAL-001 | owner accepts Phase 5 (P5-020) |
 

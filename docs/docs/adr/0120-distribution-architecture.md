@@ -1,8 +1,8 @@
 # 0120: How Sorite is distributed
 
-- Status: **Proposed** (P4H-015, 2026-12-31). Design only. Nothing here is signed, published, bought or registered, and each [decision](#decisions) waits for the owner on its own.
+- Status: **Accepted** by the owner on 2027-01-01, all eleven [decisions](#decisions) as recommended, with Linux from glibc 2.34 and the limits of the preview window on RHEL and its relatives. **The architecture is accepted, not its execution:** no purchase, certificate, signing, publication or distribution to others is authorised. Each needs its own approval.
 - Date: 2026-12-31
-- Amended the same day at the owner's request: Linux from [glibc 2.34](#linux-floor) instead of 2.35. Still proposed.
+- Amended the same day at the owner's request: Linux from [glibc 2.34](#linux-floor) instead of 2.35.
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) (installers, signing and releases are gated), [0097](./0097-distribution-and-first-launch.md) (versions, channels, archives), [0061](./0061-managed-tool-installations.md) (downloaded tools). Steps and duties: [Releasing (draft)](../development/releasing.md).
 
 Prices and rules were read on 2026-12-31; each has its [source](#sources). They change, so read them again before buying anything.
@@ -29,7 +29,9 @@ flowchart LR
   N -.->|asked for by the person| U[Installed Sorite]
 ```
 
-## Decisions asked of the owner {#decisions}
+## Decisions {#decisions}
+
+Accepted by the owner on 2027-01-01 as in the column "Recommended". What costs money or publishes something waits for a separate approval.
 
 | # | Question | Recommended | Cost a year |
 |---|---|---|---|
@@ -181,7 +183,7 @@ Sorite stays small and brings no tool. It finds what is installed and offers dow
 - With D1 to D3 a year costs about 220 to 400 USD.
 - Installers are new code with tests of their own on clean systems. Three systems and an upgrade path for each are more work than the design suggests.
 - Extension identity, signing and a registry stay out ([EM-018 conditions](../roadmap/extension-management-validation.md#em-018-gates)).
-- Nothing changes until the owner decides. The order of work is in [Releasing](../development/releasing.md#order).
+- Nothing is bought, signed or published by this decision. The order of work is in [Releasing](../development/releasing.md#order).
 
 ## Sources {#sources}
 

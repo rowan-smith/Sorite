@@ -5,7 +5,7 @@ title: Releasing (draft)
 # Releasing (draft)
 
 :::warning A draft, not in use
-Sorite has no releases, no installers and no certificates. This page is the plan that goes with the proposed [ADR 0120](../adr/0120-distribution-architecture.md). Nothing in it is approved.
+Sorite has no releases, no installers and no certificates. This page is the plan that goes with [ADR 0120](../adr/0120-distribution-architecture.md), whose architecture the owner accepted on 2027-01-01. **Buying, signing and publishing are not approved.**
 :::
 
 How archives are made today is in [Packaging](packaging.md).

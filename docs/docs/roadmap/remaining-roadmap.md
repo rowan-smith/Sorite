@@ -41,7 +41,7 @@ flowchart LR
 
 **Phase 3 (with 3A, the unified UI and the native frontend migration) was accepted by the owner on 2026-12-18** at revision `29b47db9` ([acceptance](./phase-3-acceptance.md#owner-final-acceptance), [Phase 4 handoff](./phase-4-handoff.md)). The owner squash-merged Phase 3 into `main` (`b2cf944c`) and authorised Phase 4 on 2026-12-18; it runs on its own branch ([Phase 4 ledger](./phase-4-validation.md)).
 
-**Phase 4 was accepted by the owner on 2026-12-27** ([report](./phase-4-validation.md#p4-043)). **Phase 4H was presented for acceptance on 2026-12-31** ([report](./phase-4h-validation.md#p4h-017)). Phase 4E begins only after the owner accepts it.
+**Phase 4 was accepted by the owner on 2026-12-27** ([report](./phase-4-validation.md#p4-043)). **Phase 4H was accepted on 2027-01-01** ([report](./phase-4h-validation.md#p4h-017), [decisions](./phase-4h-validation.md#p4h-017-decided)), which is not an approval of a production release. [Phase 4E](./phase-4e.md) has started.
 
 Each phase starts only after the owner accepts the one before it: Phase 4E after Phase 4H (P4H-017), Phase 5 after Phase 4E (P4E-900). Phase 3A is the exception: it runs inside Phase 3, executed by the Phase 3 queue owner (Stage A before 013D, Stage B directly after 013E, Stage C before 018).
 

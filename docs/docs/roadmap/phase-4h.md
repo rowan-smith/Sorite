@@ -14,7 +14,7 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 :::
 
-Status: **started on 2026-12-27**, when the owner accepted [Phase 4](./phase-4.md) ([decision](./phase-4-validation.md#p4-043-owner)). Requested on 2026-12-09. The work queue is `/next-impl/phase-4h/`. What was done and measured is in the [ledger](./phase-4h-validation.md).
+Status: **accepted by the owner on 2027-01-01** with its open findings ([decisions](./phase-4h-validation.md#p4h-017-decided)). This is not an approval of a production release. Started on 2026-12-27. Requested on 2026-12-09. The work queue is `/next-impl/phase-4h/`. What was done and measured is in the [ledger](./phase-4h-validation.md).
 
 ## Objective
 
@@ -66,7 +66,7 @@ Measure Sorite with its full feature set on representative workloads, remove the
 | P4H-015 ([done](./phase-4h-validation.md#p4h-015)) | Distribution architecture assessment | P2 (design only) | Document a production distribution strategy for the owner's decision, without acquiring credentials or publishing anything. |
 | P4H-016 ([done](./phase-4h-validation.md#p4h-016)) | Evidence-based rendering architecture reassessment | P2 (assessment only) | Reassess the rendering architecture from Phase 4H evidence and give a recommendation, without starting any migration. |
 | P4H-019 ([done](./phase-4h-validation.md#p4h-019)) | Reliability follow-ups ([from the acceptance of P4H-014](./phase-4h-validation.md#p4h-014-required)) | P1 | Explain the rise of memory on Windows, run the long window sessions on all systems, and keep them as regression tests. |
-| P4H-017 ([reported](./phase-4h-validation.md#p4h-017)) | Full performance assessment and Phase 4H acceptance **(checkpoint)** | P0 | Produce the comprehensive performance assessment and stop for owner review. |
+| P4H-017 ([accepted](./phase-4h-validation.md#p4h-017-decided)) | Full performance assessment and Phase 4H acceptance **(checkpoint)** | P0 | Produce the comprehensive performance assessment and stop for owner review. |
 
 ## Completion
 
