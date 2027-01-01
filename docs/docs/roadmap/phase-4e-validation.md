@@ -853,7 +853,7 @@ Session 59. Two questions. Does anything else draw SVG, or call the checked rend
 
 ## P4E-007: Data Tools {#p4e-007}
 
-2027-01-01. First part done; the package stays open for XML, CSV and the rest listed below. A new extension, `sorite.data-tools`, off until the owner decides.
+2027-01-01. First part done, and the table for CSV files with [Rainbow CSV](#p4e-052); the package stays open for XML and the rest listed below. A new extension, `sorite.data-tools`, off until the owner decides.
 
 ### In short {#p4e-007-summary}
 
@@ -906,7 +906,7 @@ Session 60. One question: what is there already for the parts that come next, XM
 
 ### Left for the next parts {#p4e-007-left}
 
-- XML: formatting and XPath. CSV: the table, together with Rainbow CSV (P4E-052), which shares its reader.
+- XML: formatting and XPath. CSV: a filter for one column, and a field changed in the table itself (now: click it and change it in the editor).
 - A tree of a JSON file that follows the caret. Until then the **Structure** window shows one.
 - Larger files than 8 MiB, and the 50 MB file that the package names.
 - Checking against a schema exists in the editor and has no place in this window.
@@ -917,3 +917,62 @@ Session 60. One question: what is there already for the parts that come next, XM
 - Tokens signed with a key pair are shown, not checked.
 - The signature, its key and the texts are in memory while Sorite runs, as in any editor.
 - The frozen WebView does not show the window.
+
+## P4E-052: Rainbow CSV {#p4e-052}
+
+2027-01-01. A new extension, `sorite.rainbow-csv`, off until the owner decides, and the table that Data Tools still lacked.
+
+### In short {#p4e-052-summary}
+
+- **In the editor**: each column of a CSV or TSV file in its colour, records and quotes that do not fit in the error colour, the caret's column by name in the status bar and on hover, and commands from field to field, from record to record and from mistake to mistake. [Guide](../guides/csv.md).
+- **In Data Tools**: the same file as a table, ordered by a column and filtered. A click goes to the field.
+- **One reader** for both, `ide_text::delimited`: quoted separators, doubled quotes, line ends inside quotes, and where each field stands. No new library.
+- **Nothing but what is shown is read**, on a background thread, and again 200 ms after the last change.
+
+### What was asked and what shows it {#p4e-052-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Quoted separators, doubled quotes, records over several lines, byte order mark, Windows line ends | the tests of `delimited.rs`, `a_field_has_the_colour_of_its_column`, `a_caret_has_a_column_with_a_name` |
+| The separator found, and set by the person | `the_separator_is_the_files_or_the_persons`, `what_is_typed_is_read_again` |
+| Ragged records and wrong quotes, with the exact place | `an_index_finds_the_records_and_what_is_wrong`, `records_that_do_not_fit_are_marked` |
+| Name, number, count and steps | `a_caret_has_a_column_with_a_name`, `a_csv_file_has_columns_and_is_a_table` |
+| The table, ordered and filtered | `records_are_shown_in_the_chosen_order`, `a_filter_looks_at_what_fields_say`, `a_csv_file_has_columns_and_is_a_table` |
+| The colours keep to lines in view and to small states between them | the shared limits of the decoration providers: 13 bytes of state a line, and no colour in lines over 4,096 characters |
+| An old reading gives no wrong place | `what_is_typed_is_read_again`: places and steps wait for the new text |
+| Off is dead | `off_means_gone`: no file type, colours, status, commands or reading |
+
+### Cost {#p4e-052-cost}
+
+Optimised build, Linux, one machine, best of five: a file of 8 MiB with 108,852 records of eight fields. All on a background thread.
+
+| | |
+|---|---|
+| Find every record and mistake | 28 ms |
+| The table as the file has it | 32 ms |
+| Ordered by a column | 74 ms |
+| Filtered | 90 ms |
+| Memory of the records' places | 1.5 MiB |
+
+With the extension off, and with another kind of file in front, there is no reading and nothing is kept. It starts no program. The memory and start of the whole program were not measured apart.
+
+### Sorite's own CLI {#p4e-052-cli}
+
+Session 61, three searches of `crates/`, 0.12 to 0.13 s each in Sorite, no language server. Question: who else takes the end off a line, and does it agree with the new reader? It did not: the editor ends a line at characters such as U+2028 too, but the decoration host takes off only `\n` and `\r`, so the colours would have called a correct field wrong there, while the count of mistakes did not. Both now use `without_break`, with a test. The answer named the one file that it did not search.
+
+### Decided on the way {#p4e-052-decided}
+
+- **Mistakes have a tint behind them.** The error colour alone looks much like the fifth column. The tint is for every computed error, so unmatched brackets of Rainbow Brackets have it too.
+- **The colours are those of bracket levels**, so that themes and the person's own choice count for both.
+- **The first record is a header** when each of its fields has text and none is a number.
+
+### Questions for the owner {#p4e-052-owner}
+
+- Should Rainbow CSV be on from the start? The package proposed it. The cost is nothing until a CSV file is open; it does change how such files look.
+
+### Limits {#p4e-052-limits}
+
+- **Columns are not lined up in the editor.** That needs a way to draw space that is not in the text, which the editor does not have for whole columns. The table shows them lined up. Left open.
+- Lines over 4,096 characters have no colours, records over 1 MiB no column, files over 64 MiB no reading, and the table takes 32 MiB.
+- After two million records the reading stops and says so.
+- The frozen WebView shows the colours only.

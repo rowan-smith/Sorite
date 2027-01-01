@@ -11,6 +11,7 @@ use ide_core::data_tools::tools::convert::Format as Target;
 use ide_core::data_tools::tools::diff::Lists;
 use ide_core::data_tools::tools::encode::Encoding;
 use ide_core::data_tools::tools::jwt::{Signature, Standing};
+use ide_core::data_tools::tools::table::{Table, View};
 use ide_core::data_tools::{Answer, Input, Key, Request, Row, Told, Tool};
 use ide_core::documents::{DocumentId, OpenDocument};
 use ide_core::languages::structured::Format;
@@ -26,6 +27,7 @@ pub enum ToolKind {
     Query,
     Convert,
     Compare,
+    Table,
     Make,
     Encode,
     Decode,
@@ -34,10 +36,11 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Query,
         Self::Convert,
         Self::Compare,
+        Self::Table,
         Self::Make,
         Self::Encode,
         Self::Decode,
@@ -50,6 +53,7 @@ impl ToolKind {
             Self::Query => "Query",
             Self::Convert => "Convert",
             Self::Compare => "Compare",
+            Self::Table => "Table",
             Self::Make => "Make Data",
             Self::Encode => "Encode",
             Self::Decode => "Decode",
@@ -64,6 +68,7 @@ impl ToolKind {
             Self::Query => "Find values in JSON, YAML or TOML with a JSONPath.",
             Self::Convert => "Write JSON, YAML or TOML as another of them.",
             Self::Compare => "See which values differ, whatever the order and the format.",
+            Self::Table => "See a CSV or TSV file as a table, ordered by a column or filtered.",
             Self::Make => "Make up data like an example, or from a JSON Schema.",
             Self::Encode => "Write a text as Base64, for a URL, as hex, for HTML or for JSON.",
             Self::Decode => "Read such a text back.",
@@ -80,6 +85,10 @@ pub struct Choices {
     /// The text typed here, not the editor's.
     pub own: bool,
     pub query: String,
+    /// Only records that have this are in the table.
+    pub filter: String,
+    /// The column that orders the table, and whether the last come first.
+    pub order: Option<(usize, bool)>,
     pub target: Target,
     pub encoding: Encoding,
     pub lists: Lists,
@@ -96,6 +105,8 @@ impl Default for Choices {
             tool: ToolKind::default(),
             own: false,
             query: "$".into(),
+            filter: String::new(),
+            order: None,
             target: Target::Yaml,
             encoding: Encoding::Base64,
             lists: Lists::default(),
@@ -107,6 +118,27 @@ impl Default for Choices {
     }
 }
 
+impl Choices {
+    /// What is chosen, without what is typed.
+    fn without_words(&self) -> Self {
+        Self {
+            query: String::new(),
+            filter: String::new(),
+            ..self.clone()
+        }
+    }
+
+    /// A click on the head of a column: in its order, then the other way
+    /// round, then as in the file.
+    pub fn order_by(&mut self, column: usize) {
+        self.order = match self.order {
+            Some((c, false)) if c == column => Some((column, true)),
+            Some((c, true)) if c == column => None,
+            _ => Some((column, false)),
+        };
+    }
+}
+
 /// What a question was about, without its text.
 #[derive(Clone, PartialEq)]
 struct About {
@@ -114,6 +146,8 @@ struct About {
     /// The editor's text: document, revision and characters.
     editor: Option<(DocumentId, u64, Range<usize>)>,
     other: Option<(DocumentId, u64)>,
+    /// Of a table, where it is known.
+    separator: Option<char>,
     /// How often the text typed here has changed.
     typed: u64,
 }
@@ -256,8 +290,10 @@ impl DataToolsModel {
         } else {
             None
         };
+        let table = editor.as_ref().filter(|_| c.tool == ToolKind::Table);
         Ok(About {
             choices: c.clone(),
+            separator: table.and_then(|(doc, ..)| ide.table_separator(*doc)),
             editor,
             other,
             typed: if c.own || c.tool == ToolKind::Token {
@@ -295,13 +331,7 @@ impl DataToolsModel {
         // A choice is answered at once; a text that is being typed is not.
         let chosen = self.asked.as_ref().is_none_or(|a| {
             a.choices.tool != about.choices.tool
-                || Choices {
-                    query: String::new(),
-                    ..a.choices.clone()
-                } != Choices {
-                    query: String::new(),
-                    ..about.choices.clone()
-                }
+                || a.choices.without_words() != about.choices.without_words()
         });
         let since = match &self.next {
             Some((next, since)) if *next == about => *since,
@@ -356,6 +386,11 @@ impl DataToolsModel {
             ToolKind::Encode => Tool::Encode(c.encoding),
             ToolKind::Decode => Tool::Decode(c.encoding),
             ToolKind::Hash => Tool::Hashes,
+            ToolKind::Table => Tool::Table(View {
+                separator: about.separator,
+                order: c.order,
+                filter: c.filter.clone(),
+            }),
             ToolKind::Token => Tool::Token(Key(self.key.clone())),
             ToolKind::Make => Tool::Make {
                 schema: c.schema,
@@ -423,6 +458,17 @@ impl DataToolsModel {
         (d.revision().0 == revision && range.end <= d.text.len_chars()).then_some((doc, range))
     }
 
+    /// Where a byte of the text asked about is, unless that has changed.
+    pub fn byte(&self, ide: &Ide, byte: usize) -> Option<(DocumentId, usize)> {
+        let (doc, revision, range) = self.asked.as_ref()?.editor.clone()?;
+        let d = ide.document(doc)?;
+        if d.revision().0 != revision {
+            return None;
+        }
+        let from = d.text.char_to_byte(range.start);
+        Some((doc, d.text.byte_to_char(from + byte)))
+    }
+
     /// Put `text` where the text asked about stands, as one step to undo.
     pub fn replace(&self, ide: &mut Ide, text: &str) -> Result<DocumentId, &'static str> {
         const CHANGED: &str = "The text changed meanwhile, so it was left as it is.";
@@ -466,6 +512,27 @@ pub fn counted(rows: usize, more: bool, tool: ToolKind) -> String {
         (n, false) => format!("{n} {many}"),
         (n, true) => format!("The first {n} {many}; there may be more"),
     }
+}
+
+/// How many records a table has and shows, and what is wrong in it.
+pub fn table_says(table: &Table, filtered: bool) -> String {
+    let all = table.index.records.len() - usize::from(table.names.is_some());
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    let mut said = if table.index.cut_off {
+        format!("The first {}", count(all, "record"))
+    } else {
+        count(all, "record")
+    };
+    if filtered {
+        said = format!("{} of {said}", table.rows.len());
+    }
+    if table.index.mistake_count > 0 {
+        said = format!("{said}, {}", count(table.index.mistake_count, "mistake"));
+    }
+    said
 }
 
 /// A difference in words: what it is, and the values.

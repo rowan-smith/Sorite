@@ -5,12 +5,16 @@
 use std::sync::{Arc, Weak};
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::contracts::decorations::RoleRef;
 use ide_core::data_tools::tools::convert::Format as Target;
 use ide_core::data_tools::tools::diff::Lists;
 use ide_core::data_tools::tools::encode::Encoding;
+use ide_core::data_tools::tools::table::{self, Table};
 use ide_core::data_tools::{Answer, Row, Told};
 use ide_core::documents::DocumentId;
-use ide_workbench::model::data_tools::{DataToolsModel, ToolKind, changed, counted, judged};
+use ide_workbench::model::data_tools::{
+    DataToolsModel, ToolKind, changed, counted, judged, table_says,
+};
 
 use super::{Notice, SoriteApp};
 use crate::{components, style};
@@ -21,6 +25,10 @@ const MAX_LINE: usize = 500;
 enum Act {
     /// The row, and whether its place in the other text is meant.
     Go(usize, bool),
+    /// A byte of the text.
+    GoByte(usize),
+    /// Order by a column.
+    Order(usize),
     Copy(String),
     OpenResult,
     Replace,
@@ -91,10 +99,51 @@ impl SoriteApp {
     /// Carry out the command that shows the window. Returns whether `id`
     /// was it.
     pub(super) fn run_data_tools_command(&mut self, id: &str) -> bool {
-        if id != ide_core::data_tools::SHOW {
-            return false;
+        match id {
+            ide_core::data_tools::SHOW => {}
+            ide_core::data_tools::SHOW_TABLE => {
+                self.data_tools.choices.tool = ToolKind::Table;
+                self.data_tools.choices.own = false;
+            }
+            _ => return false,
         }
         self.show_view(ide_core::data_tools::VIEW);
+        true
+    }
+
+    /// Carry out a step of Rainbow CSV in the active file. Returns whether
+    /// `id` was one.
+    pub(super) fn run_table_command(&mut self, id: &str) -> bool {
+        use ide_core::tables::{COMMANDS, EXTENSION, Step};
+        let Some((.., step)) = COMMANDS.iter().find(|c| c.0 == id) else {
+            return false;
+        };
+        debug_assert!(id.starts_with(EXTENSION));
+        let doc = self.active().and_then(|d| self.ide.document(d));
+        let Some(doc) = doc.filter(|d| matches!(d.language.as_str(), "csv" | "tsv")) else {
+            self.notify(Notice::Info("Open a CSV or TSV file first.".into()));
+            return true;
+        };
+        let (doc, at) = (doc.id, doc.selection.head);
+        match self.ide.table_step(doc, at, *step) {
+            Ok(Some(to)) => {
+                self.ide
+                    .set_selection(doc, ide_core::text::Selection::caret(to));
+                self.views.entry(doc).or_default().scroll_to_caret = true;
+                if matches!(step, Step::NextMistake | Step::PreviousMistake)
+                    && let Some(what) = self.ide.table_mistake_at(doc, to)
+                {
+                    self.notify(Notice::Info(ide_core::tables::says(what)));
+                }
+            }
+            Ok(None) => {
+                let none = self.ide.table_summary(doc).is_some_and(|s| s.mistakes == 0);
+                if none && matches!(step, Step::NextMistake | Step::PreviousMistake) {
+                    self.notify(Notice::Info("There is no mistake in this table.".into()));
+                }
+            }
+            Err(why) => self.notify(Notice::Info(why.into())),
+        }
         true
     }
 
@@ -118,6 +167,14 @@ impl SoriteApp {
         };
         match act {
             Act::Copy(text) => ui.ctx().copy_text(crate::clipboard::to_system(&text)),
+            Act::Order(column) => {
+                self.data_tools.choices.order_by(column);
+                ui.ctx().request_repaint();
+            }
+            Act::GoByte(byte) => match self.data_tools.byte(&self.ide, byte) {
+                Some((doc, at)) => self.data_tools_go(doc, at),
+                None => self.notify(Notice::Info("The text has changed since.".into())),
+            },
             Act::OpenResult => {
                 if let Some(doc) = self.ide.open_data_result() {
                     self.show_document(doc);
@@ -146,18 +203,20 @@ impl SoriteApp {
                     .get(row)
                     .and_then(|r| self.data_tools.place(&self.ide, r, other));
                 match place {
-                    Some((doc, range)) => {
-                        // The place only: a selected value would become
-                        // the text that is asked about.
-                        let caret = ide_core::text::Selection::caret(range.start);
-                        self.data_tools.hold(&self.ide, doc, range.start);
-                        self.show_document(doc);
-                        self.ide.set_selection(doc, caret);
-                    }
+                    Some((doc, range)) => self.data_tools_go(doc, range.start),
                     None => self.notify(Notice::Info("The text has changed since.".into())),
                 }
             }
         }
+    }
+
+    /// The place only: a selected value would become the text that is
+    /// asked about.
+    fn data_tools_go(&mut self, doc: DocumentId, at: usize) {
+        self.data_tools.hold(&self.ide, doc, at);
+        self.show_document(doc);
+        self.ide
+            .set_selection(doc, ide_core::text::Selection::caret(at));
     }
 
     fn data_tools_choices(&mut self, ui: &mut egui::Ui, active: Option<DocumentId>) {
@@ -222,6 +281,15 @@ impl SoriteApp {
                 pick(ui, "Encoding", encoding, &Encoding::ALL, Encoding::called);
             }
             ToolKind::Hash => {}
+            ToolKind::Table => {
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut choices.filter)
+                        .id_salt("data-tools-filter")
+                        .desired_width(style::sizes(ui.ctx()).field)
+                        .hint_text("Only records with"),
+                );
+                r.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, "Filter Records"));
+            }
             ToolKind::Token => {
                 ui.label("Key");
                 let r = ui.add(
@@ -409,9 +477,193 @@ impl SoriteApp {
                     });
             }
             Answer::Token(told) => token(ui, told),
+            Answer::Table(table) => {
+                said(
+                    ui,
+                    c.muted,
+                    &table_says(table, !model.choices.filter.is_empty()),
+                );
+                if let Some(asked) = ide.data_tools_question() {
+                    let order = model.choices.order;
+                    // The colours that Rainbow CSV gives the columns.
+                    let colours: Vec<egui::Color32> = (0..6)
+                        .filter_map(|i| RoleRef::cycling("editor.bracketNesting", i))
+                        .filter_map(|role| ide.colour_role(&role.name()))
+                        .map(|c| {
+                            egui::Color32::from_rgba_unmultiplied(c.0[0], c.0[1], c.0[2], c.0[3])
+                        })
+                        .collect();
+                    act = grid(ui, table, &asked.input.text, order, &colours);
+                }
+            }
         }
         act
     }
+}
+
+/// A table: the head with the names, and the records in view. A row is one
+/// button, so that the keyboard goes from record to record.
+fn grid(
+    ui: &mut egui::Ui,
+    table: &Table,
+    text: &str,
+    order: Option<(usize, bool)>,
+    colours: &[egui::Color32],
+) -> Option<Act> {
+    /// Narrowest and widest column, in characters.
+    const NARROW: usize = 4;
+    const WIDE: usize = 32;
+    let c = style::colors(ui.ctx());
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let wide = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
+    let pad = ui.spacing().button_padding.x;
+    let height = components::row_height(ui);
+    // Where each column ends; the first is the number of the record.
+    let digits = table.index.records.len().to_string().len();
+    let mut ends = vec![wide * digits as f32 + pad * 2.0];
+    for w in &table.widths {
+        // Room for the arrow of the order.
+        let chars = (*w + 2).clamp(NARROW, WIDE);
+        ends.push(ends[ends.len() - 1] + wide * chars as f32 + pad * 2.0);
+    }
+    let all = ends[ends.len() - 1];
+    let name = |column: usize| {
+        let named = table.names.as_ref().and_then(|n| n.get(column));
+        named.map_or_else(|| format!("Column {}", column + 1), Clone::clone)
+    };
+    let mut act = None;
+    egui::ScrollArea::horizontal()
+        .id_salt("data-tools-table")
+        .auto_shrink(false)
+        .show_viewport(ui, |ui, seen| {
+            ui.set_width(all.max(ui.available_width()));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // Only the columns in view.
+            let from = ends[1..].partition_point(|e| *e < seen.left());
+            let to = ends.partition_point(|e| *e < seen.right());
+            let columns = from..to.min(table.columns);
+            let cell = |rect: egui::Rect, column: usize| {
+                let x = |i: usize| rect.left() + ends[i];
+                egui::Rect::from_x_y_ranges(x(column)..=x(column + 1), rect.y_range())
+            };
+            let size = egui::vec2(ui.available_width(), height);
+            let (head, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            for column in columns.clone() {
+                let rect = cell(head, column);
+                let id = ui.scope_id().with(("head", column));
+                let r = ui.interact(rect, id, egui::Sense::click());
+                let (arrow, said) = match order {
+                    Some((o, false)) if o == column => (" ↑", ", ascending"),
+                    Some((o, true)) if o == column => (" ↓", ", descending"),
+                    _ => ("", ""),
+                };
+                let called = name(column).replace(['\n', '\r'], " ");
+                let label = format!("Order by {called}{said}");
+                r.widget_info(|| WidgetInfo::labeled(Role::ColumnHeader, true, &label));
+                if r.hovered() || r.has_focus() {
+                    ui.painter()
+                        .rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                }
+                let colour = colours.get(column % colours.len().max(1));
+                let colour = colour.copied().unwrap_or(c.text);
+                let inside = rect.shrink2(egui::vec2(pad, 0.0));
+                line(ui, inside, &font, &[(&called, colour), (arrow, c.text)]);
+                if r.on_hover_text(&label).clicked() {
+                    act = Some(Act::Order(column));
+                }
+            }
+            ui.painter().hline(
+                head.x_range(),
+                head.bottom(),
+                ui.visuals().widgets.noninteractive.bg_stroke,
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("data-tools-records")
+                .auto_shrink(false)
+                .show_rows(ui, height, table.rows.len(), |ui, range| {
+                    for i in range {
+                        let Some((record, start, own)) = table.row(text, i) else {
+                            continue;
+                        };
+                        let fields = table::places(own, table.index.separator);
+                        let size = egui::vec2(ui.available_width(), height);
+                        let button = egui::Button::selectable(false, "").min_size(size);
+                        let r = ui.push_id(i, |ui| ui.add(button)).inner;
+                        let number = (record + 1).to_string();
+                        let first = egui::Rect::from_x_y_ranges(
+                            r.rect.left()..=r.rect.left() + ends[0],
+                            r.rect.y_range(),
+                        );
+                        line(
+                            ui,
+                            first.shrink2(egui::vec2(pad, 0.0)),
+                            &font,
+                            &[(&number, c.muted)],
+                        );
+                        for column in columns.clone() {
+                            let Some((_, value)) = fields.get(column) else {
+                                break;
+                            };
+                            let inside = cell(r.rect, column).shrink2(egui::vec2(pad, 0.0));
+                            line(ui, inside, &font, &[(&short(value), c.text)]);
+                        }
+                        let label = || {
+                            let values = fields.iter().take(20).map(|(_, v)| short(v));
+                            format!("Record {number}: {}", values.collect::<Vec<_>>().join(", "))
+                        };
+                        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label()));
+                        // The field under the pointer; with the keyboard the first.
+                        let under = |at: Option<egui::Pos2>| {
+                            let x = at.map_or(0.0, |p| p.x - r.rect.left());
+                            let column = ends.partition_point(|e| *e <= x).saturating_sub(1);
+                            column.min(fields.len().saturating_sub(1))
+                        };
+                        if r.clicked() {
+                            let at = fields.get(under(r.interact_pointer_pos()));
+                            act = Some(Act::GoByte(start + at.map_or(0, |f| f.0)));
+                        }
+                        if let Some((_, value)) = fields.get(under(r.hover_pos()))
+                            && value.chars().count() > WIDE - 2
+                        {
+                            r.clone()
+                                .on_hover_text(value.chars().take(MAX_LINE).collect::<String>());
+                        }
+                        components::context_menu(ui, &r, |ui| {
+                            // Where the menu was opened, not where the
+                            // pointer is now.
+                            let id = r.id.with("field");
+                            let press = ui.input(|i| i.pointer.secondary_pressed());
+                            if press || ui.data(|d| d.get_temp::<usize>(id)).is_none() {
+                                let field = under(r.interact_pointer_pos());
+                                ui.data_mut(|d| d.insert_temp(id, field));
+                            }
+                            let field = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
+                            let Some((at, value)) = fields.get(field) else {
+                                return;
+                            };
+                            if ui.button("Go to Value").clicked() {
+                                act = Some(Act::GoByte(start + at));
+                                ui.close();
+                            }
+                            if ui.button("Copy Value").clicked() {
+                                act = Some(Act::Copy(value.clone()));
+                                ui.close();
+                            }
+                            if ui.button("Copy Record").clicked() {
+                                act = Some(Act::Copy(own.to_owned()));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+        });
+    act
+}
+
+/// The beginning of a value, on one line.
+fn short(value: &str) -> String {
+    let start: String = value.chars().take(64).collect();
+    start.replace(['\n', '\r'], " ")
 }
 
 fn token(ui: &mut egui::Ui, told: &Told) {

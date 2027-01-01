@@ -18,6 +18,7 @@ pub use ide_contracts::decorations::{LineProvider, ScanProvider};
 
 pub mod brackets;
 pub mod colours;
+pub mod columns;
 pub mod error_lens;
 pub mod git_lens;
 pub mod indents;
@@ -38,6 +39,7 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
         Arc::new(suspects::Suspects),
         Arc::new(markers::Markers),
         Arc::new(pictures::Pictures),
+        Arc::new(columns::Columns),
     ]
 }
 

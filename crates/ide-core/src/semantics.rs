@@ -2095,6 +2095,14 @@ impl Ide {
             });
             return Ok(());
         }
+        if self.serves_table(id) {
+            self.semantic.hover = self.table_hover(id, offset).map(|text| HoverInfo {
+                doc: id,
+                offset,
+                text,
+            });
+            return Ok(());
+        }
         if self
             .semantic
             .hover

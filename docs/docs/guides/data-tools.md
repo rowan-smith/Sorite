@@ -17,7 +17,7 @@ Data Tools is a bundled extension that is off at first. Turn it on in **Extensio
 - **The selection**, when there is one. If you go to a value from the results, the same part stays in question.
 - **Own text**, when you tick it: a text that you type or paste into the window. It is gone when Sorite ends.
 
-The answer follows what you type after a short pause. A text can have up to 8 MiB, and JSON, YAML or TOML up to half a million values.
+The answer follows what you type after a short pause. A text can have up to 8 MiB, a table 32 MiB, and JSON, YAML or TOML up to half a million values.
 
 ## Query
 
@@ -70,6 +70,10 @@ Choose another open file. Only what the two say counts, not the order of the nam
 
 For lists you choose whether to find items that were added or removed, to ignore the order, or to compare the first with the first. Click a difference to go to it. Its menu also leads to the value in the other file.
 
+## Table
+
+Shows a CSV or TSV file as a table, whose columns you can order and whose records you can filter. See [CSV files](csv.md#table).
+
 ## Make data
 
 The text is an example, or a JSON Schema when you tick **From a JSON Schema**. Sorite makes up to 10,000 items like it, with names, addresses, dates and numbers that fit. The same **seed** makes the same data on every computer. A rule of a schema that is not followed is named above the result.
@@ -87,6 +91,6 @@ The data is for tests. Do not use it for passwords or keys: who knows the seed k
 
 ## Limits
 
-- XML and a table for CSV files are not there yet.
+- XML is not there yet.
 - A JSON Schema is used here to make data.
 - The results show the first 1,000 matches or differences.

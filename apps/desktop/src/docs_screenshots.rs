@@ -3966,6 +3966,58 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// Bookings of a guest house as CSV, two of them with a mistake.
+fn csv_bookings(theme: &str, tools: bool) -> (Workspace, Harness<'static, SoriteApp>) {
+    let tools = if tools { ", \"sorite.data-tools\"" } else { "" };
+    let ws = Workspace::new().settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.rainbow-csv\"{tools}]\n"
+    ));
+    let text = "day,guest,city,nights,price,note\n\
+2026-07-01,Ines Duarte,Porto,2,148.00,\"late, by train\"\n\
+2026-07-02,Tomas Novak,Brno,1,74.00,\n\
+2026-07-02,Mei Tanaka,Lyon,4,296.00,\"asks for \"\"the blue room\"\"\"\n\
+2026-07-03,Aino Salo,Turku,2,148.00\n\
+2026-07-05,Paul Weber,Graz,3,222,00,brings a dog\n\
+2026-07-06,Lucia Rossi,Bari,1,74.00,vegetarian\n\
+2026-07-08,Sam Okoro,Leeds,7,490.00,\"one week,\n\
+breakfast at six\"\n\
+2026-07-09,Nora Berg,Bergen,2,148.00,\n\
+2026-07-11,Jan Kowal,Gdynia,12,790.00,works from the room\n\
+2026-07-15,Elif Kaya,Izmir,3,222.00,\n";
+    std::fs::write(ws.path("bookings.csv"), text).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("bookings.csv"));
+    wait_until(&mut h, "the table", |app| {
+        let doc = app.active();
+        doc.is_some_and(|d| app.ide.table_summary(d).is_some())
+    });
+    let at = text.find("Lyon").unwrap();
+    let doc = h.state().active().unwrap();
+    let caret = ide_core::text::Selection::caret(at);
+    h.state_mut().ide.set_selection(doc, caret);
+    settle(&mut h);
+    (ws, h)
+}
+
+/// The columns in their colours, and where the caret is.
+fn csv_columns(theme: &str) {
+    let (_ws, mut h) = csv_bookings(theme, false);
+    shoot(&mut h, "guides/csv/columns", theme);
+}
+
+/// The same file as a table, the longest stays first.
+fn csv_table(theme: &str) {
+    let (_ws, mut h) = csv_bookings(theme, true);
+    command(&mut h, ide_core::data_tools::SHOW_TABLE);
+    h.state_mut().shell.change_layout(|l| {
+        l.sidebar_visible = false;
+        l.right_width = 680;
+    });
+    h.state_mut().data_tools.choices.order = Some((3, true));
+    data_answer(&mut h);
+    shoot(&mut h, "guides/csv/table", theme);
+}
+
 /// Error Lens: what rust-analyzer says about a function being written, at
 /// the end of each line.
 fn error_lens(theme: &str) {
@@ -5773,6 +5825,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/data-tools/query", data_query, BOTH),
     ("guides/data-tools/convert", data_convert, BOTH),
     ("guides/data-tools/compare", data_compare, BOTH),
+    ("guides/csv/columns", csv_columns, BOTH),
+    ("guides/csv/table", csv_table, BOTH),
     ("guides/todo-explorer/window", todo_explorer, BOTH),
     ("guides/todo-explorer/menu", todo_menu, BOTH),
     ("guides/editor-appearance/error-lens", error_lens, BOTH),

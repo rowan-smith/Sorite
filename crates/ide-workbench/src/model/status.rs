@@ -273,6 +273,7 @@ pub fn title(id: &str) -> Option<&'static str> {
         "sorite.status.tests" => "Continuous Testing",
         "sorite.status.schema" => "Schema",
         "sorite.status.sync" => "Remote Sync",
+        ide_core::tables::STATUS => "CSV Column",
         _ => return None,
     })
 }
@@ -386,6 +387,47 @@ fn indexing_entry(ide: &Ide, id: &str) -> Option<Entry> {
     });
     let mut e = entry(id, text, lines.join("\n"));
     e.problem = problem;
+    Some(e)
+}
+
+/// Which column of a CSV file the caret is in, and what the file is.
+fn table_entry(ide: &Ide, doc: DocumentId, id: &str) -> Option<Entry> {
+    use ide_core::tables::{COMMANDS, Step, called};
+    let table = ide.table_summary(doc)?;
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    let records = count(table.records, "record");
+    let most = if table.cut_off { "more than " } else { "" };
+    let mut lines = vec![format!(
+        "{most}{records}, {}, separator: {}",
+        count(table.columns, "column"),
+        called(table.separator)
+    )];
+    let text = match ide.table_caret(doc) {
+        Some(place) => {
+            lines.insert(0, format!("Record {}", place.record + 1));
+            match &place.name {
+                Some(name) => format!("Column {}: {name}", place.column + 1),
+                None => format!("Column {} of {}", place.column + 1, place.columns),
+            }
+        }
+        None => records,
+    };
+    let wrong = table.mistakes > 0;
+    if wrong {
+        lines.push(format!(
+            "{}: click for the next one",
+            count(table.mistakes, "mistake")
+        ));
+    }
+    let mut e = entry(id, text, lines.join("\n"));
+    e.problem = wrong;
+    e.command = COMMANDS
+        .iter()
+        .find(|c| wrong && c.2 == Step::NextMistake)
+        .map(|c| c.0.to_owned());
     Some(e)
 }
 
@@ -651,6 +693,7 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
         // The WebView shows its replica's sync state here. The native
         // workbench edits the core's document directly, so it shows the
         // connection of the folder's target instead (nothing when local).
+        ide_core::tables::STATUS => table_entry(ide, active?, id),
         "sorite.status.sync" => {
             let path = doc
                 .map(|d| d.path.clone())

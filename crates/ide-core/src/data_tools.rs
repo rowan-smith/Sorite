@@ -17,6 +17,7 @@ use ide_data_tools::generate;
 use ide_data_tools::hash::Hash;
 use ide_data_tools::jwt::{self, Signature, Standing};
 use ide_data_tools::query::Query;
+use ide_data_tools::table::{Table, View};
 use ide_data_tools::value::{Node, Value, place};
 use ide_languages::structured::{self, Analysis, Format, Kind, Limits, Severity};
 
@@ -30,9 +31,12 @@ pub use ide_data_tools as tools;
 pub const EXTENSION: &str = "sorite.data-tools";
 pub const VIEW: &str = "sorite.data-tools.tools";
 pub const SHOW: &str = "sorite.data-tools.show";
+pub const SHOW_TABLE: &str = "sorite.data-tools.showTable";
 const COMMAND_OWNER: &str = "sorite.data-tools";
 
-/// Largest text a tool takes, in bytes.
+/// Largest text that is shown as a table, in bytes.
+pub const MAX_TABLE: usize = 32 * 1024 * 1024;
+/// Largest text another tool takes, in bytes.
 pub const MAX_INPUT: usize = structured::MAX_ANALYSIS_BYTES;
 /// Most rows of an answer.
 pub const MAX_ROWS: usize = 1000;
@@ -83,6 +87,8 @@ pub enum Tool {
     Hashes,
     /// Decode a JSON Web Token, and check it where there is a key.
     Token(Key),
+    /// CSV as a table.
+    Table(View),
     /// Against the other text.
     Compare(Input, Lists),
     Make {
@@ -143,6 +149,7 @@ pub enum Answer {
         notes: Vec<String>,
     },
     Hashes(Vec<(Hash, String)>),
+    Table(Box<Table>),
     Token(Box<Told>),
     Refused(String),
 }
@@ -155,6 +162,7 @@ impl fmt::Debug for Answer {
             Self::Changes { .. } => "Changes",
             Self::Text { .. } => "Text",
             Self::Hashes(_) => "Hashes",
+            Self::Table(_) => "Table",
             Self::Token(_) => "Token",
             Self::Refused(_) => "Refused",
         })
@@ -169,11 +177,13 @@ impl Request {
 
     fn answer(&self) -> Result<Answer, String> {
         let text = &*self.input.text;
-        if text.len() > MAX_INPUT {
-            return Err(format!(
-                "Data Tools take up to {} MiB. This is larger.",
-                MAX_INPUT / (1024 * 1024)
-            ));
+        let (who, most) = match self.tool {
+            Tool::Table(_) => ("A table takes", MAX_TABLE),
+            _ => ("Data Tools take", MAX_INPUT),
+        };
+        if text.len() > most {
+            let most = most / (1024 * 1024);
+            return Err(format!("{who} up to {most} MiB. This is larger."));
         }
         let written = |text: String| Answer::Text {
             text,
@@ -190,6 +200,7 @@ impl Request {
                     .collect(),
             ),
             Tool::Token(key) => token(text, key)?,
+            Tool::Table(view) => Answer::Table(Box::new(Table::read(text, view)?)),
             Tool::Query(query) => {
                 let query = Query::parse(query)
                     .map_err(|m| format!("Character {} of the query: {}.", m.at + 1, m.what))?;
@@ -571,7 +582,14 @@ impl Ide {
         if want {
             let show =
                 CommandDescriptor::frontend(COMMAND_OWNER, SHOW, "Show Data Tools", "View", &[]);
-            for err in self.register_commands([show]) {
+            let table = CommandDescriptor::frontend(
+                COMMAND_OWNER,
+                SHOW_TABLE,
+                "Show CSV File as Table",
+                "View",
+                &[],
+            );
+            for err in self.register_commands([show, table]) {
                 debug_assert!(false, "Data Tools command: {err}");
             }
             if let Err(err) = self.register_presentation(view()) {
@@ -579,7 +597,9 @@ impl Ide {
             }
         } else {
             self.unregister_first_party_presentation(VIEW);
-            self.unregister_command(SHOW, &CommandSource::Frontend(COMMAND_OWNER.into()));
+            for id in [SHOW, SHOW_TABLE] {
+                self.unregister_command(id, &CommandSource::Frontend(COMMAND_OWNER.into()));
+            }
             self.data_tools = DataTools::default();
         }
     }

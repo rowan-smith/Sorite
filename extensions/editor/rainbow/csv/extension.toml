@@ -1,0 +1,56 @@
+# Bundled and off until it is switched on. The CSV and TSV file types, and
+# the colours of their columns from the compiled-in provider in
+# ide-editor-decorations; where the caret stands and the steps from column to
+# column are the core's. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.rainbow-csv"
+name = "Rainbow CSV"
+version = "0.1.0"
+publisher = "sorite"
+description = "Colours the columns of CSV and TSV files, marks records that do not fit, says which column the caret is in, and steps from column to column."
+categories = ["editor"]
+tags = ["csv", "tsv", "table", "columns"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+activation = ["onLanguage:csv", "onLanguage:tsv"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.rainbow-csv/columns"
+
+[[contributes.languages]]
+id = "csv"
+name = "CSV"
+icon = { badge = "CSV", tone = "green" }
+extensions = ["csv"]
+
+[[contributes.languages]]
+id = "tsv"
+name = "TSV"
+icon = { badge = "TSV", tone = "green" }
+extensions = ["tsv", "tab"]
+
+[[contributes.settings]]
+id = "separator"
+title = "Separator"
+description = "What stands between two fields. Automatic takes the one that the first line has most often, and the tab in TSV files."
+order = 1
+value = { enum = { default = "automatic", values = ["automatic", "comma", "semicolon", "tab", "pipe"] } }
+
+[[contributes.settings]]
+id = "mistakes"
+title = "Mark mistakes"
+description = "Shows records with fewer or more fields than the first one, and quotes that are out of place, in the error colour."
+order = 2
+value = { bool = { default = true } }

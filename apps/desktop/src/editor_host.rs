@@ -961,6 +961,10 @@ impl Source for AppSource<'_> {
                 DecorationKind::Computed(ComputedKind::Error) => {
                     if bytes.start < bytes.end {
                         out.spans.push((bytes.clone(), rgba(theme.error)));
+                        // Beside other colours the error colour alone is
+                        // easily taken for one of them.
+                        let fill = tint(rgba(theme.error), 0.2); // not a size: a tint
+                        out.backgrounds.push((bytes.clone(), fill));
                     }
                 }
                 DecorationKind::Computed(ComputedKind::Guide { .. }) => {}

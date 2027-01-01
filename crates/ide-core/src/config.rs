@@ -1378,6 +1378,7 @@ impl WorkspaceExtensions {
 
 pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     RAINBOW_BRACKETS,
+    "sorite.rainbow-csv",
     "sorite.rainbow-indents",
     "sorite.error-lens",
     "sorite.git-lens",

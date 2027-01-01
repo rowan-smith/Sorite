@@ -1512,6 +1512,83 @@ fn the_data_tools_ask_about_what_is_open() {
     assert!(!h.state().data_tools.is_asking());
 }
 
+/// P4E-052: the steps and the status of Rainbow CSV, and the same file as a
+/// table in the Data Tools.
+#[test]
+fn a_csv_file_has_columns_and_is_a_table() {
+    use ide_core::data_tools::{EXTENSION, SHOW_TABLE};
+    use ide_core::tables::{COMMANDS, EXTENSION as RAINBOW, STATUS};
+    let f = fixture();
+    let csv = "city,guests\nPorto,14\n\"Brno, old\",9\nLyon\n";
+    fs::write(f.root.join("t.csv"), csv).unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    for id in [RAINBOW, EXTENSION] {
+        h.state_mut().ide.set_extension_enabled(id, true).unwrap();
+    }
+    h.state_mut().open_file(&f.root.join("t.csv"));
+    let status = |app: &SoriteApp| {
+        let all = ide_workbench::model::status::entries(&app.ide, app.active());
+        all.into_iter().find(|e| e.id == STATUS).map(|e| e.text)
+    };
+    wait_until(&mut h, "the column", |app| {
+        status(app).as_deref() == Some("Column 1: city")
+    });
+    let run = |h: &mut Harness<'static, SoriteApp>, command: usize| {
+        h.state_mut().run_command(COMMANDS[command].0, &ctx);
+        frames(h, 2);
+        caret(h.state())
+    };
+    assert_eq!(run(&mut h, 0), (0, 5));
+    assert_eq!(status(h.state()).as_deref(), Some("Column 2: guests"));
+    assert_eq!(run(&mut h, 2), (1, 6));
+    assert_eq!(run(&mut h, 4), (3, 0), "the record with one field");
+
+    h.state_mut().run_command(SHOW_TABLE, &ctx);
+    let ready = |h: &mut Harness<'static, SoriteApp>| {
+        frames(h, 2);
+        wait_until(h, "the table", |app| {
+            app.data_tools.answer(&app.ide).is_some() && !app.data_tools.is_waiting()
+        });
+        frames(h, 2);
+    };
+    ready(&mut h);
+    h.get_by_label("3 records, 1 mistake");
+    h.get_by_label("Order by guests").click();
+    ready(&mut h);
+    h.get_by_label("Order by guests, ascending").click();
+    ready(&mut h);
+    h.get_by_label("Order by guests, descending");
+    let top = |h: &Harness<'static, SoriteApp>, label: &str| h.get_by_label(label).rect().top();
+    assert!(top(&h, "Record 2: Porto, 14") < top(&h, "Record 3: Brno, old, 9"));
+    h.state_mut().data_tools.choices.filter = "BRNO".into();
+    ready(&mut h);
+    h.get_by_label("1 of 3 records, 1 mistake");
+    // The field under the pointer.
+    let row = h.get_by_label("Record 3: Brno, old, 9").rect();
+    let head = h.get_by_label("Order by guests, descending").rect();
+    let pos = egui::pos2(head.center().x, row.center().y);
+    h.event(egui::Event::PointerMoved(pos));
+    frames(&mut h, 1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        frames(&mut h, 1);
+    }
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()), (2, 12));
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(RAINBOW, false).unwrap();
+    frames(&mut h, 2);
+    assert_eq!(status(h.state()), None);
+}
+
 /// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
 /// rows expand level by level from the server and open their place; a
 /// library file outside the folder says it is read-only.
@@ -2671,12 +2748,11 @@ api = "^0.1"
     // The keyboard moves the selection and keeps focus on it.
     h.get(by().label(indents).role(Role::TreeItem)).click();
     frames(&mut h, 2);
-    h.key_press(Key::ArrowUp);
-    frames(&mut h, 3);
-    assert_eq!(
-        h.state().extensions.list.selected.as_deref(),
-        Some("sorite.rainbow-brackets")
-    );
+    for above in ["sorite.rainbow-csv", "sorite.rainbow-brackets"] {
+        h.key_press(Key::ArrowUp);
+        frames(&mut h, 3);
+        assert_eq!(h.state().extensions.list.selected.as_deref(), Some(above));
+    }
     assert!(
         h.get(by().label(brackets).role(Role::TreeItem))
             .is_focused()

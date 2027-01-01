@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-052. **Phase:** Phase 4E — First-party extensions. **Priority:** P2 (*Proposed*). **Owner idea:** Sorite project conversation, 2026-12-19: owner explicitly selected Rainbow CSV and requested specification and addition to Phase 4E, reusing existing functionality and consolidating overlap. Detailed design below is *Proposed*; no early implementation authorised.
 
+> **State (2027-01-01):** done but for the optional visual alignment, which needs the editor to draw space that is not in the text. See the ledger, `#p4e-052`.
+
 ## Objective
 
 Column colours, CSV navigation, alignment and validation, integrated with the existing Sorite workbench and authoritative providers.

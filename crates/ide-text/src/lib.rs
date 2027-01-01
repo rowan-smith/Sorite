@@ -21,6 +21,7 @@
 //! normalised to `\n` in memory and converted back on save (see
 //! [`LineEnding`]).
 
+pub mod delimited;
 mod document;
 mod editing;
 mod grapheme;

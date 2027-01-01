@@ -141,6 +141,8 @@ pub mod package_ops;
 
 #[path = "data_tools.rs"]
 pub mod data_tools;
+#[path = "tables.rs"]
+pub mod tables;
 
 #[path = "pictures.rs"]
 pub mod pictures;
@@ -287,6 +289,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/container-files/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
+    include_str!("../../../extensions/editor/rainbow/csv/extension.toml"),
     include_str!("../../../extensions/version-control/git/extension.toml"),
     include_str!("../../../extensions/ai/sorite-ai/extension.toml"),
     include_str!("../../../extensions/ai/providers/openai/extension.toml"),
@@ -626,6 +629,8 @@ enum PendingJob {
     IconPack(String),
     Picture,
     Data,
+    /// Records of a CSV file (P4E-052).
+    Table,
     /// A journalled save of a transaction (or the resolution of an
     /// interrupted one).
     SaveSet(transaction_save::SavePending),
@@ -652,6 +657,7 @@ impl PendingJob {
             | PendingJob::IconPack(_)
             | PendingJob::Picture
             | PendingJob::Data
+            | PendingJob::Table
             | PendingJob::SaveSet(_) => None,
         }
     }
@@ -800,6 +806,7 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The last question to the Data Tools (P4E-007).
     data_tools: data_tools::DataTools,
+    tables: tables::Tables,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -1156,6 +1163,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             data_tools: data_tools::DataTools::default(),
+            tables: tables::Tables::default(),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
                 &base_languages,
@@ -1252,6 +1260,7 @@ impl Ide {
         ide.ai_workbench_sync();
         ide.markers_sync();
         ide.data_tools_sync();
+        ide.tables_sync();
         ide.services_follow_extensions();
         ide.scan_interrupted_changes();
         ide
@@ -4140,6 +4149,10 @@ impl Ide {
                 }
                 (PendingJob::ExtensionPackage, outcome) => {
                     self.finish_extension_package(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Table, outcome) => {
+                    self.finish_table(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Data, outcome) => {

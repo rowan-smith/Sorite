@@ -1041,6 +1041,28 @@ Closing brackets with no opening bracket use the error colour.
 - **Scopes:** user
 - **Note:** from the extension `sorite.rainbow-brackets`, which is off by default
 
+### Mark mistakes
+
+`extensions."sorite.rainbow-csv".mistakes`
+
+Shows records with fewer or more fields than the first one, and quotes that are out of place, in the error colour.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user
+- **Note:** from the extension `sorite.rainbow-csv`, which is off by default
+
+### Separator
+
+`extensions."sorite.rainbow-csv".separator`
+
+What stands between two fields. Automatic takes the one that the first line has most often, and the tab in TSV files.
+
+- **Type:** enum: `automatic`, `comma`, `semicolon`, `tab`, `pipe`
+- **Default:** `automatic`
+- **Scopes:** user
+- **Note:** from the extension `sorite.rainbow-csv`, which is off by default
+
 ### Highlight the active scope
 
 `extensions."sorite.rainbow-indents".active_scope`

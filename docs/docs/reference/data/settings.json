@@ -944,6 +944,37 @@
     "type": "boolean"
   },
   {
+    "default": true,
+    "description": "Shows records with fewer or more fields than the first one, and quotes that are out of place, in the error colour.",
+    "extension": "sorite.rainbow-csv",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.rainbow-csv\".mistakes",
+    "scopes": [
+      "user"
+    ],
+    "title": "Mark mistakes",
+    "type": "boolean"
+  },
+  {
+    "default": "automatic",
+    "description": "What stands between two fields. Automatic takes the one that the first line has most often, and the tab in TSV files.",
+    "extension": "sorite.rainbow-csv",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.rainbow-csv\".separator",
+    "scopes": [
+      "user"
+    ],
+    "title": "Separator",
+    "type": "enum",
+    "values": [
+      "automatic",
+      "comma",
+      "semicolon",
+      "tab",
+      "pipe"
+    ]
+  },
+  {
     "default": false,
     "description": "Draw the guide of the block around the caret more strongly.",
     "extension": "sorite.rainbow-indents",
