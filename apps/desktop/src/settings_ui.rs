@@ -401,6 +401,8 @@ fn page_body(
         field_row(ui, field, acts);
         ui.add_space(t.spacing.m);
     }
+    // A search that only found settings of the page shows only those.
+    let env = env.filter(|_| s.section_matches(s.category));
     match s.category {
         Category::Appearance => appearance_extras(ui, s, acts),
         Category::Extensions => extension_list(ui, s, acts),

@@ -133,7 +133,8 @@ mod tests {
         };
         let project = |targets: Vec<ProjectTarget>| ProjectDescriptor {
             id: "p".into(),
-            provider: ide_language_api::provider::ProviderId::parse("sorite.csharp/project").unwrap(),
+            provider: ide_language_api::provider::ProviderId::parse("sorite.csharp/project")
+                .unwrap(),
             root: "/work".into(),
             language: ide_language_api::LanguageId::new("csharp"),
             targets,

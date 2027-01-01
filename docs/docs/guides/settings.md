@@ -92,6 +92,24 @@ For some features both a language server and Sorite itself can answer. Choose a 
 
 In `settings.toml` these are `[language.<id>] analysis` and `[language.<id>.features]`; the values are in [language analysers](../architecture/language-analysers.md#precedence).
 
+### Language server mode {#language-server-mode}
+
+**Language server mode** says when language servers work and what they keep in memory. Search the settings for *language server* to find it.
+
+![Settings searched for "language server": Languages and Frameworks shows Language server mode set to Adaptive, with a text that explains Economy, Adaptive and Full.](/img/docs/guides/settings/language-server-mode-dark.png)
+
+| Mode | What changes |
+|---|---|
+| **Economy** | Servers load less before they are asked, where they can (rust-analyzer). A server stops once none of its open files was on screen for 10 minutes, and starts again when you show one. Unsaved text stays |
+| **Adaptive** | The default. Servers start with the first file and stay while one is open. On Linux they give way when memory is short |
+| **Full** | Pyright also reports problems in files you have not opened. Every server stays for 30 minutes without an open file |
+
+- **A question gets the same answer in every mode.** What differs is how long you wait and how much memory is used.
+- **Coming back from Economy costs a start:** about 1 to 6 s for the projects we measured, 15 s for Java, longer for a very large project ([figures](../roadmap/phase-4e-validation.md#p4e-072)).
+- Changing the mode restarts only the servers that start differently in it.
+
+In `settings.toml`: `[language_servers] mode = "economy"`.
+
 ### Language versions {#language-versions}
 
 Hover over the language in the status bar to see the version of the open file and where it comes from: the edition in `Cargo.toml` for Rust, `LangVersion` or the target framework for C#. It also names syntax of that version which Sorite's own parser does not understand yet. In such code, colours, folding and the symbol index can be wrong; the language server is not affected.

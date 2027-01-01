@@ -1149,8 +1149,8 @@ impl Settings {
             .into_iter()
             .filter(|c| match c {
                 Category::Extensions => extensions,
-                Category::Languages | Category::Build => self.section_matches(*c),
-                Category::Experiments => planned || fields.iter().any(|f| f.category == *c),
+                Category::Languages | Category::Build if self.section_matches(*c) => true,
+                Category::Experiments if planned => true,
                 _ => fields.iter().any(|f| f.category == *c),
             })
             .collect()
@@ -1754,6 +1754,11 @@ mod tests {
         assert_eq!(s.category, Category::Keymap);
         s.set_query(&ide, "sdk");
         assert_eq!(s.categories(&ide), vec![Category::Languages]);
+        // A setting of a page that also has a section of its own.
+        s.set_query(&ide, "language server mode");
+        assert_eq!(s.categories(&ide), vec![Category::Languages]);
+        assert_eq!(s.page(&ide)[0].id, "language_servers.mode");
+        assert!(!s.section_matches(Category::Languages));
         s.set_query(&ide, "close project");
         assert_eq!(s.categories(&ide), vec![Category::Experiments]);
         assert!(s.page(&ide).is_empty(), "only the planned list matches");

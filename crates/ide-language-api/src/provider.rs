@@ -143,7 +143,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`crate::task::ParsedItem::Made`]). 3.57 added a server's launch that
 /// loads less ahead ([`LanguageProvider::load_less_ahead`]), P4H-010. 3.58
 /// has a provider say which uses its server leaves out although it has read
-/// the whole project ([`LanguageProvider::leaves_out`]), P4E-072.
+/// the whole project ([`LanguageProvider::leaves_out`]), and adds a launch
+/// that checks all of it ([`LanguageProvider::check_whole_project`]), P4E-072.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -1063,6 +1064,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// server has such a mode; without one the launch is left as it is.
     /// Contract 3.57.
     fn load_less_ahead(&self, _server: &mut crate::server::ServerConfig) -> bool {
+        false
+    }
+
+    /// Change the language server's launch so that it reports problems in
+    /// every file of the project, not only in open ones, for the mode
+    /// `full`. Returns whether the server has such a mode; without one the
+    /// launch is left as it is. Contract 3.58.
+    fn check_whole_project(&self, _server: &mut crate::server::ServerConfig) -> bool {
         false
     }
 

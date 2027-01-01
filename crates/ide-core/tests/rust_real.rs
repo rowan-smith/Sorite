@@ -10,7 +10,7 @@
 //! them in the real-toolchains job.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
@@ -1349,5 +1349,78 @@ fn a_chosen_rust_compiler_reaches_builds_and_rust_analyzer() {
         let library = library.unwrap();
         eprintln!("{home:?}: {library:?}");
         assert!(library.starts_with(home), "{home:?}: {library:?}");
+    }
+}
+
+/// The modes of the language servers in an order that differs from run to
+/// run (printed, to repeat it).
+fn modes_in_any_order() -> Vec<&'static str> {
+    let mut modes = vec!["economy", "adaptive", "full"];
+    let seed = std::process::id() as usize;
+    let first = modes.remove(seed % 3);
+    modes.insert(seed / 3 % 3, first);
+    println!("modes: {modes:?}");
+    modes
+}
+
+fn use_mode(ide: &mut Ide, mode: &str) {
+    ide.set_setting(
+        "language_servers.mode",
+        &ide_core::settings_catalogue::SettingScope::Application,
+        serde_json::Value::from(mode),
+    )
+    .unwrap();
+}
+
+/// Every use of the name at the caret once the server answers in full, as
+/// file, line and column.
+fn uses(ide: &mut Ide, doc: DocumentId, root: &Path) -> Vec<(String, u32, u32)> {
+    poll_for(ide, "the uses", |ide| {
+        let _ = ide.find_references(doc);
+        let until = Instant::now() + Duration::from_secs(5);
+        while ide.locations().is_none_or(|l| l.searching > 0) && Instant::now() < until {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ide.locations()
+            .is_some_and(|l| l.searching == 0 && !l.items.is_empty() && l.partial.is_empty())
+    });
+    let mut found: Vec<_> = ide
+        .locations()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| {
+            let file = i.path.strip_prefix(root).unwrap();
+            let file = file.to_string_lossy().replace('\\', "/");
+            (file, i.position.line, i.position.character)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// P4E-072: a mode changes when rust-analyzer works, never its answer.
+#[test]
+#[ignore = "requires cargo and rust-analyzer on PATH"]
+fn rust_analyzer_finds_the_same_uses_in_every_mode() {
+    for mode in modes_in_any_order() {
+        let f = fixture();
+        let mut ide = ide(&f, true);
+        use_mode(&mut ide, mode);
+        discover(&mut ide);
+        let lib = ide.open_file(&f.root.join("calc/src/lib.rs")).unwrap();
+        caret(&mut ide, lib, 1, 8);
+        let at = |file: &str, line, column| (file.to_owned(), line, column);
+        assert_eq!(
+            uses(&mut ide, lib, &f.root),
+            [
+                at("app/src/main.rs", 1, 29),
+                at("calc/src/lib.rs", 1, 7),
+                at("calc/src/lib.rs", 9, 26),
+                at("calc/tests/math.rs", 2, 21),
+            ],
+            "{mode}"
+        );
     }
 }

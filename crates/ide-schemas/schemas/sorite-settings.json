@@ -149,6 +149,14 @@
         "kept_days": {"type": "integer", "minimum": 0, "maximum": 3650, "default": 30, "description": "Days a profile kept by name stays; older kept profiles are deleted when the Profiler next lists them."}
       }
     },
+    "language_servers": {
+      "type": "object",
+      "description": "Language servers (`[language_servers]`).",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["economy", "adaptive", "full"], "default": "adaptive", "description": "When language servers work and how much they keep in memory. Economy: they load less before they are asked, and one stops when none of its files was on screen for 10 minutes; the first search through a large project then takes longer. Adaptive: they start with the first file and stay while one is open. Full: they also report problems in files that are not open, where a server can, and stay for 30 minutes without an open file. A question gets the same answer in each. Changing the mode restarts the servers whose start differs."}
+      }
+    },
     "experiments": {
       "type": "object",
       "description": "Experiments (`[experiments]`), all off by default.",

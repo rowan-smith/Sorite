@@ -1288,6 +1288,22 @@ fn project_variables(theme: &str) {
     shoot(&mut h, "guides/setup/project-variables-edit", theme);
 }
 
+/// How much language servers do before they are asked (P4E-072).
+fn language_server_mode(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .open_settings(Some(ide_workbench::model::settings::Category::Languages));
+    settle(&mut h);
+    // Searched for, so that the picture has no tools of this machine.
+    h.get_by_label("Search settings").focus();
+    settle(&mut h);
+    h.get_by_label("Search settings")
+        .type_text("language server");
+    settle(&mut h);
+    shoot(&mut h, "guides/settings/language-server-mode", theme);
+}
+
 /// Who answers the features of a language, beside a real rust-analyzer.
 fn language_features(theme: &str) {
     use ide_core::feature_owners::LanguageFeature;
@@ -5347,6 +5363,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/settings/settings-dialog", settings, DARK),
     ("guides/settings/index-space", index_space, DARK),
     ("guides/settings/language-features", language_features, BOTH),
+    (
+        "guides/settings/language-server-mode",
+        language_server_mode,
+        DARK,
+    ),
     ("guides/extensions/extensions-view", extensions, DARK),
     ("guides/extensions/disable-prompt", extension_disable, DARK),
     ("guides/extensions/install-package", extension_install, DARK),

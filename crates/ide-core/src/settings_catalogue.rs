@@ -378,6 +378,12 @@ const META: &[Meta] = &[
         Live,
     ),
     meta(
+        "language_servers.mode",
+        "Language server mode",
+        C::Languages,
+        Live,
+    ),
+    meta(
         "experiments.servers_load_less",
         "Language servers load less ahead (experimental)",
         C::Languages,
@@ -1182,6 +1188,15 @@ impl Ide {
         self.settings = next;
         self.ai_workbench_sync();
         if key == "experiments.servers_load_less" {
+            self.reconfigure_all_services();
+        }
+        if key == "language_servers.mode" {
+            let mode = self.settings.language_servers.mode;
+            self.services
+                .set_policy(crate::session::service_reclaim::service_policy(
+                    &self.profile,
+                    mode,
+                ));
             self.reconfigure_all_services();
         }
         if let Some(hidden) = owners {

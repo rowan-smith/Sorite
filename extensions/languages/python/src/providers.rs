@@ -767,6 +767,17 @@ impl LanguageProvider for PyrightSemantic {
                 .with(Capability::Definition),
         })
     }
+    fn check_whole_project(&self, server: &mut ide_language_api::ServerConfig) -> bool {
+        let analysis = server
+            .settings
+            .as_mut()
+            .and_then(|s| s.get_mut("python")?.get_mut("analysis")?.as_object_mut());
+        let Some(analysis) = analysis else {
+            return false;
+        };
+        analysis.insert("diagnosticMode".into(), "workspace".into());
+        true
+    }
     /// Pyright reads `python.pythonPath` and `python.analysis.*` through
     /// `workspace/configuration` (documented in its settings reference).
     fn server_settings(&self, project: &ProjectDescriptor) -> Option<Value> {

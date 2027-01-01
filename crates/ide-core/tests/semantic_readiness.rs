@@ -453,6 +453,29 @@ fn loading_less_ahead_restarts_the_server_and_can_be_taken_back() {
     poll_until(&mut f.ide, "the server as before", |ide, _| {
         pid(ide).is_some_and(|p| Some(p) != second)
     });
+    // Economy does the same; Full has nothing to add to this server.
+    let mode = |ide: &mut Ide, mode: &str| {
+        ide.set_setting(
+            "language_servers.mode",
+            &SettingScope::Application,
+            serde_json::Value::from(mode),
+        )
+        .unwrap();
+    };
+    let third = pid(&f.ide);
+    mode(&mut f.ide, "economy");
+    poll_until(&mut f.ide, "the server of Economy", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != third)
+    });
+    let fourth = pid(&f.ide);
+    mode(&mut f.ide, "full");
+    poll_until(&mut f.ide, "the server of Full", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != fourth)
+    });
+    let fifth = pid(&f.ide);
+    mode(&mut f.ide, "adaptive");
+    f.ide.poll(Instant::now());
+    assert_eq!(pid(&f.ide), fifth);
     assert!(matches!(
         f.ide.language_status(main).semantic,
         SemanticStatus::Service { .. }
@@ -620,6 +643,82 @@ fn a_server_of_hidden_files_gives_way_to_short_memory_and_comes_back() {
 
     show(&mut f, "src/main.rs");
     poll_until(&mut f.ide, "the server to come back", |ide, _| running(ide));
+}
+
+/// P4E-072: in Economy a server whose files have been hidden for ten minutes
+/// stops although memory is not short and on a system that cannot tell, and
+/// is back when one is shown. In Adaptive, the default, it stays.
+#[test]
+fn economy_stops_the_server_of_files_hidden_for_ten_minutes() {
+    use ide_core::indexing::governor::MemoryPressure;
+    use ide_core::settings_catalogue::SettingScope;
+    let mut f = fixture(&[], ServerReadiness::Running);
+    fs::write(f.root.join("notes.txt"), "notes\n").unwrap();
+    let main = open(&mut f, "src/main.rs");
+    f.ide.open_file(&f.root.join("notes.txt")).unwrap();
+    type_text(&mut f.ide, main, "// unsaved\n");
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    let show = |ide: &mut Ide, name: &str| {
+        let path = root.join(name);
+        ide.set_indexing_focus(Some(&path), std::slice::from_ref(&path));
+    };
+    let pid = |ide: &Ide| {
+        let statuses = ide.service_statuses();
+        let first = statuses.first()?;
+        (first.state == ServiceState::Running)
+            .then_some(first.pid)
+            .flatten()
+    };
+    let start = Instant::now();
+    let after = |s: u64| start + Duration::from_secs(s);
+    f.ide.pretend_memory_pressure(MemoryPressure::Normal);
+    poll_until(&mut f.ide, "the server", |ide, _| pid(ide).is_some());
+    let first = pid(&f.ide);
+
+    // Adaptive: it stays, however long its file is hidden.
+    show(&mut f.ide, "notes.txt");
+    f.ide.reclaim_at(after(10_000));
+    f.ide.reclaim_at(after(20_000));
+    f.ide.poll(Instant::now());
+    assert_eq!(pid(&f.ide), first);
+
+    let mode = |ide: &mut Ide, mode: &str| {
+        ide.set_setting(
+            "language_servers.mode",
+            &SettingScope::Application,
+            serde_json::Value::from(mode),
+        )
+        .unwrap();
+    };
+    mode(&mut f.ide, "economy");
+    // Started again once, with the lighter start that this server has.
+    poll_until(&mut f.ide, "the server of Economy", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != first)
+    });
+    let first = pid(&f.ide);
+
+    // On screen it stays; hidden it has ten minutes from then on.
+    show(&mut f.ide, "src/main.rs");
+    f.ide.reclaim_at(after(30_000));
+    assert_eq!(pid(&f.ide), first);
+    show(&mut f.ide, "notes.txt");
+    f.ide.reclaim_at(after(40_000));
+    f.ide.reclaim_at(after(40_599));
+    assert_eq!(pid(&f.ide), first);
+    f.ide.reclaim_at(after(40_600));
+    let mut told = false;
+    poll_until(&mut f.ide, "the server to stop", |ide, events| {
+        told |= events
+            .iter()
+            .any(|e| matches!(e, IdeEvent::Notice(n) if format!("{n:?}").contains("Economy: ")));
+        pid(ide).is_none() && told
+    });
+    let text = f.ide.document(main).unwrap().text.text();
+    assert!(text.contains("// unsaved"));
+    show(&mut f.ide, "src/main.rs");
+    poll_until(&mut f.ide, "the server to come back", |ide, _| {
+        pid(ide).is_some_and(|p| Some(p) != first)
+    });
 }
 
 /// Measurement (P4H-010, contention): how long a real server takes to be

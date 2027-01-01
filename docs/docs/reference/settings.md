@@ -660,6 +660,16 @@ Marks the other uses of the symbol at the caret.
 - **Default:** `auto`
 - **Scopes:** language
 
+### Language server mode
+
+`language_servers.mode`
+
+When language servers work and how much they keep in memory. Economy: they load less before they are asked, and one stops when none of its files was on screen for 10 minutes; the first search through a large project then takes longer. Adaptive: they start with the first file and stay while one is open. Full: they also report problems in files that are not open, where a server can, and stay for 30 minutes without an open file. A question gets the same answer in each. Changing the mode restarts the servers whose start differs.
+
+- **Type:** enum: `economy`, `adaptive`, `full`
+- **Default:** `adaptive`
+- **Scopes:** application
+
 ### Validate with schemas
 
 `schemas.enabled`
@@ -696,10 +706,10 @@ Keep an index of what source files declare, read from their syntax, so symbol se
 
 `search.text_index`
 
-Keep a trigram index of file text so Find in Files reads only the files that can match. Off by default: the index takes disk space about the size of the source and builds in the background.
+Keep an index of the text of files, so that Find in Files reads only the files that can match. It is built in the background, takes 1.1 to 1.6 times the size of a larger project's source in Sorite's cache folder, and is removed when this is turned off. Results are the same without it.
 
 - **Type:** boolean
-- **Default:** `false`
+- **Default:** `true`
 - **Scopes:** application
 
 ## Security and Workspace Trust

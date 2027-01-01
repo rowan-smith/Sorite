@@ -56,6 +56,7 @@ What differs from csharp-ls:
 ## Limits
 
 - The language version in the status bar comes from `LangVersion` or the target framework. A `LangVersion` set in `Directory.Build.props` is seen once you run **Evaluate Project Model**. Sorite's own parser does not know `allows ref struct` (C# 13) and `union` types (C# 15), so colours there can be wrong.
+- **Several target frameworks:** csharp-ls answers for one of them. Uses inside `#if` code of another framework are missing from **Find References**, and a rename leaves them as they are. Sorite says so beside the results and in the rename preview. The experimental Roslyn server finds them all.
 - The project model has one variant per target framework once you run **Evaluate Project Model**; F# and VB projects are not modelled ([Projects](../architecture/projects.md#evaluated-models)).
 - **macOS on Apple silicon: no debugging.** netcoredbg publishes no arm64 macOS build; Sorite says so when you start a .NET debug session there.
 - On Windows CI, csharp-ls takes about 13 s to start on its own; under heavy parallel builds it can miss the 60 s start limit ([known limitation](../roadmap/phase-3-acceptance.md#mv-3-limits)).

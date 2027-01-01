@@ -505,7 +505,13 @@ impl Ide {
         let configured = |project: &ProjectDescriptor| {
             let mut config = server.clone();
             provider.open_project(project, &mut config);
-            (provider.server_settings(project), config)
+            let settings = provider.server_settings(project);
+            let of_project = settings.is_some();
+            if of_project {
+                config.settings = settings;
+            }
+            self.apply_mode(Some(&*provider), &mut config);
+            (config.settings.clone().filter(|_| of_project), config)
         };
         let wanted = configured(project);
         let elsewhere = ProjectDescriptor {
@@ -798,7 +804,7 @@ impl Ide {
             }
         }
         let Some(project) = project else {
-            self.load_less_ahead(provider.as_deref(), &mut config);
+            self.apply_mode(provider.as_deref(), &mut config);
             return config;
         };
         if let Some(provider) = &provider {
@@ -817,21 +823,28 @@ impl Ide {
         {
             provider.apply_selection(project, &selected, &mut config);
         }
-        self.load_less_ahead(provider.as_deref(), &mut config);
+        self.apply_mode(provider.as_deref(), &mut config);
         config
     }
 
-    /// The person's experiment `experiments.servers_load_less`, where the
-    /// server has such a mode.
-    fn load_less_ahead(
+    /// What the mode of the language servers changes in a launch, where the
+    /// server can; the experiment `experiments.servers_load_less` does the
+    /// same as Economy here.
+    fn apply_mode(
         &self,
         provider: Option<&dyn ide_languages::provider::LanguageProvider>,
         config: &mut ServerConfig,
     ) {
-        if self.settings.experiments.servers_load_less
-            && let Some(provider) = provider
-        {
+        use crate::config::IntelligenceMode;
+        let Some(provider) = provider else {
+            return;
+        };
+        let mode = self.settings.language_servers.mode;
+        if mode == IntelligenceMode::Economy || self.settings.experiments.servers_load_less {
             provider.load_less_ahead(config);
+        }
+        if mode == IntelligenceMode::Full {
+            provider.check_whole_project(config);
         }
     }
 

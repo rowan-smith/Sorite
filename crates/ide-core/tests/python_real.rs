@@ -982,3 +982,79 @@ fn pyright_call_hierarchy_and_test_pairs() {
         back
     });
 }
+
+/// The modes of the language servers in an order that differs from run to
+/// run (printed, to repeat it).
+fn modes_in_any_order() -> Vec<&'static str> {
+    let mut modes = vec!["economy", "adaptive", "full"];
+    let seed = std::process::id() as usize;
+    let first = modes.remove(seed % 3);
+    modes.insert(seed / 3 % 3, first);
+    println!("modes: {modes:?}");
+    modes
+}
+
+fn use_mode(ide: &mut Ide, mode: &str) {
+    ide.set_setting(
+        "language_servers.mode",
+        &ide_core::settings_catalogue::SettingScope::Application,
+        serde_json::Value::from(mode),
+    )
+    .unwrap();
+}
+
+/// Every use of the name at the caret once the server answers in full, as
+/// file, line and column.
+fn uses(ide: &mut Ide, doc: DocumentId, root: &Path) -> Vec<(String, u32, u32)> {
+    poll_for(ide, "the uses", |ide| {
+        let _ = ide.find_references(doc);
+        let until = Instant::now() + Duration::from_secs(5);
+        while ide.locations().is_none_or(|l| l.searching > 0) && Instant::now() < until {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ide.locations()
+            .is_some_and(|l| l.searching == 0 && !l.items.is_empty() && l.partial.is_empty())
+    });
+    let mut found: Vec<_> = ide
+        .locations()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| {
+            let file = i.path.strip_prefix(root).unwrap();
+            let file = file.to_string_lossy().replace('\\', "/");
+            (file, i.position.line, i.position.character)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// P4E-072: a mode changes what Pyright checks by itself, never its answer
+/// to a question. In Full it also reports a file that is not open.
+#[test]
+#[ignore = "requires python3 and pyright-langserver on PATH"]
+fn pyright_finds_the_same_uses_in_every_mode() {
+    for mode in modes_in_any_order() {
+        let f = fixture();
+        f.write("src/shop/wrong.py", "count: int = \"text\"\n");
+        let mut ide = ide(&f, true);
+        use_mode(&mut ide, mode);
+        let pricing = ide.open_file(&f.root.join("src/shop/pricing.py")).unwrap();
+        caret(&mut ide, pricing, 0, 5);
+        let found = uses(&mut ide, pricing, &f.root);
+        assert_eq!(found.len(), 4, "{mode}: {found:?}");
+        let unopened = |ide: &Ide| {
+            let files = ide.problems();
+            files.iter().any(|p| p.path.ends_with("wrong.py"))
+        };
+        if mode == "full" {
+            poll_for(&mut ide, "the problem in a closed file", |ide| {
+                unopened(ide)
+            });
+        } else {
+            assert!(!unopened(&ide), "{mode}");
+        }
+    }
+}

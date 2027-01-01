@@ -17,6 +17,10 @@
 //! does not start servers again and again. Text and undo belong to the core
 //! and are untouched.
 //!
+//! In the mode **Economy** ([`IntelligenceMode`]) memory need not be short:
+//! a server stops once its files have been hidden for [`ECONOMY_HIDDEN`],
+//! on every system (P4E-072).
+//!
 //! Memory is read only while a server could give way, once every
 //! [`SAMPLE_EVERY`]. Only Linux tells how much is free
 //! ([`crate::indexing`]); elsewhere nothing is read and nothing stops here.
@@ -29,6 +33,7 @@ use ide_languages::lsp::{ServiceKey, ServiceUse};
 
 use crate::Ide;
 use crate::Notice;
+use crate::config::IntelligenceMode;
 use crate::indexing::governor::MemoryPressure;
 
 /// Between two readings of the memory.
@@ -37,6 +42,11 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(30);
 const MIN_RESIDENCE: Duration = Duration::from_secs(120);
 /// How long all files of a server must have been hidden.
 const MIN_HIDDEN: Duration = Duration::from_secs(300);
+
+/// The same in Economy, where memory is not short.
+const ECONOMY_HIDDEN: Duration = Duration::from_secs(600);
+/// How long a server without files stays in Full.
+const FULL_GRACE: Duration = Duration::from_secs(1800);
 
 /// Between two looks at which servers are in use, while none is not.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -54,6 +64,8 @@ pub(super) struct Reclaim {
     /// The readings of a test, in place of the machine's.
     #[cfg(any(test, feature = "testing"))]
     pretend: Option<MemoryPressure>,
+    /// Servers the person was told about in Economy: once each.
+    told: BTreeSet<String>,
 }
 
 impl Reclaim {
@@ -91,6 +103,18 @@ impl Reclaim {
         }
         stop
     }
+}
+
+/// What the profile and the mode say about servers without files.
+pub(crate) fn service_policy(
+    profile: &crate::profile::Profile,
+    mode: IntelligenceMode,
+) -> ide_languages::lsp::ResourcePolicy {
+    let mut policy = profile.resources.policy();
+    if mode == IntelligenceMode::Full {
+        policy.idle_grace = policy.idle_grace.max(FULL_GRACE);
+    }
+    policy
 }
 
 impl Ide {
@@ -157,18 +181,36 @@ impl Ide {
         if unseen.is_empty() {
             return;
         }
+        let economy = self.settings.language_servers.mode == IntelligenceMode::Economy;
+        let pressure = reclaim.pressure();
         // Where nothing can be read there is nothing to wake up for.
-        let Some(pressure) = reclaim.pressure() else {
+        if pressure.is_none() && !economy {
             return;
-        };
+        }
         reclaim.next = Some(now + SAMPLE_EVERY);
         unseen.retain(|s| !s.waited_for);
-        for key in reclaim.choose(&unseen, pressure, now) {
-            self.reclaim_service(&key);
+        let short = pressure.map_or_else(Vec::new, |p| reclaim.choose(&unseen, p, now));
+        let rested: Vec<ServiceKey> = unseen
+            .iter()
+            .filter(|s| economy && s.has_documents && !short.contains(&s.key))
+            .filter(|s| now.saturating_duration_since(s.ready_since) >= MIN_RESIDENCE)
+            .filter(|s| {
+                let since = reclaim.hidden.get(&s.key);
+                since.is_some_and(|t| now.saturating_duration_since(*t) >= ECONOMY_HIDDEN)
+            })
+            .map(|s| s.key.clone())
+            .collect();
+        for key in short {
+            self.reclaim_service(&key, true);
+        }
+        for key in rested {
+            self.reclaim_service(&key, false);
         }
     }
 
-    fn reclaim_service(&mut self, key: &ServiceKey) {
+    /// Stop the server at `key`, because memory is short (`short`) or to
+    /// save it in Economy.
+    fn reclaim_service(&mut self, key: &ServiceKey, short: bool) {
         let mut files = 0;
         for doc in self.documents.values_mut() {
             if doc.service.as_ref() == Some(key) {
@@ -182,11 +224,22 @@ impl Ide {
         if files > 0 {
             self.reset_semantics();
             self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
-            self.notices.push(Notice::Info(format!(
-                "Memory is short: {} was stopped, because none of its open files is on screen. \
-                 It starts again when you show one.",
-                key.server_id
-            )));
+            let told = &mut self.resource_monitor.reclaim.told;
+            if short {
+                self.notices.push(Notice::Info(format!(
+                    "Memory is short: {} was stopped, because none of its open files is on \
+                     screen. It starts again when you show one.",
+                    key.server_id
+                )));
+            } else if told.insert(key.server_id.clone()) {
+                self.notices.push(Notice::Info(format!(
+                    "Economy: {} was stopped, because none of its open files was on screen for \
+                     10 minutes. It starts again when you show one.",
+                    key.server_id
+                )));
+            } else {
+                log::info!("economy: {} was stopped", key.server_id);
+            }
         } else {
             log::info!("memory is short: {} was stopped early", key.server_id);
         }

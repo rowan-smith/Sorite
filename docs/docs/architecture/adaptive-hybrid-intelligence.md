@@ -46,7 +46,7 @@ Extend [existing lifecycle](./lazy-loading.md). Start only for trusted/permitted
 
 Reuse existing settings/profiles (not extension recommendation profiles). Persist explicit reversible choice, display actual readiness/scope and explain latency trade-offs. All modes retain trust, full explicit semantic actions on demand and identical mutation safety. Power Save Mode, provider disables and user resource constraints take precedence; document exact precedence. Keep baseline defaults until matched evidence and owner approval justify Adaptive. No guarantee of identical first semantic latency.
 
-Owner decision of 2027-01-01: loading less ahead (`experiments.servers_load_less`) stays experimental and off, and is evaluated as part of Economy in [P4E-072](../roadmap/phase-4e.md#packages), which measures all three modes, the choice of provider for each ability and the idle life of servers.
+Owner decision of 2027-01-01: loading less ahead (`experiments.servers_load_less`) stays experimental and off, and is evaluated as part of Economy in [P4E-072](../roadmap/phase-4e.md#packages), which measures all three modes, the choice of provider for each ability and the idle life of servers. The modes can be chosen since then (`language_servers.mode`); Adaptive is what Sorite did before and stays the default ([results](../roadmap/phase-4e-validation.md#p4e-072)).
 
 ## Rust-first experiments
 

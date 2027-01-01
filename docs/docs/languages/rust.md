@@ -51,7 +51,7 @@ Without a choice, rustup picks the toolchain from `rust-toolchain.toml` or its d
 
 ## Use less memory {#less-memory}
 
-rust-analyzer reads the whole project ahead, so that the first search is fast. In a large project that takes several GiB. To have it read on demand, turn on **Language servers load less ahead (experimental)** in Settings, Languages (`experiments.servers_load_less = true`). rust-analyzer restarts.
+rust-analyzer reads the whole project ahead, so that the first search is fast. In a large project that takes several GiB. To have it read on demand, turn on **Language servers load less ahead (experimental)** in Settings, Languages (`experiments.servers_load_less = true`). rust-analyzer restarts. The **Economy** [language server mode](../guides/settings.md#language-server-mode) does this too, and also stops servers whose files you have not looked at for a while.
 
 In Sorite's own source it then needs 2.1 GiB in place of 4.1 until the first **Find References** or rename. That first one takes 13 s where it took 3 s, and memory is as before from then on. Completion and errors are as fast. It pays if you mostly edit.
 

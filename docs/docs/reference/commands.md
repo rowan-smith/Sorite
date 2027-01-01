@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-313 commands.
+315 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -254,8 +254,10 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Import Benchmark Results… |  |  | a folder is open | `profiling.importBenchmark` |
 | Import Coverage Report… |  |  | a folder is open | `test.importCoverage` |
 | Import Profile… |  |  | a folder is open | `profiling.importProfile` |
+| Keep What Earlier Runs Left in Services |  |  | always | `services.keepLeftovers` |
 | Pause or Resume Continuous Testing |  |  | a folder is open | `test.pauseContinuous` |
 | Profile |  |  | a folder is open; the folder is trusted | `profiling.profileSelected` |
+| Remove What Earlier Runs Left in Services |  |  | always | `services.removeLeftovers` |
 | Rerun | Ctrl+Shift+F5 | ⌘⇧F5 | a folder is open; the folder is trusted | `run.rerun` |
 | Rerun Failed Tests |  |  | a folder is open; the folder is trusted | `test.rerunFailed` |
 | Run | Ctrl+F5 | ⌘F5 | a folder is open; the folder is trusted | `run.run` |

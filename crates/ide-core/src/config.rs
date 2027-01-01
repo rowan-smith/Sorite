@@ -1113,6 +1113,10 @@ pub struct Settings {
     pub native: NativeSettings,
     /// Tests (`[tests]`): opt-in continuous testing.
     pub tests: crate::test_explorer::TestSettings,
+    /// How much language servers do before they are asked and how long they
+    /// stay (`[language_servers]`).
+    #[serde(skip_serializing_if = "LanguageServerSettings::is_default")]
+    pub language_servers: LanguageServerSettings,
     /// Experiments (`[experiments]`), off by default.
     #[serde(skip_serializing_if = "ExperimentSettings::is_default")]
     pub experiments: ExperimentSettings,
@@ -1134,6 +1138,36 @@ pub struct Settings {
     /// extension id; see [`crate::extension_settings`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, ide_extensions::ExtensionSettingValues>,
+}
+
+/// `[language_servers]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LanguageServerSettings {
+    pub mode: IntelligenceMode,
+}
+
+impl LanguageServerSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// When language servers work and what they keep (P4E-072). Never what
+/// counts as right: every explicit question gets the whole answer in each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IntelligenceMode {
+    /// Servers load less before they are asked, and one stops when none of
+    /// its files was on screen for a while.
+    Economy,
+    /// Servers start with the first file, load their project, and stay as
+    /// long as a file is open and memory is not short.
+    #[default]
+    Adaptive,
+    /// Servers check the whole project where they can, and stay longer after
+    /// the last file was closed.
+    Full,
 }
 
 /// Experiments the user turned on (`[experiments]`), changed on the
@@ -1476,6 +1510,7 @@ impl Default for Settings {
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
+            language_servers: LanguageServerSettings::default(),
             experiments: ExperimentSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
             profiling: crate::profiling::ProfilingSettings::default(),

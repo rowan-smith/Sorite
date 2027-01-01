@@ -4,6 +4,8 @@
 
 **Runs before the first extension that depends on a language server.** P4E-001 places it in the order.
 
+**State, 2027-01-01:** requirements 1, 2, 5, 6 and the C# part of 8 on Linux are done ([ledger](/docs/docs/roadmap/phase-4e-validation.md#p4e-072)). **Left:** 7 (one server for related projects where toolchain and features agree), clangd started again after its first index, the setting for TypeScript's downloads of type packages (waits for the owner's answer), csharp-ls on Windows. To be finished before the first extension that depends on a language server; the editor tools at the start of the order do not.
+
 ## Objective
 
 Give the person correct answers about their code with less memory and less waiting, by choosing for each ability the cheapest provider that is right, and by starting, trimming and ending servers deliberately.

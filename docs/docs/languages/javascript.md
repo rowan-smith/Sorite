@@ -38,6 +38,7 @@ Edit, build, run, test and debug Node.js projects with typescript-language-serve
 - The evaluated model reads `tsconfig` files; conditional package exports and bundler settings are not evaluated.
 - Attaching works for a program started with `node --inspect`, by its [address](../guides/debugging.md#tracepoints-modules-and-attaching-to-a-listening-program). Node.js accepts no debugger by process number alone.
 - Pages are [debugged](../guides/debugging.md#debug-a-web-page) in Chrome, Chromium, Edge and Brave, not in Firefox or Safari.
+- **TypeScript downloads type packages.** For JavaScript that uses packages without types, TypeScript's own server runs `npm install` for the matching `@types` packages, into its cache and not into your project. This gives more completions. It happens only in trusted folders, because no server runs elsewhere. Sorite has no switch for it yet.
 - ESLint and `tsc` output become problems; rename and code actions come from the server.
 
 Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

@@ -137,7 +137,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-069 | Sorite Spring Boot (`sorite.java.spring`): Beans, injection, endpoints, configuration and application workflows (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-070 | Sorite Django (`sorite.python.django`): Models, URL routing, templates, migrations and management commands (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-071 | Sorite Aspire (`sorite.dotnet.aspire`): Distributed application topology, resources, health, traces and local orchestration (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
-| P4E-072 | Language servers: Economy, Adaptive and Full modes, choice of provider for each ability, memory and idle life, C# across target frameworks. Shared parts, not an extension | 2027-01-01 | Planned; runs before the first extension that needs a server |
+| P4E-072 | Language servers: Economy, Adaptive and Full modes, choice of provider for each ability, memory and idle life, C# across target frameworks. Shared parts, not an extension | 2027-01-01 | [First part done](./phase-4e-validation.md#p4e-072); runs before the first extension that needs a server |
 | P4E-900 | Phase 4E acceptance (checkpoint) | Queue scaffolding | Planned |
 
 P4E-019 is reserved for the previously proposed Terraform package; not counted as a planned extension until its specification is recorded.

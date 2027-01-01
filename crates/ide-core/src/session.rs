@@ -146,7 +146,7 @@ pub mod settings_transfer;
 pub mod resource_monitor;
 /// Language servers that give way when memory is short.
 #[path = "service_reclaim.rs"]
-mod service_reclaim;
+pub(crate) mod service_reclaim;
 
 #[path = "profiling.rs"]
 pub mod profiling;
@@ -1020,8 +1020,10 @@ impl Ide {
         }
         let syntax = SyntaxService::new(SyntaxLimits::default(), Arc::clone(&waker));
         let syntax_trees = syntax.trees();
-        let mut services =
-            LanguageServiceManager::new(profile.resources.policy(), move || manager_waker());
+        let mut services = LanguageServiceManager::new(
+            service_reclaim::service_policy(&profile, settings.language_servers.mode),
+            move || manager_waker(),
+        );
         services.set_cpu_probe(Arc::new(crate::metrics::tree_cpu_ns));
         // Whatever starts programs for agents starts them from one pool, so
         // that a session's limits hold for its debugging, tests, builds,

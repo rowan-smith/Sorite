@@ -108,6 +108,11 @@ It generates a deterministic sample workspace (500 small Rust/TypeScript files i
 
 Real repositories: `target/release/sorite-perf --corpus DIR …` runs the dogfooding workflows on one checked-out repository; `tools/perf/corpus.py` fetches the pinned corpus and runs every entry ([dogfooding corpus](./dogfooding.md)).
 
+## Language servers and inactive extensions
+
+- `tools/perf/language_servers.py CASE --out FILE` measures a real language server as Sorite starts it, and with one setting changed at a time: time to the first whole answer, number of uses found, memory of the process tree. A setting that changes the number of uses is not a saving. The servers must be installed and they run the project's code ([results](../roadmap/phase-4e-validation.md#p4e-072-servers)).
+- `tools/perf/inactive_extensions.py` measures what installed but inactive extensions cost ([results](../roadmap/phase-4e-validation.md#p4e-001-baseline)).
+
 ## Desktop measurements
 
 ```sh

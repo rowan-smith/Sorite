@@ -203,3 +203,101 @@ None of these stops the work. Until an answer comes, what is proposed here is us
 ### Limits {#p4e-001-limits}
 
 Linux on one virtual machine only. The needs of the packages were read from their text and will be read again when each begins. This package changed nothing that a person sees. Sorite's own CLI was not used for it; the next use is in P4E-072.
+
+## P4E-072: language servers, first part {#p4e-072}
+
+2027-01-01. Done: the inventory, the three modes with a setting, the idle life of servers in them, and C# with several target frameworks. Not done: one server for related projects, and what the last section lists. The package stays in the queue for that.
+
+### In short {#p4e-072-summary}
+
+- **Three modes can be chosen** (`language_servers.mode`, [guide](../guides/settings.md#language-server-mode)). **Adaptive is the behaviour from before and stays the default.**
+- **The uses of a name are the same in all three**, with the real rust-analyzer and the real Pyright, in random order.
+- **Most settings of servers save nothing worth having.** What saves most is starting again later (clangd, Java) and not running a server at all.
+- **csharp-ls leaves out uses in the `#if` code of other target frameworks**, on Linux too, and its rename leaves them behind. Sorite now says so in both places.
+
+### What servers cost {#p4e-072-servers}
+
+`tools/perf/language_servers.py` starts a server as Sorite does, opens one file and asks for every use of one type until the answer stands still and the server is quiet. One setting changes at a time. Memory is that of the whole process tree. Two rounds, middle values; Java one round. Linux virtual machine with 4 processors; other work ran beside some of the runs, so times are rough and memory is the better figure. Every run: [raw data](./data/phase-4e-072-servers.json).
+
+| Server (project) | Variant | First whole answer | Uses | Peak | Idle |
+|---|---|---|---|---|---|
+| rust-analyzer (ripgrep) | as Sorite starts it, first start | 6.1 s | 84 | 1,479 MiB | 1,089 MiB |
+| | the same, build output there | 3.0 s | 84 | 958 | 958 |
+| | no cache priming | 4.3 s | 84 | 880 | 880 |
+| | no check on save, no build scripts, no macros, own targets only, no own diagnostics, fewer syntax trees | 2.7 to 3.2 s | 84 | 955 to 991 | the same |
+| Pyright (flask) | as Sorite starts it | 1.7 s | 199 | 310 | 310 |
+| | whole project checked | 1.9 s | 199 | 412 | 412 |
+| | no library code for types; type checking off | 1.8 to 1.9 s | 199 | 309 to 312 | the same |
+| TypeScript (ky) | as Sorite starts it | 0.8 s | 49 | 333 | 299 |
+| | no second server for syntax | 0.5 s | 49 | 221 | 201 |
+| | no automatic type packages | 0.8 s | 49 | 300 | 250 |
+| | both | 0.4 s | 49 | 188 | 147 |
+| clangd (fmt) | as Sorite starts it, no index yet | 7.2 s | 62 | 696 | 671 |
+| | **started again, index on disk** | **0.3 s** | 62 | **210** | **205** |
+| | two workers; one worker | 10.7 s; 18.2 s | 62 | 462; 286 | 458; 286 |
+| | no clang-tidy; preambles in memory | 8.1 s | 62 | 654; 679 | 648; 679 |
+| | no background index | 0.4 s | **20** | 152 | 149 |
+| csharp-ls (MediatR) | as Sorite starts it | 6.2 s | 171 | 522 | 407 |
+| | conserving collector | 5.9 s | 171 | 527 | 415 |
+| Roslyn (MediatR) | as Sorite starts it | 5.3 s | 171 | 623 | 441 |
+| | open files only; no analysers; conserving collector | 5.1 to 5.3 s | 171 | 620 to 627 | 429 to 487 |
+| Eclipse JDT LS (gson) | as Sorite starts it | 15.5 s | 847 | 2,153 | 1,758 |
+| | no automatic build | 12.9 s | 847 | 1,627 | 1,627 |
+| | started again | 6.5 s | 847 | 1,484 | 1,484 |
+| | at most 512 MiB of heap | ended before it answered | | | |
+
+What follows from it:
+
+- **clangd without its background index is fast and wrong** (20 of 62 uses). It is not offered in any mode.
+- **Cache priming** is worth 8 % here and half of the memory in a project as large as Sorite ([P4H-010](./phase-4h-validation.md#p4h-010-rust)). Economy turns it off; the experiment stays what it was, off.
+- **TypeScript's second server** exists so that syntax questions are answered while a large project loads. The project here is small, so what its absence costs in a large one is not known. It stays.
+- **TypeScript runs `npm install`** for type packages when a JavaScript file uses a package without types. Turned off, one fixture had 2 completions in place of 20. That changes answers, so no mode does it silently. The owner was asked; the [guide](../languages/javascript.md#limits) says that it happens.
+- **Features of a server that Sorite could switch off** because something else answers (type checking and library types in Pyright, analysers in Roslyn, native diagnostics in rust-analyzer) save almost nothing. None is switched off.
+
+### The modes {#p4e-072-modes}
+
+| | Economy | Adaptive (default) | Full |
+|---|---|---|---|
+| Before it is asked | rust-analyzer fills no caches ahead | as before | Pyright checks files that are not open |
+| A server with hidden files only | stops after 10 minutes, on every system | stops when memory is short (Linux) | as Adaptive |
+| A server without files | 30 s, or 300 s in the Rust profile | the same | 30 minutes |
+| What returning costs | a start: the column "first whole answer" above | the same | the same |
+| Answers to a question | the same | the same | the same |
+
+Stopping in Economy never touches text: an unsaved edit survives it in the test. A server that somebody waits for, or that an agent's analysis holds, is not stopped. The person is told once per server and session.
+
+**Tests:** `economy_stops_the_server_of_files_hidden_for_ten_minutes`, `loading_less_ahead_restarts_the_server_and_can_be_taken_back` (now also through the modes), `rust_analyzer_finds_the_same_uses_in_every_mode`, `pyright_finds_the_same_uses_in_every_mode`. Only rust-analyzer and Pyright start differently in a mode, so only they have such a test.
+
+**Found on the way:** the search in the settings listed the pages **Languages and Frameworks** and **Build, Execution and Deployment** only when the query matched their tool lists, never for their settings. Corrected, with a test.
+
+### C# with several target frameworks {#p4e-072-csharp}
+
+A project built for `net10.0` and `netstandard2.0`, with a use in the `#if` code of each. csharp-ls finds three of four places, Roslyn all four. After csharp-ls's rename the compiler reports the forgotten use, and only for the other framework. Sorite cannot make csharp-ls read both, so a provider can now say what it leaves out (`LanguageProvider::leaves_out`, contract 3.58). **Find References**, implementations, calls and subtypes show it as an incomplete answer; the rename preview names it before anything is applied; agents get it with `sorite.references`. Two tests with the real servers hold both facts. Not examined: diagnostics of the framework that is not selected, and csharp-ls on Windows.
+
+### Related projects {#p4e-072-related}
+
+Two Cargo workspaces of this repository that share crates, one run each:
+
+| | Memory |
+|---|---|
+| A rust-analyzer for each, as today | 1,262 + 1,554 = 2,816 MiB |
+| One for both | 2,090 MiB |
+
+One server saves a quarter. It also applies one toolchain and one set of features to both, and today each workspace can have its own. So it may be shared only where these agree, and has to be split when they stop agreeing. A server is found by project root (`ServiceKey`), which seven source files construct; that is where the work lies. Not built yet.
+
+### Sorite's own CLI, session 52 {#p4e-072-cli}
+
+Question: what would sharing a server touch? Seven calls. `indexed_symbols` named the declaration, but only the third time it was asked; the first two answers said that the index was still being built. rust-analyzer needed 126 s over three waits to read this repository; then `references` gave 150 uses in 17 files in 4.9 s, with a note of what can be missing. A text search for the constructor gave the seven files at once and was enough to size the work. So for this question the cheap source would have been enough, and a language server was started for more than was needed.
+
+### Questions for the owner {#p4e-072-owner}
+
+1. **Should Adaptive do more by default?** Recommended: no change. Economy's 10 minutes could be used in Adaptive later, once it has been lived with.
+2. **Keep the experiment beside Economy?** Recommended: remove `experiments.servers_load_less` once Economy is accepted, since Economy does the same and more.
+3. **TypeScript's downloads of type packages**: asked on a card.
+
+### Limits and what is left {#p4e-072-limits}
+
+- One server for related projects, where toolchain and features agree.
+- clangd started again once its first index is on disk: 696 to 210 MiB here. Economy reaches this only when a file has been hidden.
+- Promotion of native answers: none proposed. What is native and what a server answers stays as in [who answers](../architecture/language-analysers.md#precedence).
+- Linux on one machine. Windows and macOS run the tests of the modes in CI; memory was not measured there. Small and medium projects, two rounds, Java one.

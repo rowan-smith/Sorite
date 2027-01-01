@@ -2128,6 +2128,22 @@
     ]
   },
   {
+    "category": "Run",
+    "id": "services.keepLeftovers",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Keep What Earlier Runs Left in Services",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "services.removeLeftovers",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Remove What Earlier Runs Left in Services",
+    "when": []
+  },
+  {
     "category": "File",
     "id": "settings.export",
     "shortcut": {},
