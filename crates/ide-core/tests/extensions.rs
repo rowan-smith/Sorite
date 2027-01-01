@@ -289,12 +289,13 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     ide.set_extension_enabled("sorite.solarized", false)
         .unwrap();
     assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
-    // The two rainbow extensions are off by default (ADR 0073).
+    // Error Lens and the two rainbow extensions are off by default.
     let disabled = ide.extensions_view("@disabled");
     let ids: Vec<&str> = disabled.rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
         [
+            "sorite.error-lens",
             "sorite.rainbow-brackets",
             "sorite.rainbow-indents",
             "sorite.solarized"

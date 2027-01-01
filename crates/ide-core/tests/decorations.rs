@@ -314,7 +314,7 @@ fn a_provider_is_bound_only_while_its_extension_is_active() {
         ide_core::extensions::contracts::contract("sorite.decorations")
             .unwrap()
             .version,
-        2
+        3
     );
 }
 
