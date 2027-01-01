@@ -1,0 +1,79 @@
+format = 1
+id = "python-project"
+name = "Python Package (src layout)"
+description = "A package with pyproject.toml, a command and a test."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "project"
+languages = ["python"]
+needs = "Python of this version or later. The test needs pytest."
+open = "src/{{name|snake}}/main.py"
+
+[[parameter]]
+id = "python"
+label = "Oldest Python"
+kind = "choice"
+default = "3.11"
+choices = ["3.11", "3.12", "3.13", "3.14"]
+
+[[file]]
+path = "pyproject.toml"
+text = '''
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "{{name|lower}}"
+version = "0.1.0"
+requires-python = ">={{python}}"
+
+[project.scripts]
+{{name|kebab}} = "{{name|snake}}.main:main"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+'''
+
+[[file]]
+path = "src/{{name|snake}}/__init__.py"
+text = '''
+'''
+
+[[file]]
+path = "src/{{name|snake}}/main.py"
+text = '''
+def greeting(name: str) -> str:
+    return f"Hello, {name}!"
+
+
+def main() -> None:
+    print(greeting("world"))
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+[[file]]
+path = "tests/test_main.py"
+text = '''
+from {{name|snake}}.main import greeting
+
+
+def test_greets_by_name() -> None:
+    assert greeting("Ada") == "Hello, Ada!"
+'''
+
+[[file]]
+path = ".gitignore"
+text = '''
+__pycache__/
+*.egg-info/
+.venv/
+dist/
+'''

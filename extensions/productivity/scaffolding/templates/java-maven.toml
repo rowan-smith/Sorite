@@ -1,0 +1,106 @@
+format = 1
+id = "java-maven"
+name = "Java Application (Maven)"
+description = "A Maven project with a main class and a JUnit test."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "project"
+languages = ["java"]
+needs = "A JDK of this version or later, and Maven. The first build downloads JUnit."
+open = "src/main/java/{{package|path}}/Main.java"
+
+[[parameter]]
+id = "package"
+label = "Package"
+kind = "path"
+default = "org.example"
+
+[[parameter]]
+id = "java"
+label = "Java"
+kind = "choice"
+default = "21"
+choices = ["17", "21", "25"]
+
+[[file]]
+path = "pom.xml"
+text = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>{{package}}</groupId>
+  <artifactId>{{name}}</artifactId>
+  <version>0.1.0</version>
+
+  <properties>
+    <maven.compiler.release>{{java}}</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>6.1.3</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.1</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+'''
+
+[[file]]
+path = "src/main/java/{{package|path}}/Main.java"
+text = '''
+package {{package}};
+
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(greeting("world"));
+    }
+
+    static String greeting(String name) {
+        return "Hello, " + name + "!";
+    }
+}
+'''
+
+[[file]]
+path = "src/test/java/{{package|path}}/MainTest.java"
+text = '''
+package {{package}};
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class MainTest {
+    @Test
+    void greetsByName() {
+        assertEquals("Hello, Ada!", Main.greeting("Ada"));
+    }
+}
+'''
+
+[[file]]
+path = ".gitignore"
+text = '''
+target/
+'''

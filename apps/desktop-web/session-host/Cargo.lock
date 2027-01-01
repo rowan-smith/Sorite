@@ -1080,6 +1080,7 @@ dependencies = [
  "ide-languages",
  "ide-process",
  "ide-profiling",
+ "ide-scaffolding",
  "ide-schemas",
  "ide-services",
  "ide-svg",
@@ -1437,6 +1438,14 @@ dependencies = [
  "rustc-demangle",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ide-scaffolding"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "toml",
 ]
 
 [[package]]

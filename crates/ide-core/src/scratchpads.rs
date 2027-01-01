@@ -180,7 +180,7 @@ fn private_folder(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-fn new_private_file(path: &Path, text: &[u8]) -> io::Result<()> {
+pub(super) fn new_private_file(path: &Path, text: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

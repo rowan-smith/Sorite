@@ -228,3 +228,7 @@ ignore_files
 image_files
 # Whether the Font Inspector (P4E-038) is on, in the same way.
 font_files
+# Own state of Project and File Templates (P4E-039): the person's templates as
+# last read; empty while it is off, and the files below <config>/file-templates
+# stay.
+file_templates

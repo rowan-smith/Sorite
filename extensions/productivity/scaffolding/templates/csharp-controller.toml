@@ -1,0 +1,41 @@
+format = 1
+id = "csharp-controller"
+name = "ASP.NET Core Controller"
+description = "An API controller with one GET action."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["csharp"]
+needs = "A project that uses Microsoft.NET.Sdk.Web."
+open = "{{name}}Controller.cs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+hint = "Without Controller"
+
+[[parameter]]
+id = "namespace"
+label = "Namespace"
+kind = "path"
+suggest = "csharp-namespace"
+
+[[file]]
+path = "{{name}}Controller.cs"
+text = '''
+using Microsoft.AspNetCore.Mvc;
+
+namespace {{namespace}};
+
+[ApiController]
+[Route("api/[controller]")]
+public sealed class {{name}}Controller : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get()
+    {
+        return Ok();
+    }
+}
+'''

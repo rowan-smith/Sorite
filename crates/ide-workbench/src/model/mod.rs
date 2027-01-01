@@ -44,6 +44,7 @@ pub mod extension_packages;
 pub mod extension_profiles;
 pub mod extensions;
 pub mod file_icons;
+pub mod file_templates;
 pub mod files;
 pub mod focus;
 pub mod folding;

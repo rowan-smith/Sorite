@@ -1,0 +1,31 @@
+format = 1
+id = "c-header"
+name = "C Header"
+description = "A header that is read once, and can be used from C++."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["c"]
+open = "{{name|snake}}.h"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[file]]
+path = "{{name|snake}}.h"
+text = '''
+#ifndef {{name|upper}}_H
+#define {{name|upper}}_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+'''

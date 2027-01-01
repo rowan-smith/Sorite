@@ -20,6 +20,7 @@ use ide_core::proposals::{
     Fault, InterruptedChoice, OpOutcome, PENDING_LIFETIME, ProposalId, file_version,
 };
 use ide_core::resources::ResourceTxnId;
+use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 
 struct Fixture {
@@ -844,4 +845,36 @@ fn a_committed_mixed_proposal_undoes_as_one_step() {
     let mut expected = original;
     expected.retain(|(name, _)| name != "z.txt");
     assert_eq!(f.tree(), expected);
+}
+
+/// "Undo Last Multi-File Change" knows a change by its text. The files that
+/// were moved or made with it go back too, and nothing does when one of them
+/// has newer edits.
+#[test]
+fn undoing_the_text_of_a_change_undoes_its_files() {
+    let mut f = fixture();
+    let original = f.tree();
+    let proposal = f.mixed();
+    let id = f.submit(agent(1), &proposal);
+    let txn = f.approve(id).unwrap();
+    f.finish(txn);
+    let made = f.tree();
+    let change = f.ide.transactions().last().unwrap().id;
+    let doc = f.ide.transactions().last().unwrap().documents[0].0;
+    f.ide.edit(doc, EditCommand::Insert("newer".into()));
+    assert!(f.ide.undo_change(change).is_err());
+    assert_eq!(f.tree(), made);
+
+    let mut f = fixture();
+    let proposal = f.mixed();
+    let id = f.submit(agent(1), &proposal);
+    let txn = f.approve(id).unwrap();
+    f.finish(txn);
+    let change = f.ide.transactions().last().unwrap().id;
+    f.ide.undo_change(change).unwrap();
+    f.finish(txn);
+    let mut expected = original;
+    expected.retain(|(name, _)| name != "z.txt");
+    assert_eq!(f.tree(), expected);
+    assert!(f.ide.undone_transactions().is_empty());
 }

@@ -693,6 +693,11 @@ impl Ide {
         Ok(())
     }
 
+    /// An undone transaction that must not be redone.
+    pub(crate) fn forget_undone(&mut self, id: TransactionId) {
+        self.journal.undone.retain(|r| r.id != id);
+    }
+
     /// Undone transactions that can be redone, newest last.
     pub fn undone_transactions(&self) -> &[UndoneRecord] {
         &self.journal.undone
@@ -994,7 +999,8 @@ impl Ide {
                 continue;
             }
             let label = change.target.label(self);
-            match self.plan_change(&change.target, &edits, &label) {
+            let made = made_folder(&proposal.resources, &change.target);
+            match self.plan_change(&change.target, &edits, &label, made) {
                 Ok(planned)
                     if matches!(&planned.resolved, Resolved::Load { text, .. } if {
                         loaded += text.len_bytes();
@@ -1042,6 +1048,7 @@ impl Ide {
         target: &ChangeTarget,
         edits: &[&TextChange],
         label: &str,
+        made: bool,
     ) -> Result<PlannedChange, Conflict> {
         match target {
             ChangeTarget::Document { id, revision } => {
@@ -1101,7 +1108,11 @@ impl Ide {
                 })
             }
             ChangeTarget::NewFile { path } => {
-                let canonical = self.resolve_in_workspace(path, label, true)?;
+                let canonical = if made {
+                    self.resolve_in_made_folder(path, label)?
+                } else {
+                    self.resolve_in_workspace(path, label, true)?
+                };
                 if self.documents.values().any(|d| d.path == canonical) {
                     return Err(Conflict::Duplicate(label.to_owned()));
                 }
@@ -1118,6 +1129,25 @@ impl Ide {
                 })
             }
         }
+    }
+
+    /// The path of a new file in a folder that the same change makes: the
+    /// folders that are there resolve inside the workspace, and the rest
+    /// are plain names with nothing there yet.
+    fn resolve_in_made_folder(&self, path: &Path, label: &str) -> Result<PathBuf, Conflict> {
+        use std::path::Component;
+        let outside = || Conflict::OutsideWorkspace(label.to_owned());
+        let there = path.ancestors().skip(1).find(|p| p.exists());
+        let there = there.filter(|_| path.is_absolute()).ok_or_else(outside)?;
+        let rest = path.strip_prefix(there).map_err(|_| outside())?;
+        if !rest.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(outside());
+        }
+        let real = crate::workspace::canonicalize(there).map_err(|_| outside())?;
+        if !real.is_dir() || self.owner_root(&real).is_none() {
+            return Err(outside());
+        }
+        Ok(real.join(rest))
     }
 
     /// Canonical path of `path` if it is inside the open folder: the parent
@@ -1361,6 +1391,19 @@ impl Journal {
 
 /// A document's edits in char ranges, plus the original index of each.
 type ResolvedEdits = (Vec<(Range<usize>, String)>, Vec<usize>);
+
+/// Whether a new file goes in a folder that is not there and that `ops`
+/// make.
+fn made_folder(ops: &[crate::resources::ResourceOp], target: &ChangeTarget) -> bool {
+    let ChangeTarget::NewFile { path } = target else {
+        return false;
+    };
+    let Some(parent) = path.parent().filter(|p| !p.exists()) else {
+        return false;
+    };
+    let makes = |op: &crate::resources::ResourceOp| matches!(op, crate::resources::ResourceOp::CreateFolder { path } if path == parent);
+    ops.iter().any(makes)
+}
 
 /// Convert, validate, sort and check a document's edits.
 fn resolve_edits(

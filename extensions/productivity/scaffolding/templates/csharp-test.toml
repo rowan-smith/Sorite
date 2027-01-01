@@ -1,0 +1,67 @@
+format = 1
+id = "csharp-test"
+name = "C# Test Class"
+description = "A test class for xUnit, NUnit or MSTest."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["csharp"]
+needs = "A test project with this framework."
+open = "{{name}}Tests.cs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+hint = "Without Tests"
+
+[[parameter]]
+id = "namespace"
+label = "Namespace"
+kind = "path"
+suggest = "csharp-namespace"
+
+[[parameter]]
+id = "framework"
+label = "Test framework"
+kind = "choice"
+choices = ["xUnit", "NUnit", "MSTest"]
+suggest = "csharp-test-framework"
+
+[[file]]
+path = "{{name}}Tests.cs"
+text = '''
+{{#framework=xUnit}}
+using Xunit;
+{{/framework=xUnit}}
+{{#framework=NUnit}}
+using NUnit.Framework;
+{{/framework=NUnit}}
+{{#framework=MSTest}}
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+{{/framework=MSTest}}
+
+namespace {{namespace}};
+
+{{#framework=NUnit}}
+[TestFixture]
+{{/framework=NUnit}}
+{{#framework=MSTest}}
+[TestClass]
+{{/framework=MSTest}}
+public class {{name}}Tests
+{
+{{#framework=xUnit}}
+    [Fact]
+{{/framework=xUnit}}
+{{#framework=NUnit}}
+    [Test]
+{{/framework=NUnit}}
+{{#framework=MSTest}}
+    [TestMethod]
+{{/framework=MSTest}}
+    public void Works()
+    {
+    }
+}
+'''

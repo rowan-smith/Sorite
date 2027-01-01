@@ -38,6 +38,7 @@ const EXTENSION_CRATES: &[&str] = &[
     "ide-ignore-files",
     "ide-images",
     "ide-fonts",
+    "ide-scaffolding",
 ];
 
 /// What an extension crate may depend on in the workspace.
@@ -78,6 +79,8 @@ const HOSTS: &[(&str, &[&str])] = &[
             "ide-ignore-files",
             "ide-images",
             "ide-fonts",
+            "ide-scaffolding",
+            "ide-scaffolding",
             "ide-hosting-github",
             "ide-hosting-gitlab",
         ],

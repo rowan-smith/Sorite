@@ -1,0 +1,32 @@
+format = 1
+id = "python-package"
+name = "Python Package"
+description = "A folder with an __init__.py and one module."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["python"]
+open = "{{name|snake}}/{{module|snake}}.py"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "module"
+label = "Module"
+kind = "name"
+default = "core"
+
+[[file]]
+path = "{{name|snake}}/__init__.py"
+text = '''
+"""{{name|snake}}."""
+'''
+
+[[file]]
+path = "{{name|snake}}/{{module|snake}}.py"
+text = '''
+"""{{module|snake}}."""
+'''

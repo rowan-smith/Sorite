@@ -1,0 +1,56 @@
+format = 1
+id = "cpp-class"
+name = "C++ Class"
+description = "A header and a source file for one class."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["cpp"]
+open = "{{name|snake}}.hpp"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "namespace"
+label = "Namespace"
+kind = "name"
+optional = true
+hint = "Empty for none"
+
+[[file]]
+path = "{{name|snake}}.hpp"
+text = '''
+#pragma once
+
+{{#namespace}}
+namespace {{namespace}} {
+
+{{/namespace}}
+class {{name}} {
+public:
+    {{name}}();
+};
+{{#namespace}}
+
+}  // namespace {{namespace}}
+{{/namespace}}
+'''
+
+[[file]]
+path = "{{name|snake}}.cpp"
+text = '''
+#include "{{name|snake}}.hpp"
+
+{{#namespace}}
+namespace {{namespace}} {
+
+{{/namespace}}
+{{name}}::{{name}}() = default;
+{{#namespace}}
+
+}  // namespace {{namespace}}
+{{/namespace}}
+'''

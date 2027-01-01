@@ -281,7 +281,7 @@ A language server that answers with a document of its own rather than a file (de
 2. Untick a file or a single change to leave it out. **Open Diff** shows a file next to its proposed text in the editor area.
 3. **Apply Changes** edits the open editors only; nothing is saved. Edits into ignored, excluded (`node_modules`) or generated files, deletions, and textual changes across several files first ask for **Apply Anyway**.
 4. **Edit > Save Last Multi-File Change** writes every file as one change. If any file cannot be written, the files already written are put back and the editors keep the change. **Cancel Saving Multi-File Change** stops it the same way.
-5. **Edit > Undo Last Multi-File Change** and **Redo Last Multi-File Change** undo and redo the change in every file, as long as you did not edit them since.
+5. **Edit > Undo Last Multi-File Change** and **Redo Last Multi-File Change** undo and redo the change in every file, as long as you did not edit them since. Folders and files that were made, moved or renamed with the change go back too. Such a change cannot be redone.
 
 If Sorite stops while saving, the next start says so. **Edit > Review Interrupted Changes…** lets you **Roll Back** (every file as it was), **Complete** (every file with the change) or **Keep as Is**. A file someone changed since is never touched.
 

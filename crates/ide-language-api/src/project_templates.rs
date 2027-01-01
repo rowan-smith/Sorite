@@ -6,13 +6,16 @@
 //! paths. Providers only describe files. They never write, run a tool,
 //! download or read the workspace; the host checks the scaffold
 //! ([`check_scaffold`]) and writes it into a new folder the person chose.
-//! Templates that need a tool (`cargo new`, `dotnet new`) are out of this
-//! contract: they would run code and need the consent of a task.
+//! Templates that need a tool (`cargo new`, `dotnet new`) describe its
+//! command (1.1), which runs only with the person's consent. Templates
+//! with questions, for projects and for files inside one, are
+//! [blueprints](crate::blueprints) (1.2).
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::blueprints::{Blueprint, Purpose};
 use ide_contracts::{
     AccessClass, ContractError, ContractId, ContractVersion, ExecutionTarget, Origin,
     ProviderHeader, QualifiedId, Sensitivity,
@@ -22,8 +25,8 @@ use ide_contracts::{
 pub const CONTRACT_ID: &str = "sorite.project.templates";
 /// Version of [`TemplateProvider`] this build implements.
 /// 1.1 added tool-based templates ([`TemplateKind::Tool`],
-/// [`TemplateProvider::generator`]).
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
+/// [`TemplateProvider::generator`]); 1.2 [`TemplateProvider::blueprints`].
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 2);
 /// Every provider method: it reads nothing of the workspace and returns
 /// names and file text it made itself.
 pub const TEMPLATES_ACCESS: AccessClass = AccessClass::Query(Sensitivity::Structure);
@@ -175,6 +178,12 @@ pub trait TemplateProvider: Send + Sync + fmt::Debug {
     fn generator(&self, _template: &str, _name: &str) -> Result<GeneratorPlan, String> {
         Err("this template makes files only".into())
     }
+
+    /// Templates with parameters, for a new project or for files inside
+    /// one. They are data: the host fills them. Since 1.2.
+    fn blueprints(&self) -> Vec<Arc<Blueprint>> {
+        Vec::new()
+    }
 }
 
 /// A project name: a letter, then letters, digits, `-` or `_`; at most
@@ -263,6 +272,15 @@ pub fn check_scaffold(scaffold: &Scaffold) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// A blueprint with the qualified id of its provider.
+#[derive(Debug, Clone)]
+pub struct ListedBlueprint {
+    /// `provider id#template id`.
+    pub id: String,
+    pub provider: String,
+    pub blueprint: Arc<Blueprint>,
 }
 
 /// A provider offered for registration.
@@ -374,12 +392,47 @@ impl Registry {
         before - self.providers.len()
     }
 
+    /// Remove the provider with the qualified id `id`. Returns whether there
+    /// was one.
+    pub fn unregister(&mut self, id: &str) -> bool {
+        let before = self.providers.len();
+        self.providers.retain(|(h, _)| h.id.to_string() != id);
+        before != self.providers.len()
+    }
+
     pub fn headers(&self) -> impl Iterator<Item = &ProviderHeader> {
         self.providers.iter().map(|(h, _)| h)
     }
 
     pub fn refused(&self) -> &[Refusal] {
         &self.refused
+    }
+
+    /// Every blueprint that is in order, by provider and then as listed; at
+    /// most [`MAX_TEMPLATES`] per provider, the first of a repeated id.
+    pub fn blueprints(&self) -> Vec<ListedBlueprint> {
+        let mut out = Vec::new();
+        for (header, provider) in &self.providers {
+            let mut ids = BTreeSet::new();
+            for blueprint in provider.blueprints().into_iter().take(MAX_TEMPLATES) {
+                if blueprint.check().is_ok() && ids.insert(blueprint.id.clone()) {
+                    out.push(ListedBlueprint {
+                        id: format!("{}#{}", header.id, blueprint.id),
+                        provider: header.id.to_string(),
+                        blueprint,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The project blueprint `id`, when it is one.
+    pub fn project_blueprint(&self, id: &str) -> Option<Arc<Blueprint>> {
+        self.blueprints()
+            .into_iter()
+            .find(|b| b.id == id && b.blueprint.purpose == Purpose::Project)
+            .map(|b| b.blueprint)
     }
 
     /// Every template, in provider then listing order; at most
@@ -396,6 +449,22 @@ impl Registry {
                     id: format!("{}#{}", header.id, template.id),
                     provider: header.id.to_string(),
                     template,
+                });
+            }
+        }
+        for listed in self.blueprints() {
+            let b = &listed.blueprint;
+            if b.purpose == Purpose::Project {
+                out.push(ListedTemplate {
+                    template: ProjectTemplate {
+                        id: b.id.clone(),
+                        name: b.name.clone(),
+                        description: b.description.clone(),
+                        languages: b.languages.clone(),
+                        kind: TemplateKind::Files,
+                    },
+                    id: listed.id,
+                    provider: listed.provider,
                 });
             }
         }
@@ -420,13 +489,31 @@ impl Registry {
 
     /// How template `id` makes its project.
     pub fn kind(&self, id: &str) -> Result<TemplateKind, String> {
+        if self.project_blueprint(id).is_some() {
+            return Ok(TemplateKind::Files);
+        }
         Ok(self.find(id)?.1.kind)
     }
 
     /// The checked scaffold of template `id` (`provider#template`) for
-    /// `name`.
+    /// `name`. A blueprint has its parameters as they are unless answered.
     pub fn scaffold(&self, id: &str, name: &str) -> Result<Scaffold, String> {
+        self.scaffold_with(id, name, &Default::default())
+    }
+
+    /// As [`Registry::scaffold`], with answers for a blueprint.
+    pub fn scaffold_with(
+        &self,
+        id: &str,
+        name: &str,
+        answers: &crate::blueprints::Answers,
+    ) -> Result<Scaffold, String> {
         check_name(name)?;
+        if let Some(blueprint) = self.project_blueprint(id) {
+            let mut answers = answers.clone();
+            answers.insert("name".into(), name.into());
+            return blueprint.fill(&answers);
+        }
         let (provider, listed) = self.find(id)?;
         if listed.kind != TemplateKind::Files {
             return Err("this template runs a tool; preview its command first".into());
@@ -593,6 +680,9 @@ impl<T: TemplateProvider + ?Sized> TemplateProvider for &'static T {
     }
     fn generator(&self, template: &str, name: &str) -> Result<GeneratorPlan, String> {
         (**self).generator(template, name)
+    }
+    fn blueprints(&self) -> Vec<Arc<Blueprint>> {
+        (**self).blueprints()
     }
 }
 

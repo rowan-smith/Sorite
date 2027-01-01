@@ -8283,3 +8283,86 @@ fn ignore_rules_are_chosen_reviewed_and_tested() {
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
 }
+
+/// P4E-039: the namespace comes from the folder with the reason, every file
+/// is shown before it is made, and a file becomes a template of one's own.
+#[test]
+fn files_are_made_from_templates_that_know_the_folder() {
+    use ide_core::file_templates as core;
+    let f = fixture();
+    let orders = f.root.join("Shop/Orders");
+    fs::create_dir_all(&orders).unwrap();
+    fs::write(f.root.join("Shop/Shop.csproj"), "<Project />\n").unwrap();
+    fs::write(orders.join("Order.cs"), "namespace Shop.Orders;\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(core::EXTENSION, true)
+        .unwrap();
+    h.state_mut().open_file(&orders.join("Order.cs"));
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.state_mut().run_command(core::NEW, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("For this folder");
+    h.get_by_label("Choose a template.");
+    h.get_by_label("C# Type").click();
+    frames(&mut h, 3);
+    h.get_by_label("As in Order.cs.");
+    h.get_by_label("Name is empty.");
+    h.event(egui::Event::Text("Order".into()));
+    frames(&mut h, 3);
+    h.get_by_label("Shop/Orders/Order.cs is there already.");
+    h.event(egui::Event::Text("Line".into()));
+    frames(&mut h, 3);
+    h.get_by_label("Makes 1 file.");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    let made = orders.join("OrderLine.cs");
+    assert!(h.state().dialog.is_some() && !made.exists());
+    h.get_by_label("Create").click();
+    frames(&mut h, 4);
+    assert!(h.state().dialog.is_none());
+    let text = |app: &SoriteApp| {
+        let doc = app.active().and_then(|d| app.ide.document(d)).unwrap();
+        (doc.path.clone(), doc.text.text().to_string())
+    };
+    let (path, made_text) = text(h.state());
+    assert!(path.ends_with("Orders/OrderLine.cs"), "{path:?}");
+    assert!(made_text.contains("class OrderLine"), "{made_text}");
+    assert!(!made.exists(), "unsaved, like any change");
+
+    h.state_mut().run_command(core::FROM_FILE, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Like OrderLine.cs");
+    h.get_by_label("Save").click();
+    frames(&mut h, 4);
+    let (path, kept) = text(h.state());
+    assert!(
+        path.ends_with("like-order-line-cs-template.toml"),
+        "{path:?}"
+    );
+    assert!(kept.contains("class {{name}}"), "{kept}");
+    let folder = h.state().ide.own_templates_folder();
+    fs::write(folder.join("broken.toml"), "format = 1\n").unwrap();
+    h.state_mut().run_command(core::OWN_LIST, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label_contains("Not read: it needs a name");
+    h.get_by_label("Edit like-order-line-cs-template.toml");
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+
+    // New Project asks what the template wants to know.
+    h.state_mut().open_new_project();
+    frames(&mut h, 3);
+    h.get_by_label("Java Application (Maven)").click_accesskit();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Needs: ");
+    h.get_by_label("Java: 21");
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+}

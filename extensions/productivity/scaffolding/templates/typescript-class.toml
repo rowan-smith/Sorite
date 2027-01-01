@@ -1,0 +1,46 @@
+format = 1
+id = "typescript-class"
+name = "TypeScript Class"
+description = "An exported class, in a file named as the files beside it are."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["typescript"]
+open = "{{name|kebab}}.ts"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "file"
+label = "File names"
+kind = "choice"
+default = "kebab-case"
+choices = ["kebab-case", "camelCase", "PascalCase"]
+suggest = "file-names"
+
+[[file]]
+path = "{{name|kebab}}.ts"
+when = "file=kebab-case"
+text = '''
+export class {{name|pascal}} {
+}
+'''
+
+[[file]]
+path = "{{name|camel}}.ts"
+when = "file=camelCase"
+text = '''
+export class {{name|pascal}} {
+}
+'''
+
+[[file]]
+path = "{{name|pascal}}.ts"
+when = "file=PascalCase"
+text = '''
+export class {{name|pascal}} {
+}
+'''

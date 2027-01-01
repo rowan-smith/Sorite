@@ -1,0 +1,68 @@
+format = 1
+id = "csharp-project"
+name = "C# Project"
+description = "A console app or a class library."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "project"
+languages = ["csharp"]
+needs = "The .NET SDK of the framework, or a later one."
+open = "{{name}}.csproj"
+
+[[parameter]]
+id = "kind"
+label = "Kind"
+kind = "choice"
+default = "Console app"
+choices = ["Console app", "Class library"]
+
+[[parameter]]
+id = "framework"
+label = "Framework"
+kind = "choice"
+default = "net10.0"
+choices = ["net10.0", "net11.0"]
+
+[[file]]
+path = "{{name}}.csproj"
+text = '''
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+{{#kind=Console app}}
+    <OutputType>Exe</OutputType>
+{{/kind=Console app}}
+    <TargetFramework>{{framework}}</TargetFramework>
+    <RootNamespace>{{name|pascal}}</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
+'''
+
+[[file]]
+path = "Program.cs"
+when = "kind=Console app"
+text = '''
+Console.WriteLine("Hello, world!");
+'''
+
+[[file]]
+path = "Greeting.cs"
+when = "kind=Class library"
+text = '''
+namespace {{name|pascal}};
+
+public static class Greeting
+{
+    public static string For(string name) => $"Hello, {name}!";
+}
+'''
+
+[[file]]
+path = ".gitignore"
+text = '''
+bin/
+obj/
+'''

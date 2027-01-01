@@ -1577,3 +1577,83 @@ Session 70. One question: is there a shared worker that could draw the fonts, so
 - Fonts that are installed on the computer are not listed, only files in open folders.
 - Other systems may draw the same font a little differently. Windows and macOS were not looked at.
 - The frozen WebView does not show fonts.
+
+## P4E-039: Project and File Templates {#p4e-039}
+
+2027-01-01. New bundled extension `sorite.scaffolding`, off until switched on. Twenty templates for C#, Java, TypeScript, JavaScript, Python, Rust, C and C++. React, Minecraft and other frameworks come with their own packages, through the same contract.
+
+### In short {#p4e-039-summary}
+
+- **New files** from a template that asks a few questions. The namespace, the package and the test framework are suggested from the project, and the reason is beside each. [Guide](../guides/file-templates.md).
+- **New projects** ask their questions in the same dialog: Maven, .NET, Node.js, Python, CMake.
+- **Your own templates** begin as a file you like. Each is one text file to keep, change and give to others.
+- **Nothing is written before it is seen**, nothing is replaced, and one Undo takes everything back.
+
+### What was asked and what shows it {#p4e-039-evidence}
+
+| Asked | Shown by |
+|---|---|
+| One form for files and projects, with versions, parameters and licence | `a_wrong_template_says_what_is_wrong`, `answers_fill_paths_and_text_and_choose_files`, `answers_that_do_not_fit_are_refused` |
+| Namespace and package | `a_namespace_comes_from_the_project`, `a_package_comes_from_the_folder_or_a_file_beside`, `a_type_gets_the_namespace_of_its_folder_and_can_be_undone` |
+| Test framework of the project, or a question | `test_frameworks_are_those_the_project_uses`, `a_test_uses_the_framework_of_the_project_or_asks` |
+| Names as the project writes them | `files_are_named_as_most_beside_them`, `names_are_spelled_as_each_language_does` |
+| Reviewed change, no overwriting, undo | `nothing_leaves_the_project_and_nothing_is_replaced`, `folders_are_made_with_the_files_and_removed_again`, `undoing_the_text_of_a_change_undoes_its_files` |
+| Links and paths that lead out | `a_link_out_of_the_project_is_not_followed` |
+| Unsaved text counts | `an_unsaved_file_is_read_as_it_is_in_the_editor` |
+| Own templates, import, sharing | `ones_own_templates_are_files_that_others_can_read`, `a_file_becomes_a_template_that_makes_it_again`, `a_wrong_file_says_where`, `the_template_of_the_guide_is_one` |
+| The window | `files_are_made_from_templates_that_know_the_folder` |
+| Off leaves nothing | `off_it_leaves_new_project_as_it_was` |
+
+### With the real tools {#p4e-039-tools}
+
+`tools/templates/verify.py` fills every template with every answer, puts the files into small projects, and builds and tests them. On the Linux virtual machine nothing failed: 73 checks for C and C++, Rust, Python, C# and Java, and a run of its own for TypeScript and JavaScript. The xUnit, NUnit and MSTest templates each ran their one test.
+
+Not run there:
+
+- a Maven project for Java 25 (the machine has 21)
+- a package for Python 3.14 (it has 3.13)
+- Jest with TypeScript, which needs a transformer that the project chooses
+
+No CI job runs this script, because it downloads packages.
+
+### Cost {#p4e-039-cost}
+
+Debug build on the Linux virtual machine, in a folder of 5,000 C# files, 21 rounds each:
+
+| Step | Median | Longest |
+|---|---|---|
+| List the templates for the folder | 4.4 ms | 4.6 ms |
+| Suggest the answers | 8.2 ms | 8.3 ms |
+| Preview after a letter | 0.2 ms | 0.3 ms |
+| Switch the extension off and on | 10.4 ms | 13.0 ms |
+
+Off, the templates are not read, and there is no command. On, 20 KB of templates are read once and kept. Nothing runs or watches until the dialog opens, and no build tool or language server is asked. The memory of a whole window was not measured apart.
+
+### Sorite's own CLI {#p4e-039-cli}
+
+Session 71. The dialog says that Undo takes the files back. Is that so for the folders that are made with them? 19 calls, 1.5 s, 23 KiB, no language server.
+
+**It was not so, and not only for templates.** **Undo Last Multi-File Change** took back the text of a change alone. Folders stayed, and a file that was moved or renamed with the change was not moved back. The history of file operations could undo both, but not while a new file was still unsaved. Now `Ide::undo_change` undoes both in one step, or nothing when one of the documents has newer edits. File operations cannot be redone, so such a change is no longer offered for redo.
+
+Three calls were refused because of me: I guessed the names of two arguments and gave an empty folder. Each answer said what was wrong. What helped was the search for callers: it showed that the window calls only the undo for text.
+
+### Decided on the way {#p4e-039-decided}
+
+- **A template is data.** It has questions, conditions and spellings, and no code, so one from a stranger can only make text. A template with scripts would need the approvals of executable extensions.
+- **Sorite's own generators stay.** `cargo new` and `dotnet new` do what they did. The templates do not replace them.
+- **A suggestion has evidence or is not made.** Where only a build could know the namespace, the field stays as it is.
+- **Files open unsaved, folders are made at once**, because a file needs its folder to be saved.
+- **The files of Sorite's templates are under CC0-1.0**, so that they can go into any project. Sorite's own licence stays as it is.
+
+### Questions for the owner {#p4e-039-owner}
+
+1. On or off by default. Recommended: on. It costs nothing until the dialog is opened, and New Project then has more to offer.
+2. CC0-1.0 for the text that the templates make. Recommended: yes.
+
+### Limits {#p4e-039-limits}
+
+- Sorite does not look whether the tools a project needs are installed. The dialog names them.
+- Gradle projects are not offered, because a wrapper is a program that would have to be fetched.
+- Suggestions read project files as text. Values that come from imported build files are not seen.
+- Windows and macOS were not looked at by eye.
+- The frozen WebView has no window for templates.

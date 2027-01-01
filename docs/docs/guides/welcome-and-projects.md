@@ -26,9 +26,10 @@ A folder on the command line always wins. Running tasks, debug sessions and term
 
 ## New projects
 
-**New Project…** offers two kinds of template:
+**New Project…** offers these kinds of template:
 
 - **File templates** write a small project (empty, Rust application or library, Python application, Node.js application).
+- **Templates with questions**, such as a Maven or CMake project, ask for a version or a package first. They come with the extension [Project and File Templates](./file-templates.md).
 - **Tool templates** run the ecosystem's own generator, such as `cargo new` or `dotnet new`. Sorite first shows exactly what will run (program, arguments, folder) and runs it only after you agree; Cargo runs offline and `dotnet new` without restore. Nothing is installed, built or trusted.
 
 The new folder opens untrusted, like any other.

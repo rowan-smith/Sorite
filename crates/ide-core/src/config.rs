@@ -217,6 +217,12 @@ impl ConfigPaths {
         self.dir.join("run-configurations.toml")
     }
 
+    /// The person's own file and project templates, a file each (see
+    /// [`crate::file_templates`]).
+    pub fn file_templates(&self) -> PathBuf {
+        self.dir.join("file-templates")
+    }
+
     /// The person's scratches, a file each (see [`crate::scratchpads`]).
     pub fn scratchpads(&self) -> PathBuf {
         self.dir.join("scratchpads")
@@ -1396,6 +1402,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.icon-preview",
     "sorite.cron",
     "sorite.scratchpad",
+    "sorite.scaffolding",
     "sorite.smart-paste",
     "sorite.data-tools",
     "sorite.dependency-version-lens",

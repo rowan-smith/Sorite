@@ -136,6 +136,7 @@ impl Ide {
         self.ignore_files_sync();
         self.image_files_sync();
         self.font_files_sync();
+        self.file_templates_sync();
         self.tables_sync();
         self.bookmarks_sync();
         self.toolchains_deactivate_unowned();

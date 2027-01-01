@@ -1,0 +1,43 @@
+format = 1
+id = "python-test"
+name = "Python Test"
+description = "A test module for pytest or unittest."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["python"]
+open = "test_{{name|snake}}.py"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+hint = "Without test_"
+
+[[parameter]]
+id = "framework"
+label = "Test framework"
+kind = "choice"
+choices = ["pytest", "unittest"]
+suggest = "python-test-framework"
+
+[[file]]
+path = "test_{{name|snake}}.py"
+text = '''
+{{#framework=pytest}}
+def test_works() -> None:
+    assert 1 + 1 == 2
+{{/framework=pytest}}
+{{#framework=unittest}}
+import unittest
+
+
+class {{name|pascal}}Test(unittest.TestCase):
+    def test_works(self) -> None:
+        self.assertEqual(1 + 1, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+{{/framework=unittest}}
+'''

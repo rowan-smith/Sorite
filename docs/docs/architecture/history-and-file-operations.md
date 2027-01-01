@@ -89,7 +89,7 @@ Refactorings (P4-013, [ADR 0105](../adr/0105-workspace-refactoring-transactions.
 
 **Project selection.** While a project has an explicitly selected configuration, target or interpreter that its language server does not apply, Rename and code actions in it are refused, and a semantic proposal made before the selection is refused at preview and commit.
 
-**Undo and redo.** *Edit > Undo Last Multi-File Change* and *Redo Last Multi-File Change* work across every file of the change, as long as none was edited since.
+**Undo and redo.** *Edit > Undo Last Multi-File Change* and *Redo Last Multi-File Change* work across every file of the change, as long as none was edited since. `Ide::undo_change` finds the file operations that were linked to the text and undoes both in one step. File operations cannot be redone, so such a change leaves the list of what can be.
 
 **Saving as one change.** *Edit > Save Last Multi-File Change* writes the change on a worker:
 

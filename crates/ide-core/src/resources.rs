@@ -1002,6 +1002,26 @@ impl Ide {
         self.resources.version
     }
 
+    /// Undo a change as the person made it: its text, and the folders and
+    /// files that were made, moved or renamed with it. What
+    /// [`Ide::undo_transaction`] does when there are none.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be undone. Then nothing was.
+    pub fn undo_change(
+        &mut self,
+        id: crate::transaction::TransactionId,
+    ) -> Result<(), Vec<Conflict>> {
+        let linked = self.resources.records.iter().find(|r| {
+            (r.running || r.undoable()) && r.proposal.as_ref().is_some_and(|l| l.text == Some(id))
+        });
+        match linked.map(|r| r.id) {
+            Some(files) => self.undo_resources(files),
+            None => self.undo_transaction(id),
+        }
+    }
+
     /// Reverse the completed steps of a resource transaction, newest
     /// first. Each step is undone only if what it created is unchanged;
     /// a deletion is skipped (recover it from local history). Refuses if
@@ -1014,6 +1034,18 @@ impl Ide {
         if !record.undoable() {
             return Err(vec![Conflict::Stale(record.title.clone())]);
         }
+        // New files of its own text that were not touched since: undoing the
+        // text closes them, so they are no edits to lose.
+        let own: Vec<(super::DocumentId, ide_text::Revision)> = record
+            .proposal
+            .as_ref()
+            .and_then(|l| l.text)
+            .and_then(|text| self.transactions().iter().find(|t| t.id == text))
+            .map(|t| {
+                let opened = t.documents.iter().filter(|(d, _)| t.opened.contains(d));
+                opened.copied().collect()
+            })
+            .unwrap_or_default();
         let mut steps = Vec::new();
         // Where each open document will be once the newer steps are undone.
         let mut places: Vec<(PathBuf, &super::OpenDocument)> = self
@@ -1023,9 +1055,9 @@ impl Ide {
             .collect();
         for done in record.done.iter().rev() {
             if let Done::Created { path, .. } | Done::Copied { to: path, .. } = done
-                && let Some((_, doc)) = places
-                    .iter()
-                    .find(|(p, d)| p.starts_with(path) && d.is_dirty())
+                && let Some((_, doc)) = places.iter().find(|(p, d)| {
+                    p.starts_with(path) && d.is_dirty() && !own.contains(&(d.id, d.revision()))
+                })
             {
                 // Undoing would remove the file under unsaved edits.
                 return Err(vec![Conflict::Unsaved(doc.file_name())]);
@@ -1070,6 +1102,9 @@ impl Ide {
             && self.transactions().iter().any(|t| t.id == text)
         {
             self.undo_transaction(text)?;
+            // File operations cannot be redone, and the text without them
+            // would be half a change.
+            self.forget_undone(text);
         }
         self.submit_job(id, steps, Mode::Undo, None, None)
             .map_err(|e| vec![Conflict::TooLarge(e.to_string())])?;

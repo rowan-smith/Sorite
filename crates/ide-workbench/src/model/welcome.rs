@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::file_templates::Questions;
 use ide_core::Ide;
 use ide_core::project_templates::{
     CreatedProject, GeneratorPreview, GeneratorRun, GeneratorRunId, GeneratorState,
@@ -121,14 +122,17 @@ pub struct NewProject {
     pub error: Option<String>,
     /// The run's output, once it ended.
     pub output: String,
+    /// The chosen template's questions, when it has some (P4E-039).
+    pub questions: Option<Questions>,
 }
 
 impl NewProject {
     /// A form over the registered templates, the first one chosen, in
     /// `parent` (the person's usual projects folder, when known).
-    pub fn new(ide: &Ide, parent: Option<&Path>) -> Self {
+    pub fn new(ide: &mut Ide, parent: Option<&Path>) -> Self {
+        ide.read_own_templates();
         let templates = ide.project_templates();
-        Self {
+        let mut form = Self {
             template: templates.first().map(|t| t.id.clone()),
             templates,
             name: String::new(),
@@ -138,7 +142,22 @@ impl NewProject {
             step: Step::Choose,
             error: None,
             output: String::new(),
-        }
+            questions: None,
+        };
+        form.ask(ide);
+        form
+    }
+
+    /// Choose the template `id`, with its questions.
+    pub fn choose(&mut self, ide: &Ide, id: &str) {
+        self.template = Some(id.to_owned());
+        self.ask(ide);
+    }
+
+    fn ask(&mut self, ide: &Ide) {
+        let id = self.template.as_deref();
+        let asks = id.and_then(|id| ide.project_blueprint(id));
+        self.questions = asks.map(|b| Questions::new(ide, b, None));
     }
 
     pub fn chosen(&self) -> Option<&ListedTemplate> {
@@ -154,17 +173,17 @@ impl NewProject {
 
     /// Why the form cannot go on yet (`None`: it can). The core checks
     /// again, and more (paths, reserved names, existing folders).
-    pub fn blocker(&self) -> Option<&'static str> {
+    pub fn blocker(&self) -> Option<String> {
         if self.chosen().is_none() {
-            return Some("Choose a template.");
+            return Some("Choose a template.".into());
         }
         if !valid_name(self.name.trim()) {
-            return Some("The name starts with a letter, then letters, digits, - or _.");
+            return Some("The name starts with a letter, then letters, digits, - or _.".into());
         }
         if self.parent.trim().is_empty() {
-            return Some("Choose the folder to put the project in.");
+            return Some("Choose the folder to put the project in.".into());
         }
-        None
+        self.questions.as_ref().and_then(Questions::blocker)
     }
 
     /// The new folder's path, as the form reads.
@@ -175,7 +194,7 @@ impl NewProject {
     /// Create (a file template) or preview (a tool template).
     pub fn next(&mut self, ide: &mut Ide) {
         if let Some(why) = self.blocker() {
-            self.error = Some(why.into());
+            self.error = Some(why);
             return;
         }
         let Some(t) = self.chosen().cloned() else {
@@ -185,10 +204,14 @@ impl NewProject {
         let name = self.name.trim().to_owned();
         self.error = None;
         match t.template.kind {
-            TemplateKind::Files => match ide.create_project(&t.id, &name, &parent) {
-                Ok(created) => self.step = Step::Created(created),
-                Err(e) => self.error = Some(e),
-            },
+            TemplateKind::Files => {
+                let none = Default::default();
+                let answers = self.questions.as_ref().map_or(&none, Questions::answers);
+                match ide.create_project_with(&t.id, &name, &parent, answers) {
+                    Ok(created) => self.step = Step::Created(created),
+                    Err(e) => self.error = Some(e),
+                }
+            }
             TemplateKind::Tool => match ide.preview_project_generator(&t.id, &name, &parent) {
                 Ok(preview) => self.step = Step::Review(Box::new(preview)),
                 Err(e) => self.error = Some(e),

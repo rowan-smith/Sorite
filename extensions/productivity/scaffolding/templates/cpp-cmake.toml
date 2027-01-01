@@ -1,0 +1,88 @@
+format = 1
+id = "cpp-cmake"
+name = "C++ Application (CMake)"
+description = "A CMake project with a program and a test that CTest runs."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "project"
+languages = ["cpp"]
+needs = "CMake 3.20 or later and a C++ compiler."
+open = "src/main.cpp"
+
+[[parameter]]
+id = "standard"
+label = "C++ standard"
+kind = "choice"
+default = "20"
+choices = ["17", "20", "23"]
+
+[[file]]
+path = "CMakeLists.txt"
+text = '''
+cmake_minimum_required(VERSION 3.20)
+project({{name}} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD {{standard}})
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+add_library({{name}}-lib STATIC src/greeting.cpp)
+target_include_directories({{name}}-lib PUBLIC src)
+
+add_executable({{name}} src/main.cpp)
+target_link_libraries({{name}} PRIVATE {{name}}-lib)
+
+enable_testing()
+add_executable({{name}}-tests tests/greeting_test.cpp)
+target_link_libraries({{name}}-tests PRIVATE {{name}}-lib)
+add_test(NAME greeting COMMAND {{name}}-tests)
+'''
+
+[[file]]
+path = "src/greeting.hpp"
+text = '''
+#pragma once
+
+#include <string>
+
+std::string greeting(const std::string& name);
+'''
+
+[[file]]
+path = "src/greeting.cpp"
+text = '''
+#include "greeting.hpp"
+
+std::string greeting(const std::string& name) {
+    return "Hello, " + name + "!";
+}
+'''
+
+[[file]]
+path = "src/main.cpp"
+text = '''
+#include <iostream>
+
+#include "greeting.hpp"
+
+int main() {
+    std::cout << greeting("world") << '\n';
+}
+'''
+
+[[file]]
+path = "tests/greeting_test.cpp"
+text = '''
+#include "greeting.hpp"
+
+int main() {
+    return greeting("Ada") == "Hello, Ada!" ? 0 : 1;
+}
+'''
+
+[[file]]
+path = ".gitignore"
+text = '''
+build/
+'''

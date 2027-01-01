@@ -19,6 +19,8 @@ use ide_workbench::model::icons::Icon;
 pub enum ExplorerAction {
     Open(Key),
     NewFile(Key),
+    /// New From Template (P4E-039), in this folder.
+    NewFromTemplate(Key),
     NewFolder(Key),
     Rename(Key),
     Delete(Key),
@@ -63,7 +65,7 @@ pub enum VcsAsk {
 
 /// The menu of a row that is not a file: an open document has the tab
 /// menu's commands, a project those of its folder.
-fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>) {
+fn logical_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerAction>) {
     if let Some(doc) = row.doc {
         if ui
             .button(if row.pinned { "Unpin" } else { "Pin" })
@@ -97,6 +99,7 @@ fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>)
         actions.push(ExplorerAction::NewFile(place.clone()));
         ui.close();
     }
+    from_template(ui, ide, place, actions);
     if ui.button("New Folder…").clicked() {
         actions.push(ExplorerAction::NewFolder(place.clone()));
         ui.close();
@@ -108,6 +111,15 @@ fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>)
     }
     if ui.button("Copy Path").clicked() {
         actions.push(ExplorerAction::CopyPath(place.clone()));
+        ui.close();
+    }
+}
+
+/// New From Template, while the extension is on.
+fn from_template(ui: &mut egui::Ui, ide: &Ide, dir: &Key, actions: &mut Vec<ExplorerAction>) {
+    let on = ide.commands().get(ide_core::file_templates::NEW).is_some();
+    if on && ui.button("New From Template…").clicked() {
+        actions.push(ExplorerAction::NewFromTemplate(dir.clone()));
         ui.close();
     }
 }
@@ -130,6 +142,7 @@ fn row_menu(
         actions.push(ExplorerAction::NewFile(dir.clone()));
         ui.close();
     }
+    from_template(ui, ide, &dir, actions);
     if ui.button("New Folder…").clicked() {
         actions.push(ExplorerAction::NewFolder(dir));
         ui.close();
@@ -488,7 +501,7 @@ pub fn show(
             if row.kind == Kind::File {
                 response.context_menu(|ui| row_menu(ui, ide, &row, active.is_some(), &mut actions));
             } else {
-                response.context_menu(|ui| logical_menu(ui, &row, &mut actions));
+                response.context_menu(|ui| logical_menu(ui, ide, &row, &mut actions));
             }
             // Keys on the focused row.
             if response.has_focus() {

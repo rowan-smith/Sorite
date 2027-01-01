@@ -147,7 +147,7 @@ impl SoriteApp {
             .first()
             .and_then(|p| p.entry.path.parent().map(Path::to_path_buf));
         self.dialog = Some(Dialog::NewProject(Box::new(NewProject::new(
-            &self.ide,
+            &mut self.ide,
             parent.as_deref(),
         ))));
     }
@@ -210,6 +210,7 @@ impl SoriteApp {
             match form.step.clone() {
                 Step::Choose => {
                     ui.label("Template");
+                    let mut pick = None;
                     egui::ScrollArea::vertical()
                         .id_salt("new-project-templates")
                         .max_height(sizes.list_short)
@@ -219,10 +220,13 @@ impl SoriteApp {
                                 let text = model::template_text(t);
                                 let r = ui.radio(on, &text).on_hover_text(&t.template.description);
                                 if r.clicked() {
-                                    form.template = Some(t.id.clone());
+                                    pick = Some(t.id.clone());
                                 }
                             }
                         });
+                    if let Some(id) = pick {
+                        form.choose(&self.ide, &id);
+                    }
                     let name = crate::workflows::named(
                         ui.add(
                             egui::TextEdit::singleline(&mut form.name)
@@ -247,6 +251,10 @@ impl SoriteApp {
                             action = Some(Do::Pick);
                         }
                     });
+                    if let Some(q) = &mut form.questions {
+                        super::file_templates_ui::questions(ui, q);
+                        ui.weak(ide_workbench::model::file_templates::about(&q.blueprint));
+                    }
                     if form.blocker().is_none() {
                         ui.weak(format!("Creates {}", form.destination().display()));
                     }

@@ -3993,6 +3993,58 @@ fn clipboard_history(theme: &str) {
     shoot(&mut h, "guides/clipboard-history/list", theme);
 }
 
+/// New From Template beside a C# file, a file as a template, the person's
+/// own templates, and a project template's questions.
+fn file_templates(theme: &str, what: &str) {
+    use ide_core::file_templates::{FROM_FILE, NEW, OWN_LIST};
+    let on = "enabled_extensions = [\"sorite.scaffolding\"]\n";
+    let ws = example(theme, "rust")
+        .settings(&format!("theme = \"builtin.{theme}\"\n{on}"))
+        .file(
+            "billing/Billing.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+        )
+        .file(
+            "billing/Invoices/Invoice.cs",
+            "namespace Shop.Billing.Invoices;\n\n/// <summary>What a customer owes.</summary>\n\
+             public sealed record Invoice(string Number, decimal Total)\n{\n    \
+             public static Invoice Empty { get; } = new(\"\", 0m);\n}\n",
+        );
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    open_file(&mut h, &ws.path("billing/Invoices/Invoice.cs"));
+    settle(&mut h);
+    match what {
+        "new" => {
+            command(&mut h, NEW);
+            settle(&mut h);
+            h.get_by_label("C# Service").click();
+            settle(&mut h);
+            h.event(egui::Event::Text("InvoiceStore".into()));
+        }
+        "from-file" => command(&mut h, FROM_FILE),
+        "yours" => {
+            let doc = h.state().active().unwrap();
+            let text = h.state().ide.template_from_document(doc).unwrap();
+            h.state_mut().ide.save_own_template(&text).unwrap();
+            let folder = h.state().ide.own_templates_folder();
+            let wrong = "format = 1\nname = \"Command\"\nlanguage = [\"csharp\"]\n";
+            fs::write(folder.join("command.toml"), wrong).unwrap();
+            command(&mut h, OWN_LIST);
+        }
+        _ => {
+            h.state_mut().open_new_project();
+            settle(&mut h);
+            h.get_by_label("Java Application (Maven)").scroll_to_me();
+            settle(&mut h);
+            h.get_by_label("Java Application (Maven)").click();
+            settle(&mut h);
+            h.event(egui::Event::Text("shop".into()));
+        }
+    }
+    settle(&mut h);
+    shoot(&mut h, &format!("guides/file-templates/{what}"), theme);
+}
+
 /// Generate .gitignore for a folder with three kinds of projects, and the
 /// test of some paths against the rules.
 fn ignore_files(theme: &str, test: bool) {
@@ -6193,6 +6245,26 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
     ("guides/clipboard-history/list", clipboard_history, BOTH),
+    (
+        "guides/file-templates/new",
+        |t| file_templates(t, "new"),
+        BOTH,
+    ),
+    (
+        "guides/file-templates/from-file",
+        |t| file_templates(t, "from-file"),
+        BOTH,
+    ),
+    (
+        "guides/file-templates/yours",
+        |t| file_templates(t, "yours"),
+        BOTH,
+    ),
+    (
+        "guides/file-templates/project",
+        |t| file_templates(t, "project"),
+        BOTH,
+    ),
     (
         "guides/gitignore/generate",
         |t| ignore_files(t, false),

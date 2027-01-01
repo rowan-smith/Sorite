@@ -1,0 +1,32 @@
+format = 1
+id = "python-class"
+name = "Python Class"
+description = "A class or data class in a module of its own."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["python"]
+open = "{{name|snake}}.py"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "dataclass"
+label = "Data class"
+kind = "switch"
+
+[[file]]
+path = "{{name|snake}}.py"
+text = '''
+{{#dataclass}}
+from dataclasses import dataclass
+
+
+@dataclass
+{{/dataclass}}
+class {{name|pascal}}:
+    """{{name|pascal}}."""
+'''

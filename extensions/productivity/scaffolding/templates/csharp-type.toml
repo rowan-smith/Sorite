@@ -1,0 +1,37 @@
+format = 1
+id = "csharp-type"
+name = "C# Type"
+description = "A class, interface, record, struct or enum in a file of its own."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["csharp"]
+open = "{{name}}.cs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "type"
+label = "Type"
+kind = "choice"
+default = "class"
+choices = ["class", "interface", "record", "struct", "enum"]
+
+[[parameter]]
+id = "namespace"
+label = "Namespace"
+kind = "path"
+suggest = "csharp-namespace"
+
+[[file]]
+path = "{{name}}.cs"
+text = '''
+namespace {{namespace}};
+
+public {{type}} {{name}}
+{
+}
+'''

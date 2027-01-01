@@ -54,6 +54,8 @@ extension_suggestions.rs disk
 # fsio (DS-004). Neither writes a project or is an agent or extension
 # operation.
 file_lock.rs disk
+# file_templates.rs saves the person's own templates as new files below
+# <config>/file-templates; it never replaces one (P4E-039).
 fileops.rs disk
 fsio.rs disk
 history.rs disk

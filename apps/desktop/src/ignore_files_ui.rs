@@ -36,7 +36,7 @@ pub(crate) struct Test {
 }
 
 /// One of `names`, when there are more.
-fn one_of(ui: &mut egui::Ui, name: &str, names: &[String], at: &mut usize) -> bool {
+pub(super) fn one_of(ui: &mut egui::Ui, name: &str, names: &[String], at: &mut usize) -> bool {
     if names.len() < 2 {
         return false;
     }

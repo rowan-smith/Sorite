@@ -1,0 +1,41 @@
+format = 1
+id = "csharp-service"
+name = "C# Service"
+description = "A class and the interface that it implements."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["csharp"]
+open = "{{name}}.cs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+hint = "Without the I"
+
+[[parameter]]
+id = "namespace"
+label = "Namespace"
+kind = "path"
+suggest = "csharp-namespace"
+
+[[file]]
+path = "I{{name}}.cs"
+text = '''
+namespace {{namespace}};
+
+public interface I{{name}}
+{
+}
+'''
+
+[[file]]
+path = "{{name}}.cs"
+text = '''
+namespace {{namespace}};
+
+public sealed class {{name}} : I{{name}}
+{
+}
+'''

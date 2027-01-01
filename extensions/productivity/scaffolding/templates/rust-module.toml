@@ -1,0 +1,48 @@
+format = 1
+id = "rust-module"
+name = "Rust Module"
+description = "A module file, with its tests if you like. Add the mod line for it yourself."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["rust"]
+open = "{{name|snake}}.rs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "about"
+label = "What it is for"
+kind = "text"
+optional = true
+
+[[parameter]]
+id = "tests"
+label = "Tests in the file"
+kind = "switch"
+default = "true"
+
+[[file]]
+path = "{{name|snake}}.rs"
+text = '''
+{{#about}}
+//! {{about}}
+
+{{/about}}
+pub fn {{name|snake}}() {}
+{{#tests}}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn works() {
+        {{name|snake}}();
+    }
+}
+{{/tests}}
+'''

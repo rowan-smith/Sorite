@@ -125,7 +125,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 039: Sorite Project Scaffolder and File Templates, `sorite.scaffolding` (`039-scaffolding.md`; P1; depends: P4E-001; P4-007–009/013/020–023/037; existing project creation and live templates)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)
 - 045: Sorite CSS Explorer, `sorite.css-explorer` (`045-css-explorer.md`; P2; depends: P4E-001; P4-021/023; optional P4E-027/031; existing CSS language services)
@@ -176,7 +175,7 @@ Numbers record the order ideas arrived. **The execution order is the one of P4E-
 1. Foundations: 072
 2. Small editor tools, after one shared addition to decorations: done
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037
-4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
+4. Common contracts and the tools for building and testing: 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010
 6. Services, investigation and effects outside the computer: 006, 042, 005, 011, 071, 026, 021, 018, 028, 063, 064, 053, 020, 024, 030, 047, 023
 

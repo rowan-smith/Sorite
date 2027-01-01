@@ -180,13 +180,13 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["ide-agent-product", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-data-tools", "ide-debug",
                           "ide-editor-decorations", "ide-extension-worker", "ide-extensions", "ide-fonts", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-images", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-process", "ide-remote", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
+                          "ide-language-api", "ide-languages", "ide-process", "ide-remote", "ide-scaffolding", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
                           "ide-text", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["ide-agent-product", "ide-core", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
+                          "ide-language-api", "ide-languages", "ide-scaffolding", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the
         # registry and the core.

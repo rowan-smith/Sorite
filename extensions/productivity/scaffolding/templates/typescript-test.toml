@@ -1,0 +1,59 @@
+format = 1
+id = "typescript-test"
+name = "TypeScript or JavaScript Test"
+description = "A test for Vitest, Jest or the test runner of Node.js."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["typescript", "javascript"]
+needs = "The chosen test runner among the development dependencies. Node.js has its own."
+open = "{{name}}.test.{{ending}}"
+
+[[parameter]]
+id = "name"
+label = "What is tested"
+kind = "text"
+hint = "The file name without its ending"
+
+[[parameter]]
+id = "framework"
+label = "Test runner"
+kind = "choice"
+choices = ["Vitest", "Jest", "node:test"]
+suggest = "javascript-test-runner"
+
+[[parameter]]
+id = "ending"
+label = "Language"
+kind = "choice"
+default = "ts"
+choices = ["ts", "js"]
+suggest = "javascript-language"
+
+[[file]]
+path = "{{name}}.test.{{ending}}"
+text = '''
+{{#framework=Vitest}}
+import { describe, expect, it } from "vitest";
+
+{{/framework=Vitest}}
+{{#framework=Jest}}
+import { describe, expect, it } from "@jest/globals";
+
+{{/framework=Jest}}
+{{#framework=node:test}}
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+{{/framework=node:test}}
+describe("{{name}}", () => {
+  it("works", () => {
+{{#framework=node:test}}
+    assert.equal(1 + 1, 2);
+{{/framework=node:test}}
+{{#!framework=node:test}}
+    expect(1 + 1).toBe(2);
+{{/!framework=node:test}}
+  });
+});
+'''

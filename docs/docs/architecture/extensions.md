@@ -379,6 +379,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.gitignore` | [Generate .gitignore and Test Ignore Rules](../guides/gitignore.md): templates and how they are added by `ide-ignore-files`, the rest by `ide_core::ignore_files`. What is ignored is the Git extension's answer. Off until switched on. Format 5. |
 | `sorite.image-inspector` | [Images in a tab](../guides/image-inspector.md): the readers and the drawing of PNG, BMP and icons in `ide-images`, an [artifact inspector](./artifact-inspection.md#images); SVG through `ide-svg` in `ide_core::image_files`. Off until switched on. Format 5. |
 | `sorite.font-inspector` | [Fonts in a tab](../guides/font-inspector.md): the readers in `ide-fonts`, an [artifact inspector](./artifact-inspection.md#fonts). Text is drawn by the editor's text engine in `ide_editor_view::specimen`. Off until switched on. Format 5. |
+| `sorite.scaffolding` | [Templates of files and projects](../guides/file-templates.md): the catalogue and what a project suggests in `ide-scaffolding`, the form of a template in `ide_language_api::blueprints`. See [Templates](#templates). Off until switched on. Format 5. |
 | `sorite.scratchpad` | [Scratchpads](../guides/scratchpads.md): files below `<config>/scratchpads` that save themselves, by `ide_core::scratchpads`. Off until switched on. Format 5. |
 | `sorite.smart-paste` | [Paste Special](../guides/smart-paste.md): the ways to paste a text at its place, by `ide_core::smart_paste`. Off until switched on. Format 5. |
 | `sorite.solarized` | Solarized light and dark editor themes. |
@@ -392,6 +393,16 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 ### Source layout
 
 Each first-party extension lives under `extensions/<category>/<name>`, with its manifest, its Rust crate (if it has code), resources and tests together ([ADR 0078](../adr/0078-extension-source-layout.md)). The category is one of the [discovery categories](#discovery-metadata-and-trust-format-5); the folder never changes an id. `crates/ide-extensions/tests/source_layout.rs` enforces the boundary over `cargo metadata`: an extension crate depends only on the shared contracts and services (`ide-contracts`, `ide-language-api`, `ide-toolchains`, `ide-process`, `ide-text`, `ide-artifacts`, and `ide-vcs` for version control), never on the core, another extension or a frontend; only `ide-languages` and `ide-core` compile them in; and every manifest under `extensions/` is bundled.
+
+### Templates
+
+One form of template serves new files and new projects, those of Sorite, of other extensions and of the person: `ide_language_api::blueprints`, through the contract `sorite.project.templates` 1.2 (`TemplateProvider::blueprints`).
+
+- **Data only.** `Blueprint::check` refuses a template that names an unknown question, spelling or condition. `Blueprint::fill` puts answers in, and nothing else: it computes, reads and runs nothing. The result passes `check_scaffold`, so every path stays below the folder on every system.
+- **Suggestions are the host's.** A question names what it wants to know (`suggest = "csharp-namespace"`). `ide_scaffolding::suggest` answers from files read as text, with the evidence in words, or not at all.
+- **One way to write.** `Ide::draft_from_template` makes an ordinary `EditProposal` with its preview. `Ide::create_from_draft` applies just that preview, and refuses when something changed since. A new file can go in a folder that the same proposal makes.
+- **Another extension** lists its templates by registering a provider. It gets the dialogs, the questions and the checks with that, and no dependency on `ide-scaffolding`. The lists show them while Project and File Templates is on, and New Project always.
+- `tools/templates/verify.py` fills every template with every answer, and builds and tests the results with the real tools.
 
 ## Code-executing extensions (proposed)
 

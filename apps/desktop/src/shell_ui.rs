@@ -973,6 +973,11 @@ impl SoriteApp {
                         self.ask_name(NameKind::NewFile, p);
                     }
                 }
+                ExplorerAction::NewFromTemplate(dir) => {
+                    if let Some(p) = local(&dir) {
+                        self.new_from_template(Some(&p));
+                    }
+                }
                 ExplorerAction::NewFolder(dir) => {
                     if let Some(p) = local(&dir) {
                         self.ask_name(NameKind::NewFolder, p);

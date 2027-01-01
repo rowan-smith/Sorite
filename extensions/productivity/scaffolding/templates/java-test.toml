@@ -1,0 +1,58 @@
+format = 1
+id = "java-test"
+name = "JUnit Test Class"
+description = "A test class for JUnit 5 and later, or JUnit 4."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["java"]
+needs = "JUnit among the test dependencies."
+open = "{{name}}Test.java"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+hint = "Without Test"
+
+[[parameter]]
+id = "package"
+label = "Package"
+kind = "path"
+optional = true
+suggest = "java-package"
+hint = "Empty for none"
+
+[[parameter]]
+id = "framework"
+label = "Test framework"
+kind = "choice"
+choices = ["JUnit 5 or later", "JUnit 4"]
+suggest = "java-test-framework"
+
+[[file]]
+path = "{{name}}Test.java"
+text = '''
+{{#package}}
+package {{package}};
+
+{{/package}}
+{{#framework=JUnit 4}}
+import org.junit.Test;
+
+public class {{name}}Test {
+    @Test
+    public void works() {
+    }
+}
+{{/framework=JUnit 4}}
+{{#framework=JUnit 5 or later}}
+import org.junit.jupiter.api.Test;
+
+class {{name}}Test {
+    @Test
+    void works() {
+    }
+}
+{{/framework=JUnit 5 or later}}
+'''

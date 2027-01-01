@@ -1,0 +1,82 @@
+format = 1
+id = "typescript-node"
+name = "TypeScript Application (Node.js)"
+description = "A Node.js program in TypeScript, with a test."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "project"
+languages = ["typescript"]
+needs = "Node.js 22 or later. Run npm install before the first build."
+open = "src/index.ts"
+
+[[file]]
+path = "package.json"
+text = '''
+{
+  "name": "{{name|lower}}",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "tsc && node --test dist"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.0"
+  }
+}
+'''
+
+[[file]]
+path = "tsconfig.json"
+text = '''
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "nodenext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": ["node"],
+    "strict": true
+  },
+  "include": ["src"]
+}
+'''
+
+[[file]]
+path = "src/index.ts"
+text = '''
+import { greeting } from "./greeting.js";
+
+console.log(greeting("world"));
+'''
+
+[[file]]
+path = "src/greeting.ts"
+text = '''
+export function greeting(name: string): string {
+  return `Hello, ${name}!`;
+}
+'''
+
+[[file]]
+path = "src/greeting.test.ts"
+text = '''
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { greeting } from "./greeting.js";
+
+test("greets by name", () => {
+  assert.equal(greeting("Ada"), "Hello, Ada!");
+});
+'''
+
+[[file]]
+path = ".gitignore"
+text = '''
+node_modules/
+dist/
+'''

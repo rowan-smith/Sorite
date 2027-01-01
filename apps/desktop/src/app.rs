@@ -74,6 +74,10 @@ enum Dialog {
     /// Templates for a `.gitignore` (P4E-029).
     GenerateIgnoreFile(Box<ignore_files_ui::Generate>),
     TestIgnoreRules(Box<ignore_files_ui::Test>),
+    /// Project and File Templates (P4E-039).
+    NewFromTemplate(Box<ide_workbench::model::file_templates::NewFromTemplate>),
+    KeepTemplate(Box<file_templates_ui::Keep>),
+    OwnTemplates,
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
     OpenFolder {
@@ -1518,6 +1522,7 @@ impl SoriteApp {
             || self.run_smart_paste_command(id)
             || self.run_clipboard_history_command(id)
             || self.run_ignore_files_command(id)
+            || self.run_file_templates_command(id)
             || self.run_image_command(id)
             || self.run_font_command(id)
             || self.run_table_command(id)
@@ -1651,7 +1656,7 @@ impl SoriteApp {
                 .last()
                 .map(|t| (t.id, t.title.clone()))
             {
-                Some((tx, title)) => match self.ide.undo_transaction(tx) {
+                Some((tx, title)) => match self.ide.undo_change(tx) {
                     Ok(()) => self.notify(Notice::Info(format!("Undid “{title}”"))),
                     Err(conflicts) => self.notify(Notice::Warning(format!(
                         "Cannot undo “{title}”: {}",
@@ -4603,6 +4608,13 @@ impl SoriteApp {
                     .operation_dialog(ctx, modal, form, escape)
                     .map(Dialog::VcsOperation);
             }
+            Dialog::NewFromTemplate(form) => {
+                next = self.new_from_template_dialog(ctx, modal, form);
+            }
+            Dialog::KeepTemplate(keep) => {
+                next = self.keep_template_dialog(ctx, modal, keep);
+            }
+            Dialog::OwnTemplates => next = self.own_templates_dialog(ctx, modal),
             Dialog::NewProject(form) => {
                 next = self
                     .new_project_dialog(ctx, modal, form, escape)
@@ -5404,6 +5416,8 @@ mod clipboard_history_ui;
 mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]
 mod data_tools_ui;
+#[path = "file_templates_ui.rs"]
+mod file_templates_ui;
 #[path = "font_ui.rs"]
 mod font_ui;
 #[path = "fonts_ui.rs"]

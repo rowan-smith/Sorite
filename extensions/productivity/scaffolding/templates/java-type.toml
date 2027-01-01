@@ -1,0 +1,40 @@
+format = 1
+id = "java-type"
+name = "Java Type"
+description = "A class, interface, record or enum in a file of its own."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["java"]
+open = "{{name}}.java"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[parameter]]
+id = "type"
+label = "Type"
+kind = "choice"
+default = "class"
+choices = ["class", "interface", "record", "enum"]
+
+[[parameter]]
+id = "package"
+label = "Package"
+kind = "path"
+optional = true
+suggest = "java-package"
+hint = "Empty for none"
+
+[[file]]
+path = "{{name}}.java"
+text = '''
+{{#package}}
+package {{package}};
+
+{{/package}}
+public {{type}} {{name}}{{#type=record}}(){{/type=record}} {
+}
+'''

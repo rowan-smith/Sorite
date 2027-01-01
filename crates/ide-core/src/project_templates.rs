@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ide_languages::blueprints::{Answers, Blueprint};
 use ide_languages::project_templates::{
     ListedTemplate, Refusal, Registration, Registry, TemplateKind,
 };
@@ -47,7 +48,7 @@ use crate::subsystem::{Cx, Subsystem};
 
 /// The subsystem: the admitted template providers.
 pub(crate) struct ProjectTemplatesState {
-    registry: Registry,
+    pub(crate) registry: Registry,
     runs: VecDeque<GeneratorRun>,
     pending: Vec<(GeneratorRunId, Arc<Mutex<Option<Finished>>>)>,
     cancels: Vec<(GeneratorRunId, ide_languages::provider::CancelToken)>,
@@ -197,6 +198,11 @@ impl Ide {
         added
     }
 
+    /// The questions of project template `id`, when it has any.
+    pub fn project_blueprint(&self, id: &str) -> Option<Arc<Blueprint>> {
+        self.scaffolds.registry.project_blueprint(id)
+    }
+
     /// Make a new project `name` in `parent` from template `template`
     /// (`provider#template`). The folder `parent/name` must not exist.
     /// Nothing runs; open the result with [`Ide::open_workspace`].
@@ -206,7 +212,19 @@ impl Ide {
         name: &str,
         parent: &Path,
     ) -> Result<CreatedProject, String> {
-        let scaffold = self.scaffolds.registry.scaffold(template, name)?;
+        self.create_project_with(template, name, parent, &Answers::new())
+    }
+
+    /// As [`Ide::create_project`], with answers to the template's questions.
+    pub fn create_project_with(
+        &mut self,
+        template: &str,
+        name: &str,
+        parent: &Path,
+        answers: &Answers,
+    ) -> Result<CreatedProject, String> {
+        let registry = &self.scaffolds.registry;
+        let scaffold = registry.scaffold_with(template, name, answers)?;
         if !parent.is_absolute() {
             return Err("choose a folder to put the project in".into());
         }

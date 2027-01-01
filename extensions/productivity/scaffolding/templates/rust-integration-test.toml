@@ -1,0 +1,23 @@
+format = 1
+id = "rust-integration-test"
+name = "Rust Integration Test"
+description = "A test file for the tests folder of a package."
+version = "1.0"
+licence = "CC0-1.0"
+purpose = "files"
+languages = ["rust"]
+open = "{{name|snake}}.rs"
+
+[[parameter]]
+id = "name"
+label = "Name"
+kind = "name"
+
+[[file]]
+path = "{{name|snake}}.rs"
+text = '''
+#[test]
+fn works() {
+    assert_eq!(1 + 1, 2);
+}
+'''
