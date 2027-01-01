@@ -202,6 +202,15 @@ fn the_foundations_cost_nothing_until_used_and_leave_nothing_behind() {
     ide.open_workspace(&root).unwrap();
     let doc = ide.open_file(&root.join("notes.txt")).unwrap();
     settle(&mut ide);
+    // Opening the index on disk is one short errand of a thread of its own,
+    // as long as the disk takes. It has to end; it is no worker that stays.
+    #[cfg(target_os = "linux")]
+    {
+        let until = Instant::now() + Duration::from_secs(10);
+        while threads().iter().any(|t| t == "index-store") && Instant::now() < until {
+            settle(&mut ide);
+        }
+    }
     assert!(!ide.extensions().get("acme.zz").unwrap().is_active());
     assert!(ide.ai().idle());
     #[cfg(target_os = "linux")]
