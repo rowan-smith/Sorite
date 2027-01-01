@@ -3966,6 +3966,34 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// A workflow with two schedules. In the first picture one is explained,
+/// in the second the other, which is wrong, is open.
+fn cron_studio(theme: &str, wrong: bool) {
+    use ide_core::schedules as core;
+    let on = "enabled_extensions = [\"sorite.cron\"]\n";
+    let ws = Workspace::new().settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    let path = ws.path(".github/workflows/nightly.yml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = "name: Nightly\non:\n  schedule:\n    - cron: '30 4 * * 1-5'\n    - cron: '0 0 1,15 * 7'\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n      - run: make nightly\n";
+    std::fs::write(&path, text).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &path);
+    let doc = h.state().active().unwrap();
+    wait_until(&mut h, "the schedules", |app| {
+        app.ide.schedules(doc).is_some_and(|all| all.len() == 2)
+    });
+    h.state_mut().cron_studio.now = Some(1_798_826_400); // 2027-01-01 18:00
+    let line = if wrong { 5 } else { 4 };
+    h.state_mut().ide.go_to_line(doc, line, None);
+    command(&mut h, core::OPEN);
+    wait_until(&mut h, "the schedule", |app| {
+        !app.cron_studio.text.is_empty()
+    });
+    settle(&mut h);
+    let name = if wrong { "problem" } else { "window" };
+    shoot(&mut h, &format!("guides/cron-studio/{name}"), theme);
+}
+
 /// A pattern of an importer, opened from its code.
 fn regex_play(theme: &str, page: ide_workbench::model::regex_play::Page) {
     use ide_workbench::model::regex_play::Page;
@@ -5925,6 +5953,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/cron-studio/window", |t| cron_studio(t, false), BOTH),
+    ("guides/cron-studio/problem", |t| cron_studio(t, true), BOTH),
     (
         "guides/regex-playground/text",
         |t| regex_play(t, ide_workbench::model::regex_play::Page::Text),

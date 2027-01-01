@@ -59,6 +59,7 @@ ide-http.workspace = true
 # `editor-decorations` feature like the language ecosystem crates.
 ide-editor-decorations = { workspace = true, optional = true }
 # Queries, conversion and other tools over text (P4E-007).
+ide-cron.workspace = true
 ide-data-tools.workspace = true
 tempfile.workspace = true
 

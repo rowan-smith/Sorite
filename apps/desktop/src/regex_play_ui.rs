@@ -35,13 +35,13 @@ enum Act {
     Copy(String),
 }
 
-fn said(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
+pub(super) fn said(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
     let r = ui.add(egui::Label::new(egui::RichText::new(text).color(colour)).wrap());
     r.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
 }
 
 /// A box for some lines, with parts of its text marked: bytes, and how.
-fn field(
+pub(super) fn field(
     ui: &mut egui::Ui,
     name: &'static str,
     hint: &str,

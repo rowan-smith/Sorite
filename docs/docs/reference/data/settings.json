@@ -562,6 +562,20 @@
   },
   {
     "default": true,
+    "description": "Says at the end of its line when a schedule runs, or what is wrong with it.",
+    "extension": "sorite.cron",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.cron\".notes",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Explain in the editor",
+    "type": "boolean"
+  },
+  {
+    "default": true,
     "description": "Those of the last audit. Nothing is asked by itself.",
     "extension": "sorite.dependency-version-lens",
     "extensionEnabledByDefault": false,

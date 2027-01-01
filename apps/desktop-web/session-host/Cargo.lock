@@ -1064,6 +1064,7 @@ dependencies = [
  "ide-contracts",
  "ide-coverage",
  "ide-credentials",
+ "ide-cron",
  "ide-data-tools",
  "ide-debug",
  "ide-editor-decorations",
@@ -1118,6 +1119,10 @@ dependencies = [
  "zbus-secret-service-keyring-store",
  "zeroize",
 ]
+
+[[package]]
+name = "ide-cron"
+version = "0.1.0"
 
 [[package]]
 name = "ide-data-tools"

@@ -1,0 +1,30 @@
+# Bundled and off until it is switched on. Schedules read by ide-cron,
+# which the core calls; the window is the core's and there while this is
+# on. Data only: no code runs from this file, and no schedule is run.
+manifest_version = 5
+id = "sorite.cron"
+name = "Cron Studio"
+version = "0.1.0"
+publisher = "sorite"
+description = "Explains schedules of crontabs, Kubernetes, GitHub Actions, Azure Pipelines and Quartz, checks them, and lists when they run next."
+categories = ["productivity"]
+tags = ["cron", "crontab", "schedule", "kubernetes", "github-actions", "quartz"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.settings]]
+id = "notes"
+title = "Explain in the editor"
+description = "Says at the end of its line when a schedule runs, or what is wrong with it."
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

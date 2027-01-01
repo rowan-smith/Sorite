@@ -1392,6 +1392,85 @@ fn the_todo_explorer_lists_opens_and_changes() {
 
 /// P4E-036: a line is marked, named, numbered, stays with its line, is found
 /// from the window and by number, and goes with the extension.
+/// Cron Studio (P4E-062): a schedule of a workflow is explained in its
+/// file and in the window, changed there, and put back after a review.
+#[test]
+fn a_schedule_is_explained_changed_and_put_back() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::schedules as core;
+    let f = fixture();
+    let file = f.root.join(".github/workflows/nightly.yml");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = "name: Nightly\non:\n  schedule:\n    - cron: '30 4 * * 1-5'\n    - cron: '0 0 * * 7'\njobs: {}\n";
+    fs::write(&file, text).unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    let wait =
+        |h: &mut Harness<'static, SoriteApp>, what: &str, done: &dyn Fn(&SoriteApp) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !done(h.state()) {
+                assert!(std::time::Instant::now() < end, "waited for {what}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frames(h, 1);
+            }
+            frames(h, 2);
+        };
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().open_path_for_test(&file);
+    wait(&mut h, "the schedules", &|app| {
+        let doc = app.active();
+        doc.is_some_and(|doc| app.ide.schedules(doc).is_some_and(|s| s.len() == 2))
+    });
+    let doc = h.state().active().unwrap();
+    h.state_mut().cron_studio.now = Some(1_798_826_400); // 2027-01-01 18:00
+    h.state_mut().ide.go_to_line(doc, 4, None);
+    h.state_mut().run_command(core::OPEN, &ctx);
+    wait(&mut h, "the schedule", &|app| {
+        !app.cron_studio.text.is_empty()
+    });
+    h.get_by_label("nightly.yml:4");
+    h.get(
+        by().label("At 04:30, on Monday to Friday.")
+            .role(Role::Status),
+    );
+    h.get_by_label("Mon 2027-01-04 04:30 UTC");
+    h.get_by_label("Earlier times").click();
+    frames(&mut h, 2);
+    h.get_by_label("Fri 2027-01-01 04:30 UTC");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // The other one of the file is wrong, and says so.
+    let why = "The day of week is 0 to 6 in GitHub Actions. Sunday is 0.";
+    h.get_by_label(&format!("0 0 * * 7: {why}")).scroll_to_me();
+    frames(&mut h, 3);
+    h.get_by_label(&format!("0 0 * * 7: {why}")).click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().cron_studio.text, "0 0 * * 7");
+    h.get(by().label(why).role(Role::Status));
+    h.state_mut().cron_studio.text = "0 0 * * 0".into();
+    frames(&mut h, 2);
+    h.get(by().label("At 00:00, on Sunday.").role(Role::Status));
+    h.get_by_label("Put Back…").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), text);
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 3);
+    let now = h.state().ide.document(doc).unwrap().text.text();
+    assert_eq!(now, text.replace("* 7", "* 0"));
+
+    // Gone with its extension.
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Next Runs").is_none());
+}
+
 #[test]
 fn a_pattern_is_taken_from_code_tried_and_put_back() {
     use egui::accesskit::Role;

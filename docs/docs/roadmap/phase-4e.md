@@ -127,7 +127,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-059 | Sorite JSON Schema Studio (`sorite.json-schema`): Schema authoring, references, validation and sample generation (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
 | P4E-060 | Sorite Cucumber / Gherkin (`sorite.gherkin`): Feature files, step definitions, examples and BDD testing (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
 | P4E-061 | Sorite Dependency Injection Explorer (`sorite.injection`): Cross-framework registrations, lifetimes and dependency graphs (P1, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
-| P4E-062 | Sorite Cron Studio (`sorite.cron`): Dialect-aware schedule validation and timezone-aware previews (P2, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-062 | Sorite Cron Studio (`sorite.cron`): Dialect-aware schedule validation and timezone-aware previews (P2) | 2026-12-19 | [Done in UTC](./phase-4e-validation.md#p4e-062); time zones wait for the owner's answer on a library |
 | P4E-063 | Sorite Email Preview (`sorite.email-preview`): HTML/text email templates and local SMTP capture (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-064 | Sorite Service Mocking (`sorite.service-mocking`): Local HTTP mocks, scenarios and contract-derived fixtures (P2, proposed) | 2026-12-19 | Planned; see package for decisions; proposed checkpoint |
 | P4E-065 | Sorite Snapshot Testing (`sorite.snapshot-testing`): Golden-file, structured and visual snapshot review (P2, proposed) | 2026-12-19 | Planned; see package for decisions |

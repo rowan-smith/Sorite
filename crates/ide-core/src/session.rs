@@ -145,6 +145,8 @@ pub mod bookmarks;
 pub mod data_tools;
 #[path = "regex_play.rs"]
 pub mod regex_play;
+#[path = "schedules.rs"]
+pub mod schedules;
 #[path = "tables.rs"]
 pub mod tables;
 
@@ -275,6 +277,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/version-control/git-lens/extension.toml"),
     include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
     include_str!("../../../extensions/editor/icon-preview/extension.toml"),
+    include_str!("../../../extensions/productivity/cron-studio/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
@@ -815,6 +818,8 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The Regex Playground (P4E-009).
     regex_play: regex_play::RegexPlay,
+    /// Cron Studio (P4E-062).
+    schedules: schedules::Schedules,
     /// The last question to the Data Tools (P4E-007).
     data_tools: data_tools::DataTools,
     tables: tables::Tables,
@@ -1175,6 +1180,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
+            schedules: schedules::Schedules::default(),
             data_tools: data_tools::DataTools::default(),
             tables: tables::Tables::default(),
             bookmarks: bookmarks::Bookmarks::default(),
@@ -1275,6 +1281,7 @@ impl Ide {
         ide.markers_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
+        ide.schedules_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();
@@ -3098,6 +3105,16 @@ impl Ide {
         id: DocumentId,
         lines: Range<usize>,
     ) -> Vec<ide_contracts::decorations::LineDecoration> {
+        let mut all = self.provided_line_decorations(id, lines.clone());
+        all.extend(self.schedule_notes(id, &lines));
+        all
+    }
+
+    fn provided_line_decorations(
+        &self,
+        id: DocumentId,
+        lines: Range<usize>,
+    ) -> Vec<ide_contracts::decorations::LineDecoration> {
         let Some(doc) = self.documents.get(&id) else {
             return Vec::new();
         };
@@ -3700,7 +3717,10 @@ impl Ide {
         self.flush_structured();
         self.analysis_tick(now);
         self.schema_download_tick(&mut events);
-        if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
+        if self.apply_syntax_updates()
+            | self.apply_structured_results()
+            | self.refresh_schedules()
+            | self.search_progressed()
         {
             events.push(IdeEvent::Changed);
         }

@@ -46,6 +46,7 @@ members = [
     "crates/ide-http",
     "extensions/editor/rainbow",
     "extensions/services/docker",
+    "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
     "crates/ide-services",
     "crates/ide-schemas",
@@ -96,6 +97,7 @@ default-members = [
     "crates/ide-http",
     "extensions/editor/rainbow",
     "extensions/services/docker",
+    "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
     "crates/ide-services",
     "crates/ide-schemas",
@@ -129,6 +131,7 @@ ide-lang-sql = { path = "extensions/languages/sql" }
 ide-lang-regex = { path = "extensions/languages/regex" }
 ide-lang-container-files = { path = "extensions/languages/container-files" }
 ide-svc-docker = { path = "extensions/services/docker" }
+ide-cron = { path = "extensions/productivity/cron-studio" }
 ide-data-tools = { path = "extensions/productivity/data-tools" }
 ide-services = { path = "crates/ide-services" }
 ide-text = { path = "crates/ide-text" }

@@ -153,7 +153,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 060: Sorite Cucumber / Gherkin, `sorite.gherkin` (`060-gherkin.md`; P1; depends: P4E-001; P4-011/013/016/024; existing test runners; P4E-039 optional)
 - 061: Sorite Dependency Injection Explorer, `sorite.injection` (`061-dependency-injection.md`; P1; depends: P4E-001; P4-020/021; P4E-002/016; optional P4E-066/069 contributions)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 062: Sorite Cron Studio, `sorite.cron` (`062-cron-studio.md`; P2; depends: P4E-001; P4-023/016; P4E-040 optional; existing schema providers)
+- 062: Sorite Cron Studio, `sorite.cron` (`062-cron-studio.md`; P2; depends: P4E-001; P4-023/016; P4E-040 optional; existing schema providers) **Done in UTC; time zones wait for the owner's answer on a library.**
 - 063: Sorite Email Preview, `sorite.email-preview` (`063-email-preview.md`; P2; depends: P4E-001; NF-021; P4E-007/039; DS Stage A; optional P4E-046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 064: Sorite Service Mocking, `sorite.service-mocking` (`064-service-mocking.md`; P2; depends: P4E-001; DS Stage A; P4E-017 contract provider; P4E-003 HTTP client; P4E-007 fixtures)

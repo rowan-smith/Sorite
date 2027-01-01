@@ -325,6 +325,11 @@ pub fn editor_context_for(
                     plain.push(Some(id));
                 }
             }
+            Some(id) if id == ide_core::schedules::OPEN => {
+                if doc.is_some_and(|d| ide.has_schedule(d)) {
+                    plain.push(Some(id));
+                }
+            }
             Some(id) if filtered(&id) => {
                 if offered(&id) {
                     refactor.push(Some(id));

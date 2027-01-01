@@ -33,6 +33,7 @@ const EXTENSION_CRATES: &[&str] = &[
     "ide-editor-decorations",
     "ide-vcs-git",
     "ide-svc-docker",
+    "ide-cron",
     "ide-data-tools",
 ];
 
@@ -69,6 +70,7 @@ const HOSTS: &[(&str, &[&str])] = &[
         &[
             "ide-vcs-git",
             "ide-editor-decorations",
+            "ide-cron",
             "ide-data-tools",
             "ide-hosting-github",
             "ide-hosting-gitlab",

@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-062. **Phase:** Phase 4E — First-party extensions. **Priority:** P2 (*Proposed*). **Owner idea:** Sorite project conversation, 2026-12-19: owner explicitly selected Cron Studio and requested specification and addition to Phase 4E, reusing existing functionality and consolidating overlap. Detailed design below is *Proposed*; no early implementation authorised.
 
+> **State, 2027-01-01.** Done in UTC ([ledger](../../docs/docs/roadmap/phase-4e-validation.md#p4e-062)). Left: times in the zone of the schedule, with the days on which its clock changes. The rules for these are written and checked (`ide-cron`, `Zone`); the data needs a time-zone library, which waits for the owner.
+
 ## Objective
 
 Dialect-aware schedule validation and timezone-aware previews, integrated with the existing Sorite workbench and authoritative providers.

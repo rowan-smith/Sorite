@@ -1116,3 +1116,77 @@ Session 63. One question: does the fault of the stopped question exist elsewhere
 - Flags that stand in the code as arguments, such as `re.I`, are not read. Only those of JavaScript's `/…/i` are.
 - The opened pattern belongs to the text as it was. After an edit of that file it has to be opened again before it can go back.
 - The frozen WebView does not have the window.
+
+## P4E-062: Cron Studio {#p4e-062}
+
+2027-01-01. New bundled extension `sorite.cron`, off until switched on. Everything the package asks works in UTC. Time zones need a library, so the package file stays until the owner has answered.
+
+### In short {#p4e-062-summary}
+
+- **Six dialects**, always named and never guessed: POSIX, Linux (cronie), Kubernetes, GitHub Actions, Azure Pipelines and Quartz.
+- **In the file**: what a schedule says stands after the end of its line, or why its scheduler refuses it. Known are workflows, CronJobs, Azure pipelines and crontabs.
+- **In a window**: the explanation, what is easily missed, the next ten runs from any date, five earlier ones, and every schedule of the file. A changed schedule goes back after a review. [Guide](../guides/cron-studio.md).
+- **Checked against the schedulers' own code**, not against a description of it.
+
+### What was asked and what shows it {#p4e-062-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Each dialect as its scheduler reads it | `tests/runs.txt`: answers of robfig/cron 3.0.1, cronie 1.7.1, NCrontab 3.4.0 and Quartz 2.5.1 for Java |
+| Invalid schedules, with the place and the reason | the tests of `ide-cron`; `a_schedule_is_explained_changed_and_put_back` |
+| Both day fields: one of them or both | the same answers, and a note in the window |
+| Clock changes | the answers for New York in March and November 2027, by robfig and Quartz. The window cannot show a zone yet |
+| Leap days and schedules that never run | `silence_has_a_reason`, 50 years at most |
+| Found in files, put back with YAML's quotes | `tests/cron_studio.rs` of the core |
+| Off is dead | the same tests; no view, command, note or list is left |
+
+`tools/cron/compare.sh` makes such answers anew. A set of 30,147 schedules gave 523 differences, all of kinds that were chosen or are faults of the other side:
+
+- a number out of range or a range that runs backwards, which cronie accepts and Sorite refuses with a reason;
+- the year 1969 in Quartz, and `*/0` in NCrontab;
+- day fields that start with `*/`: `cronnext` answers otherwise than cronie's own `crond`, whose source asks for both fields. Sorite follows `crond`;
+- `W` in Quartz for Java, which leaves out the runs for which the weekday comes after the named day, against its documentation. Sorite lists them and says so.
+
+GitHub publishes no code for its schedules. Its rules come from [its documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule), and the window says where they are silent. POSIX follows the text of the standard.
+
+### Cost {#p4e-062-cost}
+
+Linux, one machine. The first three are an optimised build, the last one a development build:
+
+| | Time |
+|---|---|
+| Next ten runs of a schedule that runs often | 0.8 µs |
+| The same for February 29 | 154 µs |
+| The same for one that never runs | 207 µs |
+| What the schedules on 64 lines say, each time the editor asks | 0.18 to 0.28 ms, development build |
+
+Files are looked through when their text changes, from the YAML that Sorite has read anyway. Other files cost one look at their name. The window works its runs out once for each text, dialect, date and minute, and only while it is shown. No timer, no program, no network, no language server, no new dependency. The memory and start of the whole program were not measured apart.
+
+### Found on the way {#p4e-062-found}
+
+- **Shared layers may not name a product**, and a test holds them to it. What a CronJob looks like therefore stands in `ide-cron` as data (`places.rs`), and the core follows the keys.
+- **An unknown icon name of a view falls back without a word.** Cron Studio's first one did, which only the picture showed. The three windows for AI name one too (`ai`) and show the general icon. Found here, not changed here.
+
+### Sorite's own CLI {#p4e-062-cli}
+
+Session 64. One question: which windows name an icon that the desktop does not know? Four searches, 1.0 s, 2 KiB, no language server. The answer: the three AI windows. What helped: every name in one answer. What was in the way: a search of everything stopped at 32 MiB, before `docs`, `extensions` and the rest, and said so; `extensions` needed a call of its own.
+
+### Decided on the way {#p4e-062-decided}
+
+- **No dialect is guessed.** A selection in another kind of file opens with the one chosen last, and the window names it.
+- **The window says "earlier times", not "earlier runs"**: Sorite does not know whether anything ran.
+- **Faults of a scheduler are not copied** where its documentation says otherwise; the note tells.
+- **The comparison programs are in the repository**, but no test and no CI job downloads them.
+
+### Questions for the owner {#p4e-062-owner}
+
+- May Sorite use the library `jiff` for time zones? It is in the lock file already, because the log output (`env_logger`) uses it, but no code of Sorite does.
+- Should Cron Studio be on from the start? The package proposed it.
+
+### Limits {#p4e-062-limits}
+
+- Runs are in UTC only. When a schedule is meant in another zone, the window names that zone and says that it cannot show it.
+- Spring, Jenkins' `H` and Dependabot are not known.
+- In YAML, a schedule over several lines, with escapes or with `{{ }}` is left out.
+- A crontab is known by its name only. The crontabs of `/etc` with a user's name before the command show that name as part of the command.
+- The frozen WebView does not have the window.

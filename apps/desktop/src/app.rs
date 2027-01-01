@@ -451,6 +451,8 @@ pub struct SoriteApp {
     pub(crate) markers: ide_workbench::model::markers::MarkersModel,
     /// The Bookmarks window (P4E-036).
     pub(crate) bookmarks: ide_workbench::model::bookmarks::BookmarksModel,
+    /// Cron Studio (P4E-062).
+    pub(crate) cron_studio: ide_workbench::model::cron_studio::CronModel,
     /// The Regex Playground (P4E-009).
     pub(crate) regex_play: ide_workbench::model::regex_play::RegexPlayModel,
     /// The box of its text.
@@ -655,6 +657,7 @@ impl SoriteApp {
             references: Default::default(),
             markers: Default::default(),
             bookmarks: Default::default(),
+            cron_studio: Default::default(),
             regex_play: Default::default(),
             regex_text_id: None,
             data_tools: Default::default(),
@@ -1487,6 +1490,7 @@ impl SoriteApp {
             || self.run_markers_command(id)
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
+            || self.run_cron_studio_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
         {
@@ -2173,6 +2177,7 @@ impl SoriteApp {
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_data_tools();
         self.rest_regex_play();
+        self.follow_cron_studio();
         self.rest_bookmarks();
         let active = self.active();
         if let Some(wait) = self.ide.follow_table(active, Instant::now()) {
@@ -5336,6 +5341,8 @@ mod ai_ui;
 mod ai_workbench_ui;
 #[path = "bookmarks_ui.rs"]
 mod bookmarks_ui;
+#[path = "cron_studio_ui.rs"]
+mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]
 mod data_tools_ui;
 #[path = "fonts_ui.rs"]

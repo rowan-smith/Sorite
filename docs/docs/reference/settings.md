@@ -771,6 +771,17 @@ Beside the text of the colour, beside the line number (the first colour of a lin
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.colour-preview`, which is off by default
 
+### Explain in the editor
+
+`extensions."sorite.cron".notes`
+
+Says at the end of its line when a schedule runs, or what is wrong with it.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.cron`, which is off by default
+
 ### Advisories
 
 `extensions."sorite.dependency-version-lens".advisories`
