@@ -61,7 +61,13 @@ impl Ide {
         let id = extension.to_owned();
         let declaration = self.setting_declaration(&id, key).ok()?;
         let workspace = self.extension_workspace_key();
-        let theme = self.theme_role_colours();
+        // Providers ask while the editor is drawn, and all of a theme's
+        // colours as text take longer than the rest of the answer.
+        let theme = if settings::bound_roles(&declaration).is_empty() {
+            BTreeMap::new()
+        } else {
+            self.theme_role_colours()
+        };
         let cx = self.settings_context(&workspace, language, &theme);
         Some(settings::effective(
             &declaration,

@@ -124,6 +124,9 @@ impl LanguageProvider for PythonDependencies {
         }
         crate::packages::plan(project, request, files)
     }
+    fn same_package(&self, a: &str, b: &str) -> bool {
+        normalise(a) == normalise(b)
+    }
     fn read_package_output(
         &self,
         _project: &ProjectDescriptor,

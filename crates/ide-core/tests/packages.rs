@@ -21,11 +21,11 @@ use ide_core::config::ConfigPaths;
 use ide_core::languages::LanguageId;
 use ide_core::languages::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Origin,
+    GraphBuilder, Location, Origin, Place,
 };
 use ide_core::languages::packages::{
-    Advisory, AuditReport, FileEdit, FoundPackage, PackageAnswer, PackageOutput, PackagePlan,
-    PackageRequest, Preview, Severity, Unavailable, Unchecked,
+    Advisory, AuditReport, FileEdit, FoundPackage, OutdatedPackage, PackageAnswer, PackageOutput,
+    PackagePlan, PackageRequest, Preview, Severity, Unavailable, Unchecked,
 };
 use ide_core::languages::provider::{
     CancelToken, Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
@@ -165,13 +165,31 @@ impl LanguageProvider for Pkgx {
                 b.edge(right, core, DependencyKind::Normal, None, None);
             }
         }
-        for (name, requested) in text("pkgs.txt")
-            .unwrap_or("")
-            .lines()
-            .filter_map(|l| l.split_once(' '))
-        {
+        let manifest = text("pkgs.txt").unwrap_or("");
+        for line in manifest.lines() {
+            let Some((name, requested)) = line.trim().split_once(' ') else {
+                continue;
+            };
+            // Where it is written, without the spaces before it.
+            let start = line.trim().as_ptr() as usize - manifest.as_ptr() as usize;
+            let location = Some(Location {
+                file: "pkgs.txt".into(),
+                place: Place::Bytes(start..start + line.trim().len()),
+            });
+            let normal = DependencyKind::Normal;
+            if name == "gone" {
+                b.missing(
+                    app,
+                    name,
+                    Some(requested),
+                    normal,
+                    "not in pkgs.lock",
+                    location,
+                );
+                continue;
+            }
             let to = b.package(name, name, None, Origin::Registry(None)).unwrap();
-            b.edge(app, to, DependencyKind::Normal, Some(requested), None);
+            b.edge(app, to, normal, Some(requested), location);
         }
         Ok(b.finish())
     }
@@ -227,6 +245,11 @@ impl LanguageProvider for Pkgx {
                     marker: "no token for the advisory source".into(),
                     reason: "pkgx has no token; set one up with pkgx itself".into(),
                 });
+                p.preview = Preview::None("a query".into());
+                p
+            }
+            PackageRequest::Outdated => {
+                let mut p = self.plan("Outdated", vec![self.step(&["out:left 1 1 3".into()])]);
                 p.preview = Preview::None("a query".into());
                 p
             }
@@ -295,6 +318,22 @@ impl LanguageProvider for Pkgx {
                         name: n.into(),
                         version: Some(v.into()),
                         description: None,
+                    })
+                    .collect(),
+            )),
+            PackageRequest::Outdated => Ok(PackageAnswer::Outdated(
+                output
+                    .text
+                    .lines()
+                    .filter_map(|l| {
+                        let mut words = l.split(' ').map(str::to_owned);
+                        Some(OutdatedPackage {
+                            name: words.next()?,
+                            current: words.next(),
+                            wanted: words.next(),
+                            latest: words.next(),
+                            dependent: None,
+                        })
                     })
                     .collect(),
             )),
@@ -856,10 +895,10 @@ fn commands_plan_for_each_project_and_cancel_runs() {
     assert_eq!(plans.len(), 1);
     assert_eq!(plans[0].project, PROJECT);
     assert!(f.ide.package_runs().is_empty(), "planning runs nothing");
-    // pkgx has no outdated report: the reason is the error.
+    // pkgx finds no unused packages: the reason is the error.
     let refused = f
         .ide
-        .execute_command("packages.outdated", None)
+        .execute_command("packages.findUnused", None)
         .unwrap_err();
     assert!(refused.contains("pkgx cannot do that"), "{refused}");
     assert!(f.ide.execute_command("packages.cancel", None).is_err());
@@ -916,4 +955,302 @@ fn runs_report_through_notifications_and_cancel_from_them() {
         .unwrap();
     f.ide.cancel_notification(id).unwrap();
     assert_eq!(finished(&mut f, run), PackageRunState::Cancelled);
+}
+
+// ---- P4E-041: what is known at the lines of a manifest ----------------------
+
+const LENS: &str = "sorite.dependency-version-lens";
+
+/// The notes of `doc`, which has the focus.
+fn lens(ide: &mut Ide, doc: ide_core::documents::DocumentId) -> Vec<(usize, String)> {
+    use ide_core::contracts::decorations::LineForm;
+    ide.follow_requirements(doc);
+    ide.line_decorations(doc, 0..100)
+        .into_iter()
+        .filter_map(|d| match d.form {
+            LineForm::Note { text, .. } => Some((d.line, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn say(notes: &[(usize, &str)]) -> Vec<(usize, String)> {
+    notes.iter().map(|(l, t)| (*l, (*t).to_owned())).collect()
+}
+
+/// Off, a manifest is read by nobody; on, only a manifest starts a read;
+/// off again, what was read for it goes.
+#[test]
+fn the_version_lens_reads_a_manifest_only_while_it_is_on() {
+    use ide_core::dependencies::ReadState;
+    let mut f = fixture(false);
+    fs::write(f.root.join("app/other.txt"), "left 1\n").unwrap();
+    let doc = f.ide.open_file(&f.root.join("app/pkgs.txt")).unwrap();
+    let other = f.ide.open_file(&f.root.join("app/other.txt")).unwrap();
+    let state = |ide: &Ide| ide.dependency_projects()[0].state.clone();
+    assert!(lens(&mut f.ide, doc).is_empty());
+    assert_eq!(state(&f.ide), ReadState::NotRead);
+
+    f.ide.set_extension_enabled(LENS, true).unwrap();
+    assert!(lens(&mut f.ide, other).is_empty());
+    assert_eq!(state(&f.ide), ReadState::NotRead);
+    f.ide.follow_requirements(doc);
+    wait(&mut f.ide, "the graph", |ide| {
+        state(ide) == ReadState::Ready
+    });
+    // `left 1` is pinned to 1: the line says it all.
+    assert!(lens(&mut f.ide, doc).is_empty());
+    assert_eq!(f.ide.requirements_on(doc, 0..5).len(), 1);
+
+    f.ide.set_extension_enabled(LENS, false).unwrap();
+    assert_eq!(state(&f.ide), ReadState::NotRead);
+    assert!(f.ide.requirements_on(doc, 0..5).is_empty());
+    // The Dependencies window asks for itself: that stays.
+    f.ide.set_extension_enabled(LENS, true).unwrap();
+    f.ide.request_dependencies(PROJECT).unwrap();
+    f.ide.follow_requirements(doc);
+    wait(&mut f.ide, "the graph", |ide| {
+        state(ide) == ReadState::Ready
+    });
+    f.ide.set_extension_enabled(LENS, false).unwrap();
+    assert_eq!(state(&f.ide), ReadState::Ready);
+    assert!(f.ide.package_runs().is_empty(), "no program ran");
+}
+
+/// The chosen version, a package that is not there, what the person asked
+/// for, and lines that move while the file is edited.
+#[test]
+fn the_version_lens_says_what_was_asked_and_follows_the_lines() {
+    let mut f = fixture(true);
+    let manifest = f.root.join("app/pkgs.txt");
+    fs::write(&manifest, "left ^1\n  leaky >0\ngone 1\n").unwrap();
+    fs::write(f.root.join("app/pkgs.lock"), "left 1\nleaky 1\n").unwrap();
+    f.ide.set_extension_enabled(LENS, true).unwrap();
+    let doc = f.ide.open_file(&manifest).unwrap();
+    f.ide.follow_requirements(doc);
+    wait(&mut f.ide, "the graph", |ide| {
+        !ide.requirements_on(doc, 0..1).is_empty()
+    });
+    let plain = say(&[(0, "1"), (1, "1"), (2, "not in pkgs.lock")]);
+    assert_eq!(lens(&mut f.ide, doc), plain);
+
+    // Nothing is asked by itself. What the person asks stays known.
+    assert!(f.ide.package_runs().is_empty());
+    run(&mut f, PackageRequest::Outdated, ALL);
+    run(&mut f, PackageRequest::Audit, ALL);
+    let asked = say(&[
+        (0, "1 · 3 is the newest, outside ^1"),
+        (1, "1 advisory, high · 1"),
+        (2, "not in pkgs.lock"),
+    ]);
+    assert_eq!(lens(&mut f.ide, doc), asked);
+    let known = f.ide.requirements_on(doc, 1..2);
+    assert_eq!(known[0].at, "left ^1\n  ".len());
+    assert_eq!(known[0].advisories[0].fixed.as_deref(), Some("2"));
+    assert!(known[0].audited.unwrap().1, "everything was checked");
+
+    // A new first line moves the others; the edited line has no note until
+    // it is saved.
+    use ide_core::text::{EditCommand, Selection};
+    f.ide.set_selection(doc, Selection::caret(0));
+    f.ide.edit(doc, EditCommand::Type("new 1\n".into()));
+    let moved: Vec<_> = asked.iter().map(|(l, t)| (l + 1, t.clone())).collect();
+    assert_eq!(lens(&mut f.ide, doc), moved);
+    f.ide
+        .set_selection(doc, Selection::caret("new 1\nleft ^1".len()));
+    f.ide.edit(doc, EditCommand::Type(".0".into()));
+    assert_eq!(lens(&mut f.ide, doc), moved[1..]);
+
+    // The package is another version now: the answer was about the old one.
+    fs::write(f.root.join("app/pkgs.lock"), "left 3\nleaky 2\n").unwrap();
+    f.ide.save(doc).unwrap();
+    f.ide.dependency_projects();
+    f.ide.request_dependencies(PROJECT).unwrap();
+    wait(&mut f.ide, "the new graph", |ide| {
+        (ide.requirements_on(doc, 2..3).first()).is_some_and(|k| k.versions == ["2"])
+    });
+    let now = say(&[(1, "3"), (2, "2"), (3, "not in pkgs.lock")]);
+    assert_eq!(lens(&mut f.ide, doc), now);
+}
+
+/// The readers of each ecosystem say where a requirement is written, from
+/// its own files alone. Without a place there is no note.
+#[test]
+fn every_ecosystem_places_its_requirements() {
+    let files = [
+        (
+            "rust/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\nrand = { version = \"0.8\" }\n\n[dependencies.log]\nversion = \"0.4\"\n",
+        ),
+        ("rust/src/lib.rs", ""),
+        (
+            "rust/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\n \"log\",\n \"rand\",\n \"serde\",\n]\n\n[[package]]\nname = \"log\"\nversion = \"0.4.22\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.203\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+        ),
+        (
+            "js/package.json",
+            "{\n  \"name\": \"b\",\n  \"dependencies\": {\n    \"left-pad\": \"^1.1.0\"\n  },\n  \"devDependencies\": {\n    \"vite\": \"^5.0.0\"\n  }\n}\n",
+        ),
+        (
+            "js/package-lock.json",
+            "{\n  \"name\": \"b\",\n  \"lockfileVersion\": 3,\n  \"packages\": {\n    \"\": { \"name\": \"b\", \"dependencies\": { \"left-pad\": \"^1.1.0\" }, \"devDependencies\": { \"vite\": \"^5.0.0\" } },\n    \"node_modules/left-pad\": { \"version\": \"1.3.0\" },\n    \"node_modules/vite\": { \"version\": \"5.4.1\", \"dev\": true }\n  }\n}\n",
+        ),
+        (
+            "py/pyproject.toml",
+            "[project]\nname = \"c\"\nversion = \"0.1.0\"\ndependencies = [\n  \"requests>=2\",\n  \"rich\",\n]\n",
+        ),
+        (
+            "py/uv.lock",
+            "version = 1\n\n[[package]]\nname = \"c\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\ndependencies = [\n  { name = \"requests\" },\n  { name = \"rich\" },\n]\n\n[[package]]\nname = \"requests\"\nversion = \"2.32.3\"\nsource = { registry = \"https://pypi.org/simple\" }\n\n[[package]]\nname = \"rich\"\nversion = \"13.9.4\"\nsource = { registry = \"https://pypi.org/simple\" }\n",
+        ),
+        (
+            "cs/d.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Serilog\" Version=\"[3.0,)\" />\n  </ItemGroup>\n</Project>\n",
+        ),
+        (
+            "cs/packages.lock.json",
+            "{\n  \"version\": 1,\n  \"dependencies\": {\n    \"net8.0\": {\n      \"Serilog\": { \"type\": \"Direct\", \"requested\": \"[3.0, )\", \"resolved\": \"3.1.1\" }\n    }\n  }\n}\n",
+        ),
+        (
+            "java/pom.xml",
+            "<project>\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>x</groupId>\n  <artifactId>e</artifactId>\n  <version>1</version>\n  <dependencies>\n    <dependency>\n      <groupId>org.slf4j</groupId>\n      <artifactId>slf4j-api</artifactId>\n      <version>2.0.9</version>\n    </dependency>\n  </dependencies>\n</project>\n",
+        ),
+        (
+            "cpp/CMakeLists.txt",
+            "project(f)\nadd_executable(f main.cpp)\n",
+        ),
+        ("cpp/conanfile.txt", "[requires]\nzlib/1.3.1\nfmt/[>=10]\n"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
+    for (path, text) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.set_extension_enabled(LENS, true).unwrap();
+    ide.request_projects().unwrap();
+    wait(&mut ide, "discovery", |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_)) && !ide.dependency_projects().is_empty()
+    });
+    let mut said = Vec::new();
+    for (path, _) in files {
+        let doc = ide.open_file(&root.join(path)).unwrap();
+        ide.follow_requirements(doc);
+        wait(&mut ide, path, |ide| {
+            use ide_core::dependencies::ReadState;
+            (ide.dependency_projects().iter()).all(|p| p.state != ReadState::Reading)
+        });
+        for k in ide.requirements_on(doc, 0..100) {
+            if path.ends_with("pom.xml") {
+                // Maven's own name, which a change needs; the artifact's
+                // name alone is refused.
+                assert_eq!(k.managed, "org.slf4j:slf4j-api");
+                let remove = |name: &str| PackageRequest::Remove {
+                    name: name.into(),
+                    member: None,
+                };
+                assert!(
+                    ide.plan_package_operation(&k.project, remove(&k.name))
+                        .is_err()
+                );
+                let plan = ide
+                    .plan_package_operation(&k.project, remove(&k.managed))
+                    .unwrap();
+                ide.discard_package_plan(plan.id);
+            }
+            let versions = k.versions.join(",");
+            said.push(format!(
+                "{path}:{} {} {:?} {versions}",
+                k.line + 1,
+                k.name,
+                k.written
+            ));
+        }
+    }
+    assert_eq!(
+        said,
+        [
+            r#"rust/Cargo.toml:6 serde Some("1") 1.0.203"#,
+            r#"rust/Cargo.toml:7 rand Some("0.8") 0.8.5"#,
+            r#"rust/Cargo.toml:9 log Some("0.4") 0.4.22"#,
+            r#"js/package.json:4 left-pad Some("^1.1.0") 1.3.0"#,
+            r#"js/package.json:7 vite Some("^5.0.0") 5.4.1"#,
+            r#"py/pyproject.toml:5 requests Some(">=2") 2.32.3"#,
+            r#"py/pyproject.toml:6 rich None 13.9.4"#,
+            r#"cs/d.csproj:6 Serilog Some("[3.0, )") 3.1.1"#,
+            r#"java/pom.xml:7 slf4j-api Some("2.0.9") 2.0.9"#,
+            r#"cpp/conanfile.txt:2 zlib Some("1.3.1") "#,
+            r#"cpp/conanfile.txt:3 fmt Some("[>=10]") "#,
+        ]
+    );
+}
+
+/// What the version lens costs: `cargo test --release ... what_the_version
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_the_version_lens_costs() {
+    for count in [50usize, 1000] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut toml =
+            String::from("[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\n");
+        let mut lock = String::from(
+            "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\n",
+        );
+        for i in 0..count {
+            toml += &format!("pkg-{i:04} = \"1\"\n");
+            lock += &format!(" \"pkg-{i:04}\",\n");
+        }
+        lock += "]\n";
+        for i in 0..count {
+            lock += &format!(
+                "\n[[package]]\nname = \"pkg-{i:04}\"\nversion = \"1.2.{i}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+            );
+        }
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "").unwrap();
+        std::fs::write(root.join("Cargo.toml"), toml).unwrap();
+        std::fs::write(root.join("Cargo.lock"), lock).unwrap();
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(root.join(".config"))));
+        ide.open_workspace(&root).unwrap();
+        ide.request_projects().unwrap();
+        wait(&mut ide, "discovery", |ide| {
+            matches!(ide.projects(), ProjectsState::Ready(_))
+                && !ide.dependency_projects().is_empty()
+        });
+        let doc = ide.open_file(&root.join("Cargo.toml")).unwrap();
+        let each = |ide: &mut Ide, n: u32| {
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                ide.follow_requirements(doc);
+                std::hint::black_box(ide.line_decorations(doc, 5..45));
+            }
+            t.elapsed() / n
+        };
+        let off = each(&mut ide, 200);
+        ide.set_extension_enabled(LENS, true).unwrap();
+        let t = std::time::Instant::now();
+        ide.follow_requirements(doc);
+        wait(&mut ide, "the notes", |ide| {
+            ide.follow_requirements(doc);
+            !ide.requirements_on(doc, 5..45).is_empty()
+        });
+        let first = t.elapsed();
+        let on = each(&mut ide, 200);
+        let mut edited = std::time::Duration::ZERO;
+        for _ in 0..50 {
+            ide.edit(doc, ide_core::text::EditCommand::Type("#".into()));
+            edited += each(&mut ide, 1);
+        }
+        println!(
+            "COST {count} packages: off {off:?}, first {first:?}, a frame {on:?}, after an edit {:?}",
+            edited / 50
+        );
+    }
 }

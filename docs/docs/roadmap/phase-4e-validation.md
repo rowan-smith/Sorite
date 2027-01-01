@@ -730,3 +730,58 @@ Session 57 was asked for this package before it began; what it answered and wher
 - There is no link to the commit on the website of its host, only to reviews that the message names.
 - The note says who changed the line last, not who wrote the code around it. A commit that only moved or reformatted a line counts as its last change, as in Git.
 - The frozen WebView does not show the note.
+
+## P4E-041: Dependency Version Lens {#p4e-041}
+
+2027-01-01. Done. A new extension, `sorite.dependency-version-lens`, off until the owner decides.
+
+### In short {#p4e-041-summary}
+
+- **A manifest says beside each dependency** which version is in use, what is newer and whether the requirement allows it, and how many advisories there are. [Guide](../guides/dependencies.md#version-lens).
+- **Nothing is asked by itself.** Notes come from files, and from the outdated check and the audit that the person ran. Both are the existing operations of [ADR 0086](../adr/0086-package-operations.md), with their plan and consent.
+- **The popup plans, it does not do**: an update, a check or an audit opens as a plan in the Dependencies window.
+- **No second parser, graph or comparison of versions.** The Dependencies window's graph already knew the place of every requirement; what is newer is what the package manager named ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#requirements)).
+- **A defect found on the way**: **Update** and **Remove** in the Dependencies window named a Maven or Gradle package by its artifact alone, which was refused. They now use its coordinates.
+
+### What was asked and what shows it {#p4e-041-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Declared and resolved version, a missing package, each ecosystem | `every_ecosystem_places_its_requirements` (Cargo, npm, Python, NuGet, Maven, Conan) |
+| Newer versions and advisories only after an approved question, with their time; an answer about another version does not count | `the_version_lens_says_what_was_asked_and_follows_the_lines`, and the tests of `version_lens` |
+| Lines that move while the file is edited | the same test |
+| No read, no program without a manifest in front; off is dead | `the_version_lens_reads_a_manifest_only_while_it_is_on` |
+| Maven's names | `every_ecosystem_places_its_requirements`, which plans a removal by both names |
+| The real window: popup, keyboard, lock file entry, a check that is only planned | `the_version_lens_says_what_is_used_and_asks_only_through_a_plan`, and the two scenes of the guide, for which npm's registry was really asked |
+
+### Cost {#p4e-041-cost}
+
+Optimised build, Linux, one machine (`what_the_version_lens_costs`): a Cargo project with 50 and with 1,000 direct dependencies, 40 lines in view.
+
+| | 50 packages | 1,000 packages |
+|---|---|---|
+| The first answer, after the manifest is shown | 1 ms | 17 ms |
+| A frame, on | 0.03 ms | 0.05 ms |
+| A frame after an edit | 0.03 ms | 0.04 ms |
+| A frame, off | nothing measurable | nothing measurable |
+
+The first version took 0.2 to 0.4 ms a frame. It looked up the place of each line in the text anew and compared it with every requirement; now it goes along the lines once and finds a requirement by its text. On the way, reading a setting of any extension while the editor draws no longer writes out all colours of the theme first.
+
+Off, no manifest is read for it, and what was read goes when it is turned off. On, it starts no program.
+
+### Sorite's own CLI {#p4e-041-cli}
+
+Session 58. Two questions. Who else plans a change by a package's bare name, as the Dependencies window did? And, for Icon Preview that comes next, what draws SVG and what looks into `node_modules`? Seven calls, 0.8 s, 12 KiB, no language server. The first answer is complete: one other place, the removal of an unused dependency, and that one has the package manager's own name already. The second named the checked renderer of icon packs at once. Limits: the search leaves out files over 256 KiB, among them the desktop's largest ones, and says so; and the symbol index had just started and said that too.
+
+### Question for the owner {#p4e-041-owner}
+
+- Should Dependency Version Lens be on from the start? It costs little and asks nothing, but it puts a note on many lines of a manifest, so it is off for now.
+
+### Limits {#p4e-041-limits}
+
+- The answers are kept until Sorite closes, not on disk. There is no expiry; an answer older than a day says its age.
+- A line that is being edited has no note until the file is saved.
+- Where one package stands in two tables of a manifest, only one of the lines has the note.
+- Newer versions and advisories exist only where the package manager can say so: [what each ecosystem does](../architecture/package-operations.md#what-each-ecosystem-does). Go has no dependency support in Sorite yet.
+- Gradle, vcpkg and requirements files use the same path, but the test of all ecosystems does not include them.
+- The frozen WebView does not show the notes.

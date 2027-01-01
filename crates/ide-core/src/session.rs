@@ -139,6 +139,9 @@ pub mod analysis;
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
+#[path = "requirements.rs"]
+pub mod requirements;
+
 #[path = "settings_catalogue.rs"]
 pub mod settings_catalogue;
 #[path = "settings_transfer.rs"]
@@ -258,6 +261,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
     include_str!("../../../extensions/editor/error-lens/extension.toml"),
     include_str!("../../../extensions/version-control/git-lens/extension.toml"),
+    include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -3050,7 +3054,13 @@ impl Ide {
             .then(|| self.last_change(id, caret_line))
             .flatten();
         let problems = crate::decorations::problems_on(&doc.text, &doc.diagnostics, &lines);
-        if problems.is_empty() && caret_change.is_none() {
+        let known = if self.decorations.reads_requirements() {
+            self.requirements_on(id, lines.clone())
+        } else {
+            Vec::new()
+        };
+        let requirements: Vec<_> = known.iter().map(|k| k.fact()).collect();
+        if problems.is_empty() && caret_change.is_none() && requirements.is_empty() {
             return Vec::new();
         }
         let language = doc.language.as_str();
@@ -3059,9 +3069,8 @@ impl Ide {
             problems: &problems,
             caret_line: input.caret_line,
             caret_change,
-            now: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(i64::MAX)),
+            requirements: &requirements,
+            now: package_ops::unix_now(),
         };
         self.decorations.of_lines(
             language,
@@ -5484,6 +5493,9 @@ impl Ide {
             .map(|c| c.binding.provider.clone())
             .collect();
         if self.decorations.bind(&computed) {
+            if !self.decorations.reads_requirements() {
+                self.dependencies.drop_lens();
+            }
             self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
         }
         self.follow_extension_data(&contributions);

@@ -3115,6 +3115,63 @@ fn dependencies_view(theme: &str) {
     );
 }
 
+/// A web project whose packages npm was really asked about: what is newer
+/// and the advisories are the registry's answers of the day.
+fn dependency_lens(theme: &str) {
+    use ide_core::languages::packages::PackageRequest;
+    use ide_core::package_ops::{PackageConsent, PackageRunState};
+    let ws = themed(theme).file(
+        "package.json",
+        "{\n  \"name\": \"shop-web\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"dependencies\": {\n    \"express\": \"^4.17.1\",\n    \"lodash\": \"4.17.15\",\n    \"zod\": \"^3.22.0\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"~5.4.5\"\n  }\n}\n",
+    );
+    let locked = std::process::Command::new("npm")
+        .args(["install", "--package-lock-only", "--ignore-scripts"])
+        .current_dir(&ws.root)
+        .output()
+        .unwrap();
+    assert!(locked.status.success());
+    let mut h = launch_trusted(&ws);
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.dependency-version-lens", true)
+        .unwrap();
+    open_file(&mut h, &ws.path("package.json"));
+    let doc = h.state().active().unwrap();
+    caret_on(&mut h, 7, "lodash");
+    wait_until(&mut h, "the versions", |app| {
+        !app.ide.requirements_on(doc, 6..7).is_empty()
+    });
+    let project = h.state().ide.manifest_project(doc).unwrap();
+    for request in [PackageRequest::Outdated, PackageRequest::Audit] {
+        let ide = &mut h.state_mut().ide;
+        let plan = ide.plan_package_operation(&project, request).unwrap();
+        let consent = PackageConsent {
+            network: true,
+            code: true,
+        };
+        ide.run_package_operation(plan.id, consent).unwrap();
+        wait_long(&mut h, "the registry's answer", |app| {
+            app.dependencies
+                .runs
+                .iter()
+                .all(|r| r.state != PackageRunState::Running)
+                && app
+                    .ide
+                    .requirements_on(doc, 6..7)
+                    .iter()
+                    .any(|k| k.asked.is_some())
+        });
+    }
+    wait_long(&mut h, "the audit", |app| {
+        app.ide.requirements_on(doc, 6..7)[0].audited.is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/dependencies/version-lens", theme);
+    command(&mut h, "dependencies.atCaret");
+    settle(&mut h);
+    shoot(&mut h, "guides/dependencies/version-lens-popup", theme);
+}
+
 /// The Rust example as a small Git repository: three commits on main and
 /// a merged branch, so history, blame and diffs have something to show.
 fn shop_repo(theme: &str) -> Workspace {
@@ -5677,6 +5734,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/dependencies/dependencies", dependencies_view, DARK),
+    ("guides/dependencies/version-lens", dependency_lens, BOTH),
     ("languages/rust/editor", rust_editor, BOTH),
     (
         "languages/rust/choose-toolchain",

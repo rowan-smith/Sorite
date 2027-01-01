@@ -31,7 +31,10 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use ide_languages::dependencies::{DependencyGraph, DependencySource, Facts, FileRole, Origin};
-use ide_languages::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest, Preview};
+use ide_languages::packages::{
+    AuditReport, OutdatedPackage, PackageAnswer, PackageOutput, PackagePlan, PackageRequest,
+    Preview,
+};
 use ide_languages::provider::{CancelToken, LanguageProvider, ProjectDescriptor};
 
 use crate::session::Ide;
@@ -260,6 +263,23 @@ pub(crate) struct PackageOps {
     plans: VecDeque<StoredPlan>,
     runs: VecDeque<RunEntry>,
     next: u64,
+    /// The last answers by project, longer than their runs.
+    answers: std::collections::BTreeMap<String, Answers>,
+}
+
+/// Seconds since the Unix epoch.
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// What the package manager last said of a project's packages, and when
+/// (seconds since the Unix epoch). Kept until Sorite ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Answers {
+    pub outdated: Option<(i64, Arc<Vec<OutdatedPackage>>)>,
+    pub audit: Option<(i64, Arc<AuditReport>)>,
 }
 
 impl std::fmt::Debug for PackageOps {
@@ -305,6 +325,16 @@ impl PackageOps {
         out
     }
 
+    /// The last answers about `project`.
+    pub(crate) fn answers(&self, project: &str) -> Option<&Answers> {
+        self.answers.get(project)
+    }
+
+    /// Forget the answers about projects that are gone.
+    pub(crate) fn keep_projects(&mut self, kept: impl Fn(&str) -> bool) {
+        self.answers.retain(|project, _| kept(project));
+    }
+
     fn id(&mut self) -> u64 {
         self.next += 1;
         self.next
@@ -330,7 +360,20 @@ impl PackageOps {
                 PackageRunState::Cancelled
             } else {
                 match outcome.result {
-                    Ok(Result_::Answer(answer)) => PackageRunState::Answered(answer.bounded()),
+                    Ok(Result_::Answer(answer)) => {
+                        let answer = answer.bounded();
+                        let of = self.answers.entry(entry.run.project.clone()).or_default();
+                        match &answer {
+                            PackageAnswer::Outdated(list) => {
+                                of.outdated = Some((unix_now(), Arc::new(list.clone())));
+                            }
+                            PackageAnswer::Audit(report) => {
+                                of.audit = Some((unix_now(), Arc::new(report.clone())));
+                            }
+                            _ => {}
+                        }
+                        PackageRunState::Answered(answer)
+                    }
                     Ok(Result_::Done) => PackageRunState::Done,
                     Ok(Result_::Unavailable(why)) => PackageRunState::Unavailable(why),
                     Ok(Result_::Changes(changes, _)) if changes.is_empty() => {

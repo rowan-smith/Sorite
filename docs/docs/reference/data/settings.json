@@ -561,6 +561,51 @@
     ]
   },
   {
+    "default": true,
+    "description": "Those of the last audit. Nothing is asked by itself.",
+    "extension": "sorite.dependency-version-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.dependency-version-lens\".advisories",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Advisories",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "From the lockfile, when the line does not say it itself.",
+    "extension": "sorite.dependency-version-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.dependency-version-lens\".chosen",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "The version in use",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "As the last Check for Outdated Packages named them. Nothing is asked by itself.",
+    "extension": "sorite.dependency-version-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The note",
+    "key": "extensions.\"sorite.dependency-version-lens\".newer",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Newer versions",
+    "type": "boolean"
+  },
+  {
     "default": 120,
     "description": "Characters after which a message is cut.",
     "extension": "sorite.error-lens",

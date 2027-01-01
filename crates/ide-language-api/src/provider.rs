@@ -145,6 +145,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// has a provider say which uses its server leaves out although it has read
 /// the whole project ([`LanguageProvider::leaves_out`]), and adds a launch
 /// that checks all of it ([`LanguageProvider::check_whole_project`]), P4E-072.
+/// 3.59 has a provider say what its package manager calls a package of the
+/// graph, and when two names mean one ([`LanguageProvider::managed_name`],
+/// [`LanguageProvider::same_package`]), P4E-041.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -153,7 +156,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 58);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 59);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1510,6 +1513,19 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
             self.id(),
             ProviderRole::Dependencies,
         ))
+    }
+
+    /// What the package manager calls `package` of a graph this provider
+    /// read: the name its answers use and its changes ask for. Pure.
+    /// Contract 3.59.
+    fn managed_name(&self, package: &crate::dependencies::Package) -> String {
+        package.name.clone()
+    }
+
+    /// Whether two names mean one package in this ecosystem. Pure.
+    /// Contract 3.59.
+    fn same_package(&self, a: &str, b: &str) -> bool {
+        a == b
     }
 
     /// Read a local the debug adapter `adapter_id` reported (its type name

@@ -23,6 +23,7 @@ enum Act {
     Resolve,
     CancelResolve,
     Plan(PackageRequest),
+    PlanSelected { remove: bool },
     Run(u64),
     Discard(u64),
     Cancel(u64),
@@ -70,6 +71,7 @@ impl SoriteApp {
                 Act::Resolve => d.resolve(&mut self.ide),
                 Act::CancelResolve => d.cancel_resolve(&mut self.ide),
                 Act::Plan(r) => d.plan(&mut self.ide, r),
+                Act::PlanSelected { remove } => d.plan_selected(&mut self.ide, remove),
                 Act::Run(p) => d.run_plan(&mut self.ide, p),
                 Act::Discard(p) => d.discard_plan(&mut self.ide, p),
                 Act::Cancel(r) => d.cancel_run(&mut self.ide, r),
@@ -377,16 +379,10 @@ fn show(
                             acts.push(Act::UpgradeImpact(p.name.clone()));
                         }
                         if ui.button("Update").clicked() {
-                            acts.push(Act::Plan(PackageRequest::Update {
-                                name: p.name.clone(),
-                                version: None,
-                            }));
+                            acts.push(Act::PlanSelected { remove: false });
                         }
                         if ui.button("Remove").clicked() {
-                            acts.push(Act::Plan(PackageRequest::Remove {
-                                name: p.name.clone(),
-                                member: None,
-                            }));
+                            acts.push(Act::PlanSelected { remove: true });
                         }
                     });
                 }

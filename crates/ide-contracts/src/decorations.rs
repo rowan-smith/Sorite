@@ -368,6 +368,33 @@ pub enum LastChange<'a> {
     Unsaved,
 }
 
+/// A requirement on a package as a manifest writes it, and what is known of
+/// it: from the project's files, and from what the person last asked the
+/// package manager. Nothing is looked up for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Requirement<'a> {
+    /// 0-based line it starts on.
+    pub line: usize,
+    /// Char offset of its start in the document.
+    pub at: usize,
+    /// The requirement as written (`^1.2`).
+    pub written: Option<&'a str>,
+    /// The versions the lockfile, or the tool, chose for it.
+    pub versions: &'a [String],
+    /// Why no package was found for it.
+    pub missing: Option<&'a str>,
+    /// The newest version that the requirement allows, and the newest of
+    /// all, when the last answer named the package for a version above.
+    pub wanted: Option<&'a str>,
+    pub latest: Option<&'a str>,
+    /// When that was asked, in seconds since the Unix epoch.
+    pub asked: i64,
+    /// Advisories that the last audit had for a version above, and the
+    /// worst of their severities in a word.
+    pub advisories: usize,
+    pub severity: &'a str,
+}
+
 /// What choosing a note does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum About {
@@ -376,6 +403,9 @@ pub enum About {
     Problem(usize),
     /// The last change of the line: what is known of it opens.
     Change,
+    /// A requirement on a package at this char offset: what is known of it
+    /// opens.
+    Requirement(usize),
 }
 
 /// A problem that a language server, compiler or analyser reported for the
@@ -406,6 +436,9 @@ pub struct Facts<'a> {
     /// Who changed that line last, for providers that
     /// [read it](LineProvider::reads_changes), once it is known.
     pub caret_change: Option<LastChange<'a>>,
+    /// Requirements on packages that are written on these lines, for
+    /// providers that [read them](LineProvider::reads_requirements).
+    pub requirements: &'a [Requirement<'a>],
     /// The time now, in seconds since the Unix epoch.
     pub now: i64,
 }
@@ -444,6 +477,12 @@ pub trait LineProvider: Send + Sync + std::fmt::Debug {
     /// Whether it needs [`Facts::caret_change`]. Only then does the host
     /// ask version control, for the document being edited.
     fn reads_changes(&self) -> bool {
+        false
+    }
+
+    /// Whether it needs [`Facts::requirements`]. Only then does the host
+    /// read the dependencies of the project whose manifest is shown.
+    fn reads_requirements(&self) -> bool {
         false
     }
 

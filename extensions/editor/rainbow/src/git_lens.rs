@@ -89,7 +89,7 @@ fn cut(text: &str, length: usize) -> String {
 
 /// How long ago, in the largest unit that fits. A time ahead of this
 /// machine's clock is "just now".
-fn ago(seconds: i64) -> String {
+pub(crate) fn ago(seconds: i64) -> String {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;

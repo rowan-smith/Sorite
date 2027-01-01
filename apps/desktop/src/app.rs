@@ -459,6 +459,8 @@ pub struct SoriteApp {
     pub(crate) character_popup: Option<character_ui::Popup>,
     /// Who changed a line last, while its popup is open.
     pub(crate) line_change: Option<line_change_ui::Popup>,
+    /// What is known of the dependency at a line, while it is open.
+    pub(crate) requirement: Option<requirement_ui::Popup>,
     /// A test run mark's menu (Run, Debug): where it was opened.
     pub(crate) test_menu: Option<(ChangePopup, u64)>,
     /// The theme's id, its own colours and the icon size last applied.
@@ -646,6 +648,7 @@ impl SoriteApp {
             number_popup: None,
             character_popup: None,
             line_change: None,
+            requirement: None,
             test_menu: None,
             applied_theme: None,
             applied_fonts: None,
@@ -1790,6 +1793,7 @@ impl SoriteApp {
             "extensions.installPackage" => self.pick_extension_package(),
             "extensions.showProfiles" => self.show_extension_profiles(),
             "vcs.lineChange" => self.show_line_change_at_caret(),
+            "dependencies.atCaret" => self.show_requirement_at_caret(),
             "vcs.symbolHistory" => self.show_symbol_history(),
             "vcs.merge" => {
                 if let Some(path) = self
@@ -3429,6 +3433,15 @@ impl SoriteApp {
             {
                 popup.at = Some(caret.left_bottom());
             }
+            if let (Some(popup), Some(caret)) = (self.requirement.as_mut(), out.caret_rect)
+                && popup.at.is_none()
+                && popup.doc == doc
+            {
+                popup.at = Some(caret.left_bottom());
+            }
+            if let Some((offset, at)) = out.requirement_at {
+                self.show_requirement(doc, offset, Some(at));
+            }
             if let Some(at) = out.change_at {
                 self.show_line_change(doc, Some(at));
             }
@@ -3489,6 +3502,7 @@ impl SoriteApp {
         self.show_number_popup(&ui.ctx().clone());
         self.show_character_popup(&ui.ctx().clone());
         self.show_line_change_popup(&ui.ctx().clone());
+        self.show_requirement_popup(&ui.ctx().clone());
         self.test_mark_menu(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
@@ -5348,6 +5362,8 @@ mod number_ui;
 
 #[path = "line_change_ui.rs"]
 mod line_change_ui;
+#[path = "requirement_ui.rs"]
+mod requirement_ui;
 
 #[path = "character_ui.rs"]
 mod character_ui;

@@ -109,6 +109,9 @@ impl LanguageProvider for NuGetDependencies {
     ) -> Result<PackagePlan, ProviderError> {
         crate::packages::plan(list_target(&project.root), request, files)
     }
+    fn same_package(&self, a: &str, b: &str) -> bool {
+        a.eq_ignore_ascii_case(b)
+    }
     fn read_package_output(
         &self,
         _project: &ProjectDescriptor,

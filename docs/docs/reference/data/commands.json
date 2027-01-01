@@ -503,6 +503,16 @@
   },
   {
     "category": "Workspace",
+    "id": "dependencies.atCaret",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Dependency at Caret",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Workspace",
     "id": "dependencies.cancel",
     "shortcut": {},
     "source": "built-in",

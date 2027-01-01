@@ -2199,6 +2199,13 @@
    "package": "P4-035",
    "note": "Suggestions with reasons, every profile, import and export; model::extension_profiles"
   },
+  "dependencies.atCaret": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, click on the note after the line",
+   "place": "Editor: a popup at the line",
+   "package": "P4E-041",
+   "note": "With Dependency Version Lens on; requirement_ui.rs on model::requirement"
+  },
   "vcs.lineChange": {
    "native": "working",
    "native_entry": "palette, editor context menu, click on the note after the line",

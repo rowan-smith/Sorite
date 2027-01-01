@@ -106,7 +106,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-038 | Sorite Font Inspector (`sorite.font-inspector`): Font previews, glyph exploration and missing-glyph diagnostics (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-039 | Sorite Project Scaffolder and File Templates (`sorite.scaffolding`): Framework-aware project wizard and contextual file templates (P1) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
 | P4E-040 | Sorite Literal Hints (`sorite.literal-hints`): HTTP status, timestamp and unit hints (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-040); on or off at first waits for the owner |
-| P4E-041 | Sorite Dependency Version Lens (`sorite.dependency-version-lens`): Inline declared/resolved/latest and advisory hints (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
+| P4E-041 | Sorite Dependency Version Lens (`sorite.dependency-version-lens`): Inline declared/resolved/latest and advisory hints (P2) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-041); off until the owner decides |
 | P4E-042 | Sorite Resource Monitor Plus (`sorite.resource-monitor`): Detailed developer process, CPU/RAM, socket and port diagnostics (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-043 | Sorite Clipboard History (`sorite.clipboard-history`): Local bounded clipboard history and reviewed paste (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-044 | Sorite Scratchpad (`sorite.scratchpad`): Temporary code, JSON, SQL and HTTP documents (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |

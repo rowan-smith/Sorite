@@ -771,6 +771,39 @@ Beside the text of the colour, beside the line number (the first colour of a lin
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.colour-preview`, which is off by default
 
+### Advisories
+
+`extensions."sorite.dependency-version-lens".advisories`
+
+Those of the last audit. Nothing is asked by itself.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.dependency-version-lens`, which is off by default
+
+### The version in use
+
+`extensions."sorite.dependency-version-lens".chosen`
+
+From the lockfile, when the line does not say it itself.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.dependency-version-lens`, which is off by default
+
+### Newer versions
+
+`extensions."sorite.dependency-version-lens".newer`
+
+As the last Check for Outdated Packages named them. Nothing is asked by itself.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.dependency-version-lens`, which is off by default
+
 ### Longest message
 
 `extensions."sorite.error-lens".length`

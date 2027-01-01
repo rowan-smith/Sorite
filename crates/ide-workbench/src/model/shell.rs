@@ -249,6 +249,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Version Control",
             &[Editor],
         ),
+        // P4E-041: what is known of the package at the caret's line.
+        (
+            "dependencies.atCaret",
+            "Show Dependency at Caret",
+            "Workspace",
+            &[Editor],
+        ),
         // P4-032: the revisions that changed the symbol at the caret.
         (
             "vcs.symbolHistory",
@@ -400,6 +407,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.surroundWith",
     "vcs.annotate",
     "vcs.lineChange",
+    "dependencies.atCaret",
     "vcs.fileHistory",
     "vcs.symbolHistory",
     "vcs.revertChange",

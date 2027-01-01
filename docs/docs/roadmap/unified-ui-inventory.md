@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 390 working, 0 partial, 0 missing.
+Totals: 391 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -368,6 +368,7 @@ Totals: 390 working, 0 partial, 0 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Show Dependency at Caret | `dependencies.atCaret` | palette, editor context menu, click on the note after the line | none (native shell only) | working | Editor: a popup at the line | P4E-041 |
 | Cancel Dependency Resolution | `dependencies.cancel` | Dependencies tool window header (Cancel); palette | palette, main menu | working | Right dock: Dependencies tool window | Phase 3 028 / NF checkpoint C |
 | Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | palette, editor context menu, Dependencies tool window rows | palette, main menu, editor menu | working | Editor context menu; Dependencies tool window | Phase 3 028 / NF-027 |
 | Refresh Dependencies | `dependencies.refresh` | Dependencies tool window (project picker); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 028 / NF checkpoint C |

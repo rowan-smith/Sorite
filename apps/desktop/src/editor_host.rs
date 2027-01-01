@@ -407,6 +407,8 @@ pub struct EditorOutput {
     pub character_at: Option<(usize, Pos2)>,
     /// The note of the caret line's last change was pressed, here.
     pub change_at: Option<Pos2>,
+    /// The note of a dependency was pressed: where it is written.
+    pub requirement_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -1488,6 +1490,7 @@ pub fn show(
         ide.request_caret_block(id);
         if response.has_focus() {
             ide.follow_last_change(id);
+            ide.follow_requirements(id);
         }
         // Ask the server for folding ranges at the end of a typing pause.
         if let Some(at) = state.folding.next_update() {
@@ -1795,6 +1798,7 @@ pub fn show(
                     // The caret goes there and its fixes open.
                     About::Problem(at) => output.fix_at = Some(at),
                     About::Change => output.change_at = Some(p),
+                    About::Requirement(at) => output.requirement_at = Some((at, p)),
                 }
             } else {
                 let pv = &mut state.panes[pane];

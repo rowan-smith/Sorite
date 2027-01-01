@@ -232,6 +232,25 @@ impl DependenciesView {
         self.done(ide.plan_package_operation(&p, request).map(drop));
     }
 
+    /// Plan an update or the removal of the selected package, by the name
+    /// its package manager uses (Maven needs the group as well).
+    pub fn plan_selected(&mut self, ide: &mut Ide, remove: bool) {
+        let name = (self.project.as_deref().zip(self.selected_package()))
+            .and_then(|(project, i)| ide.managed_package_name(project, i));
+        let Some(name) = name else {
+            return;
+        };
+        let request = if remove {
+            PackageRequest::Remove { name, member: None }
+        } else {
+            PackageRequest::Update {
+                name,
+                version: None,
+            }
+        };
+        self.plan(ide, request);
+    }
+
     pub fn run_plan(&mut self, ide: &mut Ide, plan: u64) {
         let consent = self.consent;
         self.done(ide.run_package_operation(plan, consent).map(drop));
@@ -522,6 +541,7 @@ mod tests {
             package_spots: Vec::new(),
             edge_spots: Vec::new(),
             files: Vec::new(),
+            written: Default::default(),
         })
     }
 

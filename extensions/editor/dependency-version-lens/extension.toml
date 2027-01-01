@@ -1,0 +1,64 @@
+# Bundled, disabled by default until the owner decides (P4E-041). Says at
+# the end of a manifest's line what is known of the package, from the
+# compiled-in provider in ide-editor-decorations. Data only: no code runs
+# from this file.
+manifest_version = 5
+id = "sorite.dependency-version-lens"
+name = "Dependency Version Lens"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shows beside each dependency of a manifest which version is used, what is newer and which advisories are known."
+categories = ["editor"]
+tags = ["editor", "dependencies", "packages", "security"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# A manifest can belong to any language; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 3
+provider = "sorite.dependency-version-lens/versions"
+
+[[contributes.setting_groups]]
+id = "note"
+title = "The note"
+order = 1
+
+[[contributes.settings]]
+id = "chosen"
+title = "The version in use"
+description = "From the lockfile, when the line does not say it itself."
+group = "note"
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "newer"
+title = "Newer versions"
+description = "As the last Check for Outdated Packages named them. Nothing is asked by itself."
+group = "note"
+order = 2
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "advisories"
+title = "Advisories"
+description = "Those of the last audit. Nothing is asked by itself."
+group = "note"
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

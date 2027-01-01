@@ -296,6 +296,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
         ids,
         [
             "sorite.colour-preview",
+            "sorite.dependency-version-lens",
             "sorite.error-lens",
             "sorite.git-lens",
             "sorite.literal-hints",

@@ -25,6 +25,7 @@ mod lexical;
 pub mod literals;
 pub mod markers;
 pub mod suspects;
+pub mod version_lens;
 
 /// Every provider compiled into this build.
 pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
@@ -40,7 +41,11 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
 
 /// Every provider of line decorations (version 3) compiled into this build.
 pub fn line_providers() -> Vec<Arc<dyn LineProvider>> {
-    vec![Arc::new(error_lens::ErrorLens), Arc::new(git_lens::GitLens)]
+    vec![
+        Arc::new(error_lens::ErrorLens),
+        Arc::new(git_lens::GitLens),
+        Arc::new(version_lens::VersionLens),
+    ]
 }
 
 #[cfg(test)]

@@ -48,6 +48,8 @@ pub const MAX_CYCLES: usize = 64;
 pub const MAX_CYCLE_LENGTH: usize = 64;
 /// Most paths [`Ide::dependency_paths`] returns.
 pub const MAX_PATHS: usize = 16;
+/// The longest line whose requirement is found again while editing.
+pub const MAX_WRITTEN_LINE: usize = 400;
 /// Folder levels below a project root listed for its dependency files.
 const SCAN_DEPTH: usize = 8;
 
@@ -157,6 +159,24 @@ pub struct DependencyView {
     pub edge_spots: Vec<Option<Spot>>,
     /// The files read, absolute.
     pub files: Vec<(PathBuf, FileRole)>,
+    /// The requirements in each manifest, by the text of their line.
+    pub written: BTreeMap<PathBuf, Vec<Written>>,
+}
+
+/// A requirement in a manifest, with the line it was read from, so that it
+/// is found again while the file is edited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// 0-based, when it was read.
+    pub line: usize,
+    /// The line without the spaces around it, at most
+    /// [`MAX_WRITTEN_LINE`] bytes; a longer one is not kept here.
+    pub text: String,
+    /// Chars into `text` where the requirement starts.
+    pub start: usize,
+    /// Edges of the graph, and entries of its `missing`, written here.
+    pub edges: Vec<usize>,
+    pub missing: Vec<usize>,
 }
 
 impl DependencyView {
@@ -212,6 +232,8 @@ struct ProjectDeps {
     state: ReadState,
     /// Asked for at least once: kept current from then on.
     wanted: bool,
+    /// Asked for by nobody but a decoration of a manifest.
+    lens: bool,
     read: Option<Arc<DependencyView>>,
     resolved: Option<Arc<DependencyView>>,
     /// Files of the last read or resolution.
@@ -219,6 +241,13 @@ struct ProjectDeps {
     read_stale: bool,
     resolved_stale: bool,
     resolve: ResolveState,
+}
+
+impl ProjectDeps {
+    /// Its graphs, the resolved one first.
+    fn graphs(&self) -> impl Iterator<Item = &Arc<DependencyView>> {
+        self.resolved.iter().chain(&self.read)
+    }
 }
 
 /// A read's files (watched even when the read failed) and its result.
@@ -245,6 +274,10 @@ pub(crate) struct DependencyState {
     supervisor: ide_process::Supervisor,
     /// Package operations (Phase 3 029).
     ops: crate::package_ops::PackageOps,
+    /// Each manifest that was read, and the project closest to it.
+    manifests: HashMap<PathBuf, String>,
+    /// The document last looked at for being a manifest.
+    followed: Option<crate::documents::DocumentId>,
 }
 
 impl std::fmt::Debug for DependencyState {
@@ -263,6 +296,8 @@ impl DependencyState {
             pending: Vec::new(),
             supervisor,
             ops: Default::default(),
+            manifests: HashMap::new(),
+            followed: None,
         }
     }
 
@@ -306,6 +341,7 @@ impl DependencyState {
                     provider,
                     state: ReadState::NotRead,
                     wanted: false,
+                    lens: false,
                     read: None,
                     resolved: None,
                     files: Vec::new(),
@@ -316,6 +352,10 @@ impl DependencyState {
             };
             self.projects.insert(id, entry);
         }
+        self.followed = None;
+        self.index_manifests();
+        let kept = &self.projects;
+        self.ops.keep_projects(|id| kept.contains_key(id));
         // Work for projects that went away stops.
         self.pending.retain(|p| {
             let keep = self.projects.contains_key(&p.project);
@@ -363,6 +403,45 @@ impl DependencyState {
         cx.mark(Invalidation::Dependencies);
     }
 
+    /// Which project each manifest that was read belongs to.
+    fn index_manifests(&mut self) {
+        let mut found: HashMap<PathBuf, (usize, String)> = HashMap::new();
+        for (id, p) in &self.projects {
+            let depth = p.descriptor.root.components().count();
+            for path in p.graphs().flat_map(|v| v.written.keys()) {
+                if found.get(path).is_none_or(|(other, _)| *other < depth) {
+                    found.insert(path.clone(), (depth, id.clone()));
+                }
+            }
+        }
+        self.manifests = found.into_iter().map(|(p, (_, id))| (p, id)).collect();
+    }
+
+    /// The graph with the requirements of the manifest `path`, when it was
+    /// read.
+    pub(crate) fn of_manifest(&self, path: &Path) -> Option<Arc<DependencyView>> {
+        let p = self.projects.get(self.manifests.get(path)?)?;
+        // A tool's resolution may not say where a requirement is written.
+        let places = |v: &&Arc<DependencyView>| v.written.get(path).is_some_and(|w| !w.is_empty());
+        p.graphs().find(places).cloned()
+    }
+
+    /// No extension shows requirements any more: what was read for that
+    /// alone goes.
+    pub(crate) fn drop_lens(&mut self) {
+        self.followed = None;
+        for (id, p) in &mut self.projects {
+            if std::mem::take(&mut p.lens) {
+                p.wanted = false;
+                p.read = None;
+                p.files.clear();
+                p.state = ReadState::NotRead;
+                (self.pending).retain(|w| w.project != *id || !matches!(w.job, Job::Read(_)));
+            }
+        }
+        self.index_manifests();
+    }
+
     fn take_results(&mut self, cx: &mut Cx<'_>) {
         let mut done = Vec::new();
         for (i, p) in self.pending.iter().enumerate() {
@@ -386,6 +465,7 @@ impl DependencyState {
                 done.push((i, r));
             }
         }
+        let any = !done.is_empty();
         for (i, (files, result)) in done.into_iter().rev() {
             let pending = self.pending.remove(i);
             let Some(p) = self.projects.get_mut(&pending.project) else {
@@ -426,6 +506,9 @@ impl DependencyState {
             }
             cx.mark(Invalidation::Dependencies);
         }
+        if any {
+            self.index_manifests();
+        }
     }
 
     /// `path` changed: graphs read from it are stale. Returns the projects
@@ -453,6 +536,11 @@ impl DependencyState {
     /// What reads `project`'s manifests and lockfiles.
     pub(crate) fn provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
         self.projects.get(project).map(|p| Arc::clone(&p.provider))
+    }
+
+    /// The last answers of the package manager about `project`.
+    pub(crate) fn answers(&self, project: &str) -> Option<&crate::package_ops::Answers> {
+        self.ops.answers(project)
     }
 
     fn view(&self, project: &str) -> Option<Arc<DependencyView>> {
@@ -659,11 +747,17 @@ fn view_of(
         .iter()
         .map(|p| p.locations.iter().filter_map(|l| places.spot(l)).collect())
         .collect();
-    let edge_spots = graph
+    let edge_spots: Vec<Option<Spot>> = graph
         .edges
         .iter()
         .map(|e| e.location.as_ref().and_then(|l| places.spot(l)))
         .collect();
+    let missing: Vec<Option<Spot>> = graph
+        .missing
+        .iter()
+        .map(|m| m.location.as_ref().and_then(|l| places.spot(l)))
+        .collect();
+    let written = written(&project.root, texts, &edge_spots, &missing);
     // Lockfile entries, by the host's own lockfile readers, for packages
     // the provider did not place in a lockfile.
     for (i, p) in graph.packages.iter().enumerate() {
@@ -687,7 +781,63 @@ fn view_of(
             .iter()
             .map(|(f, _)| (project.root.join(&f.path), f.role))
             .collect(),
+        written,
     }
+}
+
+/// The requirements that stand in manifests, by file and place.
+fn written(
+    root: &Path,
+    texts: &[(DependencyFile, String)],
+    edges: &[Option<Spot>],
+    missing: &[Option<Spot>],
+) -> BTreeMap<PathBuf, Vec<Written>> {
+    // Places by file: several edges may share one.
+    type At = BTreeMap<usize, (Vec<usize>, Vec<usize>)>;
+    let mut by_file: BTreeMap<&Path, At> = BTreeMap::new();
+    for (of_edges, spots) in [(true, edges), (false, missing)] {
+        for (i, spot) in spots.iter().enumerate() {
+            let Some(s) = spot.as_ref().filter(|s| s.role == FileRole::Manifest) else {
+                continue;
+            };
+            let at = by_file.entry(&s.path).or_default();
+            let at = at.entry(s.chars.start).or_default();
+            if of_edges { &mut at.0 } else { &mut at.1 }.push(i);
+        }
+    }
+    let mut all = BTreeMap::new();
+    for (file, text) in texts {
+        let mut out = Vec::new();
+        let path = root.join(&file.path);
+        let Some(mut places) = by_file.remove(path.as_path()) else {
+            continue;
+        };
+        let mut start = 0;
+        for (n, line) in text.split('\n').enumerate() {
+            let end = start + line.chars().count();
+            let rest = places.split_off(&(end + 1));
+            let here = std::mem::replace(&mut places, rest);
+            let trimmed = line.trim();
+            let indent = line.chars().take_while(|c| c.is_whitespace()).count();
+            if trimmed.len() <= MAX_WRITTEN_LINE {
+                out.extend(here.into_iter().map(|(at, (edges, missing))| Written {
+                    line: n,
+                    text: trimmed.to_owned(),
+                    start: (at - start).saturating_sub(indent),
+                    edges,
+                    missing,
+                }));
+            }
+            if places.is_empty() {
+                break;
+            }
+            start = end + 1;
+        }
+        // Found again by its text, for every line on the screen.
+        out.sort_by(|a: &Written, b| a.text.cmp(&b.text).then(a.line.cmp(&b.line)));
+        all.insert(path, out);
+    }
+    all
 }
 
 /// Lockfile entries by package name: (file, version, chars).
@@ -1140,6 +1290,46 @@ impl Ide {
         dependencies.start_read(&mut cx, project, limits, formats);
     }
 
+    /// As a frontend that shows `doc` with the focus: when it is a manifest,
+    /// read the dependencies of its project, as the Dependencies window
+    /// does. Does nothing while no extension shows them
+    /// ([`LineProvider::reads_requirements`]), and starts no program.
+    ///
+    /// [`LineProvider::reads_requirements`]: ide_contracts::decorations::LineProvider::reads_requirements
+    pub fn follow_requirements(&mut self, doc: crate::documents::DocumentId) {
+        if !self.decorations.reads_requirements()
+            || self.dependencies.projects.is_empty()
+            || self.dependencies.followed == Some(doc)
+        {
+            return;
+        }
+        self.dependencies.followed = Some(doc);
+        let Some(project) = self.manifest_project(doc) else {
+            return;
+        };
+        let asked = self.dependencies.projects.get_mut(&project);
+        if let Some(p) = asked.filter(|p| !p.wanted) {
+            p.lens = true;
+            self.read_dependencies(&project);
+        }
+    }
+
+    /// The project that `doc` is a manifest of, by its name alone.
+    pub fn manifest_project(&self, doc: crate::documents::DocumentId) -> Option<String> {
+        let d = self.documents.get(&doc).filter(|d| !d.untitled)?;
+        let project = self.dependency_project_of(&d.path)?;
+        let p = self.dependencies.projects.get(&project)?;
+        let root = &p.descriptor.root;
+        let relative = d.path.strip_prefix(root).ok()?;
+        let parts: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
+        let snapshot = WorkspaceSnapshot::from_paths(root, &[&parts?.join("/")]);
+        let listed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            p.provider.dependency_files(&p.descriptor, &snapshot)
+        }));
+        let manifest = |f: &DependencyFile| f.role == FileRole::Manifest;
+        listed.ok()?.iter().any(manifest).then_some(project)
+    }
+
     /// Whether a project has a dependencies provider (asked for each
     /// picture).
     pub fn has_dependency_projects(&self) -> bool {
@@ -1178,6 +1368,9 @@ impl Ide {
     pub fn request_dependencies(&mut self, project: &str) -> Result<(), String> {
         if !self.dependencies.projects.contains_key(project) {
             return Err(format!("{project} has no dependencies provider"));
+        }
+        if let Some(p) = self.dependencies.projects.get_mut(project) {
+            p.lens = false;
         }
         self.read_dependencies(project);
         Ok(())
@@ -1617,6 +1810,14 @@ impl Ide {
         })
     }
 
+    /// What the package manager of `project` calls `package` of its newest
+    /// graph, for changes to it.
+    pub fn managed_package_name(&self, project: &str, package: usize) -> Option<String> {
+        let view = self.dependency_graph(project)?;
+        let provider = self.dependencies.provider_of(project)?;
+        Some(provider.managed_name(view.graph.packages.get(package)?))
+    }
+
     /// Versions of the package `name` in `project`'s newest graph (the
     /// completion hook for manifests: offer what is already locked or
     /// resolved).
@@ -1914,6 +2115,7 @@ mod tests {
             &[("app", "0"), ("a", "1"), ("b", "1"), ("x", "1")],
         );
         let view = DependencyView {
+            written: Default::default(),
             project: "p".into(),
             analysis: analyze(&g),
             package_spots: vec![Vec::new(); 4],

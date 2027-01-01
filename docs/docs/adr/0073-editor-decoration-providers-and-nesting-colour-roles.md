@@ -191,3 +191,13 @@ P4E-034 adds Git Lens, `sorite.git-lens/change`, a line provider of contract 3.
 - **A cut-off history names no one.** In a shallow copy Git gives every older line to the oldest commit there is, in the same words as a first commit's own. `AnnotatedRevision::cut_off` (version control contract 1.3) tells the two apart, and the note then says "or earlier" instead of a name.
 - **The provider is asked about the file on disk, not about the editor's text.** Its answer stands until the file or the repository changes. An edit compares the editor's text with the file, without a program. Before, each pause in typing started one, for the column too.
 
+## Requirements in manifests (2027-01-01) {#requirements}
+
+P4E-041 adds Dependency Version Lens, `sorite.dependency-version-lens/versions`, a line provider of contract 3.
+
+- **`Facts.requirements`** has each requirement on the lines asked for: what is written, the versions of the project's graph, and what the last answers of the package manager said. `LineProvider::reads_requirements` says that a provider needs them; only then is a manifest's project read.
+- **One reader.** They come from the graph of the Dependencies window ([ADR 0085](./0085-dependency-graphs.md)), which already knew where each requirement is written. There is no second parser of manifests and no comparison of versions: each ecosystem orders them in its own way, so what is newer is only what its package manager named.
+- **No question by itself.** The host keeps the last answer for outdated packages and the last audit of each project in memory, with their time. An answer counts for a requirement only while the version it was about is the one in use.
+- **Names.** Provider contract 3.59 has a language provider say what its package manager calls a package (`managed_name`: Maven's coordinates) and when two names mean one (`same_package`: Python and NuGet). The Dependencies window uses it for changes as well; before, it asked Maven projects for a change by the artifact's name alone, which was refused.
+- **Edits.** The graph keeps the line each requirement was read from. While the file is edited, a requirement is where the same line stands now; a changed line has none until it is saved.
+- **Off** drops what was read for it, unless the Dependencies window asked too.

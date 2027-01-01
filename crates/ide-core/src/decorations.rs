@@ -286,6 +286,11 @@ impl Decorations {
         self.bound_lines.iter().any(|p| p.reads_changes())
     }
 
+    /// Whether an extension that is on shows what is known of packages.
+    pub(crate) fn reads_requirements(&self) -> bool {
+        self.bound_lines.iter().any(|p| p.reads_requirements())
+    }
+
     /// The line decorations of `facts` on `lines`, by line, at most one of
     /// each form for a line and provider.
     pub(crate) fn of_lines(

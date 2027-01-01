@@ -141,6 +141,11 @@ impl LanguageProvider for JvmDependencies {
     ) -> Result<PackagePlan, ProviderError> {
         crate::packages::plan(&project.root, request, files, folder)
     }
+    fn managed_name(&self, package: &ide_language_api::dependencies::Package) -> String {
+        // `package_id` puts the version after the coordinates.
+        let id = package.id.split('@').next().unwrap_or(&package.id);
+        if id.contains(':') { id } else { &package.name }.to_owned()
+    }
     fn read_package_output(
         &self,
         _project: &ProjectDescriptor,

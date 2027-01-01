@@ -70,6 +70,7 @@ pub mod profiler;
 pub mod program_monitor;
 pub mod queries;
 pub mod references;
+pub mod requirement;
 pub mod resource_monitor;
 pub mod resources;
 pub mod roots;
