@@ -2,7 +2,7 @@
 //! core with the bundled extension on.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -134,6 +134,23 @@ fn a_hash_is_that_of_the_saved_file() {
 
 const SAVED: &str = "c3199f17595cd7b59cea561d9cb96f204ef903c38b1b9cb4a50b7e68d286f675";
 
+/// What a file holds. Windows refuses to read a locked one, and may take
+/// a moment to unlock it after the handle that held it was closed.
+fn unlocked(path: &Path) -> Vec<u8> {
+    const LOCK_VIOLATION: i32 = 33;
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match fs::read(path) {
+            Ok(bytes) => return bytes,
+            Err(why) if cfg!(windows) && why.raw_os_error() == Some(LOCK_VIOLATION) => {
+                assert!(Instant::now() < end, "{} stays locked", path.display());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(why) => panic!("{}: {why}", path.display()),
+        }
+    }
+}
+
 /// A token and its key are in no file of Sorite's, and in no log of it.
 #[test]
 fn what_is_typed_is_saved_nowhere() {
@@ -167,7 +184,7 @@ fn what_is_typed_is_saved_nowhere() {
                 continue;
             }
             looked += 1;
-            let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+            let text = String::from_utf8_lossy(&unlocked(&path)).into_owned();
             for secret in ["marker-", "eyJhbGci"] {
                 assert!(!text.contains(secret), "{}", path.display());
             }
