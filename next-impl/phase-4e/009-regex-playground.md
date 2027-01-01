@@ -2,6 +2,10 @@
 
 **Task identifier:** P4E-009. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite Regex", supplied by the owner on 2026-12-19 03:32 UTC in the thread "Plan first-party extensions phase". Everything marked *Proposed* is the planner's.
 
+## Status
+
+2027-01-01: the first part is done (ledger: /docs/docs/roadmap/phase-4e-validation.md#p4e-009): Rust's engine, the window, test cases, explanation, opening from code and putting back. **Left:** the engines of other languages, which wait for the owner's answer to the proposed ADR 0121 (/docs/docs/adr/0121-regex-engines-of-other-languages.md); flags that stand as arguments in the code (`re.I`, `RegexOptions`).
+
 ## Objective
 
 An interactive regular expression playground that supports the actual regex engines used by the project's language, with their differences in syntax, escaping, captures and matching behaviour.

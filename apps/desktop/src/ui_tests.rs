@@ -1393,6 +1393,126 @@ fn the_todo_explorer_lists_opens_and_changes() {
 /// P4E-036: a line is marked, named, numbered, stays with its line, is found
 /// from the window and by number, and goes with the extension.
 #[test]
+fn a_pattern_is_taken_from_code_tried_and_put_back() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::regex_play as core;
+    let f = fixture();
+    let main = f.root.join("src/main.rs");
+    let text = "fn main() {\n    let _ = find(\"(\\\\w+)@\\\\w+\");\n}\n";
+    fs::write(&main, text).unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let wait =
+        |h: &mut Harness<'static, SoriteApp>, what: &str, done: &dyn Fn(&SoriteApp) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !done(h.state()) {
+                assert!(std::time::Instant::now() < end, "waited for {what}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frames(h, 1);
+            }
+            frames(h, 2);
+        };
+    h.state_mut().open_path_for_test(&main);
+    wait(&mut h, "the file", &|app| app.active().is_some());
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 2, Some(22));
+    h.state_mut().run_command(core::OPEN, &ctx);
+    wait(&mut h, "the pattern", &|app| {
+        !app.regex_play.pattern.is_empty()
+    });
+    assert_eq!(h.state().regex_play.pattern, r"(\w+)@\w+");
+    h.get_by_label("main.rs:2");
+
+    let answered = |app: &SoriteApp| app.regex_play.answer(&app.ide).is_some();
+    h.get(by().label("Text").role(Role::MultilineTextInput))
+        .click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("ada@home, mei@shop".into()));
+    frames(&mut h, 2);
+    wait(&mut h, "the matches", &answered);
+    h.get_by_label("2 matches");
+    h.get_by_label("Match 2: mei@shop").click();
+    frames(&mut h, 2);
+    h.get_by_label("Group 1: mei");
+    h.get_by_label("Replace with").click();
+    frames(&mut h, 2);
+    h.get_by_label("Replacement").click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("$1".into()));
+    frames(&mut h, 2);
+    wait(&mut h, "the result", &answered);
+    h.get_by_label("ada, mei");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // Lines that should match and lines that should not.
+    h.get_by_label("Test Cases").click();
+    frames(&mut h, 2);
+    h.get(by().label("Should match").role(Role::MultilineTextInput))
+        .click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("a@b\nab".into()));
+    frames(&mut h, 2);
+    h.get(
+        by().label("Should not match")
+            .role(Role::MultilineTextInput),
+    )
+    .click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("x".into()));
+    frames(&mut h, 2);
+    wait(&mut h, "the cases", &answered);
+    h.get_by_label("2 of 3 lines go as they should.");
+    h.get_by_label("should match");
+
+    h.get_by_label("Explanation").click();
+    frames(&mut h, 2);
+    wait(&mut h, "the explanation", &answered);
+    h.get_by_label("In Other Engines");
+
+    // A mistake is said, and the next pattern is tried again.
+    h.state_mut().regex_play.pattern = "(a".into();
+    frames(&mut h, 2);
+    wait(&mut h, "the mistake", &answered);
+    let answer = h.state().regex_play.answer(&h.state().ide).unwrap();
+    let what = answer.as_ref().as_ref().unwrap_err().what.clone();
+    h.get_by_label(&what);
+
+    // Back into the code as its string writes it, after a review.
+    h.state_mut().regex_play.pattern = r"(\w+)@\d+".into();
+    frames(&mut h, 2);
+    h.get_by_label("Put Back…").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.document(doc).unwrap().text.text(), text);
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 3);
+    let now = h.state().ide.document(doc).unwrap().text.text();
+    assert_eq!(now, text.replace(r"@\\w", r"@\\d"));
+
+    // Saved as a file of its own, and read from it.
+    h.get_by_label("Save…").click();
+    frames(&mut h, 3);
+    assert!(active_text(h.state()).contains("sorite_regex = 1"));
+    h.state_mut().regex_play.pattern.clear();
+    h.state_mut().regex_play.wanted.clear();
+    frames(&mut h, 2);
+    h.get_by_label("Load").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().regex_play.pattern, r"(\w+)@\d+");
+    assert_eq!(h.state().regex_play.case_count(), 3);
+
+    // Gone with its extension.
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Save…").is_none());
+}
+
+#[test]
 fn bookmarks_are_named_followed_and_listed() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;

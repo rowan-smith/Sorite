@@ -1047,3 +1047,72 @@ Session 62. Two questions: does every rename and move in Sorite reach the bookma
 - A click beside the line number sets a breakpoint, also on a marked line. Bookmarks are set by key, command or window.
 - A bookmark belongs to a saved file in the open workspace. 2,000 at most.
 - The frozen WebView has neither the window nor the marks.
+
+## P4E-009: Regex Playground, first part {#p4e-009}
+
+2027-01-01. Extends `sorite.regex`, which stays on as before. The first part has Rust's engine, as decision D-6 orders it. The engines of other languages need the owner's answer to [ADR 0121](../adr/0121-regex-engines-of-other-languages.md), so the package stays open.
+
+### In short {#p4e-009-summary}
+
+- **A window** with the pattern, its flags, a text with its matches marked, the groups of each, and the text after a replacement. [Guide](../guides/regex-playground.md).
+- **Test cases**: lines that should match and lines that should not, saved with the pattern in a file that the person chooses.
+- **From code and back**: a pattern is read from its string or from between slashes in Rust, Python, JavaScript, TypeScript, Java, C# and C++, and goes back the way that language writes it, after a review.
+- **An explanation** in words, and what other engines do otherwise.
+- **One engine, always named.** For code of another language the window says that its program uses another one.
+
+### What was asked and what shows it {#p4e-009-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Matches, groups, replacement | `matches_groups_and_replacements_are_the_engines`, `a_pattern_is_taken_from_code_tried_and_put_back` |
+| Open from code, escapes there and back | `a_pattern_is_taken_and_put_back_as_each_language_writes_it` (Rust, Python, Java, C#, JavaScript, TypeScript), `only_a_string_or_a_regular_expression_is_offered` |
+| Test cases, saved | `each_line_can_be_a_case`, `a_pattern_and_its_cases_are_saved_and_read` |
+| Limits, and the last question counts | the tests of `play.rs`, `the_last_question_counts` |
+| A stop is never "no match" | the answer says why it stopped; a replacement that was cut off is refused |
+| The engine and its version are true | `the_engine_is_named_as_it_is` compares the name with the lock file |
+| Off is dead | `nothing_is_left_when_the_extension_goes` |
+
+The notes on other engines were checked on 2027-01-01 with the real Python 3.13, Node 22, Java and .NET 11 on one machine: `\d`, `\w`, `\s`, `.` and `$` at line ends, `(?P<name>…)`, and a pattern whose time doubles with each character.
+
+### Cost {#p4e-009-cost}
+
+Optimised build, Linux, one machine, median of 9 (`what_a_question_costs`), for the longest text of 64 KiB, with a replacement:
+
+| Pattern | Time |
+|---|---|
+| Four groups, 1,000 matches | 1.0 ms |
+| No match, upper and lower case the same | 0.4 ms |
+| A repetition in a repetition | 0.4 ms |
+| 1,500 words to choose from | 4.9 ms |
+
+The worst case that the limits allow is one search of about 6 seconds: a pattern that fills the allowance, on a long text. It runs in the background, and only the next question waits for it.
+
+Nothing is asked while the window is not shown, and the question and its answer are forgotten then. What was typed stays until Sorite ends. No timer, no program, no language server. The memory and start of the whole program were not measured apart.
+
+### Found on the way {#p4e-009-found}
+
+- **A stopped question blocked the next one** in the first version: a background job that is taken back before it starts ended without a word to the playground. The test of the last question found it.
+- `files_on_both_sides_of_a_second_are_confirmed_together` (indexing) failed once in a full check, on a machine with a nearly full disk: the files were read more than a second after they were written, and then need no second look. The test now makes them anew in that case; what it demands is unchanged.
+- The counts of commands by origin in `tests/commands.rs` took every command but two for a built-in one. The test now counts those of each origin.
+
+### Sorite's own CLI {#p4e-009-cli}
+
+Session 63. One question: does the fault of the stopped question exist elsewhere? Three searches, 0.3 s, 8 KiB, no language server. The answer is no: jobs are taken back in four places, and none of the other kinds that keep a question are among them. What helped: every place of a name in one answer. What was in the way: nothing this time. The search finds names, not meaning, so the matches still had to be read.
+
+### Decided on the way {#p4e-009-decided}
+
+- **The window asks when typing stops** for 0.15 seconds, and at once for a choice.
+- **The engine reaches the core through `ide-languages`**, the one crate that may know the crates of languages. No new dependency.
+- **Saved patterns are ordinary files.** Sorite keeps no list of them.
+- **The menu entry is there only in a string or a regular expression**, as far as the colours of the code say. The command says why when there is nothing to open.
+
+### Questions for the owner {#p4e-009-owner}
+
+- May Sorite start Python, Node, Java or .NET for one question each, and which first? [ADR 0121](../adr/0121-regex-engines-of-other-languages.md#questions) recommends Python and JavaScript.
+
+### Limits {#p4e-009-limits}
+
+- Patterns with look-around and back references are refused: Rust's engine has neither.
+- Flags that stand in the code as arguments, such as `re.I`, are not read. Only those of JavaScript's `/…/i` are.
+- The opened pattern belongs to the text as it was. After an edit of that file it has to be opened again before it can go back.
+- The frozen WebView does not have the window.

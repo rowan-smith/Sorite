@@ -318,6 +318,13 @@ pub fn editor_context_for(
                     plain.push(Some(id));
                 }
             }
+            // Only where there is something to open.
+            Some(id) if id == ide_core::regex_play::OPEN => {
+                let at = doc.and_then(|d| Some((d, ide.document(d)?.selection.head)));
+                if at.is_some_and(|(doc, at)| ide.may_be_regex(doc, at)) {
+                    plain.push(Some(id));
+                }
+            }
             Some(id) if filtered(&id) => {
                 if offered(&id) {
                     refactor.push(Some(id));

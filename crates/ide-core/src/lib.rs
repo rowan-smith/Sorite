@@ -119,10 +119,10 @@ pub use session::{
     frameworks, guidance, history, history_context, hosting, http_client, inspection_registry,
     markers, package_ops, pictures, prediction, prediction_insight, profiling, project_model,
     project_requirements, project_setup, project_templates, queries, recent_projects, recovery,
-    refactoring, replica, requirements, resource_monitor, resources, roots, search, search_targets,
-    semantics, services, settings_catalogue, settings_transfer, structural_search, symbols, tasks,
-    templates, terminals, test_explorer, tool_discovery, toolchain_install, transaction,
-    transaction_save, unused_code, vcs, watch, workspace_analysis, workspace_session,
+    refactoring, regex_play, replica, requirements, resource_monitor, resources, roots, search,
+    search_targets, semantics, services, settings_catalogue, settings_transfer, structural_search,
+    symbols, tasks, templates, terminals, test_explorer, tool_discovery, toolchain_install,
+    transaction, transaction_save, unused_code, vcs, watch, workspace_analysis, workspace_session,
 };
 
 pub use ide_ai as ai;

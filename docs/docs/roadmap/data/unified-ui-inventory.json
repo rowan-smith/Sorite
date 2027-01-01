@@ -2376,6 +2376,13 @@
    "package": "P4E-035",
    "note": "markers_ui.rs on model::markers (groups, words, filter, reviewed changes)"
   },
+  "sorite.regex.playground": {
+   "native": "working",
+   "native_entry": "Right tool window, palette, editor menu",
+   "place": "Right dock: Regex Playground",
+   "package": "P4E-009",
+   "note": "regex_play_ui.rs on model::regex_play (matches, groups, replacement, test cases, explanation)"
+  },
   "profiler": {
    "native": "working",
    "native_entry": "Bottom panel tab",

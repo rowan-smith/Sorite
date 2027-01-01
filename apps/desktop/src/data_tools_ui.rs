@@ -83,7 +83,12 @@ fn said(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
 }
 
 /// One line in `rect`, its end left out where it does not fit.
-fn line(ui: &egui::Ui, rect: egui::Rect, font: &egui::FontId, parts: &[(&str, egui::Color32)]) {
+pub(super) fn line(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    font: &egui::FontId,
+    parts: &[(&str, egui::Color32)],
+) {
     let mut job = egui::text::LayoutJob::default();
     for (text, colour) in parts {
         job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *colour));

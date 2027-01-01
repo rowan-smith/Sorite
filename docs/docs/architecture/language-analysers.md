@@ -118,7 +118,16 @@ When a server starts or stops, or the extension is disabled, the analyser's resu
 
 - **One engine, named.** Only the Rust `regex` engine is checked, with `regex-syntax`: the parser that engine itself uses, already in the build through `regex`. A pattern is checked when the annotation says `dialect=rust`, or when it has no dialect and sits in a Rust file. Diagnostics start with "Rust regex:".
 - **No guesses.** Patterns for Python `re`, JavaScript, PCRE, Java or .NET are not checked: each gets one hint over the whole pattern, `Not checked: the <engine> regex engine is not supported` (code `unchecked-engine`), so it is never mistaken for a pattern that passed. Their rules differ (look-behind, named groups, escapes), so another engine's verdict would be a guess shown as a fact. Checking them needs each runtime or a verified port (decision D-6, P4-023).
-- **Never run.** Nothing is matched or executed. Nesting is bounded (128 levels), and the core's region limits apply as for any analyser.
+- **Never run.** This analyser matches and executes nothing. Nesting is bounded (128 levels), and the core's region limits apply as for any analyser.
+
+### The Regex Playground {#regex-playground}
+
+The [Regex Playground](../guides/regex-playground.md) (P4E-009) is a window of the same extension.
+
+- **The engine** is `ide_lang_regex::play`, which `ide-languages` passes on,: the `regex` crate for matches, groups and replacement, and the syntax tree of `regex-syntax` for the explanation and the notes on other engines. Pure functions; no program is started.
+- **The host's side** is `ide_core::regex_play`. A question runs on the background lanes. The last one counts, and stops the one before between two matches. One search cannot be stopped, so its work is bounded instead: compiled size times length of the text.
+- **From code and back.** A background job parses the document once, finds the string around the caret, and reads it with the language's own reader of literals ([ADR 0096](../adr/0096-embedded-languages.md)). The way back uses the same source map, and is a change for review.
+- **The names of engines** are part of the answer. What Rust's engine does is never shown as what another one would do. Using the others is proposed in [ADR 0121](../adr/0121-regex-engines-of-other-languages.md).
 
 ## Dockerfiles {#dockerfiles}
 

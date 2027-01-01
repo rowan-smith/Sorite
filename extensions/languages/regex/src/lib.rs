@@ -6,12 +6,14 @@
 //! own. The dialect is the region's annotation (`dialect=rust`), or Rust
 //! when the host file is Rust. Patterns for any other engine (Python
 //! `re`, JavaScript, PCRE, .NET) are not checked: approximating them
-//! with another engine's rules would present guesses as facts. Nothing
-//! is ever matched or run.
+//! with another engine's rules would present guesses as facts. The
+//! analyser never matches or runs a pattern; only the playground
+//! ([`play`]) does, when a person asks it to.
 
 use std::sync::Arc;
 
 pub mod highlight;
+pub mod play;
 
 use ide_language_api::analysis::{
     Analyser, AnalyserInfo, AnalysisDiagnostic, AnalysisError, AnalysisRequest, AnalysisResult,

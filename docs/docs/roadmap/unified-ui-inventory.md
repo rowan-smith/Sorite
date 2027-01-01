@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 392 working, 0 partial, 0 missing.
+Totals: 393 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -437,6 +437,7 @@ Totals: 392 working, 0 partial, 0 missing.
 | Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
 | Profiler | `profiler` | Bottom panel tab | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C | profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks) |
 | TODO Explorer | `sorite.todo-highlights.explorer` | Bottom panel tab, palette | working | Bottom panel: TODO Explorer | P4E-035 | markers_ui.rs on model::markers (groups, words, filter, reviewed changes) |
+| Regex Playground | `sorite.regex.playground` | Right tool window, palette, editor menu | working | Right dock: Regex Playground | P4E-009 | regex_play_ui.rs on model::regex_play (matches, groups, replacement, test cases, explanation) |
 
 ## Status items
 

@@ -1,13 +1,14 @@
 # Bundled regular-expression support. Data only: the analyser named here is
 # compiled into the IDE. It checks syntax for one engine at a time and says
-# which; it never matches or runs a pattern (decision D-6). Plan:
-# docs/docs/roadmap/language-extensions-inspectors.md.
+# which. The Regex Playground (P4E-009) tries a pattern with the Rust regex
+# crate inside Sorite, within limits, and names that engine (decision D-6).
+# Plan: docs/docs/roadmap/language-extensions-inspectors.md.
 manifest_version = 5
 id = "sorite.regex"
 name = "Regular expressions"
 version = "0.1.0"
 publisher = "sorite"
-description = "Regular expressions inside strings of other languages: syntax checks for the Rust regex engine. Other engines are not checked yet."
+description = "Regular expressions: syntax checks inside strings of other languages, and a playground with matches, groups, replacement, test cases and an explanation. Both use the Rust regex engine; the playground says where others differ."
 categories = ["languages"]
 tags = ["regex", "regular-expression"]
 license = "AGPL-3.0-or-later"

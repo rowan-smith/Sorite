@@ -133,7 +133,7 @@ pub struct EmbeddedStatus {
 impl Ide {
     /// The literals provider bound to `id`'s language: built in, with a
     /// codec.
-    fn literals_binding(
+    pub(crate) fn literals_binding(
         &self,
         id: DocumentId,
     ) -> Option<(ProviderId, Arc<dyn ide_languages::embedded::LiteralCodec>)> {
@@ -578,7 +578,7 @@ impl Ide {
     }
 
     /// The region of `id` at char offset `at`, for the current text.
-    fn region_at(&self, id: DocumentId, at: usize) -> Option<(u32, EmbeddedRegion)> {
+    pub(crate) fn region_at(&self, id: DocumentId, at: usize) -> Option<(u32, EmbeddedRegion)> {
         let doc = self.documents.get(&id)?;
         let byte = doc.text.char_to_byte(at.min(doc.text.len_chars()));
         let set = self

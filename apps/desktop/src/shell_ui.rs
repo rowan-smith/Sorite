@@ -48,6 +48,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::bookmarks::VIEW,
     // And this one while Data Tools is on (P4E-007).
     ide_core::data_tools::VIEW,
+    // And this one while Regular expressions is on (P4E-009).
+    ide_core::regex_play::VIEW,
     "history",
     "search",
     "vcs",
@@ -680,6 +682,7 @@ impl SoriteApp {
             ide_core::markers::VIEW => self.markers_view(ui),
             ide_core::bookmarks::VIEW => self.bookmarks_view(ui),
             ide_core::data_tools::VIEW => self.data_tools_view(ui),
+            ide_core::regex_play::VIEW => self.regex_play_view(ui),
             _ if views::view_def(id).is_some_and(|v| v.declarative.is_some()) => {
                 self.contributed_view(ui, id);
             }

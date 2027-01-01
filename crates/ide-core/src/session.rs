@@ -143,6 +143,8 @@ pub mod package_ops;
 pub mod bookmarks;
 #[path = "data_tools.rs"]
 pub mod data_tools;
+#[path = "regex_play.rs"]
+pub mod regex_play;
 #[path = "tables.rs"]
 pub mod tables;
 
@@ -632,6 +634,9 @@ enum PendingJob {
     IconPack(String),
     Picture,
     Data,
+    /// A question of the Regex Playground (P4E-009): a try, or a look for
+    /// the pattern at a place.
+    Regex,
     /// Records of a CSV file (P4E-052).
     Table,
     /// A journalled save of a transaction (or the resolution of an
@@ -660,6 +665,7 @@ impl PendingJob {
             | PendingJob::IconPack(_)
             | PendingJob::Picture
             | PendingJob::Data
+            | PendingJob::Regex
             | PendingJob::Table
             | PendingJob::SaveSet(_) => None,
         }
@@ -807,6 +813,8 @@ pub struct Ide {
     /// Icons of contributed packs, drawn on a thread of their own.
     icon_images: Arc<crate::icon_images::IconImages>,
     pictures: pictures::Pictures,
+    /// The Regex Playground (P4E-009).
+    regex_play: regex_play::RegexPlay,
     /// The last question to the Data Tools (P4E-007).
     data_tools: data_tools::DataTools,
     tables: tables::Tables,
@@ -1166,6 +1174,7 @@ impl Ide {
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
+            regex_play: regex_play::RegexPlay::default(),
             data_tools: data_tools::DataTools::default(),
             tables: tables::Tables::default(),
             bookmarks: bookmarks::Bookmarks::default(),
@@ -1265,6 +1274,7 @@ impl Ide {
         ide.ai_workbench_sync();
         ide.markers_sync();
         ide.data_tools_sync();
+        ide.regex_play_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();
@@ -3943,6 +3953,11 @@ impl Ide {
                 continue; // cancelled
             };
             match (pending, outcome) {
+                // Also when it was skipped: the next question waits for it.
+                (PendingJob::Regex, outcome) => {
+                    self.finish_regex(outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Recovery { key, write }, Outcome::Skipped) => {
                     self.finish_recovery_job(key, write, Err("cancelled".into()));
                 }

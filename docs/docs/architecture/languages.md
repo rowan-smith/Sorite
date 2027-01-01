@@ -389,7 +389,7 @@ Only the Roslyn server reports *verified*, and only for the target framework: at
 
 ## SQL and in-process analysers
 
-SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. The bundled `sorite.regex` extension checks regular expressions inside annotated strings of other languages, for the Rust engine only. See [language analysers](./language-analysers.md).
+SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. The bundled `sorite.regex` extension checks regular expressions inside annotated strings of other languages, for the Rust engine only, and has a [playground](../guides/regex-playground.md). See [language analysers](./language-analysers.md).
 
 ## Crate layout
 

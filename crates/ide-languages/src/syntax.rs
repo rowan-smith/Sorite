@@ -1401,6 +1401,26 @@ impl SyntaxTree {
         (kept, dropped)
     }
 
+    /// The literal that holds `at`: the outermost node of one of `kinds`
+    /// around it (pieces that belong together are one literal).
+    pub fn literal_at(&self, kinds: &[&str], at: usize) -> Option<Range<usize>> {
+        let root = self.tree.as_ref()?.root_node();
+        // At an end, the node before the place as well as the one after.
+        [at..at, at.saturating_sub(1)..at]
+            .into_iter()
+            .find_map(|r| {
+                let mut node = root.descendant_for_byte_range(r.start, r.end);
+                let mut found = None;
+                while let Some(n) = node {
+                    if kinds.contains(&n.kind()) {
+                        found = Some(n.byte_range());
+                    }
+                    node = n.parent();
+                }
+                found
+            })
+    }
+
     /// Highlight what Markdown embeds, for the visible range only: regions
     /// in their own language through their source maps, and inline runs
     /// (emphasis, code spans, links). Each snippet is parsed on its own,

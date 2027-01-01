@@ -179,6 +179,8 @@ command search.findInFiles Command
 command search.findInFolder Command
 command settings.export Command
 command settings.import Command
+command sorite.regex.openInPlayground Command
+command sorite.regex.showPlayground Command
 command sorite.todo-highlights.showExplorer Command
 command sorite.todo-highlights/insert-todo Command
 command tabs.closeAll Command

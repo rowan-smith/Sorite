@@ -349,7 +349,10 @@ fn every_handler_kind_dispatches_and_keeps_the_callers_restrictions() {
     assert!(err.contains("open a document"), "{err}");
     let builtin = ide.commands().counters()["built-in"];
     assert!(builtin.registrations > 80);
-    assert!(builtin.denials >= kinds.len() as u64 - 2);
+    // Each origin counts its own.
+    let own = ide.commands().iter();
+    let own = own.filter(|c| c.source == CommandSource::BuiltIn).count();
+    assert!(own > 80 && builtin.denials >= own as u64);
     assert_eq!(builtin.failures, 1);
 }
 

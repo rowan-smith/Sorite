@@ -208,7 +208,9 @@ fn the_page_reads_the_core_list() {
             "profiler",
             // TODO Explorer (P4E-035): drawn natively only, like the
             // resource monitor.
-            "sorite.todo-highlights.explorer"
+            "sorite.todo-highlights.explorer",
+            // Regex Playground (P4E-009): the same.
+            "sorite.regex.playground"
         ]
     );
     assert!(p.views.iter().all(|v| v.kind == WireViewKind::BuiltIn));

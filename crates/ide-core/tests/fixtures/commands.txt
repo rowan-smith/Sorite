@@ -239,3 +239,5 @@ ai.toggleAgent | AI: Toggle Agent | AI | ai | Some("sparkle") | None | [] | [Pal
 extensions.manage | Manage Extensions | Extensions | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 sorite.todo-highlights/insert-todo | Insert TODO Comment | Extensions | other | None | None | [Editor] | [Palette] | None | [] | refused(open a document first) | refused(open a document first)
 sorite.todo-highlights.showExplorer | Show TODO Explorer | View |  | None | None | [Workspace] | [Palette] | None | [] | frontend | frontend
+sorite.regex.showPlayground | Show Regex Playground | View |  | None | None | [] | [Palette] | None | [] | frontend | frontend
+sorite.regex.openInPlayground | Open in Regex Playground | View |  | None | None | [] | [Palette, EditorContext] | None | [] | frontend | frontend

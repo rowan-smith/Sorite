@@ -3966,6 +3966,50 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// A pattern of an importer, opened from its code.
+fn regex_play(theme: &str, page: ide_workbench::model::regex_play::Page) {
+    use ide_workbench::model::regex_play::Page;
+    let ws = Workspace::new().settings(&format!("theme = \"builtin.{theme}\"\n"));
+    let code = r#"import re
+
+# 2026-11-28 14:05 order 1041: 6.50 EUR
+ENTRY = re.compile(r"(?P<day>\d{4}-\d\d-\d\d) .*?order (\d+): ([\d.]+) (EUR|CZK)")
+
+
+def entries(log):
+    for line in log:
+        if found := ENTRY.match(line):
+            yield found["day"], int(found[2]), found[3]
+"#;
+    std::fs::write(ws.path("importer.py"), code).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("importer.py"));
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 4, Some(30));
+    command(&mut h, ide_core::regex_play::OPEN);
+    wait_until(&mut h, "the pattern", |app| {
+        !app.regex_play.pattern.is_empty()
+    });
+    let model = &mut h.state_mut().regex_play;
+    model.page = page;
+    model.text = "2026-11-28 14:05 order 1041: 6.50 EUR\n2026-11-28 14:09 parcel sent\n2026-11-29 09:12 order 1042: 112 CZK\n".into();
+    (model.replace, model.replacement) = (true, "$day,$2,$3,$4".into());
+    model.wanted = "2026-11-28 14:05 order 1041: 6.50 EUR\n2026-11-29 09:12 order 1042: 112 CZK\n2026-11-29 order 1043: 8 USD\n".into();
+    model.unwanted = "28.11.2026 order 1041: 6.50 EUR\norder 1041\n".into();
+    model.typed();
+    settle(&mut h);
+    wait_until(&mut h, "the answer", |app| {
+        app.regex_play.answer(&app.ide).is_some()
+    });
+    settle(&mut h);
+    let name = match page {
+        Page::Text => "text",
+        Page::Cases => "cases",
+        Page::Explain => "explanation",
+    };
+    shoot(&mut h, &format!("guides/regex-playground/{name}"), theme);
+}
+
 /// Bookings of a guest house as CSV, two of them with a mistake.
 fn csv_bookings(theme: &str, tools: bool) -> (Workspace, Harness<'static, SoriteApp>) {
     let tools = if tools { ", \"sorite.data-tools\"" } else { "" };
@@ -5881,6 +5925,21 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    (
+        "guides/regex-playground/text",
+        |t| regex_play(t, ide_workbench::model::regex_play::Page::Text),
+        BOTH,
+    ),
+    (
+        "guides/regex-playground/cases",
+        |t| regex_play(t, ide_workbench::model::regex_play::Page::Cases),
+        BOTH,
+    ),
+    (
+        "guides/regex-playground/explanation",
+        |t| regex_play(t, ide_workbench::model::regex_play::Page::Explain),
+        BOTH,
+    ),
     ("guides/data-tools/query", data_query, BOTH),
     ("guides/data-tools/convert", data_convert, BOTH),
     ("guides/data-tools/compare", data_compare, BOTH),

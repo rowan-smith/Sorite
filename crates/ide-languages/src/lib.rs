@@ -19,6 +19,11 @@ pub mod syntax;
 pub mod syntax_service;
 pub mod syntax_versions;
 
+/// The engine of the Regex Playground (P4E-009), for the host: only this
+/// crate knows the crates of languages.
+#[cfg(feature = "regex")]
+pub use ide_lang_regex::play as regex_play;
+
 pub use ide_language_api::analysis;
 pub use ide_language_api::concurrency;
 pub use ide_language_api::dependencies;

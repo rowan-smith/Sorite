@@ -2514,6 +2514,7 @@ version = "0.1.0"
 dependencies = [
  "ide-contracts",
  "ide-language-api",
+ "regex",
  "regex-syntax",
 ]
 

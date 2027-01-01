@@ -569,8 +569,9 @@ fn many_contributions_cost_nothing_while_hidden() {
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
     // 19 built-in views (Dependencies since Phase 3 028, Resources since
     // 030, Profiler since 031, HTTP Requests and Documentation since 034,
-    // Pull and Merge Requests since 037), and the TODO Explorer (P4E-035).
-    assert_eq!(f.ide.presentation().views().len(), 21 + MAX_PER_ORIGIN);
+    // Pull and Merge Requests since 037), the TODO Explorer (P4E-035) and
+    // the Regex Playground (P4E-009).
+    assert_eq!(f.ide.presentation().views().len(), 22 + MAX_PER_ORIGIN);
 }
 
 fn status_item(id: &str, source: &str, origin: Origin) -> Presentation {

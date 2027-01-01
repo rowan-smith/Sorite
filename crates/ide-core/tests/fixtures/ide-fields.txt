@@ -196,6 +196,9 @@ pictures
 # Own state of Data Tools (P4E-007): the last question and its answer. It is
 # emptied when the window is not shown and when the extension goes off.
 data_tools
+# Own state of the Regex Playground (P4E-009): the last question and its
+# answer, and where the pattern came from. Emptied when the extension goes off.
+regex_play
 # Own state of Rainbow CSV (P4E-052): where the records of the one shown
 # table stand. Emptied when no table is shown and when the extension goes
 # off; its job reports to it alone.

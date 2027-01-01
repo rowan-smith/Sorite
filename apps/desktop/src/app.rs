@@ -451,6 +451,10 @@ pub struct SoriteApp {
     pub(crate) markers: ide_workbench::model::markers::MarkersModel,
     /// The Bookmarks window (P4E-036).
     pub(crate) bookmarks: ide_workbench::model::bookmarks::BookmarksModel,
+    /// The Regex Playground (P4E-009).
+    pub(crate) regex_play: ide_workbench::model::regex_play::RegexPlayModel,
+    /// The box of its text.
+    regex_text_id: Option<egui::Id>,
     /// The Data Tools window (P4E-007).
     pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
     data_lines: data_tools_ui::Lines,
@@ -651,6 +655,8 @@ impl SoriteApp {
             references: Default::default(),
             markers: Default::default(),
             bookmarks: Default::default(),
+            regex_play: Default::default(),
+            regex_text_id: None,
             data_tools: Default::default(),
             data_lines: Default::default(),
             change_preview: None,
@@ -1480,6 +1486,7 @@ impl SoriteApp {
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
             || self.run_data_tools_command(id)
+            || self.run_regex_play_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
         {
@@ -2165,6 +2172,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_data_tools();
+        self.rest_regex_play();
         self.rest_bookmarks();
         let active = self.active();
         if let Some(wait) = self.ide.follow_table(active, Instant::now()) {
@@ -5334,6 +5342,8 @@ mod data_tools_ui;
 pub(crate) mod fonts_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
+#[path = "regex_play_ui.rs"]
+mod regex_play_ui;
 #[path = "run_files_ui.rs"]
 mod run_files_ui;
 

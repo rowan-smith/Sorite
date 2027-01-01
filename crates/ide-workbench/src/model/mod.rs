@@ -73,6 +73,7 @@ pub mod profiler;
 pub mod program_monitor;
 pub mod queries;
 pub mod references;
+pub mod regex_play;
 pub mod requirement;
 pub mod resource_monitor;
 pub mod resources;

@@ -133,6 +133,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0118](./0118-agent-builds-of-an-approved-program.md) | An agent rebuilds an approved program: its own permission bound to the resolved build plan, no installation of dependencies, programs told apart as current, outdated or unverifiable; on for Linux and Windows since 2026-12-29 | Accepted |
 | [0119](./0119-jemalloc-on-linux.md) | jemalloc for all memory of the Linux programs, freed memory back after a second, settings compiled in, the system allocator as a build option; Windows and macOS unchanged | Accepted, subject to long verification |
 | [0120](./0120-distribution-architecture.md) | How Sorite is distributed: a form and a signature for each system, updates only as a signed notice, crash reports that stay on the computer, origin of files; eleven decisions with costs | Accepted 2027-01-01 as an architecture; purchases, signing and publishing need their own approval |
+| [0121](./0121-regex-engines-of-other-languages.md) | Regular expressions tried by the program's own engine: a fixed helper in Python, Node, Java or .NET, started for one question, ended after two seconds | Proposed 2027-01-01; nothing is built |
 
 ## Template
 

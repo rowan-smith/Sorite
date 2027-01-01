@@ -126,6 +126,7 @@ impl Ide {
         self.ai_workbench_sync();
         self.markers_sync();
         self.data_tools_sync();
+        self.regex_play_sync();
         self.tables_sync();
         self.bookmarks_sync();
         self.toolchains_deactivate_unowned();

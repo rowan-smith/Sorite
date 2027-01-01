@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-322 commands.
+324 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -342,6 +342,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Inspect Artifact |  |  | a folder is open | `artifact.inspect` |
 | New Window |  |  | always | `app.newWindow` |
 | Next Editor | Ctrl+Tab | ⌘⇥ | always | `app.nextTab` |
+| Open in Regex Playground |  |  | always | `sorite.regex.openInPlayground` |
 | Open Markdown Preview |  |  | an editor has focus | `markdown.preview` |
 | Pin or Unpin Editor |  |  | an editor has focus | `view.togglePinEditor` |
 | Pin Tab |  |  | always | `tabs.pin` |
@@ -354,6 +355,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Show Notifications and Activity |  |  | always | `view.showActivity` |
 | Show Output |  |  | always | `view.showOutput` |
 | Show Project |  |  | a folder is open | `view.showExplorer` |
+| Show Regex Playground |  |  | always | `sorite.regex.showPlayground` |
 | Show Structure |  |  | an editor has focus | `view.outline` |
 | Show TODO Explorer |  |  | a folder is open | `sorite.todo-highlights.showExplorer` |
 | Split Editor |  |  | an editor has focus | `view.splitEditor` |

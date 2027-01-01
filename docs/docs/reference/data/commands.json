@@ -2211,6 +2211,22 @@
   },
   {
     "category": "View",
+    "id": "sorite.regex.openInPlayground",
+    "shortcut": {},
+    "source": "frontend sorite.regex",
+    "title": "Open in Regex Playground",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "sorite.regex.showPlayground",
+    "shortcut": {},
+    "source": "frontend sorite.regex",
+    "title": "Show Regex Playground",
+    "when": []
+  },
+  {
+    "category": "View",
     "id": "sorite.todo-highlights.showExplorer",
     "shortcut": {},
     "source": "frontend sorite-todo",
