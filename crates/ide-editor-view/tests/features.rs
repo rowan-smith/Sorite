@@ -757,7 +757,7 @@ fn a_note_is_cut_at_the_edge_and_left_out_without_room() {
         notes: vec![(0, long.clone()), (1, long.clone()), (2, long)],
     };
     view.set_size((w * 50.0).round(), h * 6.0);
-    view.set_folds(vec![2..3]);
+    view.set_folds(std::iter::once(2..3).collect());
     let mut scene = Scene::default();
     view.paint(&mut sh, &src, &mut scene);
     let (_, right, _, bottom) = noted(&scene).unwrap();
