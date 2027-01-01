@@ -230,13 +230,18 @@ fn repo(dir: &Path) {
 }
 
 fn fixture() -> Fixture {
+    fixture_with("a\nb\n")
+}
+
+/// With `text` in the synthetic repository's file from the start.
+fn fixture_with(text: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("ws");
     repo(&root.join("app"));
     repo(&root.join("lib"));
     fs::create_dir_all(root.join("depot/.synthetic")).unwrap();
-    fs::write(root.join("depot/f.txt"), "a\nb\n").unwrap();
+    fs::write(root.join("depot/f.txt"), text).unwrap();
     let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
     options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
     options.watch = WatchLimits {
@@ -549,11 +554,11 @@ fn git_lens_is_dead_while_off_and_leaves_nothing() {
 
 #[test]
 fn the_carets_line_says_who_changed_it_and_edits_do_not_ask_again() {
-    let mut f = fixture();
+    let mut f = fixture_with("a\nb\nc\n");
     f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
-    let path = f.root.join("depot/f.txt");
-    fs::write(&path, "a\nb\nc\n").unwrap();
-    let doc = f.ide.open_file(&path).unwrap();
+    // Not written here: a change on disk is a reason to ask again, and its
+    // notice can come late.
+    let doc = f.ide.open_file(&f.root.join("depot/f.txt")).unwrap();
     f.ide.follow_last_change(doc);
     f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());
     let said = notes(&mut f.ide, doc);

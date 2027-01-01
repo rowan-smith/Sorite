@@ -704,7 +704,8 @@ fn files_read_right_after_a_change_are_confirmed_together() {
     f.ide.open_workspace(&f.root).unwrap();
     until(&mut f.ide, "indexing", idle);
     until(&mut f.ide, "the second look", |ide| {
-        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0)
+        // A folder read again on the way can confirm some of them first.
+        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0 && s.to_confirm == 0)
     });
     let s = status(&f.ide).unwrap();
     assert_eq!(f.indexer.count(), 300, "nothing was indexed again");
@@ -746,7 +747,8 @@ fn files_on_both_sides_of_a_second_are_confirmed_together() {
     write(&f.root, "after.txt", "b\n");
     f.ide.open_workspace(&f.root).unwrap();
     until(&mut f.ide, "the second look", |ide| {
-        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0)
+        // A folder read again on the way can confirm some of them first.
+        idle(ide) && status(ide).is_some_and(|s| s.confirmations > 0 && s.to_confirm == 0)
     });
     f.ide.shutdown();
     // One that was left would be confirmed at once by then.

@@ -243,6 +243,8 @@ pub struct IndexingStatus {
     /// Writes that recorded files looked at again after they had changed
     /// within moments of being read; one for each batch of files.
     pub confirmations: u64,
+    /// Files that are still to be looked at again.
+    pub to_confirm: usize,
     /// The store refused writes (another window, disk); the text says why.
     pub error: Option<String>,
     /// It takes no more until it is opened again, so nothing is read or
@@ -266,6 +268,7 @@ impl IndexingStatus {
             limits: Vec::new(),
             commands: 0,
             confirmations: 0,
+            to_confirm: 0,
             error: None,
             stopped_by: None,
         }
@@ -1933,6 +1936,7 @@ impl Coordinator {
         let stats = self.sched.stats();
         self.status.phase = phase;
         self.status.queued = stats.queued;
+        self.status.to_confirm = self.racy_files.len();
         self.status.waiting = if phase == Phase::Waiting {
             self.sched.first(MAX_WAITING)
         } else {
