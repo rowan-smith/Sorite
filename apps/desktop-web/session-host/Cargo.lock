@@ -1074,6 +1074,7 @@ dependencies = [
  "ide-hosting-gitlab",
  "ide-http",
  "ide-ignore-files",
+ "ide-images",
  "ide-index-store",
  "ide-languages",
  "ide-process",
@@ -1209,6 +1210,14 @@ dependencies = [
 [[package]]
 name = "ide-ignore-files"
 version = "0.1.0"
+
+[[package]]
+name = "ide-images"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ide-artifacts",
+]
 
 [[package]]
 name = "ide-index-store"

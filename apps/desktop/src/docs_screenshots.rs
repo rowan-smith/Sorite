@@ -4035,6 +4035,48 @@ fn ignore_files(theme: &str, test: bool) {
     }
 }
 
+/// An image of the folder as a picture, or beside its smaller version.
+fn image_inspector(theme: &str, compared: bool) {
+    use ide_workbench::model::shell::TabKey;
+    let on = "enabled_extensions = [\"sorite.image-inspector\"]\n";
+    let ws = example(theme, "typescript").settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/productivity/image-inspector/tests/fixtures");
+    for name in ["badge.png", "badge-small.png"] {
+        fs::copy(from.join(name), ws.root.join(name)).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    let root = ide_core::workspace::canonicalize(&ws.root).unwrap();
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().inspect_artifact_path(&root.join(name));
+        let Some(TabKey::Artifact(id)) = h.state().shell.active_tab() else {
+            panic!("the picture's tab is active");
+        };
+        wait_until(h, "the picture", |app| {
+            let entry = app.ide.artifact(id).unwrap();
+            ide_workbench::model::images::ready(entry, 0).is_some()
+        });
+        id
+    };
+    let old = open(&mut h, "badge.png");
+    if compared {
+        let new = open(&mut h, "badge-small.png");
+        let app = h.state_mut();
+        let page = app.artifact_tabs.pages.page(new);
+        ide_workbench::model::artifacts::compare(&app.ide, page, old, new);
+        wait_until(&mut h, "the comparison", |app| {
+            let entry = app.ide.artifact(new).unwrap();
+            matches!(
+                entry.difference(old),
+                Some(ide_core::artifacts::DifferenceView::Ready(_))
+            )
+        });
+    }
+    settle(&mut h);
+    let name = if compared { "compared" } else { "picture" };
+    shoot(&mut h, &format!("guides/image-inspector/{name}"), theme);
+}
+
 /// The Scratchpads window under a query, and the dialog for a new one.
 fn scratchpads(theme: &str, new: bool) {
     use ide_core::scratchpads::{Keep, NEW, SHOW};
@@ -6105,6 +6147,16 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/gitignore/test", |t| ignore_files(t, true), BOTH),
+    (
+        "guides/image-inspector/picture",
+        |t| image_inspector(t, false),
+        BOTH,
+    ),
+    (
+        "guides/image-inspector/compared",
+        |t| image_inspector(t, true),
+        BOTH,
+    ),
     ("guides/scratchpads/window", |t| scratchpads(t, false), BOTH),
     ("guides/scratchpads/new", |t| scratchpads(t, true), BOTH),
     ("guides/smart-paste/data", |t| paste_special(t, false), BOTH),

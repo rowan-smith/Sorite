@@ -223,3 +223,6 @@ clipboard_history
 # Own state of Gitignore Generator (P4E-029): the last draft and what it
 # would hide. Emptied when its dialog closes and when it goes off.
 ignore_files
+# Whether the Image Inspector (P4E-037) is on; the files it reads are the
+# artifacts subsystem's.
+image_files

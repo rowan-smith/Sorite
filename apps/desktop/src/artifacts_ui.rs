@@ -16,6 +16,7 @@ use ide_core::artifacts::{
 };
 use ide_editor_view::{Pos, Sel, View};
 use ide_workbench::model::artifacts::{self as model, DocumentSource, Follow, Pages};
+use ide_workbench::model::images::below_another;
 use ide_workbench::model::shell::TabKey;
 
 use super::{Dialog, SoriteApp};
@@ -36,6 +37,7 @@ pub(super) struct ShownText {
 pub(super) struct ArtifactTabs {
     pub pages: Pages,
     texts: HashMap<ArtifactId, ShownText>,
+    pub images: super::image_ui::Images,
 }
 
 /// A choice the artifact commands ask for.
@@ -265,7 +267,8 @@ impl SoriteApp {
         ui.separator();
         let page = self.artifact_tabs.pages.page(id).clone();
         if let Some((other, result)) = &page.comparison {
-            comparison_block(ui, other, result, &mut act);
+            let image = inspection.as_ref().is_some_and(|i| !i.pictures.is_empty());
+            comparison_block(ui, other, result, image, &mut act);
         }
         let Some(inspection) = inspection else {
             self.after_pane(id, act, &path);
@@ -276,10 +279,9 @@ impl SoriteApp {
         let left_w =
             (rect.width() * LEFT_SHARE).clamp(t.sizes.left_panel * MIN_LEFT, t.sizes.left_panel);
         let left = egui::Rect::from_min_size(rect.min, egui::vec2(left_w, rect.height()));
-        let right = egui::Rect::from_min_max(
-            egui::pos2(left.max.x + t.shape.border, rect.min.y),
-            rect.max,
-        );
+        let image = !inspection.pictures.is_empty();
+        let inset = if image { t.spacing.s } else { t.shape.border };
+        let right = egui::Rect::from_min_max(egui::pos2(left.max.x + inset, rect.min.y), rect.max);
         ui.painter().vline(
             left.max.x,
             rect.y_range(),
@@ -315,7 +317,8 @@ impl SoriteApp {
                                 .show(ui, |ui| {
                                     for (k, v) in &inspection.summary {
                                         ui.label(egui::RichText::new(k).color(c.muted));
-                                        ui.label(v);
+                                        // The column may cut it off.
+                                        ui.label(v).on_hover_text(v);
                                         ui.end_row();
                                     }
                                 });
@@ -351,7 +354,7 @@ impl SoriteApp {
                                     None => row.label.clone(),
                                 };
                                 let response = ui.selectable_label(selected, text);
-                                if let Some(w) = &row.warning {
+                                if let Some(w) = row.warning.as_ref().or(row.detail.as_ref()) {
                                     response.clone().on_hover_text(w.clone());
                                 }
                                 if response.clicked() {
@@ -396,6 +399,17 @@ impl SoriteApp {
                 .id_salt(("artifact-right", pane))
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        if image {
+            if page.document.is_none() {
+                self.picture_view(&mut right_ui, id, pane);
+                ui.advance_cursor_after_rect(rect);
+                self.after_pane(id, act, &path);
+                return;
+            }
+            if right_ui.button("Show Picture").clicked() {
+                act = Some(PaneAct::Picture);
+            }
+        }
         if let Some(notice) = &page.notice {
             right_ui.label(egui::RichText::new(notice).color(c.warning));
         }
@@ -531,8 +545,13 @@ impl SoriteApp {
                 self.compare_artifacts_command();
                 None
             }
+            PaneAct::Picture => {
+                page.document = None;
+                None
+            }
             PaneAct::CloseComparison => {
                 page.comparison = None;
+                page.look.against = None;
                 None
             }
         };
@@ -566,6 +585,8 @@ enum PaneAct {
     Again,
     Compare,
     CloseComparison,
+    /// Back from a document of an image to its picture.
+    Picture,
 }
 
 /// The differences from another artifact, above the columns.
@@ -573,6 +594,7 @@ fn comparison_block(
     ui: &mut egui::Ui,
     other: &str,
     result: &Result<Comparison, String>,
+    image: bool,
     act: &mut Option<PaneAct>,
 ) {
     let c = crate::style::colors(ui.ctx());
@@ -599,7 +621,12 @@ fn comparison_block(
                         && cmp.changed.is_empty()
                         && cmp.summary.is_empty()
                     {
-                        ui.label("No differences.");
+                        // The pixels are compared below.
+                        ui.label(if image {
+                            "Size, colours and metadata are the same."
+                        } else {
+                            "No differences."
+                        });
                         return;
                     }
                     egui::ScrollArea::vertical()
@@ -613,13 +640,17 @@ fn comparison_block(
                                     v.to_owned()
                                 }
                             };
+                            let listed = |list: &[String]| -> Vec<String> {
+                                let below = |p: &str| image && below_another(list, p);
+                                list.iter().filter(|p| !below(p)).cloned().collect()
+                            };
                             for (name, old, new) in &cmp.summary {
                                 ui.label(format!("{name}: {} to {}", shown(old), shown(new)));
                             }
-                            for p in &cmp.added {
+                            for p in listed(&cmp.added) {
                                 ui.label(egui::RichText::new(format!("+ {p}")).color(c.success));
                             }
-                            for p in &cmp.removed {
+                            for p in listed(&cmp.removed) {
                                 ui.label(egui::RichText::new(format!("- {p}")).color(c.error));
                             }
                             for (p, old, new) in &cmp.changed {

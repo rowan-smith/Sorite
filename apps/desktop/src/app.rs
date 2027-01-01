@@ -853,6 +853,10 @@ impl SoriteApp {
     /// Open without blocking the frame: the file is read in the background
     /// and shown when `poll` reports it.
     fn open_file(&mut self, path: &Path) {
+        if self.ide.opens_as_picture(path) {
+            self.inspect_artifact_path(path);
+            return;
+        }
         match self.ide.open_file_async(path) {
             Ok(OpenRequest::Existing(id)) => self.show_document(id),
             Ok(OpenRequest::Started) => {}
@@ -1514,6 +1518,7 @@ impl SoriteApp {
             || self.run_smart_paste_command(id)
             || self.run_clipboard_history_command(id)
             || self.run_ignore_files_command(id)
+            || self.run_image_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
             || self.run_scratchpads_command(id)
@@ -5297,6 +5302,7 @@ impl eframe::App for SoriteApp {
         crate::pack_icons::begin_frame(&ctx, &self.ide);
         self.ide.begin_pictures();
         self.editor.pictures.begin_frame();
+        self.release_pictures(&ctx);
         #[cfg(feature = "dev-agent-bridge")]
         self.bridge_frame(&ctx);
         self.open_shown_restored();
@@ -5400,6 +5406,8 @@ mod data_tools_ui;
 pub(crate) mod fonts_ui;
 #[path = "ignore_files_ui.rs"]
 mod ignore_files_ui;
+#[path = "image_ui.rs"]
+mod image_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
 #[path = "regex_play_ui.rs"]

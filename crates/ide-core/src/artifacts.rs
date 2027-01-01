@@ -34,7 +34,8 @@ use std::time::{Duration, Instant, SystemTime};
 pub use ide_artifacts::{
     ArtifactError, ArtifactInput, ArtifactProvider, ArtifactSymbol, Budget, Comparison,
     DocumentEntry, Hit, INSPECT_ACCESS, Inspection, Limits, Mapping, MappingTarget, MetaNode,
-    Probe, Provenance, Registration, Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
+    Picture, PictureDifference, PictureEntry, PictureRequest, Probe, Provenance, Registration,
+    Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
 };
 
 pub use crate::artifact_listings::{
@@ -63,6 +64,9 @@ pub const CACHE_ENTRIES: usize = 8;
 pub const MAX_HITS: usize = 500;
 /// Most differences a comparison lists.
 pub const MAX_DIFFERENCES: usize = 2_000;
+/// Most pixels of one drawing (four bytes each). A larger picture is made
+/// smaller.
+pub const MAX_PICTURE_PIXELS: u64 = 8 * 1024 * 1024;
 /// Longest context shared from one artifact.
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
 /// How long a worker may overrun its deadline before it is abandoned.
@@ -91,6 +95,23 @@ pub enum ArtifactView {
 pub enum DocumentView {
     Loading,
     Ready(Arc<VirtualDocument>),
+    Failed(String),
+}
+
+/// The state of one picture of an artifact.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureView {
+    Loading,
+    Ready(Arc<Picture>),
+    Failed(String),
+}
+
+/// How the picture of an artifact differs from that of another.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DifferenceView {
+    Working,
+    /// `None`: the two have different sizes.
+    Ready(Option<Arc<PictureDifference>>),
     Failed(String),
 }
 
@@ -126,6 +147,11 @@ pub struct ArtifactEntry {
     /// Length and modification time seen after reading.
     metadata: Option<(u64, Option<SystemTime>)>,
     documents: VecDeque<(String, DocumentView)>,
+    /// The one picture that is kept, by its index. Pixels are large: they
+    /// are here only while someone looks ([`Ide::release_artifact_picture`]).
+    picture: Option<(usize, PictureView)>,
+    /// The other artifact, and how this one's picture differs from its.
+    difference: Option<(ArtifactId, DifferenceView)>,
     /// A compiler listing of the source file `path` (Phase 3 024), not an
     /// inspected artifact.
     pub listing: Option<ListingRequest>,
@@ -151,6 +177,23 @@ impl ArtifactEntry {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, d)| d)
+    }
+
+    fn forget_pictures(&mut self) {
+        self.picture = None;
+        self.difference = None;
+    }
+
+    /// The picture `index`, when it was asked for.
+    pub fn picture(&self, index: usize) -> Option<&PictureView> {
+        let (of, view) = self.picture.as_ref()?;
+        (*of == index).then_some(view)
+    }
+
+    /// How its picture differs from that of `other`, when it was asked for.
+    pub fn difference(&self, other: ArtifactId) -> Option<&DifferenceView> {
+        let (of, view) = self.difference.as_ref()?;
+        (*of == other).then_some(view)
     }
 
     /// Whether work for it is waiting or running.
@@ -184,12 +227,25 @@ enum Work {
         program: PathBuf,
         env: Vec<(String, String)>,
     },
+    Picture {
+        provider: QualifiedId,
+        request: PictureRequest,
+        content: (u64, u64),
+    },
+    /// Compare two pictures that are drawn already.
+    Difference {
+        other: ArtifactId,
+        old: Arc<Picture>,
+        new: Arc<Picture>,
+    },
 }
 
 impl Work {
     fn document_key(&self) -> Option<&str> {
         match self {
-            Work::Inspect | Work::Compile(_) => None,
+            Work::Inspect | Work::Compile(_) | Work::Picture { .. } | Work::Difference { .. } => {
+                None
+            }
             Work::Document { key, .. } | Work::Tool { key, .. } => Some(key),
         }
     }
@@ -210,6 +266,8 @@ enum Done {
         inspection: Arc<Inspection>,
     },
     Document(Arc<VirtualDocument>),
+    Picture(Arc<Picture>),
+    Difference(Option<Arc<PictureDifference>>),
     /// A compiler listing and its one document.
     Compiled {
         metadata: Option<(u64, Option<SystemTime>)>,
@@ -310,6 +368,7 @@ impl ArtifactState {
             if let Some(module) = entry.module().filter(|m| disabled.contains(*m)) {
                 entry.view = ArtifactView::Failed(format!("{module} is disabled"));
                 entry.documents.clear();
+                entry.forget_pictures();
                 entry.provider_id = None;
             }
         }
@@ -338,6 +397,9 @@ impl ArtifactState {
                 }),
                 Err(e) => log::warn!("artifact inspector of {module}: {e}"),
             }
+        }
+        if !disabled.contains(crate::image_files::EXTENSION) {
+            registrations.extend(crate::image_files::inspectors());
         }
         registrations.push(Registration::built_in(Arc::new(
             ide_artifacts::ArchiveProvider::new(),
@@ -414,6 +476,8 @@ impl ArtifactState {
             content: None,
             metadata: None,
             documents: VecDeque::new(),
+            picture: None,
+            difference: None,
             listing: None,
         });
         self.queue.push_back(Request {
@@ -485,6 +549,8 @@ impl ArtifactState {
             content: None,
             metadata: None,
             documents: VecDeque::new(),
+            picture: None,
+            difference: None,
             listing: Some(request),
         });
         self.queue.push_back(Request {
@@ -515,6 +581,7 @@ impl ArtifactState {
         entry.view = ArtifactView::Queued;
         entry.stale = false;
         entry.documents.clear();
+        entry.forget_pictures();
         self.queue.push_back(Request {
             artifact: id,
             work: Work::Inspect,
@@ -592,6 +659,91 @@ impl ArtifactState {
         Ok(())
     }
 
+    fn open_picture(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ArtifactId,
+        index: usize,
+        max_side: u32,
+    ) -> Result<(), String> {
+        let entry = self.entry(id).ok_or("no such artifact")?;
+        let listed = entry.inspection().and_then(|i| i.pictures.get(index));
+        let Some(listed) = listed else {
+            return Err("the artifact has no such picture".into());
+        };
+        if let Some(why) = &listed.undrawn {
+            return Err(why.clone());
+        }
+        if matches!(
+            entry.picture(index),
+            Some(PictureView::Loading | PictureView::Ready(_))
+        ) {
+            return Ok(());
+        }
+        let (Some(provider), Some(content)) = (entry.provider_id.clone(), entry.content) else {
+            return Err("the artifact has not been inspected".into());
+        };
+        self.release_picture(id);
+        self.admit()?;
+        let entry = self.entry_mut(id).expect("checked");
+        entry.picture = Some((index, PictureView::Loading));
+        self.queue.push_back(Request {
+            artifact: id,
+            work: Work::Picture {
+                provider,
+                request: PictureRequest {
+                    index,
+                    max_side,
+                    max_pixels: MAX_PICTURE_PIXELS,
+                },
+                content,
+            },
+        });
+        cx.mark(Invalidation::Artifacts);
+        self.start(cx);
+        Ok(())
+    }
+
+    fn release_picture(&mut self, id: ArtifactId) {
+        let ours = |r: &Request| {
+            r.artifact == id && matches!(r.work, Work::Picture { .. } | Work::Difference { .. })
+        };
+        self.queue.retain(|r| !ours(r));
+        for job in self.running.iter().filter(|j| ours(&j.request)) {
+            job.cancel.cancel();
+        }
+        if let Some(entry) = self.entry_mut(id) {
+            entry.forget_pictures();
+        }
+    }
+
+    fn compare_pictures(
+        &mut self,
+        cx: &mut Cx<'_>,
+        old: ArtifactId,
+        new: ArtifactId,
+    ) -> Result<(), String> {
+        let drawn = |id| match self.entry(id).and_then(|e| e.picture.as_ref()) {
+            Some((_, PictureView::Ready(picture))) => Ok(Arc::clone(picture)),
+            _ => Err("both pictures must be drawn first"),
+        };
+        let (before, after) = (drawn(old)?, drawn(new)?);
+        self.admit()?;
+        let entry = self.entry_mut(new).expect("its picture is there");
+        entry.difference = Some((old, DifferenceView::Working));
+        self.queue.push_back(Request {
+            artifact: new,
+            work: Work::Difference {
+                other: old,
+                old: before,
+                new: after,
+            },
+        });
+        cx.mark(Invalidation::Artifacts);
+        self.start(cx);
+        Ok(())
+    }
+
     /// The tool that makes document `key`, when an external one does.
     fn listed_tool(&self, id: ArtifactId, key: &str) -> Option<ToolRequest> {
         let entry = self.entry(id)?;
@@ -637,6 +789,12 @@ impl ArtifactState {
             entry
                 .documents
                 .retain(|(_, d)| !matches!(d, DocumentView::Loading));
+            entry
+                .picture
+                .take_if(|(_, p)| matches!(p, PictureView::Loading));
+            entry
+                .difference
+                .take_if(|(_, d)| matches!(d, DifferenceView::Working));
         }
         if any {
             cx.mark(Invalidation::Artifacts);
@@ -740,6 +898,40 @@ impl ArtifactState {
             return;
         }
         match (request.work, outcome) {
+            // Released, or another one asked for, meanwhile: dropped.
+            (Work::Picture { request, .. }, outcome) => {
+                if matches!(outcome, Err(ArtifactError::Cancelled)) {
+                    entry.picture.take_if(|(i, _)| *i == request.index);
+                }
+                if matches!(outcome, Ok(Done::Changed)) {
+                    entry.stale = true;
+                }
+                if let Some((index, view)) = &mut entry.picture
+                    && *index == request.index
+                {
+                    *view = match outcome {
+                        Ok(Done::Picture(picture)) => PictureView::Ready(picture),
+                        Ok(Done::Changed) => PictureView::Failed(
+                            "the file changed after it was inspected; inspect it again".into(),
+                        ),
+                        Ok(_) => {
+                            PictureView::Failed("the inspector answered something else".into())
+                        }
+                        Err(err) => PictureView::Failed(err.to_string()),
+                    };
+                }
+            }
+            (Work::Difference { other, .. }, outcome) => {
+                if let Some((of, view)) = &mut entry.difference
+                    && *of == other
+                {
+                    *view = match outcome {
+                        Ok(Done::Difference(found)) => DifferenceView::Ready(found),
+                        Ok(_) => DifferenceView::Failed("something else was answered".into()),
+                        Err(err) => DifferenceView::Failed(err.to_string()),
+                    };
+                }
+            }
             (
                 Work::Inspect,
                 Ok(Done::Inspected {
@@ -756,6 +948,7 @@ impl ArtifactState {
                 entry.metadata = metadata;
                 entry.stale = false;
                 entry.documents.clear();
+                entry.forget_pictures();
                 entry.view = ArtifactView::Ready(inspection);
             }
             (
@@ -775,6 +968,7 @@ impl ArtifactState {
                 entry.metadata = metadata;
                 entry.stale = false;
                 entry.documents.clear();
+                entry.forget_pictures();
                 entry
                     .documents
                     .push_back((document.key.clone(), DocumentView::Ready(document)));
@@ -799,9 +993,7 @@ impl ArtifactState {
                             "the artifact changed after it was inspected; inspect it again".into(),
                         )
                     }
-                    Ok(Done::Inspected { .. } | Done::Compiled { .. }) => {
-                        DocumentView::Failed("the inspector answered something else".into())
-                    }
+                    Ok(_) => DocumentView::Failed("the inspector answered something else".into()),
                     Err(ArtifactError::Cancelled) => {
                         entry.documents.retain(|(k, _)| *k != key);
                         return;
@@ -960,6 +1152,10 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
     if let Work::Compile(compile) = &spec.work {
         return compile_listing(&spec, compile, &budget);
     }
+    if let Work::Difference { old, new, .. } = &spec.work {
+        let found = ide_artifacts::picture_difference(old, new, &budget)?;
+        return Ok(Done::Difference(found.map(Arc::new)));
+    }
     let (bytes, metadata) = read(&spec, &spec.path)?;
     budget.check()?;
     // Which provider: chosen by the start of the file, or the one that
@@ -981,8 +1177,10 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 ArtifactError::Unsupported("no installed inspector reads this kind of file".into())
             })?
         }
-        Work::Compile(_) => unreachable!("compiled above"),
-        Work::Document { provider, .. } | Work::Tool { provider, .. } => {
+        Work::Compile(_) | Work::Difference { .. } => unreachable!("done above"),
+        Work::Document { provider, .. }
+        | Work::Tool { provider, .. }
+        | Work::Picture { provider, .. } => {
             let found = spec.registry.get(provider).cloned().ok_or_else(|| {
                 ArtifactError::Unsupported(
                     "the inspector that read this artifact is no longer installed".into(),
@@ -1008,7 +1206,25 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
     let mut input = ArtifactInput::new(spec.name.clone(), bytes);
     input.companions = companions;
     match spec.work {
-        Work::Compile(_) => unreachable!("compiled above"),
+        Work::Compile(_) | Work::Difference { .. } => unreachable!("done above"),
+        Work::Picture {
+            request,
+            content: expected,
+            ..
+        } => {
+            if content != expected {
+                return Ok(Done::Changed);
+            }
+            spec.calls.fetch_add(1, Ordering::AcqRel);
+            let picture = guarded(provider.label(), || {
+                provider.picture(&input, &request, &budget)
+            })?;
+            budget.check()?;
+            picture
+                .check(&request)
+                .map_err(|e| provider_error(provider.label(), e))?;
+            Ok(Done::Picture(Arc::new(picture)))
+        }
         Work::Inspect => {
             let key = (id.clone(), content);
             let cached = lock(&spec.cache)
@@ -1529,8 +1745,11 @@ impl Ide {
         .map_err(|e| crate::access::reason(&e))?;
         let parts = self.parts(Instant::now());
         let (mut cx, artifacts) = (parts.cx, parts.artifacts);
+        let shown = path.clone();
         let id = artifacts.open(&mut cx, root, path)?;
-        if artifacts.entry(id).is_some_and(ArtifactEntry::busy) {
+        // An image opens at once, like a text.
+        let quiet = self.opens_as_picture(&shown);
+        if !quiet && self.artifacts.entry(id).is_some_and(ArtifactEntry::busy) {
             self.notify_artifact(id);
         }
         Ok(id)
@@ -1653,6 +1872,50 @@ impl Ide {
         let parts = self.parts(Instant::now());
         let (mut cx, artifacts) = (parts.cx, parts.artifacts);
         artifacts.open_document(&mut cx, id, key, tool)
+    }
+
+    /// Draw picture `index` of an inspected artifact in the background, at
+    /// most `max_side` pixels wide and high; read it with
+    /// [`ArtifactEntry::picture`]. It takes the place of the one before.
+    pub fn open_artifact_picture(
+        &mut self,
+        id: ArtifactId,
+        index: usize,
+        max_side: u32,
+    ) -> Result<(), String> {
+        let path = self
+            .artifacts
+            .entry(id)
+            .map(|e| e.path.clone())
+            .ok_or("no such artifact")?;
+        self.check(
+            &crate::access::user(),
+            crate::access::Request::new(INSPECT_ACCESS).at(&path),
+        )
+        .map_err(|e| crate::access::reason(&e))?;
+        let parts = self.parts(Instant::now());
+        let (mut cx, artifacts) = (parts.cx, parts.artifacts);
+        artifacts.open_picture(&mut cx, id, index, max_side)
+    }
+
+    /// Nobody looks at the picture of `id` any more: free its pixels. The
+    /// inspection stays.
+    pub fn release_artifact_picture(&mut self, id: ArtifactId) {
+        let parts = self.parts(Instant::now());
+        parts.artifacts.release_picture(id);
+    }
+
+    /// Compare the pictures of two artifacts, both drawn, in the
+    /// background; read the answer with [`ArtifactEntry::difference`] of
+    /// `new`.
+    pub fn compare_artifact_pictures(
+        &mut self,
+        old: ArtifactId,
+        new: ArtifactId,
+    ) -> Result<(), String> {
+        let parts = self.parts(Instant::now());
+        let (mut cx, artifacts) = (parts.cx, parts.artifacts);
+        artifacts.compare_pictures(&mut cx, old, new)
     }
 
     /// The program and environment for `request`, or why it cannot run.

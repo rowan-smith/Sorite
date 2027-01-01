@@ -1383,3 +1383,26 @@ fn a_saved_execution_plan_is_inspected_by_the_sql_module() {
         Some("sorite.sql/plan")
     );
 }
+
+/// Until 2027-01-01 a session began with the inspectors of every bundled
+/// module, also of those that were off in the settings, until the first
+/// change of any extension.
+#[test]
+fn what_is_off_in_the_settings_has_no_inspectors_from_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let session = || Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    let listed = |ide: &Ide, module: &str| {
+        let providers = ide.artifact_providers();
+        providers.iter().any(|(id, _)| id.starts_with(module))
+    };
+    let mut ide = session();
+    assert!(listed(&ide, "sorite.java/"));
+    // Off until it is switched on.
+    assert!(!listed(&ide, "sorite.image-inspector/"));
+    ide.set_extension_enabled("sorite.java", false).unwrap();
+    assert!(!listed(&ide, "sorite.java/"));
+    drop(ide);
+    let ide = session();
+    assert!(!listed(&ide, "sorite.java/") && listed(&ide, "sorite.csharp/"));
+}

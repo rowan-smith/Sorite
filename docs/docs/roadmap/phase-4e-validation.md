@@ -1423,3 +1423,78 @@ Session 68. One question: who besides Git answers for a rule file that is not wr
 - A file that a template takes back in, and that was hidden before, is not named.
 - A tested path that matches several rules names the one that decides, not those it overrules.
 - The frozen WebView does not have the dialogs.
+
+## P4E-037: Image Inspector {#p4e-037}
+
+2027-01-01. New bundled extension `sorite.image-inspector`, off until switched on. PNG, BMP, icons and SVG are drawn. JPEG, GIF and WebP say what they are, but are not drawn: that needs a library, which is the owner's decision.
+
+### In short {#p4e-037-summary}
+
+- **An image opens as a picture** in a tab, with its size, colours, transparency, density, animation and metadata. Zoom, move, change what lies under the clear parts, read a pixel. [Guide](../guides/image-inspector.md).
+- **Two images are compared**: what differs in their facts, both pictures side by side, and which pixels differ.
+- **Places and persons are not shown unasked.** The place a photo was taken, its author and serial numbers are counted, and listed only when that part is opened. Copying the details leaves them out.
+
+### What was asked and what shows it {#p4e-037-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Size, format, bytes, transparency, EXIF and colour profile | `a_photo_says_what_it_is_and_keeps_where_it_was_taken_apart`, `a_png_has_its_texts_and_its_pixels`, `webp_has_its_size_kind_and_metadata`, `bitmaps_and_icons_are_drawn` |
+| Animations: number of frames, time, repeats | `animations_say_their_frames_time_and_repeats` |
+| Correct pixels | `every_kind_of_png_is_drawn_as_the_png_crate_reads_it` (360 random files), `made_smaller_each_pixel_is_the_mean_of_those_it_stands_for`, and [the comparison below](#p4e-037-pillow) |
+| Zoom, grounds, copying the facts | `zoom_goes_in_steps_and_fits`, `a_picture_cannot_be_moved_out_of_sight`, `what_is_seen_is_said` |
+| Compared side by side, pixels and facts | `two_pictures_are_compared_pixel_by_pixel`, `a_group_stands_for_what_is_in_it`, `an_image_opens_as_a_picture_and_is_compared` |
+| Limits on pixels, memory, time and metadata | `a_small_file_cannot_claim_much_memory_or_time` |
+| Damaged and cut files | `damaged_files_are_said_to_be_and_end_nothing` |
+| SVG without scripts, other files or addresses | `an_svg_file_is_checked_before_it_is_drawn` |
+| No pixels kept when nobody looks, none of an older content | `pixels_are_kept_only_while_someone_looks`, `a_changed_file_shows_no_pixels_of_another` |
+| Off leaves nothing | `an_image_opens_as_a_picture_while_the_extension_is_on` |
+
+Not done: a preview of an animation's frames, writing a copy without the private metadata, and going from an image to the code that uses it. The first needs the library, the second is export, which the package names without saying what it should write, and no provider answers the third.
+
+### Against another reader {#p4e-037-pillow}
+
+`tests/compare.py` makes random images with Pillow: PNG of every colour type and depth, interlaced and not, and BMP. Sorite's reader gave the same value for every channel of every pixel of all 680.
+
+### Cost {#p4e-037-cost}
+
+Linux virtual machine. Release build of the reader alone:
+
+| File | Facts | Drawing | Comparing the pixels |
+|---|---|---|---|
+| PNG, 256 by 256 | 0.13 ms | 1.0 ms | 0.2 ms |
+| PNG, 6000 by 4000, 35 MiB | 2.5 ms | 691 ms, made half as large | 17 ms |
+
+The program that did this for the large file took at most 72 MiB, with the file itself. In a development build the same drawing takes 6.3 s, which is not far from the 10 s that one call may take. It runs away from the window and ends when the tab is closed. A tab on screen keeps its pixels, at most 32 MiB for each picture, and lets go of them when it is no longer in front.
+
+Off, there is no command, no reader and no work. On, nothing runs until an image is opened.
+
+### Found on the way {#p4e-037-found}
+
+- **Extensions that were off had their inspectors back after a restart.** A session began with the inspectors of every bundled extension, until something about any extension changed. With Java switched off, a JAR was still read by the Java extension's inspector. It has been so since inspectors follow their extensions (EM-008). The tests of inspected files caught it, because an extension that is off by default was suddenly active. Now they follow the settings from the start (`what_is_off_in_the_settings_has_no_inspectors_from_the_start`).
+- **Two window tests did not wait for the file they had opened**, which is read in the background: `bookmarks_are_named_followed_and_listed` failed once on a busy machine, and the other had the same two lines. They now wait until the document is there. The checks are unchanged.
+
+### Sorite's own CLI {#p4e-037-cli}
+
+Session 69. One question: what else follows an extension that is off only after a change, and not from the start? Four searches, 0.8 s, 2 KiB, no language server. It showed that the tools of switched-off extensions are let go of from the start as well, through the version control providers, and that the inspectors have one caller, which was the fault. What was in the way: a search of an agent leaves out files over 256 KiB. That was `session.rs`, the very file where a session starts. The answer says that one file was not searched, but not which. I had to read that one without Sorite.
+
+### Decided on the way {#p4e-037-decided}
+
+- **An image is an inspected file**, like a JAR or a program. Opening, limits, cancelling, comparing, the tab and the filter are those that exist. The inspector contract is 1.1: an inspection can list pictures, and a provider can draw one.
+- **Pixels are not stored with the inspection.** They are large, so they are made for the size that is asked for and dropped when nobody looks.
+- **Own readers for PNG, BMP and icons, none for JPEG, GIF and WebP.** The first are simple formats over a library that Sorite has (`flate2`). The others are not, and a reader of our own would be a risk without a gain.
+- **An SVG stays text.** People edit it. It is drawn by the code that draws icons, which refuses scripts, other files and addresses.
+- **Nothing is turned or recoloured.** The picture is what is stored. The metadata say how a photo should be turned, and name its colour profile.
+
+### Questions for the owner {#p4e-037-owner}
+
+1. On or off by default. The package proposes on. It then opens images as pictures, which is a visible change; it costs nothing until then.
+2. The library for JPEG, GIF and WebP. Asked on its own card.
+3. Metadata: is it right that places and persons are only counted until they are opened?
+4. Comparing: are facts, side by side and the marked difference enough? An overlay with a slider is not there.
+
+### Limits {#p4e-037-limits}
+
+- An SVG is drawn only when it uses what an icon pack may use, up to 64 KiB.
+- Two pictures of different sizes are not compared by their pixels.
+- Images outside the open folders are not opened.
+- The frozen WebView does not draw pictures.

@@ -98,14 +98,8 @@ impl Ide {
         }
     }
 
-    /// Everything listed or registered from extensions changed: rebuild and
-    /// tell frontends.
-    pub(crate) fn extensions_changed(&mut self) {
-        let started = Instant::now();
-        self.rebuild_contributions();
-        // Inspectors and listing providers of disabled modules go, and
-        // ecosystems no remaining language uses stop being probed
-        // (EM-008).
+    /// Inspectors and listing providers of disabled modules go (EM-008).
+    pub(crate) fn artifacts_follow_extensions(&mut self) {
         let disabled: BTreeSet<String> = self
             .extensions
             .records()
@@ -114,6 +108,14 @@ impl Ide {
             .map(|r| r.id.clone())
             .collect();
         self.artifacts.set_disabled_modules(disabled);
+    }
+
+    /// Everything listed or registered from extensions changed: rebuild and
+    /// tell frontends.
+    pub(crate) fn extensions_changed(&mut self) {
+        let started = Instant::now();
+        self.rebuild_contributions();
+        self.artifacts_follow_extensions();
         // Version control providers of extensions that are off go, and
         // those of enabled ones come back (EM-009).
         self.vcs_bind_providers();
@@ -132,6 +134,7 @@ impl Ide {
         self.scratchpads_sync();
         self.clipboard_history_sync();
         self.ignore_files_sync();
+        self.image_files_sync();
         self.tables_sync();
         self.bookmarks_sync();
         self.toolchains_deactivate_unowned();

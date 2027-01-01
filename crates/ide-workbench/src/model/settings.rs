@@ -348,19 +348,21 @@ pub fn catalogued(ide: &Ide) -> impl Iterator<Item = &'static SettingDescriptor>
         .filter(|d| !d.secret && !OWN_FIELDS.contains(&d.key.as_str()))
 }
 
+/// `45,730`.
+pub(super) fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// "1,200 of 50,000 tokens" or "1,200 tokens (no limit)".
 pub fn spend_text(spent: u64, limit: Option<u64>) -> String {
-    fn grouped(n: u64) -> String {
-        let digits = n.to_string();
-        let mut out = String::new();
-        for (i, c) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                out.push(',');
-            }
-            out.push(c);
-        }
-        out
-    }
     match limit {
         Some(limit) => format!("{} of {} tokens", grouped(spent), grouped(limit)),
         None => format!("{} tokens (no limit)", grouped(spent)),

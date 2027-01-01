@@ -1401,6 +1401,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.dependency-version-lens",
     "sorite.clipboard-history",
     "sorite.gitignore",
+    "sorite.image-inspector",
     "sorite.colour-preview",
     "sorite.literal-hints",
     "sorite.unicode-inspector",

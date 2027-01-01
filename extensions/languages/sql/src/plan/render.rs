@@ -386,6 +386,7 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
             anchors: Vec::new(),
             ranges: Vec::new(),
             truncated,
+            pictures: Vec::new(),
         },
         documents,
     }

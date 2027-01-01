@@ -1,0 +1,20 @@
+[package]
+name = "ide-images"
+description = "Image Inspector (P4E-037): what an image file says of itself, and its pixels where this build draws the format. Functions over bytes that are given; nothing is opened, written or sent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-artifacts.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+# Writes and reads the PNG files of the tests; already in the tree.
+png = "0.18"
+
+[lints]
+workspace = true

@@ -34,6 +34,8 @@ pub struct Page {
     pub notice: Option<String>,
     /// A comparison with another artifact: its name and the result.
     pub comparison: Option<(String, Result<Comparison, String>)>,
+    /// How its picture is shown, for an image.
+    pub look: super::images::Look,
 }
 
 /// Where following a line leads.
@@ -72,6 +74,8 @@ impl Pages {
     /// is chosen.
     pub fn settle(&mut self, ide: &mut Ide, id: ArtifactId) {
         let first = match ide.artifact(id).and_then(ArtifactEntry::inspection) {
+            // An image shows its picture; its documents wait for a click.
+            Some(inspection) if !inspection.pictures.is_empty() => return,
             Some(inspection) => first_document(inspection),
             None => return,
         };
@@ -184,6 +188,8 @@ pub fn compare(ide: &Ide, page: &mut Page, other: ArtifactId, id: ArtifactId) {
         .artifact(other)
         .map_or_else(|| "another artifact".to_owned(), |e| e.name.clone());
     page.comparison = Some((name, ide.compare_artifacts(other, id)));
+    page.look.against = Some(other);
+    page.look.differences = false;
 }
 
 /// The other inspected artifacts `id` can be compared with: `(id, name)`.

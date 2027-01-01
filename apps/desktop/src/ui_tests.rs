@@ -1678,7 +1678,8 @@ fn bookmarks_are_named_followed_and_listed() {
     ide.set_extension_enabled(core::EXTENSION, true).unwrap();
     frames(&mut h, 2);
     h.state_mut().open_path_for_test(&main);
-    frames(&mut h, 2);
+    // It is read in the background.
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     let doc = h.state().active().unwrap();
     h.state_mut().ide.go_to_line(doc, 3, None);
     h.state_mut().run_command(core::EDIT, &ctx);
@@ -5710,6 +5711,101 @@ fn an_artifact_opens_in_a_read_only_tab_and_its_lines_lead_to_the_source() {
     assert!(h.state().shell.active_tab().is_none());
 }
 
+/// An image opens as a picture from the Project window, is zoomed by keys,
+/// says what it is without saying where it was taken, and is compared with
+/// another one. Its pixels are there only while its tab is in front.
+#[test]
+fn an_image_opens_as_a_picture_and_is_compared() {
+    use ide_core::commands::ids;
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/productivity/image-inspector/tests/fixtures");
+    for name in ["badge.png", "badge-small.png", "photo.jpg"] {
+        fs::copy(from.join(name), f.root.join(name)).unwrap();
+    }
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.image-inspector", true)
+        .unwrap();
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().open_file(&root.join(name));
+        let id = match h.state().shell.active_tab() {
+            Some(TabKey::Artifact(id)) => id,
+            other => panic!("the picture's tab is active: {other:?}"),
+        };
+        wait_until(h, "the picture", |app| {
+            let entry = app.ide.artifact(id).unwrap();
+            entry
+                .inspection()
+                .is_some_and(|i| i.pictures[0].undrawn.is_some())
+                || ide_workbench::model::images::ready(entry, 0).is_some()
+        });
+        frames(h, 3);
+        id
+    };
+    let old = open(&mut h, "badge.png");
+    let name = "Picture of badge.png, 256 by 256 pixels";
+    h.get_by_label(name).click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("100 %  ·  ");
+    h.key_press(egui::Key::Plus);
+    frames(&mut h, 2);
+    h.get_by_label_contains("150 %");
+    h.key_press(egui::Key::Num0);
+    frames(&mut h, 2);
+    h.get_by_label_contains("100 %");
+    // What can name a place is opened, not shown.
+    assert!(h.query_by_label_contains("51.5").is_none());
+    h.get_by_label_contains("Place and person").click();
+    wait_until(&mut h, "the document", |app| {
+        app.ide.artifact(old).unwrap().document("private").is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Show Picture").click();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the picture again", |app| {
+        ide_workbench::model::images::ready(app.ide.artifact(old).unwrap(), 0).is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label(name);
+    h.get_by_label("Copy Details").click();
+    h.step();
+
+    let new = open(&mut h, "badge-small.png");
+    let kept = |h: &Harness<'static, SoriteApp>, id| {
+        h.state().ide.artifact(id).unwrap().picture(0).is_some()
+    };
+    assert!(!kept(&h, old) && kept(&h, new), "only the one in front");
+    assert_eq!(h.state().artifact_tabs.images.len(), 1);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::COMPARE_ARTIFACTS, &ctx);
+    frames(&mut h, 4);
+    h.key_press(egui::Key::Enter);
+    wait_until(&mut h, "the comparison", |app| {
+        let entry = app.ide.artifact(new).unwrap();
+        matches!(
+            entry.difference(old),
+            Some(ide_core::artifacts::DifferenceView::Ready(_))
+        )
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("of 65,536 pixels differ");
+    h.get_by_label(name);
+    h.get_by_label("Picture of badge-small.png, 256 by 256 pixels");
+    h.get_by_label("Differences").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label(name).is_none(), "one picture, marked");
+
+    open(&mut h, "photo.jpg");
+    h.get_by_label("This build does not draw JPEG pictures.");
+    frames(&mut h, 2);
+    assert_eq!(h.state().artifact_tabs.images.len(), 0);
+}
+
 /// Show Compiler Listing… offers the kinds the active file can have, with
 /// a profile where debug and release differ, and is refused, not run, in
 /// a folder that is not trusted.
@@ -7893,7 +7989,8 @@ fn a_text_copied_before_is_pasted_again() {
     let ide = &mut h.state_mut().ide;
     ide.set_extension_enabled(core::EXTENSION, true).unwrap();
     h.state_mut().open_path_for_test(&main);
-    frames(&mut h, 3);
+    // It is read in the background.
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     let doc = h.state().active().unwrap();
     for (anchor, head) in [(0, 5), (6, 12)] {
         let ide = &mut h.state_mut().ide;

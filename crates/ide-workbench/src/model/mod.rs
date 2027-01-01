@@ -57,6 +57,7 @@ pub mod history_context;
 pub mod http_requests;
 pub mod icons;
 pub mod ignore_files;
+pub mod images;
 pub mod keymap;
 pub mod layouts;
 pub mod line_change;

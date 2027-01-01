@@ -9,7 +9,7 @@
 //! provider needs one, are supervised by the host.
 //!
 //! The [`Registry`] admits providers by contract id and version
-//! ([`model::CONTRACT_ID`] 1.0), whatever their origin; the built-in
+//! ([`model::CONTRACT_ID`] 1.1), whatever their origin; the built-in
 //! [`ArchiveProvider`] registers through it like any other. Search and
 //! comparison are pure functions over results.
 
@@ -60,6 +60,17 @@ pub trait ArtifactProvider: Send + Sync + fmt::Debug {
         key: &str,
         budget: &Budget,
     ) -> Result<VirtualDocument, ArtifactError>;
+    /// One picture of the inspection, drawn within the request's size.
+    fn picture(
+        &self,
+        _input: &ArtifactInput,
+        _request: &PictureRequest,
+        _budget: &Budget,
+    ) -> Result<Picture, ArtifactError> {
+        Err(ArtifactError::Unsupported(
+            "this inspector draws no pictures".into(),
+        ))
+    }
 }
 
 /// One search hit.

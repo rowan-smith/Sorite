@@ -147,6 +147,8 @@ pub mod clipboard_history;
 pub mod data_tools;
 #[path = "ignore_files.rs"]
 pub mod ignore_files;
+#[path = "image_files.rs"]
+pub mod image_files;
 #[path = "regex_play.rs"]
 pub mod regex_play;
 #[path = "schedules.rs"]
@@ -291,6 +293,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
     include_str!("../../../extensions/version-control/gitignore/extension.toml"),
+    include_str!("../../../extensions/productivity/image-inspector/extension.toml"),
     include_str!("../../../extensions/productivity/scratchpad/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
@@ -851,6 +854,8 @@ pub struct Ide {
     data_tools: data_tools::DataTools,
     /// Gitignore Generator (P4E-029).
     ignore_files: ignore_files::IgnoreFiles,
+    /// Whether the Image Inspector is on (P4E-037).
+    image_files: bool,
     tables: tables::Tables,
     bookmarks: bookmarks::Bookmarks,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -1215,6 +1220,7 @@ impl Ide {
             schedules: schedules::Schedules::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
+            image_files: false,
             tables: tables::Tables::default(),
             bookmarks: bookmarks::Bookmarks::default(),
             appearance: crate::appearance::Appearance::new(
@@ -1304,6 +1310,8 @@ impl Ide {
         let registering = Instant::now();
         ide.rebuild_contributions();
         ide.extensions.time_activations(registering.elapsed());
+        // What is off in the settings has no inspectors from the start.
+        ide.artifacts_follow_extensions();
         // A Git extension disabled in settings leaves its provider out
         // before anything looks for repositories (EM-009).
         ide.vcs_bind_providers();
@@ -1319,6 +1327,7 @@ impl Ide {
         ide.scratchpads_sync();
         ide.clipboard_history_sync();
         ide.ignore_files_sync();
+        ide.image_files_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();

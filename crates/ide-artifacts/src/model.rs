@@ -11,7 +11,10 @@ use ide_contracts::{AccessClass, ContractVersion, Sensitivity};
 /// The contract every artifact provider implements.
 pub const CONTRACT_ID: &str = "sorite.artifact.provider";
 /// Version of [`crate::ArtifactProvider`] this build implements.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+/// 1.1 added pictures ([`Inspection::pictures`],
+/// [`crate::ArtifactProvider::picture`]); a provider written for 1.0 has
+/// none.
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
 /// The extension part of built-in provider ids (`sorite.artifacts/archive`).
 pub const BUILT_IN_EXTENSION: &str = "sorite.artifacts";
 
@@ -282,6 +285,148 @@ pub struct Inspection {
     pub ranges: Vec<AddressRange>,
     /// A limit was reached: the lists are incomplete.
     pub truncated: bool,
+    /// The pictures in it, for artifacts that are images (1.1).
+    pub pictures: Vec<PictureEntry>,
+}
+
+/// Most pictures of one artifact.
+pub const MAX_PICTURES: usize = 256;
+
+/// A picture that an artifact holds (an image file has one, an icon file
+/// one for each size).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureEntry {
+    pub title: String,
+    /// Its own size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Why it cannot be drawn, when it cannot.
+    pub undrawn: Option<String>,
+}
+
+/// Which picture to draw, and how large the drawing may be at most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureRequest {
+    /// Index in [`Inspection::pictures`].
+    pub index: usize,
+    /// Longest side of the drawing.
+    pub max_side: u32,
+    /// Most pixels of the drawing.
+    pub max_pixels: u64,
+}
+
+impl PictureRequest {
+    /// By which whole number a picture of this size is made smaller to fit.
+    pub fn reduction(&self, width: u32, height: u32) -> u32 {
+        let mut by = 1;
+        while width.div_ceil(by) > self.max_side
+            || height.div_ceil(by) > self.max_side
+            || u64::from(width.div_ceil(by)) * u64::from(height.div_ceil(by)) > self.max_pixels
+        {
+            by += 1;
+        }
+        by
+    }
+}
+
+/// A drawn picture: rows from the top, each pixel red, green, blue and
+/// alpha (not multiplied).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    /// One pixel here stands for this many in each direction (1: none was
+    /// left out).
+    pub reduced: u32,
+    /// Pixels of the image that are fully transparent, and partly.
+    pub transparent: u64,
+    pub partly: u64,
+    /// What to know of the drawing (for example that the file ends early).
+    pub notes: Vec<String>,
+}
+
+impl Picture {
+    /// Refuse a drawing that is not what was asked for.
+    pub fn check(&self, request: &PictureRequest) -> Result<(), ArtifactError> {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        if self.width == 0
+            || self.height == 0
+            || self.width > request.max_side
+            || self.height > request.max_side
+            || pixels > request.max_pixels
+            || self.reduced == 0
+            || self.rgba.len() as u64 != pixels * 4
+        {
+            return Err(ArtifactError::Provider(
+                "the drawing has another size than allowed".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The pixel at `x`, `y`.
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let at = (y as usize * self.width as usize + x as usize) * 4;
+        self.rgba.get(at..at + 4)?.try_into().ok()
+    }
+}
+
+/// How two drawings differ, pixel by pixel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureDifference {
+    pub pixels: u64,
+    pub different: u64,
+    /// The largest difference of one channel, 1 to 255 (0: none).
+    pub largest: u8,
+    /// Where they differ: opaque where a pixel differs, clear elsewhere.
+    pub mask: Arc<Picture>,
+}
+
+/// Compare two drawings of one size; `None` when the sizes differ. What a
+/// fully transparent pixel would have as its colour does not count.
+pub fn picture_difference(
+    old: &Picture,
+    new: &Picture,
+    budget: &Budget,
+) -> Result<Option<PictureDifference>, ArtifactError> {
+    if (old.width, old.height, old.reduced) != (new.width, new.height, new.reduced) {
+        return Ok(None);
+    }
+    let mut mask = vec![0; new.rgba.len()];
+    let (mut different, mut largest) = (0, 0);
+    let row = new.width as usize * 4;
+    let rows = old.rgba.chunks(row).zip(new.rgba.chunks(row));
+    for ((a, b), out) in rows.zip(mask.chunks_mut(row)) {
+        budget.check()?;
+        for ((a, b), out) in a.chunks(4).zip(b.chunks(4)).zip(out.chunks_mut(4)) {
+            if a == b || (a[3] == 0 && b[3] == 0) {
+                continue;
+            }
+            let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+            largest = largest.max(most.unwrap_or_default());
+            different += 1;
+            out.copy_from_slice(&[255; 4]);
+        }
+    }
+    let pixels = u64::from(new.width) * u64::from(new.height);
+    Ok(Some(PictureDifference {
+        pixels,
+        different,
+        largest,
+        mask: Arc::new(Picture {
+            width: new.width,
+            height: new.height,
+            rgba: mask,
+            reduced: new.reduced,
+            transparent: pixels - different,
+            partly: 0,
+            notes: Vec::new(),
+        }),
+    }))
 }
 
 /// Where a line of a virtual document came from.
@@ -369,6 +514,12 @@ impl Inspection {
             return Err(ArtifactError::Provider(
                 "the result's address ranges are too many or empty".into(),
             ));
+        }
+        if self.pictures.len() > MAX_PICTURES {
+            return Err(ArtifactError::Provider(format!(
+                "the result has {} pictures, more than allowed",
+                self.pictures.len()
+            )));
         }
         let items = self.nodes.len() + self.symbols.len() + self.documents.len();
         if items > limits.max_items.saturating_mul(3) || self.summary.len() > limits.max_items {
