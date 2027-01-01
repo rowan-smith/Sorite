@@ -13,6 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::{ContractError, ContractVersion, ExtensionId, QualifiedId};
+use crate::characters::reorders_text;
 
 /// The Services contract.
 pub const SERVICES_CONTRACT: &str = "sorite.services.resources";
@@ -1096,7 +1097,7 @@ pub fn check_fields(
         let lines = matches!(field.kind, RunFieldKind::Lines | RunFieldKind::Files);
         if value
             .chars()
-            .any(|c| reorders(c) || (c.is_control() && !(lines && c == '\n')))
+            .any(|c| reorders_text(c) || (c.is_control() && !(lines && c == '\n')))
         {
             out.push(format!("{title} holds characters that cannot be shown"));
             continue;
@@ -1675,33 +1676,10 @@ pub fn valid_service_local_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
 }
 
-/// Characters that reorder text and could make it read as something else.
-pub fn reorders_text(c: char) -> bool {
-    reorders(c)
-}
-
-/// Characters a reader does not see, or that change how others are shown:
-/// Unicode's `Default_Ignorable_Code_Point` and its format characters
-/// (`Cf`), and the blank ones that are neither.
-pub fn invisible(c: char) -> bool {
-    matches!(c,
-        '\u{ad}' | '\u{34f}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
-        | '\u{890}' | '\u{891}' | '\u{8e2}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
-        | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}'
-        | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
-        | '\u{e0000}'..='\u{e0fff}')
-}
-
-fn reorders(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 fn one_line(text: &str, max: usize) -> bool {
     !text.trim().is_empty()
         && text.chars().count() <= max
-        && !text.chars().any(|c| c.is_control() || reorders(c))
+        && !text.chars().any(|c| c.is_control() || reorders_text(c))
 }
 
 /// One line of plain text of at most `max` characters; `cut` is set when
@@ -1710,7 +1688,7 @@ fn clean(text: &str, max: usize, cut: &mut bool) -> String {
     let mut out = String::with_capacity(text.len().min(max * 4));
     let mut n = 0;
     for c in text.chars() {
-        if c.is_control() || reorders(c) {
+        if c.is_control() || reorders_text(c) {
             *cut = true;
         } else if n == max {
             *cut = true;
@@ -1727,7 +1705,7 @@ fn clean(text: &str, max: usize, cut: &mut bool) -> String {
 fn clean_lines(text: &str, max: usize, cut: &mut bool) -> String {
     let mut out = String::with_capacity(text.len().min(max));
     for c in text.chars() {
-        if (c.is_control() && !matches!(c, '\n' | '\t')) || reorders(c) {
+        if (c.is_control() && !matches!(c, '\n' | '\t')) || reorders_text(c) {
             // A carriage return before a line feed is no loss.
             *cut |= c != '\r';
         } else if out.len() + c.len_utf8() > max {

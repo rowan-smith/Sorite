@@ -1135,6 +1135,7 @@ name = "ide-editor-decorations"
 version = "0.1.0"
 dependencies = [
  "ide-contracts",
+ "ide-text",
 ]
 
 [[package]]
@@ -1475,6 +1476,7 @@ dependencies = [
 name = "ide-text"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
  "ropey",
  "thiserror 2.0.21",
  "unicode-segmentation",

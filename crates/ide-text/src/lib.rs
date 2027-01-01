@@ -28,6 +28,7 @@ mod history;
 mod movement;
 mod position;
 mod selection;
+pub mod unicode;
 
 pub use document::{
     AppliedChange, Document, DocumentError, Edit, LARGE_DOCUMENT_BYTES, LARGE_DOCUMENT_LINES,

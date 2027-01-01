@@ -853,6 +853,48 @@
     ]
   },
   {
+    "default": true,
+    "description": "Characters without a width, control characters, and marks that change the direction of text.",
+    "extension": "sorite.unicode-inspector",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.unicode-inspector\".hidden",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Hidden characters",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Letters of another script in a word, where each looks like one of A to Z.",
+    "extension": "sorite.unicode-inspector",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.unicode-inspector\".letters",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Look-alike letters",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Spaces other than the ordinary one. In Markdown and plain text, spaces that keep words together are left alone.",
+    "extension": "sorite.unicode-inspector",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.unicode-inspector\".spaces",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Unusual spaces",
+    "type": "boolean"
+  },
+  {
     "default": 14,
     "description": "Editor font size in points.",
     "group": "Editor",

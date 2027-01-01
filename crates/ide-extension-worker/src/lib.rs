@@ -83,9 +83,8 @@ pub fn plain(text: &str) -> String {
     let end = text.floor_char_boundary(text.len().min(MAX_WHY));
     let shown = text[..end].chars().map(|c| match c {
         '\n' | '\t' => c,
-        '\u{61c}' | '\u{200e}' | '\u{200f}' => ' ',
-        '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}' => ' ',
-        c if c.is_control() => ' ',
+        '\u{2028}' | '\u{2029}' | '\u{e0000}'..='\u{e007f}' => ' ',
+        c if c.is_control() || ide_contracts::reorders_text(c) => ' ',
         c => c,
     });
     let mut shown: String = shown.collect();

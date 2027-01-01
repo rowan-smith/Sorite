@@ -243,7 +243,8 @@ impl Owner {
                             }
                             ComputedKind::Guide { .. }
                             | ComputedKind::Swatch { .. }
-                            | ComputedKind::Explained { .. } => None,
+                            | ComputedKind::Explained { .. }
+                            | ComputedKind::Suspect { .. } => None,
                         };
                         if let Some(colour) = colour
                             && d.range.start < d.range.end

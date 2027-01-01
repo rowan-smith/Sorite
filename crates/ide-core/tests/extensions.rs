@@ -300,7 +300,8 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.literal-hints",
             "sorite.rainbow-brackets",
             "sorite.rainbow-indents",
-            "sorite.solarized"
+            "sorite.solarized",
+            "sorite.unicode-inspector"
         ]
     );
     assert!(

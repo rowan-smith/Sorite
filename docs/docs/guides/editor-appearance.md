@@ -7,7 +7,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 # Editor appearance extensions
 
-Five bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line, [**Colour Preview**](#colour-preview) (`sorite.colour-preview`) shows the colours a file writes, and [**Literal Hints**](#literal-hints) (`sorite.literal-hints`) says what numbers mean. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+Six bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line, [**Colour Preview**](#colour-preview) (`sorite.colour-preview`) shows the colours a file writes, [**Literal Hints**](#literal-hints) (`sorite.literal-hints`) says what numbers mean, and [**Unicode Inspector**](#unicode-inspector) (`sorite.unicode-inspector`) marks characters that are not what they seem. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
 
 <ThemedImage
   alt="The Appearance page of Settings: colour theme Sorite Dark, icon size, high-contrast icons, the icon packs and the caret style."
@@ -203,4 +203,48 @@ Click a hint, or put the caret on any whole number or on a date with a time and 
 
 :::note[Known limits]
 Times are shown in UTC, not in your own time zone. A name that could mean two things has no hint: `timestamp` without a unit, `time_ms`, `size`, `bytes_per_second`, `kb`. The second part of a call is not read, as in `setTimeout(run, 90000)`, and neither are numbers in lists, numbers with a point and those in a longer calculation. A status that is not registered has no hint. A screen reader does not read the hints in the text; Explain Number has names for everything. The WebView workbench shows no hints.
+:::
+
+## Unicode Inspector {#unicode-inspector}
+
+Some characters cannot be seen, and some look like others. In code either can hide what a line does. The editor marks them where they stand.
+
+<ThemedImage
+  alt="A Rust file with marked characters: NBSP in a comment, ZWSP after a name, RLO and LRI in a comment that reorders its text, and a letter that is marked as not being an a."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/characters-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/characters-dark.png'),
+  }}
+/>
+
+| Marked | Examples | How |
+|---|---|---|
+| Hidden characters | no width (`ZWSP`), control characters (`ESC`), marks that change the direction of text (`RLO`) | its abbreviation, before it |
+| Unusual spaces | `NBSP`, an ideographic space after code | its abbreviation, before it |
+| Look-alike letters | a Cyrillic `а` in `admin` | `≠ a`, after it |
+
+Ordinary writing is left alone: words of any one language, accents, quotation marks and dashes, emoji made of several characters, the joiners of Persian and Hindi, and direction marks beside Hebrew or Arabic. In Markdown and plain text, spaces that keep words together are ordinary too.
+
+### Inspect Characters {#inspect-characters}
+
+Click a mark, or put the caret at any character, or select some, and choose **Inspect Characters** from the editor's menu or the command palette. For each character you see its number, name, category and script, and how the file's language writes it.
+
+<ThemedImage
+  alt="Inspect Characters on a Cyrillic letter in the word admin: its name, a warning that it looks like a, buttons to replace it or to write it by its number, and the list of the file's other places."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/characters-inspect-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/characters-inspect-dark.png'),
+  }}
+/>
+
+- **Changes** are offered, never made by themselves: remove the character, replace it, or write it by its number. Each is one step to undo. Writing it by its number is right inside a text in quotes.
+- **Use composed characters (NFC)** appears when the selection has letters and their accents as separate characters, which looks the same but does not compare as equal.
+- **In this file** lists every such place, whatever the settings leave unmarked. Choose one to go there.
+
+### Settings {#unicode-inspector-settings}
+
+**Hidden characters**, **Unusual spaces** and **Look-alike letters** are each on at first, and each can be turned off on its own, per workspace and per language too.
+
+:::note[Known limits]
+Look-alikes are letters in a word with letters from A to Z, and the Greek question mark that looks like a semicolon. A word written in another script altogether is not marked, even if it could be read as an English one, and neither are dashes and quotation marks. Sorite opens files in UTF-8 only; for any other it says where the first wrong byte is. A screen reader does not read the marks in the text; Inspect Characters has names for everything. The WebView workbench shows no marks. The facts are those of Unicode 17.0.
 :::

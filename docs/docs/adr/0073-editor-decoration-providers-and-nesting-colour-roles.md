@@ -148,3 +148,11 @@ P4E-040 (Literal Hints) adds one more kind to version 2.
 - **No free text in version 2.** A kind stays small, comparable and copyable, and a provider cannot put words of its own into the code. Free text belongs to a note of version 3, after the line.
 - **The name decides.** A provider may not conclude a unit from the size of a number. Where the name leaves it open, nothing is drawn and the person can ask.
 - **Times are UTC.** The time zone of the machine needs a library or calls of the operating system that Sorite does not use; neither was added for this.
+
+## Characters that are not what they seem (2027-01-01) {#suspect}
+
+P4E-050 (Unicode Inspector) adds `ComputedKind::Suspect { character, concern }` to version 2: one character, and what may be wrong with it.
+
+- **One list of hidden characters.** `characters` in the contracts crate says which characters are invisible and which reorder text. Five crates had lists of their own, and they differed; they ask this one now.
+- **Facts from Unicode, no new dependency.** Names, scripts, look-alikes and composed forms come from a table of 441 KiB in `ide-text`, made from Unicode's files by `tools/unicode/tables.py`. An answer reads it where it lies; nothing is unpacked.
+- **Never a letter only because it is not ASCII.** A look-alike is marked only in a word that also has ASCII letters, and only if every other letter of the word looks like one too.

@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Only `characters`: which characters are hidden, and what may be wrong.
+ide-contracts.workspace = true
 ropey.workspace = true
 unicode-segmentation.workspace = true
 thiserror.workspace = true

@@ -73,6 +73,6 @@ pub use service::{
     ServiceConnectionKind, ServiceFacet, ServiceFacetValue, ServiceFileKind, ServiceFilter,
     ServiceKindDescriptor, ServiceMetric, ServiceProgram, ServiceResourceKind, ServiceRunField,
     ServiceRunType, ServiceSignIns, ServiceStream, ServiceTool, Status, TerminalPlan, Tone,
-    bound_nodes, check_fields, invisible, reorders_text, service_line, valid_service_local_id,
+    bound_nodes, check_fields, service_line, valid_service_local_id,
 };
 pub use version::{ContractVersion, Origin, ProviderHeader, VersionRange};

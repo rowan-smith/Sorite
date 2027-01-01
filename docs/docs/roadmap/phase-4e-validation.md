@@ -416,6 +416,10 @@ On or off from the start: the package proposed on. It is off for now, as the oth
 - The frozen WebView shows no samples.
 - Start time, memory and program size with this one extension were not measured apart.
 
+### CI {#p4e-027-ci}
+
+Push run [53122311289](https://github.com/rowan-smith/Sorite/actions/runs/53122311289) on `2974540b`: every job that ran passed. "Extension host (macOS)" got no machine and did not run, so the run counts as failed. It ran and passed in the next push run, on `d2f05824`.
+
 ## P4E-040: Literal Hints {#p4e-040}
 
 2027-01-01. Done, off by default under the same rule as Error Lens until the owner decides.
@@ -471,3 +475,65 @@ On or off from the start: the package proposed no default for it. The answer for
 - Status numbers that are not registered have no hint; an application's own are not known.
 - A screen reader does not read the hints in the text. Explain Number has names for everything.
 - The frozen WebView shows no hints.
+
+## P4E-050: Unicode Inspector {#p4e-050}
+
+2027-01-01. Done, off by default until the owner decides.
+
+### In short {#p4e-050-summary}
+
+- **Characters that cannot be seen, or that look like others, are marked where they stand.** [Guide](../guides/editor-appearance.md#unicode-inspector).
+- **Inspect Characters** says what any character is, lists the file's other places and offers changes, each one step to undo.
+- **Ordinary writing is left alone**, in any language: a letter is never marked only because it is not ASCII.
+- **One list of hidden characters for all of Sorite.** Five crates had lists of their own, and they differed: the Arabic letter mark, which reorders text, passed in extension manifests and in notes at the end of a line. It no longer does.
+- **No process, no server, no new dependency.** The facts are a table of 441 KiB made from Unicode 17.0's own files ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#suspect)).
+
+### What was asked and what shows it {#p4e-050-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Code point, name, category, script, escape | `characters_have_their_names`, `categories_and_scripts`, `a_character_says_what_it_is`, `escapes_follow_the_language` |
+| No width, direction, unusual spaces, control characters | `what_cannot_be_seen_is_found`, with a "Trojan Source" comment |
+| Look-alike letters, with the version of the data | `letters_of_another_script_in_an_ascii_word` |
+| Right use told from suspicious use | `ordinary_writing_is_left_alone`: Russian, Persian, Hindi, Hebrew, Japanese, accents, emoji of several characters, a keycap, a flag |
+| Normal form | `text_is_composed_as_unicode_says`; once by hand, all cases of Unicode's `NormalizationTest` 17.0 (`all_of_unicodes_cases`) |
+| Whole graphemes | `marks_and_emoji_stay_whole` |
+| Changes with a check and undo | `changes_are_made_and_undone`, `a_selection_can_be_composed` |
+| The file's list, bounded, and the byte order mark | `the_files_places_are_listed_and_bounded` |
+| Settings by kind, edits seen at once, every kind of file | `each_kind_can_be_turned_off_and_edits_show_at_once`, `every_kind_of_file_is_read` |
+| Dead while off | `off_nothing_of_it_is_left` |
+| Very long lines | `a_line_has_a_bounded_number_of_marks` |
+| Mouse, keyboard alone, and the command while off | `a_marked_character_opens_the_inspector`, in the real window |
+
+### Cost {#p4e-050-cost}
+
+Optimised build, Linux, one machine. The window drawn in the test harness, 2,000 lines, 400 frames each, two rounds. "Marked" has two marks on every line:
+
+| Median of a frame | Off | On |
+|---|---|---|
+| Ordinary file, nothing moves | 8.99 and 8.87 ms | 8.47 and 8.33 ms |
+| Ordinary file, scrolling | 9.53 and 9.45 ms | 9.24 and 8.99 ms |
+| Marked file, nothing moves | 10.05 and 10.12 ms | 10.29 and 10.26 ms |
+| Marked file, scrolling | 11.21 and 11.04 ms | 11.02 and 11.01 ms |
+
+An ordinary file shows no cost. That it was even 0.3 to 0.5 ms faster with the extension on is not explained and is not claimed as a gain. A screen full of marks costs up to 0.2 ms.
+
+In a file of 50,000 lines, an edit and the 60 lines of the screen take 0.06 ms in an ordinary file and 0.12 ms with two marks on each line. After a jump to the middle of the marked file the marks appear after 13 ms of reading. The program grows by the table, 441 KiB.
+
+### Sorite's own CLI {#p4e-050-cli}
+
+Session 55 was for this package; it is [recorded with Literal Hints](#p4e-040-cli). It found the five lists.
+
+### Question for the owner {#p4e-050-owner}
+
+On or off from the start. The package proposed on, and here that is the recommendation: it draws nothing in an ordinary file, and it is of use exactly when nobody thought of turning it on.
+
+### Limits {#p4e-050-limits}
+
+- Sorite opens files in UTF-8 only. For any other file it says where the first wrong byte is; the bytes themselves are not shown.
+- A word written in another script altogether is not marked, even where it could be read as an English one.
+- Dashes, quotation marks and other signs that look like ASCII ones are not marked, except the Greek question mark. Inspect Characters says what they are.
+- The places are in the inspector and not in the Problems window.
+- **Write as** is right inside a text in quotes only; the inspector does not check where the character stands.
+- A screen reader does not read the marks in the text. Inspect Characters has names for everything.
+- The frozen WebView shows no marks.

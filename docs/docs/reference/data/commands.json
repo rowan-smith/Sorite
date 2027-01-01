@@ -872,6 +872,16 @@
   },
   {
     "category": "Edit",
+    "id": "editor.inspectCharacters",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Inspect Characters",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
     "id": "editor.moveLineDown",
     "shortcut": {
       "macos": "⌥↓",

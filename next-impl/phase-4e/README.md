@@ -144,7 +144,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 049: Sorite Coverage Lens, `sorite.coverage-lens` (`049-coverage-lens.md`; P1; depends: P4E-001; P4-024/023; ADR 0073; P4E-014 shared coverage comparison)
-- 050: Sorite Unicode Inspector, `sorite.unicode-inspector` (`050-unicode-inspector.md`; P1; depends: P4E-001; P4-023; P4-016; ADR 0073; P4E-007 optional)
 - 051: Sorite Smart Paste, `sorite.smart-paste` (`051-smart-paste.md`; P2; depends: P4E-001; P4-023/013; native clipboard; optional P4E-007/043)
 - 052: Sorite Rainbow CSV, `sorite.rainbow-csv` (`052-rainbow-csv.md`; P2; depends: P4E-001; P4-023; ADR 0073; P4E-007 CSV parsing contract)
 - 053: Sorite Network Detective, `sorite.network-detective` (`053-network-detective.md`; P1; depends: P4E-001; DS Stage A; P4E-042; ADR 0091; existing HTTP client and process supervision)
@@ -187,7 +186,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 Numbers record the order ideas arrived. **The execution order is the one of P4E-001** (/docs/docs/roadmap/phase-4e-validation.md#p4e-001-order, with what each package needs and which shared addition it builds first):
 
 1. Foundations: 072
-2. Small editor tools, after one shared addition to decorations: 050, 033, 035, 034, 041, 032
+2. Small editor tools, after one shared addition to decorations: 033, 035, 034, 041, 032
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037, 038
 4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010

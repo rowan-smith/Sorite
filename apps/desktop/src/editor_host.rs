@@ -20,6 +20,7 @@ use eframe::egui::{
     self, Align2, Event, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
     text::LayoutJob,
 };
+use ide_core::contracts::characters::{Concern, label};
 use ide_core::contracts::decorations::{
     ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, SwatchPlace, Tone,
 };
@@ -402,6 +403,8 @@ pub struct EditorOutput {
     pub colour_at: Option<(usize, Pos2)>,
     /// The hint of a number was clicked: where the number starts.
     pub number_at: Option<(usize, Pos2)>,
+    /// The mark of a character was clicked: where the character is.
+    pub character_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -899,6 +902,26 @@ impl Source for AppSource<'_> {
                             caret_before: true,
                             underline: false,
                             background: Some(tint(weak, 0.18)), // not a size: a tint
+                            swatch: None,
+                        });
+                    }
+                }
+                // A character that is not what it seems: what it is, before
+                // it, or after a letter which letter it is not.
+                DecorationKind::Computed(ComputedKind::Suspect { character, concern }) => {
+                    if bytes.start >= range.start && bytes.end <= range.end {
+                        let (text, after) = suspect_mark(character, concern);
+                        let colour = rgba(match concern {
+                            Concern::Space => theme.gutter_foreground,
+                            _ => theme.warning,
+                        });
+                        out.inlays.push(Inlay {
+                            at: if after { bytes.end } else { bytes.start },
+                            text,
+                            color: colour,
+                            caret_before: after,
+                            underline: false,
+                            background: Some(tint(colour, 0.18)), // not a size: a tint
                             swatch: None,
                         });
                     }
@@ -1724,6 +1747,12 @@ pub fn show(
                 .and_then(|pos| at_char(ide, id, pos))
             {
                 output.number_at = Some((at, p));
+            } else if let Some(at) = (x >= view.gutter_width())
+                .then(|| suspect_at(&mut view, shared, &src!(), x, y))
+                .flatten()
+                .and_then(|pos| at_char(ide, id, pos))
+            {
+                output.character_at = Some((at, p));
             } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
                 output.colour_at = Some((at, p));
             } else if let Some(at) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
@@ -2886,6 +2915,50 @@ fn swatch_at(
             && (top..top + h).contains(&y)
         {
             return Some(pos);
+        }
+    }
+    None
+}
+
+/// Begin and end text whose direction is its own; nothing is drawn for them.
+const APART: char = '\u{2066}';
+const TOGETHER: char = '\u{2069}';
+
+/// The mark of a character that is not what it seems, and whether it stands
+/// after the character. Before it is the only place that the character
+/// itself cannot reorder.
+fn suspect_mark(character: char, concern: Concern) -> (String, bool) {
+    match concern {
+        Concern::LookAlike(ascii) => (format!(" \u{2260} {ascii} "), true),
+        // Apart from the direction of the text around it, which would turn
+        // `LRI` into `IRL`.
+        _ => (format!("{APART} {} {TOGETHER}", label(character)), false),
+    }
+}
+
+/// The character whose mark is under the pointer.
+fn suspect_at(
+    view: &mut View,
+    shared: &mut Shared,
+    src: &AppSource<'_>,
+    x: f32,
+    y: f32,
+) -> Option<ide_editor_view::Pos> {
+    let line = view.line_at(y)?;
+    for (bytes, kind) in src.line_decorations(line).iter() {
+        let DecorationKind::Computed(ComputedKind::Suspect { character, concern }) = kind else {
+            continue;
+        };
+        let (text, after) = suspect_mark(*character, *concern);
+        let beside = if after { bytes.end } else { bytes.start };
+        let beside = ide_editor_view::Pos::new(line, beside);
+        if let Some((at, top, h)) = view.point_of(shared, src, beside) {
+            let drawn = text.chars().filter(|c| !matches!(*c, APART | TOGETHER));
+            let wide = drawn.count() as f32 * shared.char_w;
+            let start = if after { at } else { at - wide };
+            if (start..start + wide).contains(&x) && (top..top + h).contains(&y) {
+                return Some(ide_editor_view::Pos::new(line, bytes.start));
+            }
         }
     }
     None

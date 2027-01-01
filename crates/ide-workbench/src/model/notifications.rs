@@ -290,7 +290,7 @@ pub fn plain_line(text: &str, max: usize) -> String {
             '\n' | '\r' => Some(' '),
             // Bidirectional overrides and isolates could reorder what the
             // row shows; other controls have no glyph.
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => None,
+            c if ide_core::contracts::reorders_text(c) => None,
             c if c.is_control() => None,
             c => Some(c),
         })

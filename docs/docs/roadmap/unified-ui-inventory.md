@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 387 working, 0 partial, 0 missing.
+Totals: 388 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -89,6 +89,7 @@ Totals: 387 working, 0 partial, 0 missing.
 | Delete Line | `editor.deleteLine` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Duplicate Line | `editor.duplicateLine` | palette, application menu, key | page command (palette) | working | Editor: keys and context menu | NF-013 |
 | Explain Number | `editor.explainNumber` | palette, click on a number's hint, editor context menu | none (native shell only) | working | Editor: a popup at the number | P4E-040 |
+| Inspect Characters | `editor.inspectCharacters` | palette, click on a marked character, editor context menu | none (native shell only) | working | Editor: a popup at the character | P4E-050 |
 | Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Surround With Template… | `editor.surroundWith` | palette, application menu, editor context menu | page command (palette) | working | Editor: context menu and keys | NF-013 |

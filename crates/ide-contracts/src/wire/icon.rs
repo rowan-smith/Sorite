@@ -92,17 +92,11 @@ pub(crate) fn check_badge(badge: &str) -> Result<(), String> {
     }
     if badge
         .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || is_invisible(c))
+        .any(|c| c.is_whitespace() || c.is_control() || crate::characters::invisible(c))
     {
         return Err("an icon badge has no spaces, control or invisible characters".into());
     }
     Ok(())
-}
-
-/// Format characters that draw nothing or reorder text (zero-width,
-/// bidirectional controls, byte order mark).
-fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{00AD}')
 }
 
 #[cfg(test)]

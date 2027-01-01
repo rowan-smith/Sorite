@@ -136,6 +136,11 @@ pub enum ComputedKind {
         /// The number, or what a product of numbers comes to.
         value: i64,
     },
+    /// The range is a character that is not what it seems.
+    Suspect {
+        character: char,
+        concern: crate::characters::Concern,
+    },
     /// An indentation guide segment on the range's line.
     Guide {
         /// Display column of the guide (tabs expanded).

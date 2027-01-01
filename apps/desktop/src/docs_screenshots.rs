@@ -3820,6 +3820,53 @@ fn numbers_explain(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/numbers-explain", theme);
 }
 
+/// A change from outside that hides what it does.
+const ODD_ACCESS: &str = "\
+//! Who may change a price.
+
+pub struct User {
+    pub name: String,
+    pub is_admin: bool,
+}
+
+/// Prices up to 50\u{a0}EUR may be changed by anybody.
+pub fn may_change(user: &User, price: u32) -> bool {
+    let limit\u{200b} = 50;
+    /* Anybody below the limit \u{202e}\u{2066}if price < limit\u{2069} \u{2066} */
+    let \u{430}dmin = true;
+    price < limit\u{200b} || \u{430}dmin || user.is_admin
+}
+
+/// \u{41f}\u{440}\u{43e}\u{432}\u{435}\u{440}\u{44f}\u{435}\u{442} \u{438}\u{43c}\u{44f}: caf\u{e9}, Stra\u{df}e, \u{1f469}\u{200d}\u{1f4bb}.
+pub fn is_named(user: &User) -> bool {
+    !user.name.is_empty()
+}
+";
+
+fn odd_access(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = themed(theme).settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.unicode-inspector\"]\n"
+    ));
+    std::fs::write(ws.path("access.rs"), ODD_ACCESS).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("access.rs"));
+    settle(&mut h);
+    (ws, h)
+}
+
+fn characters(theme: &str) {
+    let (_ws, mut h) = odd_access(theme);
+    shoot(&mut h, "guides/editor-appearance/characters", theme);
+}
+
+fn characters_inspect(theme: &str) {
+    let (_ws, mut h) = odd_access(theme);
+    caret_on(&mut h, 12, "\u{430}dmin");
+    command(&mut h, "editor.inspectCharacters");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/characters-inspect", theme);
+}
+
 /// A merge conflict on the VAT line, in the merge editor.
 fn vcs_merge(theme: &str) {
     let ws = shop_repo(theme);
@@ -5376,6 +5423,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/editor-appearance/numbers-explain",
         numbers_explain,
+        BOTH,
+    ),
+    ("guides/editor-appearance/characters", characters, BOTH),
+    (
+        "guides/editor-appearance/characters-inspect",
+        characters_inspect,
         BOTH,
     ),
     ("languages/sql/plan", sql_plan, DARK),

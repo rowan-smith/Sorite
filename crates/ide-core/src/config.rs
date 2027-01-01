@@ -1382,6 +1382,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.error-lens",
     "sorite.colour-preview",
     "sorite.literal-hints",
+    "sorite.unicode-inspector",
 ];
 
 /// Typing conveniences; both default to on.

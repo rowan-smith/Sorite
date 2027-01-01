@@ -976,3 +976,36 @@ How SQL files are read: quoting, comments, parameters, batch separators and keyw
 - **Default:** `generic`
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.sql`
+
+### Hidden characters
+
+`extensions."sorite.unicode-inspector".hidden`
+
+Characters without a width, control characters, and marks that change the direction of text.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.unicode-inspector`, which is off by default
+
+### Look-alike letters
+
+`extensions."sorite.unicode-inspector".letters`
+
+Letters of another script in a word, where each looks like one of A to Z.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.unicode-inspector`, which is off by default
+
+### Unusual spaces
+
+`extensions."sorite.unicode-inspector".spaces`
+
+Spaces other than the ordinary one. In Markdown and plain text, spaces that keep words together are left alone.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.unicode-inspector`, which is off by default

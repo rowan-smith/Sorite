@@ -67,9 +67,7 @@ impl RunReview {
 /// A character a reader does not see, by name.
 fn hidden(c: char) -> Option<&'static str> {
     Some(match c {
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}' => {
-            "changes the direction of text"
-        }
+        c if ide_contracts::reorders_text(c) => "changes the direction of text",
         '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}' | '\u{180e}' => {
             "has no width"
         }

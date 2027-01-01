@@ -82,6 +82,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.changeColour", "Change Colour…", "Edit", &[Editor]),
         ("editor.explainNumber", "Explain Number", "Edit", &[Editor]),
         (
+            "editor.inspectCharacters",
+            "Inspect Characters",
+            "Edit",
+            &[Editor],
+        ),
+        (
             "view.toggleStickyScroll",
             "Toggle Sticky Scroll",
             "View",
@@ -383,6 +389,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.codeLensActions",
     "editor.changeColour",
     "editor.explainNumber",
+    "editor.inspectCharacters",
     "editor.surroundWith",
     "vcs.annotate",
     "vcs.fileHistory",

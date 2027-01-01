@@ -453,6 +453,8 @@ pub struct SoriteApp {
     pub(crate) colour_change: Option<colour_ui::Popup>,
     /// The number being explained (P4E-040).
     pub(crate) number_popup: Option<number_ui::Popup>,
+    /// The characters being inspected (P4E-050).
+    pub(crate) character_popup: Option<character_ui::Popup>,
     /// A test run mark's menu (Run, Debug): where it was opened.
     pub(crate) test_menu: Option<(ChangePopup, u64)>,
     /// The theme's id, its own colours and the icon size last applied.
@@ -637,6 +639,7 @@ impl SoriteApp {
             change_preview: None,
             colour_change: None,
             number_popup: None,
+            character_popup: None,
             test_menu: None,
             applied_theme: None,
             applied_fonts: None,
@@ -1419,6 +1422,11 @@ impl SoriteApp {
         }
         if id == "editor.changeColour" {
             self.change_colour_at_caret();
+            ctx.request_repaint();
+            return;
+        }
+        if id == "editor.inspectCharacters" {
+            self.inspect_characters_at_caret();
             ctx.request_repaint();
             return;
         }
@@ -3401,6 +3409,15 @@ impl SoriteApp {
             {
                 popup.at = Some(caret.left_bottom());
             }
+            if let (Some(popup), Some(caret)) = (self.character_popup.as_mut(), out.caret_rect)
+                && popup.at.is_none()
+                && popup.seen.doc == doc
+            {
+                popup.at = Some(caret.left_bottom());
+            }
+            if let Some((offset, at)) = out.character_at {
+                self.inspect_characters_at(doc, offset, Some(at));
+            }
             if let Some((offset, at)) = out.number_at {
                 self.explain_number_at(doc, offset, Some(at));
             }
@@ -3453,6 +3470,7 @@ impl SoriteApp {
         self.change_popup(&ui.ctx().clone());
         self.colour_popup(&ui.ctx().clone());
         self.show_number_popup(&ui.ctx().clone());
+        self.show_character_popup(&ui.ctx().clone());
         self.test_mark_menu(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
@@ -5307,6 +5325,9 @@ mod colour_ui;
 
 #[path = "number_ui.rs"]
 mod number_ui;
+
+#[path = "character_ui.rs"]
+mod character_ui;
 
 #[path = "vcs_ui.rs"]
 mod vcs_ui;

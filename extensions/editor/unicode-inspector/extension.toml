@@ -1,0 +1,55 @@
+# Bundled, disabled by default (P4E-050). Characters not as they seem, from
+# the compiled-in provider in ide-editor-decorations. Data only: no code
+# runs from this file.
+manifest_version = 5
+id = "sorite.unicode-inspector"
+name = "Unicode Inspector"
+version = "0.1.0"
+publisher = "sorite"
+description = "Marks characters that cannot be seen or that look like others, and says what any character is."
+categories = ["editor"]
+tags = ["editor", "unicode", "security"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Such characters can be in any file; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.unicode-inspector/suspects"
+
+[[contributes.settings]]
+id = "hidden"
+title = "Hidden characters"
+description = "Characters without a width, control characters, and marks that change the direction of text."
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "spaces"
+title = "Unusual spaces"
+description = "Spaces other than the ordinary one. In Markdown and plain text, spaces that keep words together are left alone."
+order = 2
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "letters"
+title = "Look-alike letters"
+description = "Letters of another script in a word, where each looks like one of A to Z."
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

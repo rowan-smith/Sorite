@@ -862,8 +862,7 @@ fn mark_active_run(document: &Document, caret: usize, found: &mut [ComputedDecor
 /// Text for one line of the editor: without control characters and without
 /// the marks that reorder text, cut to [`MAX_NOTE_CHARS`].
 fn plain(text: &str) -> String {
-    let reorders = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let shown = text.chars().filter(|c| !reorders(*c));
+    let shown = text.chars().filter(|c| !ide_contracts::reorders_text(*c));
     let shown = shown.map(|c| if c.is_control() { ' ' } else { c });
     let text: String = shown.take(MAX_NOTE_CHARS).collect();
     text.trim_end().to_owned()

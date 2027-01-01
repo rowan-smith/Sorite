@@ -195,9 +195,7 @@ fn plain_lines(text: &str) -> bool {
 }
 
 fn hides_direction(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
+    text.chars().any(ide_contracts::reorders_text)
 }
 
 struct Checker<'a> {

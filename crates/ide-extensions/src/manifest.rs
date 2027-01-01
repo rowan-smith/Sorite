@@ -438,10 +438,9 @@ const MAX_ATTRIBUTION: usize = 1024;
 pub(crate) fn plain(text: &str, max: usize) -> bool {
     !text.trim().is_empty()
         && text.chars().count() <= max
-        && !text.chars().any(|c| {
-            c.is_control()
-                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
+        && !text
+            .chars()
+            .any(|c| c.is_control() || ide_contracts::reorders_text(c))
 }
 
 impl IconPackContribution {

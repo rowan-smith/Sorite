@@ -2254,40 +2254,117 @@ fn what_a_frame_of_colours_costs() {
 }
 
 /// What a frame full of numbers with hints costs in the editor (P4E-040):
+/// A character that cannot be seen has a mark that opens the inspector; the
+/// inspector changes it in one step, lists the rest of the file, and works
+/// with the keyboard alone (P4E-050).
+#[test]
+fn a_marked_character_opens_the_inspector() {
+    let code = "let a\u{200b} = 1;\nlet b = 2;\nlet p\u{430}ss = 3;\n";
+    let on = "enabled_extensions = [\"sorite.unicode-inspector\"]\n";
+    let (_dir, mut h) = editor_in("a.rs", code, on, None);
+    frames(&mut h, 3);
+    caret(&mut h, 0);
+    // The mark " ZWSP " stands before the character, after `a`.
+    let before = char_point(&h, 0, 5);
+    let at = egui::pos2(before.x - 15.0, before.y);
+    pointer(&mut h, at, Some(true), Modifiers::NONE);
+    pointer(&mut h, at, Some(false), Modifiers::NONE);
+    frames(&mut h, 3);
+    let popup = h.state().character_popup.as_ref().expect("the inspector");
+    assert_eq!(popup.seen.characters[0].name, "ZERO WIDTH SPACE");
+    assert_eq!(popup.seen.places.len(), 2);
+    assert_eq!(core_selection(&h), (0, 0), "the caret stays");
+    h.get_by_label("Remove").click();
+    frames(&mut h, 3);
+    assert!(h.state().character_popup.is_none());
+    assert_eq!(active_text(h.state()), code.replace('\u{200b}', ""));
+
+    // The command at the caret, and from there to the file's other place.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.inspectCharacters", &ctx);
+    frames(&mut h, 4);
+    let other = "Line 3: U+0430 CYRILLIC SMALL LETTER A";
+    h.get_by_label(other).click();
+    frames(&mut h, 4);
+    let popup = h.state().character_popup.as_ref().expect("the inspector");
+    assert_eq!(popup.seen.characters[0].code, "U+0430");
+    let copy = "Copy U+0430 CYRILLIC SMALL LETTER A";
+    assert!(h.get_by_label(copy).is_focused());
+    h.get_by_label("Replace with a").click();
+    frames(&mut h, 3);
+    assert_eq!(
+        active_text(h.state()),
+        "let a = 1;\nlet b = 2;\nlet pass = 3;\n"
+    );
+
+    let doc = doc_id(&h);
+    h.state_mut().ide.undo(doc);
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.unicode-inspector", false)
+        .unwrap();
+    h.state_mut().run_command("editor.inspectCharacters", &ctx);
+    frames(&mut h, 2);
+    assert!(h.state().character_popup.is_none());
+}
+
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_frame_of_marked_characters_costs() {
+    let plain = "let timeout = compute(alpha, beta) + 10; // ordinary text\n";
+    let marked = "let a\u{200b} = f(\"10\u{a0}km\"); // \u{43f}\u{440}\u{43e}\n";
+    for (kind, line) in [("plain", plain), ("marked", marked)] {
+        for on in [false, true, false, true] {
+            let settings = if on {
+                "enabled_extensions = [\"sorite.unicode-inspector\"]\n"
+            } else {
+                ""
+            };
+            println!("{kind}");
+            frame_cost(line, settings, on);
+        }
+    }
+}
+
 /// `cargo test --release ... -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement"]
 fn what_a_frame_of_hints_costs() {
     let line =
         "let (timeout_ms, max_bytes) = f(timeout_ms: 90_000, max_bytes: 10 * 1024 * 1024);\n";
-    let code = line.repeat(2000);
     for on in [false, true, false, true] {
         let settings = if on {
             "enabled_extensions = [\"sorite.literal-hints\"]\n"
         } else {
             ""
         };
-        let (_dir, mut h) = editor_in("a.rs", &code, settings, None);
-        let id = doc_id(&h);
-        frames(&mut h, 20);
-        for scrolled in [false, true] {
-            let mut times: Vec<f64> = (0..400)
-                .map(|i| {
-                    if scrolled {
-                        let at = (i % 400) * 5 * line.len();
-                        h.state_mut().ide.set_selection(id, Selection::caret(at));
-                        h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
-                    }
-                    let t = Instant::now();
-                    h.step();
-                    t.elapsed().as_secs_f64() * 1e3
-                })
-                .collect();
-            times.sort_by(f64::total_cmp);
-            println!(
-                "on={on} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
-                times[200], times[380]
-            );
-        }
+        frame_cost(line, settings, on);
+    }
+}
+
+/// What a frame takes with `settings`, standing still and scrolling.
+fn frame_cost(line: &str, settings: &str, on: bool) {
+    let (_dir, mut h) = editor_in("a.rs", &line.repeat(2000), settings, None);
+    let id = doc_id(&h);
+    frames(&mut h, 20);
+    for scrolled in [false, true] {
+        let mut times: Vec<f64> = (0..400)
+            .map(|i| {
+                if scrolled {
+                    let at = i * 5 * line.chars().count();
+                    h.state_mut().ide.set_selection(id, Selection::caret(at));
+                    h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
+                }
+                let t = Instant::now();
+                h.step();
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "on={on} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
+            times[200], times[380]
+        );
     }
 }

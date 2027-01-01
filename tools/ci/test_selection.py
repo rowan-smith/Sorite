@@ -10,7 +10,7 @@ import selection as ci
 WS = ci.load_workspace()
 EVERY = sorted(WS)
 # Plans also include the packages whose tests scan every crate.
-TEXT_DEPENDANTS = ["ide-agent-product", "ide-core", "ide-languages", "ide-schemas", "ide-services", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"]
+TEXT_DEPENDANTS = ["ide-agent-product", "ide-core", "ide-editor-decorations", "ide-languages", "ide-schemas", "ide-services", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"]
 AI_DEPENDANTS = ["ide-agent-product", "ide-ai", "ide-core", "ide-services", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"]
 
 
@@ -181,7 +181,7 @@ class Impact(unittest.TestCase):
                          ["ide-agent-product", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-editor-decorations", "ide-extension-worker", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-process", "ide-remote", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
-                          "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
+                          "ide-text", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["ide-agent-product", "ide-core", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet",

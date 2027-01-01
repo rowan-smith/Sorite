@@ -22,6 +22,12 @@ Current exceptions and notes:
 | `self_cell` | Apache-2.0 OR GPL-2.0-only | Used under Apache-2.0. |
 | `r-efi` | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Used under MIT/Apache-2.0. |
 
+Data that is not a crate:
+
+| Data | Licence | What |
+|---|---|---|
+| Unicode 17.0: `UnicodeData`, `Scripts`, `CompositionExclusions`, `confusables`, a part of `NormalizationTest` (`ide-text`) | [Unicode-3.0](https://www.unicode.org/license.txt) | A table for the Unicode Inspector, made by `tools/unicode/tables.py` from the files on unicode.org. To move to another version, run it on that version's files. |
+
 Direct dependencies with a security or platform role:
 
 | Crate | Licence | Why |
