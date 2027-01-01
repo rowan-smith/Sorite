@@ -12,7 +12,7 @@ Sorite can open a compiled artifact, such as a JAR, a NuGet package, a Python wh
 - navigation from a line or a symbol to another virtual document or to a source file in the workspace;
 - a comparison of two versions.
 
-Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). 024 added the [native binary inspector](#native-binaries) (disassembly with DWARF source lines) and [compiler listings](#compiler-listings) (assembly, LLVM IR and Rust MIR made from a source file). 025 added [Python bytecode](#python-bytecode) and [generated JavaScript](#generated-javascript-and-source-maps) with its source map. The `sorite.sql` extension added [saved SQL execution plans](#saved-sql-execution-plans) (2026-12-16), and `sorite.image-inspector` [images](#images) (2027-01-01). Other inspectors and listing providers plug into the same contracts.
+Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). 024 added the [native binary inspector](#native-binaries) (disassembly with DWARF source lines) and [compiler listings](#compiler-listings) (assembly, LLVM IR and Rust MIR made from a source file). 025 added [Python bytecode](#python-bytecode) and [generated JavaScript](#generated-javascript-and-source-maps) with its source map. The `sorite.sql` extension added [saved SQL execution plans](#saved-sql-execution-plans) (2026-12-16), `sorite.image-inspector` [images](#images) and `sorite.font-inspector` [fonts](#fonts) (2027-01-01). Other inspectors and listing providers plug into the same contracts.
 
 :::warning Inspected files are untrusted
 An artifact can be damaged or built to attack the reader: a zip bomb, `../` paths, millions of entries, nested archives, huge members. Sorite reads it as data within fixed limits. Nothing it inspects is executed, loaded as a library or imported. The one exception to "nothing runs" is an optional external tool, such as a decompiler. It runs on a private copy, under supervision, only in trusted folders (see [External tools](#external-tools)).
@@ -24,7 +24,7 @@ An artifact can be damaged or built to attack the reader: a zip bomb, `../` path
 flowchart LR
   UI["Frontend<br/>(artifact.inspect)"] --> Core["ide-core<br/>artifacts subsystem"]
   Core -- "bytes + file name" --> Worker["worker thread<br/>(cancel + deadline)"]
-  Worker --> Reg["provider registry<br/>sorite.artifact.provider 1.1"]
+  Worker --> Reg["provider registry<br/>sorite.artifact.provider 1.2"]
   Reg --> Archive["built-in archive inspector"]
   Reg --> Assembly[".NET assembly inspector<br/>(sorite.csharp)"]
   Reg --> Class["Java class inspector<br/>(sorite.java)"]
@@ -38,7 +38,7 @@ flowchart LR
   Core -- "Invalidation::Artifacts" --> UI
 ```
 
-- **`ide-artifacts`** holds the contract (`ArtifactProvider`: `sniff`, `inspect`, `document`, `picture`), the limits, the bounded ZIP reader, the archive inspector, search and compare. It never reads files.
+- **`ide-artifacts`** holds the contract (`ArtifactProvider`: `sniff`, `inspect`, `document`, `picture`, `font_file`), the limits, the bounded ZIP reader, the archive inspector, search and compare. It never reads files.
 - **The `artifacts` subsystem** in `ide-core` owns the registry, the open artifacts, their documents and a cache. It reads the file itself, checks access and runs providers in the background.
 
 A provider is admitted through `ProviderHeader::admit` like every other contract (ADR 0051). The first provider whose `sniff` accepts the first 512 bytes reads the artifact. The bundled language modules' inspectors are asked first, then the generic archive inspector, then the native inspector, then any other registered ones. So a JAR goes to the Java inspector, which also shows the archive's members. Built-in inspectors register through the same path, `Ide::register_artifact_provider`, that tests use for synthetic ones. A bundled language module contributes its inspectors under its own id (`ide_languages::provider::bundled_artifact_providers`), so the .NET inspector is `sorite.csharp/assembly` and the Java one `sorite.java/bytecode`.
@@ -205,6 +205,16 @@ MySQL and SQLite plan formats, graphical plans and live plans from a connection 
 - **Private metadata.** Places, persons and serial numbers are in a virtual document that is made when it is opened. The metadata tree has only their number, so searching, copying and comparing do not show them.
 - **Bounds.** At most 100 million pixels are read. The drawing takes memory for the size that was asked for, not for the size that the file claims. Rows that the file does not have stay clear, and the tab says how many there were.
 - **SVG** is checked and drawn by `ide-svg`, the code that draws [icon packs](../guides/extension-authoring.md): no scripts, no other files, no addresses.
+
+## Fonts
+
+`sorite.font-inspector` (crate `ide-fonts`) reads TrueType, OpenType, collections and WOFF. It is off until it is switched on.
+
+- **Fonts** (contract 1.2). An inspection lists the fonts of a file (`Inspection.fonts`, at most 64): names, heights, axes, named styles, features, and the characters as runs. `ArtifactProvider::font_file` gives one of them as a plain TrueType or OpenType file with one font, unpacked and taken out of its collection.
+- **Who draws.** Not the provider. `ide_editor_view::specimen` sets and draws text in that file with the editor's text engine, and with no other font. Nothing is installed or shared with the editor's own fonts.
+- **Away from the window.** `ide_editor_view::specimen_thread` has one thread for each font in sight. What is wanted now replaces what was wanted before. A panic in the text engine, or a drawing of more than 10 s, ends that font's picture with a reason.
+- **Who keeps the file.** `Ide::open_artifact_font` asks for it, checked against the content that was inspected. `Ide::release_artifact_picture` lets go of it. The native tab calls it when it is no longer in front, and its threads end.
+- **Bounds.** Texts have at most 4,000 characters, sizes at most 512 pixels, and a drawing at most 8 Mi pixels. A character table that claims more than it has is read up to a limit.
 
 ## Commands, progress and AI
 

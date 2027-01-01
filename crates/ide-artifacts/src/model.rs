@@ -14,7 +14,7 @@ pub const CONTRACT_ID: &str = "sorite.artifact.provider";
 /// 1.1 added pictures ([`Inspection::pictures`],
 /// [`crate::ArtifactProvider::picture`]); a provider written for 1.0 has
 /// none.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 2);
 /// The extension part of built-in provider ids (`sorite.artifacts/archive`).
 pub const BUILT_IN_EXTENSION: &str = "sorite.artifacts";
 
@@ -267,7 +267,7 @@ pub struct AddressRange {
 }
 
 /// What one inspection found.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Inspection {
     /// What the artifact is (`Java archive`, `NuGet package`, …).
     pub kind: String,
@@ -287,6 +287,88 @@ pub struct Inspection {
     pub truncated: bool,
     /// The pictures in it, for artifacts that are images (1.1).
     pub pictures: Vec<PictureEntry>,
+    /// The fonts in it, for artifacts that are font files (1.2).
+    pub fonts: Vec<FontEntry>,
+}
+
+/// Most fonts of one artifact (a collection has several).
+pub const MAX_FONTS: usize = 64;
+/// Most runs of characters, axes, named styles and features of one font.
+pub const MAX_FONT_ITEMS: usize = 200_000;
+
+/// A font that an artifact holds: what a frontend needs to show it. The
+/// file itself comes from [`crate::ArtifactProvider::font_file`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontEntry {
+    /// Its place in the artifact, for [`crate::ArtifactProvider::font_file`].
+    pub index: u32,
+    pub family: String,
+    pub style: String,
+    /// 1 to 1000; 400 is regular.
+    pub weight: u16,
+    /// 1 to 9, from the narrowest to the widest; 5 is normal.
+    pub width: u16,
+    pub italic: bool,
+    pub units_per_em: u16,
+    /// Above and below the baseline, and between lines, in units.
+    pub ascent: i16,
+    pub descent: i16,
+    pub line_gap: i16,
+    pub glyphs: u32,
+    /// What can be set between two ends, in the file's order.
+    pub axes: Vec<FontAxis>,
+    pub instances: Vec<FontInstance>,
+    pub features: Vec<FontFeature>,
+    /// The characters it has: first and last of each run, in order and not
+    /// touching.
+    pub coverage: Arc<[(u32, u32)]>,
+    /// Why it cannot be drawn, when it cannot.
+    pub undrawn: Option<String>,
+}
+
+impl FontEntry {
+    /// Whether the font has a glyph for `c`.
+    pub fn has(&self, c: char) -> bool {
+        let c = u32::from(c);
+        let after = self.coverage.partition_point(|(first, _)| *first <= c);
+        after > 0 && self.coverage[after - 1].1 >= c
+    }
+
+    fn check(&self) -> bool {
+        let items = self.coverage.len() + self.axes.len() + self.instances.len();
+        let ordered = |w: &[(u32, u32)]| w[0].1 < w[1].0;
+        items + self.features.len() <= MAX_FONT_ITEMS
+            && self.coverage.iter().all(|(a, b)| a <= b && *b <= 0x10_FFFF)
+            && self.coverage.windows(2).all(ordered)
+            && (self.axes.iter()).all(|a| a.min <= a.default && a.default <= a.max)
+            && (self.instances.iter()).all(|i| i.values.len() == self.axes.len())
+    }
+}
+
+/// An axis of a variable font (`wght`, `wdth`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontAxis {
+    pub tag: String,
+    pub name: String,
+    pub min: f32,
+    pub default: f32,
+    pub max: f32,
+    /// The font asks not to offer it to people.
+    pub hidden: bool,
+}
+
+/// A named style of a variable font: one value for each axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontInstance {
+    pub name: String,
+    pub values: Vec<f32>,
+}
+
+/// An OpenType feature (`liga`), and what it is for when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFeature {
+    pub tag: String,
+    pub name: Option<String>,
 }
 
 /// Most pictures of one artifact.
@@ -520,6 +602,11 @@ impl Inspection {
                 "the result has {} pictures, more than allowed",
                 self.pictures.len()
             )));
+        }
+        if self.fonts.len() > MAX_FONTS || !self.fonts.iter().all(FontEntry::check) {
+            return Err(ArtifactError::Provider(
+                "the result's fonts are too many or contradict themselves".into(),
+            ));
         }
         let items = self.nodes.len() + self.symbols.len() + self.documents.len();
         if items > limits.max_items.saturating_mul(3) || self.summary.len() > limits.max_items {

@@ -36,6 +36,8 @@ pub struct Page {
     pub comparison: Option<(String, Result<Comparison, String>)>,
     /// How its picture is shown, for an image.
     pub look: super::images::Look,
+    /// How its font is shown, for a font file.
+    pub font: super::fonts::Look,
 }
 
 /// Where following a line leads.
@@ -76,6 +78,8 @@ impl Pages {
         let first = match ide.artifact(id).and_then(ArtifactEntry::inspection) {
             // An image shows its picture; its documents wait for a click.
             Some(inspection) if !inspection.pictures.is_empty() => return,
+            // So does a font.
+            Some(inspection) if !inspection.fonts.is_empty() => return,
             Some(inspection) => first_document(inspection),
             None => return,
         };
@@ -190,6 +194,7 @@ pub fn compare(ide: &Ide, page: &mut Page, other: ArtifactId, id: ArtifactId) {
     page.comparison = Some((name, ide.compare_artifacts(other, id)));
     page.look.against = Some(other);
     page.look.differences = false;
+    page.font.against = Some(other);
 }
 
 /// The other inspected artifacts `id` can be compared with: `(id, name)`.

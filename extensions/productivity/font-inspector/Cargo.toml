@@ -1,0 +1,18 @@
+[package]
+name = "ide-fonts"
+description = "Font Inspector (P4E-038): what a font file says of itself, which characters it has, and the plain font in a WOFF file. Functions over bytes that are given; nothing is opened, installed or sent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-artifacts.workspace = true
+ide-text.workspace = true
+flate2.workspace = true
+
+
+[lints]
+workspace = true

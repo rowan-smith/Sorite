@@ -145,6 +145,8 @@ pub mod bookmarks;
 pub mod clipboard_history;
 #[path = "data_tools.rs"]
 pub mod data_tools;
+#[path = "font_files.rs"]
+pub mod font_files;
 #[path = "ignore_files.rs"]
 pub mod ignore_files;
 #[path = "image_files.rs"]
@@ -294,6 +296,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
     include_str!("../../../extensions/version-control/gitignore/extension.toml"),
     include_str!("../../../extensions/productivity/image-inspector/extension.toml"),
+    include_str!("../../../extensions/productivity/font-inspector/extension.toml"),
     include_str!("../../../extensions/productivity/scratchpad/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
@@ -856,6 +859,8 @@ pub struct Ide {
     ignore_files: ignore_files::IgnoreFiles,
     /// Whether the Image Inspector is on (P4E-037).
     image_files: bool,
+    /// Whether the Font Inspector is on (P4E-038).
+    font_files: bool,
     tables: tables::Tables,
     bookmarks: bookmarks::Bookmarks,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -1221,6 +1226,7 @@ impl Ide {
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
+            font_files: false,
             tables: tables::Tables::default(),
             bookmarks: bookmarks::Bookmarks::default(),
             appearance: crate::appearance::Appearance::new(
@@ -1328,6 +1334,7 @@ impl Ide {
         ide.clipboard_history_sync();
         ide.ignore_files_sync();
         ide.image_files_sync();
+        ide.font_files_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();

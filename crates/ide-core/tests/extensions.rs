@@ -303,6 +303,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.data-tools",
             "sorite.dependency-version-lens",
             "sorite.error-lens",
+            "sorite.font-inspector",
             "sorite.git-lens",
             "sorite.gitignore",
             "sorite.icon-preview",

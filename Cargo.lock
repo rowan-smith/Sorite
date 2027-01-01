@@ -2241,6 +2241,7 @@ dependencies = [
  "ide-extension-channel",
  "ide-extension-worker",
  "ide-extensions",
+ "ide-fonts",
  "ide-hosting",
  "ide-hosting-github",
  "ide-hosting-gitlab",
@@ -2382,6 +2383,15 @@ dependencies = [
  "toml",
  "toml_edit",
  "zip",
+]
+
+[[package]]
+name = "ide-fonts"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ide-artifacts",
+ "ide-text",
 ]
 
 [[package]]

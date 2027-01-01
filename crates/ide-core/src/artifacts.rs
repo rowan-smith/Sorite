@@ -33,9 +33,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub use ide_artifacts::{
     ArtifactError, ArtifactInput, ArtifactProvider, ArtifactSymbol, Budget, Comparison,
-    DocumentEntry, Hit, INSPECT_ACCESS, Inspection, Limits, Mapping, MappingTarget, MetaNode,
-    Picture, PictureDifference, PictureEntry, PictureRequest, Probe, Provenance, Registration,
-    Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
+    DocumentEntry, FontAxis, FontEntry, FontFeature, FontInstance, Hit, INSPECT_ACCESS, Inspection,
+    Limits, Mapping, MappingTarget, MetaNode, Picture, PictureDifference, PictureEntry,
+    PictureRequest, Probe, Provenance, Registration, Registry, SourceAnchor, ToolArg, ToolRequest,
+    VirtualDocument,
 };
 
 pub use crate::artifact_listings::{
@@ -106,6 +107,15 @@ pub enum PictureView {
     Failed(String),
 }
 
+/// The state of the font file that a frontend draws with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FontView {
+    Loading,
+    /// A plain TrueType or OpenType file with one font.
+    Ready(Arc<[u8]>),
+    Failed(String),
+}
+
 /// How the picture of an artifact differs from that of another.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DifferenceView {
@@ -152,6 +162,8 @@ pub struct ArtifactEntry {
     picture: Option<(usize, PictureView)>,
     /// The other artifact, and how this one's picture differs from its.
     difference: Option<(ArtifactId, DifferenceView)>,
+    /// The one font file that is kept, by its font, while someone looks.
+    font: Option<(u32, FontView)>,
     /// A compiler listing of the source file `path` (Phase 3 024), not an
     /// inspected artifact.
     pub listing: Option<ListingRequest>,
@@ -182,6 +194,13 @@ impl ArtifactEntry {
     fn forget_pictures(&mut self) {
         self.picture = None;
         self.difference = None;
+        self.font = None;
+    }
+
+    /// The file of font `index`, when it was asked for.
+    pub fn font(&self, index: u32) -> Option<&FontView> {
+        let (of, view) = self.font.as_ref()?;
+        (*of == index).then_some(view)
     }
 
     /// The picture `index`, when it was asked for.
@@ -232,6 +251,11 @@ enum Work {
         request: PictureRequest,
         content: (u64, u64),
     },
+    Font {
+        provider: QualifiedId,
+        index: u32,
+        content: (u64, u64),
+    },
     /// Compare two pictures that are drawn already.
     Difference {
         other: ArtifactId,
@@ -243,9 +267,11 @@ enum Work {
 impl Work {
     fn document_key(&self) -> Option<&str> {
         match self {
-            Work::Inspect | Work::Compile(_) | Work::Picture { .. } | Work::Difference { .. } => {
-                None
-            }
+            Work::Inspect
+            | Work::Compile(_)
+            | Work::Picture { .. }
+            | Work::Font { .. }
+            | Work::Difference { .. } => None,
             Work::Document { key, .. } | Work::Tool { key, .. } => Some(key),
         }
     }
@@ -267,6 +293,7 @@ enum Done {
     },
     Document(Arc<VirtualDocument>),
     Picture(Arc<Picture>),
+    Font(Arc<[u8]>),
     Difference(Option<Arc<PictureDifference>>),
     /// A compiler listing and its one document.
     Compiled {
@@ -401,6 +428,9 @@ impl ArtifactState {
         if !disabled.contains(crate::image_files::EXTENSION) {
             registrations.extend(crate::image_files::inspectors());
         }
+        if !disabled.contains(crate::font_files::EXTENSION) {
+            registrations.extend(crate::font_files::inspector());
+        }
         registrations.push(Registration::built_in(Arc::new(
             ide_artifacts::ArchiveProvider::new(),
         )));
@@ -478,6 +508,7 @@ impl ArtifactState {
             documents: VecDeque::new(),
             picture: None,
             difference: None,
+            font: None,
             listing: None,
         });
         self.queue.push_back(Request {
@@ -551,6 +582,7 @@ impl ArtifactState {
             documents: VecDeque::new(),
             picture: None,
             difference: None,
+            font: None,
             listing: Some(request),
         });
         self.queue.push_back(Request {
@@ -704,9 +736,48 @@ impl ArtifactState {
         Ok(())
     }
 
+    fn open_font(&mut self, cx: &mut Cx<'_>, id: ArtifactId, index: u32) -> Result<(), String> {
+        let entry = self.entry(id).ok_or("no such artifact")?;
+        let listed = entry
+            .inspection()
+            .and_then(|i| i.fonts.iter().find(|f| f.index == index))
+            .ok_or("the artifact has no such font")?;
+        if let Some(why) = &listed.undrawn {
+            return Err(why.clone());
+        }
+        if matches!(
+            entry.font(index),
+            Some(FontView::Loading | FontView::Ready(_))
+        ) {
+            return Ok(());
+        }
+        let (Some(provider), Some(content)) = (entry.provider_id.clone(), entry.content) else {
+            return Err("the artifact has not been inspected".into());
+        };
+        self.release_picture(id);
+        self.admit()?;
+        self.entry_mut(id).expect("checked").font = Some((index, FontView::Loading));
+        self.queue.push_back(Request {
+            artifact: id,
+            work: Work::Font {
+                provider,
+                index,
+                content,
+            },
+        });
+        cx.mark(Invalidation::Artifacts);
+        self.start(cx);
+        Ok(())
+    }
+
+    /// Let go of its picture, or its font, and of the work on them.
     fn release_picture(&mut self, id: ArtifactId) {
         let ours = |r: &Request| {
-            r.artifact == id && matches!(r.work, Work::Picture { .. } | Work::Difference { .. })
+            r.artifact == id
+                && matches!(
+                    r.work,
+                    Work::Picture { .. } | Work::Difference { .. } | Work::Font { .. }
+                )
         };
         self.queue.retain(|r| !ours(r));
         for job in self.running.iter().filter(|j| ours(&j.request)) {
@@ -795,6 +866,7 @@ impl ArtifactState {
             entry
                 .difference
                 .take_if(|(_, d)| matches!(d, DifferenceView::Working));
+            entry.font.take_if(|(_, f)| matches!(f, FontView::Loading));
         }
         if any {
             cx.mark(Invalidation::Artifacts);
@@ -918,6 +990,26 @@ impl ArtifactState {
                             PictureView::Failed("the inspector answered something else".into())
                         }
                         Err(err) => PictureView::Failed(err.to_string()),
+                    };
+                }
+            }
+            (Work::Font { index, .. }, outcome) => {
+                if matches!(outcome, Err(ArtifactError::Cancelled)) {
+                    entry.font.take_if(|(i, _)| *i == index);
+                }
+                if matches!(outcome, Ok(Done::Changed)) {
+                    entry.stale = true;
+                }
+                if let Some((of, view)) = &mut entry.font
+                    && *of == index
+                {
+                    *view = match outcome {
+                        Ok(Done::Font(file)) => FontView::Ready(file),
+                        Ok(Done::Changed) => FontView::Failed(
+                            "the file changed after it was inspected; inspect it again".into(),
+                        ),
+                        Ok(_) => FontView::Failed("the inspector answered something else".into()),
+                        Err(err) => FontView::Failed(err.to_string()),
                     };
                 }
             }
@@ -1180,7 +1272,8 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
         Work::Compile(_) | Work::Difference { .. } => unreachable!("done above"),
         Work::Document { provider, .. }
         | Work::Tool { provider, .. }
-        | Work::Picture { provider, .. } => {
+        | Work::Picture { provider, .. }
+        | Work::Font { provider, .. } => {
             let found = spec.registry.get(provider).cloned().ok_or_else(|| {
                 ArtifactError::Unsupported(
                     "the inspector that read this artifact is no longer installed".into(),
@@ -1224,6 +1317,25 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 .check(&request)
                 .map_err(|e| provider_error(provider.label(), e))?;
             Ok(Done::Picture(Arc::new(picture)))
+        }
+        Work::Font {
+            index,
+            content: expected,
+            ..
+        } => {
+            if content != expected {
+                return Ok(Done::Changed);
+            }
+            spec.calls.fetch_add(1, Ordering::AcqRel);
+            let file = guarded(provider.label(), || {
+                provider.font_file(&input, index, &budget)
+            })?;
+            budget.check()?;
+            if file.len() as u64 > budget.limits.max_input_bytes {
+                let why = ArtifactError::Limit("the font file is too large".into());
+                return Err(provider_error(provider.label(), why));
+            }
+            Ok(Done::Font(file))
         }
         Work::Inspect => {
             let key = (id.clone(), content);
@@ -1748,7 +1860,7 @@ impl Ide {
         let shown = path.clone();
         let id = artifacts.open(&mut cx, root, path)?;
         // An image opens at once, like a text.
-        let quiet = self.opens_as_picture(&shown);
+        let quiet = self.opens_as_picture(&shown) || self.opens_as_font(&shown);
         if !quiet && self.artifacts.entry(id).is_some_and(ArtifactEntry::busy) {
             self.notify_artifact(id);
         }
@@ -1898,8 +2010,26 @@ impl Ide {
         artifacts.open_picture(&mut cx, id, index, max_side)
     }
 
-    /// Nobody looks at the picture of `id` any more: free its pixels. The
-    /// inspection stays.
+    /// Make the plain file of font `index` in the background, for a text
+    /// engine to draw with; read it with [`ArtifactEntry::font`].
+    pub fn open_artifact_font(&mut self, id: ArtifactId, index: u32) -> Result<(), String> {
+        let path = self
+            .artifacts
+            .entry(id)
+            .map(|e| e.path.clone())
+            .ok_or("no such artifact")?;
+        self.check(
+            &crate::access::user(),
+            crate::access::Request::new(INSPECT_ACCESS).at(&path),
+        )
+        .map_err(|e| crate::access::reason(&e))?;
+        let parts = self.parts(Instant::now());
+        let (mut cx, artifacts) = (parts.cx, parts.artifacts);
+        artifacts.open_font(&mut cx, id, index)
+    }
+
+    /// Nobody looks at the picture or the font of `id` any more: free its
+    /// bytes. The inspection stays.
     pub fn release_artifact_picture(&mut self, id: ArtifactId) {
         let parts = self.parts(Instant::now());
         parts.artifacts.release_picture(id);

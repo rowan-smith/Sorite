@@ -853,7 +853,7 @@ impl SoriteApp {
     /// Open without blocking the frame: the file is read in the background
     /// and shown when `poll` reports it.
     fn open_file(&mut self, path: &Path) {
-        if self.ide.opens_as_picture(path) {
+        if self.ide.opens_as_picture(path) || self.ide.opens_as_font(path) {
             self.inspect_artifact_path(path);
             return;
         }
@@ -1519,6 +1519,7 @@ impl SoriteApp {
             || self.run_clipboard_history_command(id)
             || self.run_ignore_files_command(id)
             || self.run_image_command(id)
+            || self.run_font_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
             || self.run_scratchpads_command(id)
@@ -5303,6 +5304,7 @@ impl eframe::App for SoriteApp {
         self.ide.begin_pictures();
         self.editor.pictures.begin_frame();
         self.release_pictures(&ctx);
+        self.release_fonts(&ctx);
         #[cfg(feature = "dev-agent-bridge")]
         self.bridge_frame(&ctx);
         self.open_shown_restored();
@@ -5402,6 +5404,8 @@ mod clipboard_history_ui;
 mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]
 mod data_tools_ui;
+#[path = "font_ui.rs"]
+mod font_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
 #[path = "ignore_files_ui.rs"]

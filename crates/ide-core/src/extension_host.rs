@@ -135,6 +135,7 @@ impl Ide {
         self.clipboard_history_sync();
         self.ignore_files_sync();
         self.image_files_sync();
+        self.font_files_sync();
         self.tables_sync();
         self.bookmarks_sync();
         self.toolchains_deactivate_unowned();

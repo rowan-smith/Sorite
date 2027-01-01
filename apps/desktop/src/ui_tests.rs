@@ -5806,6 +5806,164 @@ fn an_image_opens_as_a_picture_and_is_compared() {
     assert_eq!(h.state().artifact_tabs.images.len(), 0);
 }
 
+/// A font opens as a tab: a text in it, its axes and features, what it
+/// lacks, its characters, and another one beside it.
+#[test]
+fn a_font_is_tried_searched_and_compared() {
+    use ide_core::commands::ids;
+    use ide_workbench::model::fonts::Filter;
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/productivity/font-inspector/tests/fixtures");
+    for name in ["boxes.ttf", "axes.ttf", "both.ttc", "boxes.woff2"] {
+        fs::copy(from.join(name), f.root.join(name)).unwrap();
+    }
+    fs::write(f.root.join("names.txt"), "AB Zoë").unwrap();
+    let root = ide_core::workspace::canonicalize(&f.root).unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.font-inspector", true)
+        .unwrap();
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().open_file(&root.join(name));
+        let id = match h.state().shell.active_tab() {
+            Some(TabKey::Artifact(id)) => id,
+            other => panic!("the font's tab is active: {other:?}"),
+        };
+        wait_until(h, "the font", |app| {
+            app.ide.artifact(id).unwrap().inspection().is_some()
+        });
+        frames(h, 2);
+        id
+    };
+    let drawn = |h: &mut Harness<'static, SoriteApp>| {
+        wait_until(h, "the drawings", |app| app.artifact_tabs.fonts.settled());
+        frames(h, 2);
+    };
+    let boxes = open(&mut h, "boxes.ttf");
+    drawn(&mut h);
+    h.get_by_label("The text in Sorite Boxes Regular, 16 points");
+    h.get_by_label_contains("Missing: T (U+0054), h (U+0068)");
+
+    // What is selected in a file, in the font.
+    let ctx = h.ctx.clone();
+    h.state_mut().open_file(&root.join("names.txt"));
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    let doc = h.state().active().unwrap();
+    h.state_mut().run_command(ids::SELECT_ALL, &ctx);
+    frames(&mut h, 2);
+    assert_eq!(h.state().ide.selected_text(doc).unwrap(), "AB Zoë");
+    h.state_mut()
+        .run_command(ide_core::font_files::SELECTION, &ctx);
+    frames(&mut h, 2);
+    assert_eq!(h.state().shell.active_tab(), Some(TabKey::Artifact(boxes)));
+    assert_eq!(
+        h.state_mut().artifact_tabs.pages.page(boxes).font.sample,
+        "AB Zoë"
+    );
+    drawn(&mut h);
+
+    // The characters, by key and by code.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Characters")
+        .click();
+    frames(&mut h, 2);
+    drawn(&mut h);
+    h.get_by_label("Characters, U+0020 SPACE chosen").click();
+    frames(&mut h, 2);
+    let at = |h: &mut Harness<'static, SoriteApp>| {
+        h.state_mut().artifact_tabs.pages.page(boxes).font.chosen
+    };
+    h.key_press(egui::Key::End);
+    frames(&mut h, 2);
+    let last = at(&mut h).unwrap();
+    h.key_press(egui::Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert!(at(&mut h).unwrap() < last);
+    h.state_mut()
+        .artifact_tabs
+        .pages
+        .page(boxes)
+        .font
+        .find
+        .clear();
+    h.get_by_label("Find").click();
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Find")
+        .focus();
+    h.step();
+    h.event(egui::Event::Text("U+41".into()));
+    frames(&mut h, 2);
+    assert_eq!(at(&mut h), Some('A'));
+    h.get_by_label("U+0041 LATIN CAPITAL LETTER A");
+    drawn(&mut h);
+
+    // A variable font: an axis is part of what is drawn.
+    let axes = open(&mut h, "axes.ttf");
+    drawn(&mut h);
+    let entry = h.state().ide.artifact(boxes).unwrap();
+    assert!(entry.font(0).is_none(), "only the one in front is kept");
+    assert_eq!(h.state().artifact_tabs.fonts.len(), 1);
+    let font = h
+        .state()
+        .ide
+        .artifact(axes)
+        .unwrap()
+        .inspection()
+        .unwrap()
+        .fonts[0]
+        .clone();
+    h.state_mut().artifact_tabs.pages.page(axes).font.axes =
+        font.axes.iter().map(|a| a.max).collect();
+    frames(&mut h, 2);
+    drawn(&mut h);
+    h.get_by_label("Reset").click();
+    frames(&mut h, 2);
+    assert!(
+        h.state_mut()
+            .artifact_tabs
+            .pages
+            .page(axes)
+            .font
+            .axes
+            .is_empty()
+    );
+
+    // Two beside each other, and what only one has.
+    h.state_mut().run_command(ids::COMPARE_ARTIFACTS, &ctx);
+    frames(&mut h, 4);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    drawn(&mut h);
+    let name = ide_workbench::model::fonts::title(&font);
+    h.get_by_label(&format!("The text in {name}, 16 points"));
+    h.get_by_label("The text in Sorite Boxes Regular, 16 points");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Characters")
+        .click();
+    h.state_mut().artifact_tabs.pages.page(axes).font.filter = Filter::OnlyThere;
+    frames(&mut h, 3);
+    h.get_by_label("There are none.");
+    h.state_mut().artifact_tabs.pages.page(axes).font.filter = Filter::All;
+    frames(&mut h, 2);
+    drawn(&mut h);
+
+    // One font of a collection, and one that cannot be read whole.
+    open(&mut h, "both.ttc");
+    drawn(&mut h);
+    h.get_by_label_contains("Font Sorite");
+    open(&mut h, "boxes.woff2");
+    frames(&mut h, 2);
+    assert!(
+        h.query_all_by_label_contains("packed with Brotli")
+            .next()
+            .is_some()
+    );
+    frames(&mut h, 2);
+    assert_eq!(h.state().artifact_tabs.fonts.len(), 0, "no thread is left");
+}
+
 /// Show Compiler Listing… offers the kinds the active file can have, with
 /// a profile where debug and release differ, and is refused, not run, in
 /// a folder that is not trusted.
@@ -7443,6 +7601,16 @@ fn an_agents_build_is_approved_from_the_agents_window() {
     }));
     if let Err(why) = told {
         eprintln!("the build's own words:\n{}", so_far.borrow());
+        // Too late is too late. How late tells a slow build from one that
+        // stands still.
+        let late = Instant::now();
+        let mut done = false;
+        while !done && late.elapsed() < Duration::from_secs(60) {
+            h.step();
+            done = h.state().ide.agent_build_settled(session, build);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        eprintln!("after {:?} more: settled {done}", late.elapsed());
         std::panic::resume_unwind(why);
     }
     // What the build came to, before how the window words it.

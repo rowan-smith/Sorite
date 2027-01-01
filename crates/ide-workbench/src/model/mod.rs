@@ -47,6 +47,7 @@ pub mod file_icons;
 pub mod files;
 pub mod focus;
 pub mod folding;
+pub mod fonts;
 pub mod frames;
 pub mod frameworks;
 pub mod frontend_commands;

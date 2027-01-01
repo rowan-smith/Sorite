@@ -4077,6 +4077,58 @@ fn image_inspector(theme: &str, compared: bool) {
     shoot(&mut h, &format!("guides/image-inspector/{name}"), theme);
 }
 
+/// A font of the folder: a text in it, its characters, or two compared.
+fn font_inspector(theme: &str, what: &str) {
+    use ide_workbench::model::fonts::{Filter, Part};
+    use ide_workbench::model::shell::TabKey;
+    let on = "enabled_extensions = [\"sorite.font-inspector\"]\n";
+    let ws = example(theme, "typescript").settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    // Fonts with open licences: one that comes with the source of a
+    // library, and one of this machine.
+    let home = std::env::var("CARGO_HOME").unwrap_or_else(|_| "/root/.cargo".into());
+    let source = fs::read_dir(Path::new(&home).join("registry/src"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("cosmic-text-0.15.0/fonts/InterVariable.ttf"))
+        .find(|p| p.is_file())
+        .expect("the source of cosmic-text");
+    fs::copy(source, ws.root.join("InterVariable.ttf")).unwrap();
+    let thai = "/usr/share/fonts/opentype/tlwg/Loma.otf";
+    fs::copy(thai, ws.root.join("Loma.otf")).unwrap();
+    let mut h = launch_trusted(&ws);
+    let root = ide_core::workspace::canonicalize(&ws.root).unwrap();
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().inspect_artifact_path(&root.join(name));
+        let Some(TabKey::Artifact(id)) = h.state().shell.active_tab() else {
+            panic!("the font's tab is active");
+        };
+        wait_until(h, "the font", |app| {
+            app.ide.artifact(id).unwrap().inspection().is_some()
+        });
+        id
+    };
+    let other = (what == "compared").then(|| open(&mut h, "Loma.otf"));
+    let id = open(&mut h, "InterVariable.ttf");
+    let app = h.state_mut();
+    let page = app.artifact_tabs.pages.page(id);
+    page.font.sample = "Zażółć gęślą jaźń: 0 O, 1 l I, 1/2 a->b\nHamburgefonstiv ß æ ø".into();
+    page.font.features = [("ss02".to_owned(), true), ("frac".to_owned(), true)].into();
+    if what == "characters" {
+        page.font.part = Part::Characters;
+        page.font.filter = Filter::Script("Cyrillic".into());
+        page.font.chosen = Some('Ж');
+    }
+    if let Some(other) = other {
+        ide_workbench::model::artifacts::compare(&app.ide, page, other, id);
+    }
+    settle(&mut h);
+    wait_until(&mut h, "the drawings", |app| {
+        app.artifact_tabs.fonts.settled()
+    });
+    settle(&mut h);
+    shoot(&mut h, &format!("guides/font-inspector/{what}"), theme);
+}
+
 /// The Scratchpads window under a query, and the dialog for a new one.
 fn scratchpads(theme: &str, new: bool) {
     use ide_core::scratchpads::{Keep, NEW, SHOW};
@@ -6155,6 +6207,21 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/image-inspector/compared",
         |t| image_inspector(t, true),
+        BOTH,
+    ),
+    (
+        "guides/font-inspector/text",
+        |t| font_inspector(t, "text"),
+        BOTH,
+    ),
+    (
+        "guides/font-inspector/characters",
+        |t| font_inspector(t, "characters"),
+        BOTH,
+    ),
+    (
+        "guides/font-inspector/compared",
+        |t| font_inspector(t, "compared"),
         BOTH,
     ),
     ("guides/scratchpads/window", |t| scratchpads(t, false), BOTH),

@@ -172,7 +172,11 @@ fn nothing_is_written_down_and_off_forgets_it() {
     assert!(w.texts().is_empty(), "it came back");
     w.ide.copied(doc, "only-in-memory");
     w.ide.shutdown();
-    assert!(!holds(&w.base, "only-in-memory"));
+    // Windows lets nobody read the file by which Sorite holds the folder,
+    // as long as it does.
+    let Work { _dir, ide, base } = w;
+    drop(ide);
+    assert!(!holds(&base, "only-in-memory"));
 }
 
 #[test]

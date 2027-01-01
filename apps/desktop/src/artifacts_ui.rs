@@ -38,6 +38,7 @@ pub(super) struct ArtifactTabs {
     pub pages: Pages,
     texts: HashMap<ArtifactId, ShownText>,
     pub images: super::image_ui::Images,
+    pub fonts: super::font_ui::Fonts,
 }
 
 /// A choice the artifact commands ask for.
@@ -268,7 +269,9 @@ impl SoriteApp {
         let page = self.artifact_tabs.pages.page(id).clone();
         if let Some((other, result)) = &page.comparison {
             let image = inspection.as_ref().is_some_and(|i| !i.pictures.is_empty());
-            comparison_block(ui, other, result, image, &mut act);
+            // The two are seen below.
+            let font = inspection.as_ref().is_some_and(|i| !i.fonts.is_empty());
+            comparison_block(ui, other, result, image, font, &mut act);
         }
         let Some(inspection) = inspection else {
             self.after_pane(id, act, &path);
@@ -280,7 +283,12 @@ impl SoriteApp {
             (rect.width() * LEFT_SHARE).clamp(t.sizes.left_panel * MIN_LEFT, t.sizes.left_panel);
         let left = egui::Rect::from_min_size(rect.min, egui::vec2(left_w, rect.height()));
         let image = !inspection.pictures.is_empty();
-        let inset = if image { t.spacing.s } else { t.shape.border };
+        let font = !inspection.fonts.is_empty();
+        let inset = if image || font {
+            t.spacing.s
+        } else {
+            t.shape.border
+        };
         let right = egui::Rect::from_min_max(egui::pos2(left.max.x + inset, rect.min.y), rect.max);
         ui.painter().vline(
             left.max.x,
@@ -329,6 +337,13 @@ impl SoriteApp {
                         "Warnings ({})",
                         inspection.warnings.len()
                     ))
+                    // They are all there is to say of a file that could not
+                    // be read further.
+                    .default_open(
+                        inspection.documents.is_empty()
+                            && inspection.pictures.is_empty()
+                            && inspection.fonts.is_empty(),
+                    )
                     .show(ui, |ui| {
                         for w in &inspection.warnings {
                             ui.label(egui::RichText::new(w).color(c.warning));
@@ -407,6 +422,17 @@ impl SoriteApp {
                 return;
             }
             if right_ui.button("Show Picture").clicked() {
+                act = Some(PaneAct::Picture);
+            }
+        }
+        if font {
+            if page.document.is_none() {
+                self.font_view(&mut right_ui, id, pane);
+                ui.advance_cursor_after_rect(rect);
+                self.after_pane(id, act, &path);
+                return;
+            }
+            if right_ui.button("Show Font").clicked() {
                 act = Some(PaneAct::Picture);
             }
         }
@@ -595,6 +621,7 @@ fn comparison_block(
     other: &str,
     result: &Result<Comparison, String>,
     image: bool,
+    short: bool,
     act: &mut Option<PaneAct>,
 ) {
     let c = crate::style::colors(ui.ctx());
@@ -631,7 +658,11 @@ fn comparison_block(
                     }
                     egui::ScrollArea::vertical()
                         .id_salt("artifact-comparison")
-                        .max_height(t.sizes.list_short)
+                        .max_height(if short {
+                            t.sizes.list_short / 2.0
+                        } else {
+                            t.sizes.list_short
+                        })
                         .show(ui, |ui| {
                             let shown = |v: &str| {
                                 if v.is_empty() {

@@ -120,6 +120,28 @@ pub fn script(c: char) -> &'static str {
     text(1).split('\n').nth(kind(c).1).unwrap_or("Unknown")
 }
 
+/// Characters in order that have one script and mean something: first,
+/// last, script. What is not assigned, private, a surrogate or a control
+/// character is left out. For counting, without a look at each character.
+pub fn script_runs() -> impl Iterator<Item = (u32, u32, &'static str)> {
+    let names: Vec<&str> = text(1).split('\n').collect();
+    let kinds = section(4);
+    let count = kinds.len() / 5;
+    (0..count).filter_map(move |n| {
+        let record = &kinds[n * 5..n * 5 + 5];
+        let last = match n + 1 < count {
+            true => u24(&kinds[(n + 1) * 5..]) - 1,
+            false => 0x10_FFFF,
+        };
+        let meant = !matches!(
+            CATEGORIES.get(usize::from(record[3])),
+            None | Some(&("control character" | "surrogate" | "private use" | "not assigned"))
+        );
+        let script = names.get(usize::from(record[4])).copied();
+        meant.then_some((u24(record), last, script.unwrap_or("Unknown")))
+    })
+}
+
 /// Letters, digits and marks.
 fn in_words(c: char) -> bool {
     kind(c).0 <= 10

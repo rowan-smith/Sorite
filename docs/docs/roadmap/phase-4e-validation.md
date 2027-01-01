@@ -1258,6 +1258,13 @@ Session 65. One question: does every paste into the editor take the same way, so
 - **Ctrl+Shift+V** in the editor. The terminal keeps it for its own paste.
 - **No step for other extensions.** The plan named a shared step before text is pasted (G-P). One user does not need one, so none was made.
 
+### CI {#p4e-051-ci}
+
+On `5fc55b5b`, which also has [Scratchpad](#p4e-044) and [Clipboard History](#p4e-043). The push run [53195246739](https://github.com/rowan-smith/Sorite/actions/runs/53195246739) passed. In the extended run [53195301646](https://github.com/rowan-smith/Sorite/actions/runs/53195301646) everything that ran passed on Linux and macOS, except that the macOS job of the extension host was cancelled and is not verified. Two tests failed on Windows:
+
+- **`nothing_is_written_down_and_off_forgets_it` (Clipboard History): the test.** It read every file that Sorite had written while Sorite still held the folder by a locked file, which Windows lets nobody read. The test now lets go of Sorite first, and still reads every file.
+- **`an_agents_build_is_approved_from_the_agents_window`: unresolved, for the second time** ([the first](#p4e-041-ci)). The build was running after 15 s and had printed nothing, not even the name of the package that it compiles. In the same run, tests with one such build and four of them at a time ended about 21 s after their start, so a slow machine would explain it, but that is no proof. The limit stays. After a failure the test now waits up to a minute more and prints when the build ended, and still fails.
+
 ### Questions for the owner {#p4e-051-owner}
 
 - Should Smart Paste be on from the start? The package proposed it. It adds one command and one key, and changes no ordinary paste.
@@ -1498,3 +1505,75 @@ Session 69. One question: what else follows an extension that is off only after 
 - Two pictures of different sizes are not compared by their pixels.
 - Images outside the open folders are not opened.
 - The frozen WebView does not draw pictures.
+
+## P4E-038: Font Inspector {#p4e-038}
+
+2027-01-01. New bundled extension `sorite.font-inspector`, off until switched on. TTF, OTF, collections and WOFF are read and drawn. WOFF2 only says that it is one: it is packed with Brotli, which needs a library and with it the owner's decision.
+
+### In short {#p4e-038-summary}
+
+- **A font opens in a tab** with your own text in six sizes, sliders for its axes, its named styles, and its features to switch on and off. [Guide](../guides/font-inspector.md).
+- **What it lacks is named.** The line under the text lists the missing characters, and the drawing shows them as the boxes of that font. No other font steps in. A selection in the editor can be shown in the font.
+- **Every character** is in a table, by script, and is found by typing it or its code.
+- **Two fonts are compared**: the text in both, what differs in their facts, and which characters only one has.
+
+### What was asked and what shows it {#p4e-038-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Names, family, weight, style, metrics | `a_font_says_what_it_is_and_has`, and [the comparison below](#p4e-038-fonttools) |
+| Variable axes | `a_variable_font_has_axes_and_named_styles`, `features_and_axes_change_what_is_drawn` |
+| TTF, OTF and web fonts | `a_collection_has_several_and_woff_is_unpacked`, `text_is_drawn_with_the_font_and_no_other` |
+| Characters and how much of Unicode | `characters_are_counted_by_script`, `characters_are_found_by_place_and_by_code` |
+| Sample text and sizes | `lines_break_and_drawings_have_a_largest_size`, `a_font_is_tried_searched_and_compared` |
+| Comparing fonts | `what_one_font_has_and_another_lacks`, `a_font_is_tried_searched_and_compared` |
+| Missing characters in selected text | `missing_characters_are_named_once`, `a_font_is_tried_searched_and_compared` |
+| Damaged fonts, limits | `damaged_fonts_end_nothing`, `a_damaged_font_ends_nothing` (1,200 damaged fonts set and drawn), `a_small_file_cannot_claim_much_memory_or_time`, `what_cannot_be_drawn_is_said` |
+| Nothing kept when nobody looks | `the_file_to_draw_with_is_kept_only_while_someone_looks`, `a_thread_draws_what_is_wanted_last` |
+| Off leaves nothing | `a_font_opens_while_the_extension_is_on` |
+
+Coverage and shaping are told apart: the line under the text speaks of characters only, and the guide says that the drawing has to be looked at as well.
+
+### Against another reader {#p4e-038-fonttools}
+
+`tests/compare.py` has fontTools read every font of a machine. For all 158 fonts of this one, Sorite had the same weight, units, axes, features and characters, and the same numbers of glyphs and styles. Names and heights are held against the small fonts of the tests only.
+
+### Cost {#p4e-038-cost}
+
+Linux virtual machine, release build of the parts alone:
+
+| File | Facts | The text in six sizes, twice as fine | 222 characters |
+|---|---|---|---|
+| Inter, 590 KiB | 0.2 ms | 4.5 ms | 2.8 ms |
+| Inter Variable, 859 KiB | 0.2 ms | 5.1 ms | 2.7 ms |
+| IPA Gothic, 6.0 MiB, 11,462 characters | 0.3 ms | 5.6 ms | 2.3 ms |
+
+Reading and drawing run away from the window. Of the table, only the rows in sight are drawn. Each font in sight has one thread, which ends with the tab or when another tab comes to the front, and the file is let go of then.
+
+Off, there is no command, no reader and no work. On, nothing runs until a font is opened.
+
+### Sorite's own CLI {#p4e-038-cli}
+
+Session 70. One question: is there a shared worker that could draw the fonts, so that no new kind of thread is needed? Four searches, 0.6 s, 15 KiB, no language server. It listed the threads, the waiting places and the places that catch a panic. The shared pool (`pool.rs`) catches panics as well, but it has few places for everyone, and a font that never ends would keep one of them. So each font in sight has its own thread. What was in the way: I asked for a tool to read a file by a name that does not exist. The answer said so and named no other. The search was enough.
+
+### Decided on the way {#p4e-038-decided}
+
+- **A font is an inspected file**, like an image. The inspector contract is 1.2: an inspection can list fonts, and a provider gives one of them as a plain file.
+- **Our own reader for the tables, the editor's text engine for the drawing.** The reader only looks up names, numbers and ranges, and needs no new library. Drawing is the same code as the editor's text, so what it shows is what Sorite would show.
+- **The font is not installed**, and the editor's own fonts do not see it.
+- **Features that a script needs are not offered as switches.** Without them the text would be wrong, not different.
+- **The settings of a font stay with its tab.** In a comparison the other font is shown as its own tab has it.
+
+### Questions for the owner {#p4e-038-owner}
+
+1. On or off by default. The package proposes on. It then opens fonts in this tab, which is a visible change; it costs nothing until then.
+2. WOFF2. It is the usual format on the web. Reading it needs a Brotli library. May one be added?
+
+### Limits {#p4e-038-limits}
+
+- WOFF2 files are not read beyond their kind and size.
+- Coloured fonts are shown in colour only where the text engine can draw their format.
+- Glyphs without a character are counted, but not listed.
+- Fonts that are installed on the computer are not listed, only files in open folders.
+- Other systems may draw the same font a little differently. Windows and macOS were not looked at.
+- The frozen WebView does not show fonts.

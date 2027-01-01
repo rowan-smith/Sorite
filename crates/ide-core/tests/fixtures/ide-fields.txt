@@ -226,3 +226,5 @@ ignore_files
 # Whether the Image Inspector (P4E-037) is on; the files it reads are the
 # artifacts subsystem's.
 image_files
+# Whether the Font Inspector (P4E-038) is on, in the same way.
+font_files

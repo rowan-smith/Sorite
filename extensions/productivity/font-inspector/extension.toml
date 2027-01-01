@@ -1,0 +1,23 @@
+# Bundled and off until it is switched on. Opens font files: sample text in
+# the font, its characters, and what the file says of itself. Reads the file
+# you open and nothing else; no font is installed, fetched or sent. Data
+# only: no code runs from this file.
+manifest_version = 5
+id = "sorite.font-inspector"
+name = "Font Inspector"
+version = "0.1.0"
+publisher = "sorite"
+description = "Opens font files in a tab with your sample text, every character the font has, its axes and features, and the characters it lacks."
+categories = ["productivity"]
+tags = ["font", "typeface", "glyph", "ttf", "otf", "woff"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

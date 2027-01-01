@@ -14,6 +14,8 @@ pub mod fonts;
 mod layout;
 mod lines;
 pub mod raster;
+pub mod specimen;
+pub mod specimen_thread;
 pub mod structure;
 pub mod testing;
 mod view;
