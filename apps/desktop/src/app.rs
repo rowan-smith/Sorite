@@ -59,6 +59,16 @@ fn compare_summary(disk: &str, mine: &str) -> String {
 }
 
 enum Dialog {
+    /// New Scratch: where it goes, and the filter of the languages.
+    NewScratch {
+        keep: ide_core::scratchpads::Keep,
+        picker: Picker,
+    },
+    RenameScratch {
+        path: PathBuf,
+        input: String,
+        problem: Option<String>,
+    },
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
     OpenFolder {
@@ -451,6 +461,8 @@ pub struct SoriteApp {
     pub(crate) references: ide_workbench::model::references::References,
     /// The TODO Explorer (P4E-035).
     pub(crate) markers: ide_workbench::model::markers::MarkersModel,
+    /// The Scratchpads window (P4E-044).
+    pub(crate) scratchpads: ide_workbench::model::scratchpads::ScratchpadsModel,
     /// The Bookmarks window (P4E-036).
     pub(crate) bookmarks: ide_workbench::model::bookmarks::BookmarksModel,
     /// Cron Studio (P4E-062).
@@ -658,6 +670,7 @@ impl SoriteApp {
             problems: Default::default(),
             references: Default::default(),
             markers: Default::default(),
+            scratchpads: Default::default(),
             bookmarks: Default::default(),
             cron_studio: Default::default(),
             regex_play: Default::default(),
@@ -1496,6 +1509,7 @@ impl SoriteApp {
             || self.run_smart_paste_command(id)
             || self.run_table_command(id)
             || self.run_bookmarks_command(id)
+            || self.run_scratchpads_command(id)
         {
             return;
         }
@@ -2183,6 +2197,7 @@ impl SoriteApp {
         self.follow_cron_studio();
         self.follow_smart_paste();
         self.rest_bookmarks();
+        self.follow_scratchpads();
         let active = self.active();
         if let Some(wait) = self.ide.follow_table(active, Instant::now()) {
             ctx.request_repaint_after(wait);
@@ -2426,10 +2441,11 @@ impl SoriteApp {
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.allow_close
-            && self.ide.has_unsaved_documents()
-        {
+        if !ctx.input(|i| i.viewport().close_requested()) || self.allow_close {
+            return;
+        }
+        self.settle_scratches();
+        if self.ide.has_unsaved_documents() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             let exit = |d: &Dialog| matches!(d, Dialog::ConfirmExit);
             if !self.dialog.as_ref().is_some_and(exit) && !self.waiting.any(exit) {
@@ -3686,6 +3702,16 @@ impl SoriteApp {
                 } else if keep_open {
                     next = Some(Dialog::InspectArtifact { input });
                 }
+            }
+            Dialog::NewScratch { keep, picker } => {
+                next = self.new_scratch_dialog(ctx, modal, keep, picker);
+            }
+            Dialog::RenameScratch {
+                path,
+                input,
+                problem,
+            } => {
+                next = self.rename_scratch_dialog(ctx, modal, path, input, problem);
             }
             Dialog::Paste(ways, picker) => {
                 next = self.paste_dialog(ctx, modal, ways, picker);
@@ -5360,6 +5386,8 @@ mod markers_ui;
 mod regex_play_ui;
 #[path = "run_files_ui.rs"]
 mod run_files_ui;
+#[path = "scratchpads_ui.rs"]
+mod scratchpads_ui;
 #[path = "smart_paste_ui.rs"]
 mod smart_paste_ui;
 

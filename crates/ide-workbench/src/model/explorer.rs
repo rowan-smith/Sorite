@@ -1129,6 +1129,9 @@ impl Explorer {
                 (None, None) if untitled => {
                     ("u".into(), fallback, "Not saved".into(), String::new())
                 }
+                (None, None) if ide.is_scratch_path(&path) => {
+                    ("s".into(), fallback, "Scratchpads".into(), String::new())
+                }
                 (None, None) => (
                     "o".into(),
                     fallback,
@@ -1168,7 +1171,7 @@ impl Explorer {
                     .map_or_else(String::new, |d| d.file_name());
                 let detail = match &place {
                     Some(k) => parent_of(&k.rel).to_string(),
-                    None if untitled => String::new(),
+                    None if untitled || ide.is_scratch_path(&path) => String::new(),
                     None => path
                         .parent()
                         .map_or_else(String::new, |p| p.display().to_string()),

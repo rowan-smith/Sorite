@@ -7769,3 +7769,113 @@ fn a_run_with_project_files_is_reviewed_before_it_sends() {
     // The next run starts without files.
     assert!(h.state().conversations.draft.files.is_empty());
 }
+
+#[test]
+fn a_scratch_is_made_listed_renamed_and_brought_back() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::scratchpads as core;
+    let f = fixture();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(core::EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().run_command(core::SHOW, &ctx);
+    wait_until(&mut h, "the empty list", |app| {
+        app.ide.scratches_generation() > 0 && app.ide.scratches().is_empty()
+    });
+    h.get_by_label_contains("No scratches yet");
+    h.get_by_label("New Scratch…").click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("json".into()));
+    frames(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    wait_until(&mut h, "the list", |app| app.ide.scratches().len() == 1);
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    assert!(h.state().ide.is_scratch(doc));
+    h.event(egui::Event::Text("42".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "42", "it can be written in at once");
+    wait_until(&mut h, "the save", |app| {
+        !app.ide.document(doc).unwrap().is_dirty()
+    });
+    h.get_by_label("This Folder 1");
+    let row = |h: &egui_kittest::Harness<'static, SoriteApp>, name: &str| {
+        h.get(by().label_contains(name).role(Role::TreeItem)).rect()
+    };
+    row(&h, "Scratch 1.json, just now");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    let menu = |h: &mut egui_kittest::Harness<'static, SoriteApp>, name: &str, what: &str| {
+        h.get(by().label_contains(name).role(Role::TreeItem))
+            .click_secondary();
+        frames(h, 2);
+        h.get_by_label(what).click();
+        frames(h, 2);
+    };
+    menu(&mut h, "Scratch 1.json", "Rename…");
+    let field = h.get(by().label("Name").role(Role::TextInput));
+    assert!(field.is_focused());
+    h.state_mut().dialog = match h.state_mut().dialog.take() {
+        Some(Dialog::RenameScratch { path, problem, .. }) => Some(Dialog::RenameScratch {
+            path,
+            input: "a/b".into(),
+            problem,
+        }),
+        other => other,
+    };
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label_contains("A name has none of");
+    if let Some(Dialog::RenameScratch { input, .. }) = &mut h.state_mut().dialog {
+        *input = "Answer.yaml".into();
+    }
+    h.get_by_label("Rename").click();
+    wait_until(&mut h, "the new name", |app| {
+        app.ide.scratches().iter().any(|s| s.name == "Answer.yaml")
+    });
+    frames(&mut h, 2);
+    let ide = &h.state().ide;
+    assert_eq!(ide.document(doc).unwrap().language.as_str(), "yaml");
+
+    // Deleting closes its tab; it is among the deleted ones and comes back.
+    menu(&mut h, "Answer.yaml", "Delete");
+    assert!(h.state().ide.document(doc).is_none());
+    assert_eq!(h.state().active(), None);
+    wait_until(&mut h, "the deleted one", |app| {
+        let all = app.ide.scratches();
+        all.iter()
+            .any(|s| matches!(s.place, core::Place::Deleted(_)))
+    });
+    frames(&mut h, 2);
+    h.get(by().label("Deleted 1").role(Role::TreeItem)).click();
+    frames(&mut h, 2);
+    h.key_press(egui::Key::ArrowRight);
+    frames(&mut h, 3);
+    menu(&mut h, "Answer.yaml", "Bring Back");
+    wait_until(&mut h, "it to be back", |app| {
+        let all = app.ide.scratches();
+        all.iter()
+            .any(|s| matches!(s.place, core::Place::Folder(_)))
+    });
+    frames(&mut h, 2);
+    h.get_by_label("This Folder 1");
+
+    // Closing the window asks nothing about a scratch: it is saved.
+    h.get(by().label_contains("Answer.yaml").role(Role::TreeItem))
+        .click();
+    wait_until(&mut h, "the tab", |app| app.active().is_some());
+    let doc = h.state().active().unwrap();
+    let path = h.state().ide.document(doc).unwrap().path.clone();
+    let ide = &mut h.state_mut().ide;
+    ide.edit(doc, ide_core::text::EditCommand::Insert("# ".into()));
+    h.state_mut().settle_scratches();
+    assert!(!h.state().ide.has_unsaved_documents());
+    assert_eq!(fs::read_to_string(path).unwrap(), "# 42");
+}

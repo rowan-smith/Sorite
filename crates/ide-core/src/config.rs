@@ -217,6 +217,11 @@ impl ConfigPaths {
         self.dir.join("run-configurations.toml")
     }
 
+    /// The person's scratches, a file each (see [`crate::scratchpads`]).
+    pub fn scratchpads(&self) -> PathBuf {
+        self.dir.join("scratchpads")
+    }
+
     /// Bookmarks per workspace (P4E-036).
     pub fn bookmarks(&self) -> PathBuf {
         self.dir.join("bookmarks.toml")
@@ -1390,6 +1395,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.git-lens",
     "sorite.icon-preview",
     "sorite.cron",
+    "sorite.scratchpad",
     "sorite.smart-paste",
     "sorite.data-tools",
     "sorite.dependency-version-lens",

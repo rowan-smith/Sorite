@@ -125,6 +125,8 @@ pub(crate) enum Job {
     Regex(Box<crate::regex_play::Work>),
     /// Work out the ways to paste a text (P4E-051).
     Paste(Box<crate::smart_paste::Work>),
+    /// List the scratches below a folder, at a time in seconds since 1970.
+    Scratches(PathBuf, u64),
     /// Ask one of the Data Tools (P4E-007).
     Data(std::sync::Arc<crate::data_tools::Request>),
     /// Find the records of a CSV file (P4E-052).
@@ -213,6 +215,7 @@ pub(crate) enum Outcome {
     Data(crate::data_tools::Answer),
     Regex(Box<crate::regex_play::Done>),
     Paste(Box<crate::smart_paste::Ways>),
+    Scratches(Box<crate::scratchpads::Found>),
     Table(Option<ide_text::delimited::Index>),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
@@ -544,6 +547,9 @@ fn run(job: Job) -> Outcome {
         Job::Picture(job) => Outcome::Picture(job.run()),
         Job::Data(request) => Outcome::Data(request.run()),
         Job::Paste(work) => Outcome::Paste(Box::new(work.run())),
+        Job::Scratches(base, now) => {
+            Outcome::Scratches(Box::new(crate::scratchpads::look(&base, now)))
+        }
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
         Job::Table(job) => Outcome::Table(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),

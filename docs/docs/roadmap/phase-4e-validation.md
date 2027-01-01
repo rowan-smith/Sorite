@@ -1254,3 +1254,58 @@ Session 65. One question: does every paste into the editor take the same way, so
 - Strings of SQL, Go, shell and other languages without a reader of literals are not known.
 - In a file with a syntax error near the caret the string may not be found; the ways for strings are missing then.
 - The frozen WebView does not have the dialog.
+
+## P4E-044: Scratchpad {#p4e-044}
+
+2027-01-01. New bundled extension `sorite.scratchpad`, off until switched on. Complete, without running SQL or code.
+
+### In short {#p4e-044-summary}
+
+- **New Scratch…** makes a text in any language Sorite knows: for the open folder, for every folder, or without a file. **New Scratch from Selection** takes the selected text. [Guide](../guides/scratchpads.md).
+- **It saves itself** a second after the last change, as it was written.
+- **A window** lists the scratches, finds them by name or text, and renames, pins and deletes them. A deleted one can be brought back for 14 days.
+
+### What was asked and what shows it {#p4e-044-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Named and temporary texts with languages | `another_name_can_be_another_language`, `a_text_that_is_not_kept_has_no_file`, `a_selection_becomes_a_scratch_in_its_language` |
+| For a folder or for all | `the_list_says_where_each_is_and_what_it_says` |
+| Nothing typed is lost | `a_scratch_saves_itself_as_it_was_written`, `someone_who_never_stops_writing_is_saved_too`, `closing_saves_first_and_never_asks` |
+| Another window changed the same scratch | `closing_saves_first_and_never_asks`: nothing is written over |
+| Not in the project, no language server, not shared with a model | `a_scratch_is_not_part_of_the_project`, also in a trusted folder whose files may be shared |
+| HTTP requests by the existing client | `requests_can_be_written_in_a_scratch` |
+| Deleting without losing | `a_deleted_scratch_can_be_brought_back`, `what_was_deleted_long_ago_goes_and_nothing_else` |
+| Off is dead, and keeps everything | `switched_off_it_saves_and_leaves_everything_there` |
+| The window, keys, names for a screen reader | `a_scratch_is_made_listed_renamed_and_brought_back` |
+
+Recovery after a crash is the one of every document and was not tested apart for scratches.
+
+### Cost {#p4e-044-cost}
+
+Development build, Linux, one machine, one run (`what_it_costs`): a job lists 2,000 scratches in 39 ms; asking for it takes the window 0.07 ms. One unsaved scratch and the rest of the session's turn take 0.03 ms together.
+
+Off: nothing. On and unused: one comparison in each turn, no timer, no folder is read or made. The list and the beginnings of the texts (64 KiB of each, 16 MiB in all) are in memory only while the window is shown. No new dependency and no new crate. The memory and start of the whole program were not measured apart.
+
+### Sorite's own CLI {#p4e-044-cli}
+
+Session 66. One question: where does Sorite show the person the folder of a file that is outside the open ones? Three searches, 0.2 s, 1 KiB, no language server. It named the line of places above the editor and the group of open files, which now say **Scratchpads**, and two others that are right as they are. What helped: short answers from one folder each. What was in the way: nothing for this question.
+
+### Decided on the way {#p4e-044-decided}
+
+- **A scratch is a file**, not a record in a store of its own. Saving, conflicts, recovery, tabs after a restart and Save As are then those of every file, and the person can reach the texts without Sorite.
+- **Outside the open folders** already means what the package asks for: no index, no version control, no language server, no sharing. No new rule was needed.
+- **Saving by itself does not tidy.** An EditorConfig rule that removes blanks would change a line while it is written. Ctrl+S tidies as always.
+- **No private scope of its own.** The package named workspace, global and private. All are private to the account; **Not Kept** has no file at all.
+
+### Questions for the owner {#p4e-044-owner}
+
+- Should Scratchpad be on from the start? The package proposed it. It adds one window and three commands.
+
+### Limits {#p4e-044-limits}
+
+- SQL is not run: connections to databases are gated (P4-028, P4-029). Code is not run from a scratch either.
+- No completion, problems or formatting that need a language server.
+- In a folder that holds Sorite's own settings, such as the home folder, scratches are files of that folder.
+- Scratches are not encrypted.
+- The frozen WebView does not have the window.

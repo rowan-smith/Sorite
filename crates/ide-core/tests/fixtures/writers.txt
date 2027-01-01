@@ -93,6 +93,9 @@ run_pages.rs disk
 # <session>.saves) and, after a crash, deletes only a temporary file such a
 # save made: named after its target, beside it, and with known content.
 save_notes.rs disk
+# scratchpads.rs makes, renames and deletes the person's scratches, all below
+# <config>/scratchpads; a deleted one is moved there and kept for 14 days.
+scratchpads.rs disk
 search.rs text
 # settings_transfer.rs writes a settings export (no secrets) to a new file
 # the person picked (035); it never replaces a file and is not an agent

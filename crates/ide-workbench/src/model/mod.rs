@@ -82,6 +82,7 @@ pub mod roots;
 pub mod run;
 pub mod run_configs;
 pub mod run_files;
+pub mod scratchpads;
 pub mod search;
 pub mod semantics;
 pub mod service;

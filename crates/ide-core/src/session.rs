@@ -147,6 +147,8 @@ pub mod data_tools;
 pub mod regex_play;
 #[path = "schedules.rs"]
 pub mod schedules;
+#[path = "scratchpads.rs"]
+pub mod scratchpads;
 #[path = "smart_paste.rs"]
 pub mod smart_paste;
 #[path = "tables.rs"]
@@ -283,6 +285,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/smart-paste/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
+    include_str!("../../../extensions/productivity/scratchpad/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -645,6 +648,8 @@ enum PendingJob {
     Regex,
     /// The ways to paste a text (P4E-051).
     Paste,
+    /// The list of scratches (P4E-044).
+    Scratches,
     /// Records of a CSV file (P4E-052).
     Table,
     /// A journalled save of a transaction (or the resolution of an
@@ -675,6 +680,7 @@ impl PendingJob {
             | PendingJob::Data
             | PendingJob::Regex
             | PendingJob::Paste
+            | PendingJob::Scratches
             | PendingJob::Table
             | PendingJob::SaveSet(_) => None,
         }
@@ -824,6 +830,8 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The Regex Playground (P4E-009).
     regex_play: regex_play::RegexPlay,
+    /// Scratchpad (P4E-044).
+    scratchpads: scratchpads::Scratchpads,
     /// Smart Paste (P4E-051).
     smart_paste: smart_paste::SmartPaste,
     /// Cron Studio (P4E-062).
@@ -1188,6 +1196,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
+            scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
             schedules: schedules::Schedules::default(),
             data_tools: data_tools::DataTools::default(),
@@ -1292,6 +1301,7 @@ impl Ide {
         ide.regex_play_sync();
         ide.schedules_sync();
         ide.smart_paste_sync();
+        ide.scratchpads_sync();
         ide.tables_sync();
         ide.bookmarks_sync();
         ide.services_follow_extensions();
@@ -2008,7 +2018,11 @@ impl Ide {
             return Ok(());
         };
         if doc.is_dirty() && !force {
-            return Err(CloseError::Unsaved(doc.file_name()));
+            let name = doc.file_name();
+            // A scratch saves itself. What cannot be saved is asked about.
+            if !self.is_scratch(id) || self.settle_scratch(id).is_err() {
+                return Err(CloseError::Unsaved(name));
+            }
         }
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
@@ -2369,6 +2383,11 @@ impl Ide {
         if !self.is_saving(id) {
             self.apply_editorconfig_before_save(id);
         }
+        self.save_as_it_is(id)
+    }
+
+    /// [`Ide::save`] of the text as the person wrote it.
+    fn save_as_it_is(&mut self, id: DocumentId) -> Result<(), SaveError> {
         let Some(doc) = self.documents.get(&id) else {
             return Ok(());
         };
@@ -2467,6 +2486,11 @@ impl Ide {
             return Ok(());
         }
         self.apply_editorconfig_before_save(id);
+        self.save_as_it_is_async(id)
+    }
+
+    /// [`Ide::save_async`] of the text as the person wrote it.
+    fn save_as_it_is_async(&mut self, id: DocumentId) -> Result<(), Busy> {
         let notes = self.save_notes().clone();
         let Some(doc) = self.documents.get_mut(&id) else {
             return Ok(());
@@ -3696,6 +3720,7 @@ impl Ide {
         self.reclaim_tick(now);
         self.decorations_tick();
         self.bookmarks_tick(now);
+        self.scratchpads_tick(now);
         self.tests_tick(now);
         self.coverage_tick();
         self.profiling_tick();
@@ -3983,6 +4008,10 @@ impl Ide {
                 continue; // cancelled
             };
             match (pending, outcome) {
+                (PendingJob::Scratches, outcome) => {
+                    self.finish_scratches(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Paste, outcome) => {
                     self.finish_paste(job, outcome);
                     events.push(IdeEvent::Changed);
@@ -4727,6 +4756,7 @@ impl Ide {
             self.reclaim_deadline(),
             self.debug.next_deadline(),
             self.recovery_deadline(),
+            self.scratchpads_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
             self.service_connections.next_deadline(),

@@ -68,8 +68,19 @@ pub fn breadcrumbs(ide: &Ide, path: &Path, untitled: bool) -> Vec<Crumb> {
         return vec![file(None)];
     }
     let Some(key) = Key::from_local(ide, path) else {
-        // Outside the workspace: its folder, as text.
+        // Outside the workspace: its folder, as text. Where Sorite keeps
+        // scratches says nothing to the person.
         let mut out = Vec::new();
+        if ide.is_scratch_path(path) {
+            return vec![
+                Crumb {
+                    label: "Scratchpads".into(),
+                    kind: CrumbKind::Folder,
+                    key: None,
+                },
+                file(None),
+            ];
+        }
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             out.push(Crumb {
                 label: parent.display().to_string(),

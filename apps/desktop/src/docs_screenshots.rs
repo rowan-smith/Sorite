@@ -3966,6 +3966,56 @@ fn data_compare(theme: &str) {
     shoot(&mut h, "guides/data-tools/compare", theme);
 }
 
+/// The Scratchpads window under a query, and the dialog for a new one.
+fn scratchpads(theme: &str, new: bool) {
+    use ide_core::scratchpads::{Keep, NEW, SHOW};
+    let on = "enabled_extensions = [\"sorite.scratchpad\"]\n";
+    let ws = example(theme, "sql").settings(&format!("theme = \"builtin.{theme}\"\n{on}"));
+    let mut h = launch_trusted(&ws);
+    let query = "-- customers without an order this year\nselect c.name, max(o.placed) as last_order\nfrom customers c\nleft join orders o on o.customer = c.id\ngroup by c.id\nhaving last_order is null or last_order < '2027-01-01';\n";
+    let mut last = None;
+    for (keep, name, text) in [
+        (
+            Keep::Everywhere,
+            "Standup.md",
+            "- shipped the discount rules\n",
+        ),
+        (
+            Keep::Everywhere,
+            "Health check.http",
+            "GET http://localhost:8080/health\n",
+        ),
+        (Keep::Folder, "Old import.py", "print('not needed')\n"),
+        (
+            Keep::Folder,
+            "Price answer.json",
+            "{ \"net\": 1200, \"vat\": 228 }\n",
+        ),
+        (Keep::Folder, "Customers.sql", query),
+    ] {
+        let end = name.rsplit_once('.').unwrap().1;
+        let ide = &mut h.state_mut().ide;
+        let doc = ide.new_scratch(keep, end, text).unwrap();
+        let path = ide.document(doc).unwrap().path.clone();
+        let path = ide.rename_scratch(&path, name).unwrap();
+        match name {
+            "Old import.py" => ide.delete_scratch(&path).unwrap(),
+            "Price answer.json" => ide.pin_scratch(&path, true).unwrap(),
+            _ => {}
+        }
+        last = Some(doc);
+    }
+    h.state_mut().show_document(last.unwrap());
+    command(&mut h, SHOW);
+    wait_until(&mut h, "the list", |app| app.ide.scratches().len() == 5);
+    if new {
+        command(&mut h, NEW);
+    }
+    settle(&mut h);
+    let name = if new { "new" } else { "window" };
+    shoot(&mut h, &format!("guides/scratchpads/{name}"), theme);
+}
+
 /// JSON from the clipboard in a YAML file, and a text in a string.
 fn paste_special(theme: &str, string: bool) {
     let on = "enabled_extensions = [\"sorite.smart-paste\"]\n";
@@ -5979,6 +6029,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/scratchpads/window", |t| scratchpads(t, false), BOTH),
+    ("guides/scratchpads/new", |t| scratchpads(t, true), BOTH),
     ("guides/smart-paste/data", |t| paste_special(t, false), BOTH),
     (
         "guides/smart-paste/string",

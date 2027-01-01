@@ -1,0 +1,22 @@
+# Bundled and off until it is switched on. Texts kept beside a project
+# without adding them to it. The files, their window and commands are the
+# core's and there while this is on. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.scratchpad"
+name = "Scratchpad"
+version = "0.1.0"
+publisher = "sorite"
+description = "Notes, queries, requests and pieces of code kept outside your project. They save themselves, in any language Sorite knows, for one folder or for all."
+categories = ["productivity"]
+tags = ["scratch", "notes", "snippets", "sql", "http", "json"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

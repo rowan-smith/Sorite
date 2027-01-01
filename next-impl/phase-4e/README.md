@@ -132,7 +132,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)
 - 043: Sorite Clipboard History, `sorite.clipboard-history` (`043-clipboard-history.md`; P2; depends: P4E-001; P4-023; ADR 0091/0092; native clipboard service)
-- 044: Sorite Scratchpad, `sorite.scratchpad` (`044-scratchpad.md`; P2; depends: P4E-001; P4-010/023; NF-021; optional P4E-003/007; P4-028/029 gated for SQL)
 - 045: Sorite CSS Explorer, `sorite.css-explorer` (`045-css-explorer.md`; P2; depends: P4E-001; P4-021/023; optional P4E-027/031; existing CSS language services)
 - 046: Sorite Accessibility Lens, `sorite.accessibility-lens` (`046-accessibility-lens.md`; P2; depends: P4E-001; P4-016/021/023; optional P4E-027/031/045; existing test/preview services)
 - 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)

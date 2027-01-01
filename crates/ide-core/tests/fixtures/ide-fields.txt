@@ -213,3 +213,7 @@ tables
 # workspace, read from and written to <config>/bookmarks.toml. Empty while
 # the extension is off.
 bookmarks
+# Own state of Scratchpad (P4E-044): where the scratches are, those that are
+# not saved yet, and the list while its window is shown. Emptied when it goes
+# off; the files below <config>/scratchpads stay.
+scratchpads
