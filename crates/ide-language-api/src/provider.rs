@@ -141,7 +141,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// 3.55 had it name the manifests that a program was built with; since 3.56
 /// the parser does, from the tool's own words
 /// ([`crate::task::ParsedItem::Made`]). 3.57 added a server's launch that
-/// loads less ahead ([`LanguageProvider::load_less_ahead`]), P4H-010.
+/// loads less ahead ([`LanguageProvider::load_less_ahead`]), P4H-010. 3.58
+/// has a provider say which uses its server leaves out although it has read
+/// the whole project ([`LanguageProvider::leaves_out`]), P4E-072.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -150,7 +152,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 57);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 58);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1062,6 +1064,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// Contract 3.57.
     fn load_less_ahead(&self, _server: &mut crate::server::ServerConfig) -> bool {
         false
+    }
+
+    /// Which uses of a name the language server leaves out in `project`,
+    /// although it has read all of it: a sentence without a full stop, shown
+    /// with lists of uses and before a rename is applied. `None` when its
+    /// answers are whole. Contract 3.58.
+    fn leaves_out(&self, _project: &ProjectDescriptor) -> Option<String> {
+        None
     }
 
     /// Tell the language server which project to open, for servers that do

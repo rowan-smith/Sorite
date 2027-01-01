@@ -191,6 +191,14 @@ impl Ide {
         }
     }
 
+    /// Which uses the server of `doc` leaves out of its answers about the
+    /// project, although it has read all of it (P4E-072).
+    pub(crate) fn leaves_out_note(&self, doc: crate::documents::DocumentId) -> Option<String> {
+        let doc = self.documents.get(&doc)?;
+        self.semantic_provider_of(&doc.service.as_ref()?.server_id)?
+            .leaves_out(self.project_context_for(&doc.path)?)
+    }
+
     /// The check a request for `op` with `purpose` needs: the epoch to
     /// compare when its answer arrives, or why it is refused now.
     pub(crate) fn plan_readiness(

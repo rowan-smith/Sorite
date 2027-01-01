@@ -693,6 +693,94 @@ fn roslyn_language_server_follows_the_selected_framework_and_configuration() {
     assert_eq!(state("project.variant"), ContextState::Verified);
 }
 
+/// A project built for two target frameworks with a use in the `#if` code of
+/// each: the uses `server` finds of `Both`, what Sorite says about them, and
+/// what the review of a rename says.
+fn uses_across_frameworks(server: &str) -> (usize, Vec<String>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("multi");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Lib.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks></PropertyGroup></Project>",
+    )
+    .unwrap();
+    let text = "public static class A\n{\n    public static int Both() => 1;\n    public static int Use()\n    {\n        int sum = Both();\n#if NET10_0\n        sum += Both();\n#else\n        sum += Both();\n#endif\n        return sum;\n    }\n}\n";
+    fs::write(root.join("A.cs"), text).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    choose_server(&mut ide, server);
+    discover(&mut ide);
+    let (restore, state) = run(&mut ide, "restore");
+    assert!(succeeded(&state), "{state:?}\n{}", output(&ide, restore));
+    let doc = ide.open_file(&root.join("A.cs")).unwrap();
+    caret(&mut ide, doc, 2, 23);
+    // Asked again while the server reads the project.
+    poll_for(&mut ide, "the uses", |ide| {
+        let _ = ide.find_references(doc);
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        ide.locations().is_some_and(|l| {
+            l.items.len() >= 3 && !l.partial.iter().any(|p| p.contains("ask again"))
+        })
+    });
+    let found = ide.locations().unwrap();
+    let (count, said) = (found.items.len(), found.partial.clone());
+    let mut review = None;
+    poll_for(&mut ide, "the rename", |ide| {
+        caret(ide, doc, 2, 23);
+        if ide.prepare_rename(doc).is_err() {
+            return false;
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while ide.rename_target().is_none() && Instant::now() < until {
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if ide.rename("Each").is_err() {
+            return false;
+        }
+        while review.is_none() && Instant::now() < until {
+            review = ide.poll(Instant::now()).into_iter().find_map(|e| match e {
+                IdeEvent::Review(p) => Some(p.explanation.clone()),
+                _ => None,
+            });
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        review.is_some()
+    });
+    (count, said, review.unwrap())
+}
+
+/// csharp-ls answers for one target framework. If this fails because it has
+/// learnt the others, `leaves_out` of its provider has to go (P4E-072).
+#[test]
+#[ignore = "requires the .NET SDK, csharp-ls on PATH and nuget.org"]
+fn csharp_ls_leaves_out_other_frameworks_and_sorite_says_so() {
+    let (count, said, review) = uses_across_frameworks("csharp-ls");
+    assert_eq!(count, 3, "one of the four is in the other framework's code");
+    assert!(
+        said.iter()
+            .any(|s| s.contains("net10.0, netstandard2.0") && s.contains("missing")),
+        "{said:?}"
+    );
+    assert!(review.contains("keep the old name"), "{review}");
+}
+
+#[test]
+#[ignore = "requires the .NET SDK, roslyn-language-server on PATH and nuget.org"]
+fn roslyn_language_server_finds_the_uses_of_every_framework() {
+    let (count, said, review) = uses_across_frameworks(ROSLYN);
+    assert_eq!((count, said), (4, Vec::new()));
+    assert!(!review.contains("keep the old name"), "{review}");
+}
+
 const ROSLYN: &str = "roslyn-language-server";
 
 /// Use `server` for C#: the default, or the experiment turned on.

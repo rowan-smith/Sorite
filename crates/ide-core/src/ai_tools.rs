@@ -1118,6 +1118,8 @@ impl ToolSession<'_> {
                         "the language server read the project again meanwhile; ask again".into()
                     })
                 });
+                let partial =
+                    partial.or_else(|| references.then(|| self.ide.leaves_out_note(doc)).flatten());
                 let complete = epoch.is_some() && partial.is_none();
                 let id = if references {
                     "sorite.references"

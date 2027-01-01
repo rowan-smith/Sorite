@@ -53,6 +53,29 @@ pub fn csharp_ls() -> ServerConfig {
         })
 }
 
+/// csharp-ls reads each project for one target framework, on every system
+/// (P4E-072, version 0.28): a use that only another one compiles is in none
+/// of its answers, and a rename leaves it as it is.
+fn one_framework(project: &ide_language_api::provider::ProjectDescriptor) -> Option<String> {
+    let several: Vec<_> = project
+        .targets
+        .iter()
+        .filter(|t| t.frameworks.len() > 1)
+        .collect();
+    let first = several.first()?;
+    let others = match several.len() - 1 {
+        0 => String::new(),
+        1 => " and one more project".to_owned(),
+        n => format!(" and {n} more projects"),
+    };
+    Some(format!(
+        "csharp-ls reads a project for one target framework only, and {} ({}){others} is built for \
+         several: uses in `#if` code of the others are missing",
+        first.name,
+        first.frameworks.join(", "),
+    ))
+}
+
 /// The .NET artifact inspectors (Phase 3 022), registered by the core
 /// under the C# module.
 pub fn artifact_providers() -> Vec<Arc<dyn ide_artifacts::ArtifactProvider>> {
@@ -74,6 +97,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         )),
         Arc::new(
             ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())
+                .with_left_out(one_framework)
                 .with_refactorings(refactorings::TABLE)
                 .with_inspections(inspections::FAMILIES)
                 .with_unused_code(&inspections::UNUSED),
@@ -96,5 +120,33 @@ mod tests {
     #[test]
     fn csharp_ls_inherits_the_dotnet_and_nuget_variables_only() {
         assert_eq!(super::csharp_ls().inherit_env, ["DOTNET_", "NUGET_"]);
+    }
+
+    /// Only a project built for several frameworks has uses to leave out.
+    #[test]
+    fn what_csharp_ls_leaves_out_names_the_project_and_its_frameworks() {
+        use ide_language_api::provider::{ProjectDescriptor, ProjectTarget};
+        let target = |name: &str, frameworks: &[&str]| ProjectTarget {
+            name: name.into(),
+            frameworks: frameworks.iter().map(|f| (*f).to_owned()).collect(),
+            ..Default::default()
+        };
+        let project = |targets: Vec<ProjectTarget>| ProjectDescriptor {
+            id: "p".into(),
+            provider: ide_language_api::provider::ProviderId::parse("sorite.csharp/project").unwrap(),
+            root: "/work".into(),
+            language: ide_language_api::LanguageId::new("csharp"),
+            targets,
+            toolchain: None,
+            model: Default::default(),
+        };
+        let app = target("App", &["net10.0"]);
+        assert_eq!(super::one_framework(&project(vec![app.clone()])), None);
+        let lib = target("Lib", &["net10.0", "netstandard2.0"]);
+        let said = super::one_framework(&project(vec![app, lib.clone(), lib])).unwrap();
+        assert!(
+            said.contains("Lib (net10.0, netstandard2.0) and one more project"),
+            "{said}"
+        );
     }
 }

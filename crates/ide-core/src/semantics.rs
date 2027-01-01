@@ -4351,6 +4351,20 @@ impl Ide {
                         None => edited.into(),
                     });
                 }
+                if matches!(
+                    op,
+                    SemanticOp::References
+                        | SemanticOp::Implementation
+                        | SemanticOp::IncomingCalls
+                        | SemanticOp::OutgoingCalls
+                        | SemanticOp::Subtypes
+                ) && let Some(missing) = self.leaves_out_note(id)
+                {
+                    loading = Some(match loading {
+                        Some(why) => format!("{why}. {missing}"),
+                        None => missing,
+                    });
+                }
                 if self.fanout_primary(tag, items.clone(), loading.clone()) {
                     // Merged with the answers of dependent projects; one
                     // implementation still navigates once all have come.
@@ -4506,6 +4520,12 @@ impl Ide {
                     Ok(mut proposal) => {
                         proposal.explanation =
                             format!("Rename proposed by {}", pending.key.server_id);
+                        if let Some(missing) = self.leaves_out_note(id) {
+                            proposal.explanation.push_str(&format!(
+                                ". {missing} and keep the old name. Search for it, and build for \
+                                 every target framework, before you rely on this"
+                            ));
+                        }
                         events.push(IdeEvent::Review(Box::new(proposal)));
                     }
                     Err(conflict) => events.push(IdeEvent::Notice(Notice::Error(format!(
