@@ -696,7 +696,8 @@ fn disabling_stops_the_debug_sessions_of_its_languages_only() {
     let plan = |program: PathBuf| ide_core::languages::provider::LaunchPlan {
         adapter: Invocation {
             program: adapter.clone(),
-            args: Vec::new(),
+            // Neither program ends by itself: what ends was stopped.
+            args: vec!["--stays".into()],
             cwd: f.root.clone(),
             env: Default::default(),
         },
@@ -748,6 +749,12 @@ fn disabling_stops_the_debug_sessions_of_its_languages_only() {
             .teardown
             .is_none()
     });
+    // Time for a program that ends by itself to do so.
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+    }
     assert!(
         live(&ide, python),
         "another extension's session keeps running"

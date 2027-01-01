@@ -630,6 +630,8 @@ The push run [53134025335](https://github.com/rowan-smith/Sorite/actions/runs/53
 
 Some older tests expected that nothing marks text from the start, or count the views. They now turn this extension off first, or name it.
 
+The full check stopped once at `disabling_stops_the_debug_sessions_of_its_languages_only`, which has nothing to do with this package. The cause was the test: its second debugged program ended by itself, so its session could be over before the test looked. With 300 ms of waiting it failed at once. That program now stays until it is stopped, and the test waits those 300 ms, so a session that Sorite ends by mistake is still found.
+
 ### Cost {#p4e-035-cost}
 
 Optimised build, Linux, one machine (`what_markers_cost`): a file of 50,000 lines, and a folder of 5,000 files with 200 lines each.
