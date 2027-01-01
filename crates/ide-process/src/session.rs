@@ -78,18 +78,7 @@ impl SessionTree {
     pub fn wait_exited(&self) -> io::Result<()> {
         #[cfg(not(target_os = "openbsd"))]
         {
-            use rustix::process::{WaitId, WaitIdOptions};
-            let pid = pid(self.leader)?;
-            loop {
-                match rustix::process::waitid(
-                    WaitId::Pid(pid),
-                    WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-                ) {
-                    Ok(_) => return Ok(()),
-                    Err(rustix::io::Errno::INTR) => continue,
-                    Err(err) => return Err(err.into()),
-                }
-            }
+            wait_for_end(pid(self.leader)?)
         }
         #[cfg(target_os = "openbsd")]
         Err(io::Error::other("unsupported"))
@@ -117,6 +106,38 @@ impl SessionTree {
             0
         }
     }
+}
+
+/// Block until the child `pid` has ended, leaving it unreaped.
+///
+/// Only an end counts. macOS answers for a stopped or continued child too,
+/// though only ends were asked for, and the callers then kill what is left
+/// of its group (P4H-019). The state stays, so look again, less and less
+/// often.
+#[cfg(all(unix, not(target_os = "openbsd")))]
+pub(crate) fn wait_for_end(pid: rustix::process::Pid) -> io::Result<()> {
+    use rustix::process::{WaitId, WaitIdOptions};
+    let mut pause = std::time::Duration::from_millis(5);
+    loop {
+        match rustix::process::waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(Some(status)) if has_ended(&status) => return Ok(()),
+            Ok(_) => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(std::time::Duration::from_millis(250));
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+/// Whether a wait tells of an end, not of a stopped or continued program.
+#[cfg(all(unix, not(target_os = "openbsd")))]
+pub(crate) fn has_ended(status: &rustix::process::WaitIdStatus) -> bool {
+    status.exited() || status.killed() || status.dumped()
 }
 
 #[cfg(unix)]

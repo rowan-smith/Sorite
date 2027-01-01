@@ -126,9 +126,19 @@ export async function runPerfCycles(host: Host, total: number, mount: EditorMoun
   await pause(28000);
   await checkpoint("idle 30s");
   const lifecycle = mount?.lifecycle();
-  // The engine collects when it likes, and may not have in these seconds.
-  // New objects make it: what is still there afterwards is held by
-  // something. This only explains a failure, it does not excuse one.
+  // Ordinary cleaning up: how long the engine takes by itself, with nothing
+  // going on, to collect every closed view. Two more minutes at most.
+  const idleSince = performance.now() - 30_000;
+  const collectedAll = () => mount!.lifecycle().collected >= mount!.lifecycle().destroyed;
+  let collectedByItself: number | null = null;
+  if (mount) {
+    while (!collectedAll() && performance.now() - idleSince < 150_000) await pause(1000);
+    if (collectedAll()) collectedByItself = Math.round((performance.now() - idleSince) / 1000);
+    await checkpoint("ordinary");
+  }
+  // New objects make the engine collect: what is still there afterwards is
+  // held by something. The check of kept documents judges this figure
+  // (owner, 2027-01-01); the ordinary one above is reported beside it.
   for (let round = 0; round < 40; round++) {
     let made: unknown[] | null = Array.from({ length: 200_000 }, (_, i) => ({ i }));
     await pause(made.length > 0 ? 50 : 0);
@@ -146,6 +156,9 @@ export async function runPerfCycles(host: Host, total: number, mount: EditorMoun
     // torn down. collected counts views the GC has since reclaimed
     // (FinalizationRegistry; timing is up to the engine).
     editor_views: mount ? { ...views, idle_30s: { ...lifecycle, dom_editors: editorDom() }, after_a_collection: collected } : null,
+    // Seconds without work until the engine had collected every closed
+    // view by itself (30 at least, null when not within 150).
+    collected_by_itself_s: collectedByItself,
     ok: !mount || (lifecycle!.created === lifecycle!.destroyed && editorDom() === 0),
   });
 }

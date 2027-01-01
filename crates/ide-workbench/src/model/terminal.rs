@@ -314,7 +314,10 @@ impl Tab {
     pub fn title(&self) -> String {
         match &self.exit {
             Some(e) if e.killed => format!("{} (closed)", self.name),
-            Some(e) => format!("{} (exited {})", self.name, e.code),
+            Some(e) => match e.own_code() {
+                Some(code) => format!("{} (exited {code})", self.name),
+                None => format!("{} (ended)", self.name),
+            },
             None => self.name.clone(),
         }
     }

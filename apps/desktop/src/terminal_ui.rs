@@ -101,9 +101,9 @@ pub fn show(
 
     let footer = term.exit().map(|exit| {
         format!(
-            "{} (exit code {})",
+            "{} ({})",
             if exit.killed { "Closed" } else { "Exited" },
-            exit.code
+            exit.describe()
         )
     });
     let mut available = ui.available_size();

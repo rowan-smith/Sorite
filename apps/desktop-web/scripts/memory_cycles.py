@@ -65,6 +65,27 @@ def sample(pid: int) -> dict | None:
         return None
 
 
+def judge(growth: float | None, after: float | None, by_itself: float | None, limit: float) -> tuple[str, str]:
+    """What is wrong with what is held, and what to say of ordinary cleaning up.
+
+    `growth` is after 30 s without work, `after` once the engine was made to
+    collect, both in MiB; `by_itself` the seconds until it had collected every
+    closed view without being made to. Held documents fail the check; a late
+    collection only warns.
+    """
+    kept = ""
+    if growth is None or after is None:
+        kept = "no figure for the web process: nothing was checked"
+    elif after > limit:
+        kept = (f"the web process holds {after:.0f} MiB more than before, after the engine was made to collect "
+                f"(limit {limit:.0f}): something keeps the closed documents")
+    late = ""
+    if growth is not None and growth > limit:
+        when = "not within 150 s" if by_itself is None else f"after {by_itself:.0f} s"
+        late = f"{growth:.0f} MiB still held after 30 s without work (limit {limit:.0f}); collected by itself {when}"
+    return kept, late
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
@@ -74,8 +95,9 @@ def main() -> int:
     ap.add_argument("--label", default="")
     ap.add_argument("--trim", action="store_true", help="also sample after gdb calls malloc_trim(0) in the host")
     ap.add_argument("--max-web-growth-mib", type=float, default=None,
-                    help="fail if the WebKit web process holds more than this much PSS after 30 s idle than "
-                         "before the cycles (H08: catches closed documents kept alive by the page)")
+                    help="fail if the WebKit web process holds more than this much PSS than before the cycles, "
+                         "once the engine was made to collect (H08: catches closed documents kept alive by "
+                         "the page). Ordinary cleaning up is reported apart and warned about when it is late")
     ap.add_argument("--bridge-only", action="store_true", help="open/close through the bridge without mounting CodeMirror")
     a = ap.parse_args()
     env = dict(os.environ)
@@ -117,14 +139,13 @@ def main() -> int:
     later = web.get("after a collection")
     after = later - web["before"] if later is not None and "before" in web else None
     if a.max_web_growth_mib is not None:
-        if growth is None:
+        kept, late = judge(growth, after, (report or {}).get("collected_by_itself_s"), a.max_web_growth_mib)
+        if kept:
             ok = False
-        elif growth > a.max_web_growth_mib:
-            ok = False
-            print(f"web process grew by {growth:.0f} MiB (limit {a.max_web_growth_mib:.0f})", file=sys.stderr)
-            if after is not None:
-                print(f"after the engine was made to collect: {after:.0f} MiB; if that is within the limit, "
-                      "nothing held the documents and the engine had not collected yet", file=sys.stderr)
+            print(kept, file=sys.stderr)
+        if late:
+            # Not a failure, but it must be seen: an annotation in CI.
+            print(f"::warning title=WebView cleans up late::{late}", flush=True)
     print(json.dumps({"label": a.label, "web_growth_mib": None if growth is None else round(growth, 1),
                       "web_growth_after_collection_mib": None if after is None else round(after, 1),
                       **(report or {"metric": "cycles", "error": "no report"}), "ok": ok}), flush=True)

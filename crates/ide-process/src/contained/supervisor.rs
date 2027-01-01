@@ -708,9 +708,8 @@ fn root_exited(state: &mut State) -> io::Result<bool> {
         WaitId::Pid(root.pid),
         WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
     ) {
-        Ok(Some(status)) => status,
-        Ok(None) => return Ok(false),
-        Err(_) => return Ok(false),
+        Ok(Some(status)) if crate::session::has_ended(&status) => status,
+        _ => return Ok(false),
     };
     let (code, signal) = (status.exit_status(), status.terminating_signal());
     reply(&state.socket, &Reply::RootExited { code, signal })?;
@@ -786,7 +785,7 @@ fn cleanup(state: &mut State, grace: Duration) -> Vec<(u32, u64)> {
                         WaitId::Pid(pid),
                         WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
                     ),
-                    Ok(Some(_))
+                    Ok(Some(status)) if crate::session::has_ended(&status)
                 ) {
                     break;
                 }

@@ -18,5 +18,8 @@ log.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["termios"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 [lints]
 workspace = true

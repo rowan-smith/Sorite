@@ -1979,9 +1979,9 @@ impl Ide {
                 }
                 Some(Some(exit)) if exit.killed || cancelled => RunState::Cancelled,
                 Some(Some(exit)) => RunState::Exited {
-                    code: i32::try_from(exit.code).ok(),
+                    code: exit.own_code().and_then(|code| i32::try_from(code).ok()),
                     success: exit.success,
-                    status: format!("exit code {}", exit.code),
+                    status: exit.describe(),
                 },
             };
             finish(&run, state);

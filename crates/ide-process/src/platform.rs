@@ -22,7 +22,7 @@ use crate::Shared;
 #[cfg(unix)]
 mod imp {
     use super::*;
-    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group};
+    use rustix::process::{Pid, Signal, kill_process_group};
 
     #[derive(Debug)]
     pub(crate) struct Tree {
@@ -109,28 +109,9 @@ mod imp {
         // id cannot have been reused.
         let mut zombie = false;
         #[cfg(not(target_os = "openbsd"))]
-        loop {
-            match rustix::process::waitid(
-                WaitId::Pid(pid),
-                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-            ) {
-                // macOS reports a stopped (or continued) child here even
-                // though only exits were asked for; with NOWAIT the state
-                // stays, so poll gently until it really ends.
-                Ok(Some(status)) if status.stopped() || status.continued() => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    continue;
-                }
-                Ok(_) => {
-                    zombie = true;
-                    break;
-                }
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(err) => {
-                    log::warn!("waitid failed for {}: {err}", shared.pid);
-                    break;
-                }
-            }
+        match crate::session::wait_for_end(pid) {
+            Ok(()) => zombie = true,
+            Err(err) => log::warn!("waitid failed for {}: {err}", shared.pid),
         }
         // The root is a zombie: the group id is still ours. Remove any
         // descendants left in the group, then reap. If waiting failed the

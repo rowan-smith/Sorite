@@ -304,80 +304,97 @@ fn noisy_or_blocked_terminals_close_and_leave_no_threads() {
     assert!(threads() <= before + 1, "{before} before, now {names:?}");
 }
 
-/// Programs that wait in a new pseudo-terminal, opened while others end
-/// beside them. Returns how those ended that should still be there.
-#[cfg(unix)]
-fn ended_beside_others(rounds: usize, hold: bool) -> Vec<String> {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let open = |script: &str| {
-        let pty = native_pty_system().openpty(PtySize::default()).unwrap();
-        let mut command = CommandBuilder::new("/bin/sh");
-        command.args(["-c", script]);
-        let child = pty.slave.spawn_command(command).unwrap();
-        let mut reader = pty.master.try_clone_reader().unwrap();
-        // As a terminal does: the pseudo-terminal goes when nobody writes.
-        let reading = std::thread::spawn(move || {
-            let mut said = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut reader, &mut said);
-            String::from_utf8_lossy(&said).into_owned()
-        });
-        (child, pty.master, reading)
-    };
-    let stop = Arc::new(AtomicBool::new(false));
-    let mut early = Vec::new();
-    std::thread::scope(|s| {
-        for _ in 0..3 {
-            s.spawn(|| {
-                while !stop.load(Ordering::SeqCst) {
-                    let (mut child, master, reading) = open("exit 0");
-                    if hold {
-                        child.wait().unwrap();
-                        drop(master);
-                    } else {
-                        drop(master);
-                        child.wait().unwrap();
-                    }
-                    reading.join().unwrap();
-                }
-            });
-        }
-        for _ in 0..rounds {
-            let (mut child, master, reading) = open("read line; echo got; exit 7");
-            std::thread::sleep(Duration::from_millis(30));
-            if let Some(status) = child.try_wait().unwrap() {
-                drop(master);
-                early.push(format!("{status:?}, said {:?}", reading.join().unwrap()));
-                continue;
-            }
-            child.kill().unwrap();
-            child.wait().unwrap();
-            drop(master);
-            reading.join().unwrap();
-        }
-        stop.store(true, Ordering::SeqCst);
-    });
-    early
-}
-
-/// macOS (P4H-019): when a session ends, the kernel takes its terminal away
-/// from everybody. Should a new terminal have got the same number by then,
-/// its program loses it. Prints how often, with the old one's master closed
-/// at once and with it held until its program is gone.
+/// What a wait for the end of a new shell is told while the shell runs.
+/// macOS (P4H-019) answers for a stopped or continued program too. Prints how
+/// often, for shells that nobody stops and for one that is stopped.
 #[cfg(unix)]
 #[test]
 #[ignore = "measures"]
-fn measure_terminals_that_end_beside_new_ones() {
+fn measure_what_a_wait_for_the_end_is_told() {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
     let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-    const ROUNDS: usize = 500;
-    for hold in [false, true, false, true] {
-        let since = Instant::now();
-        let early = ended_beside_others(ROUNDS, hold);
-        println!(
-            "master held: {hold}; {} of {ROUNDS} ended early in {:.1?}; {:?}",
-            early.len(),
-            since.elapsed(),
-            early.iter().take(3).collect::<Vec<_>>()
-        );
-    }
+    let told = |stop: bool| {
+        let pty = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut child = pty
+            .slave
+            .spawn_command(CommandBuilder::new("/bin/bash"))
+            .unwrap();
+        drop(pty.slave);
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        let reading =
+            std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()).ok());
+        let pid = Pid::from_raw(i32::try_from(child.process_id().unwrap()).unwrap()).unwrap();
+        let waiting = std::thread::spawn(move || {
+            let told = waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            );
+            format!("{told:?}")
+        });
+        if stop {
+            std::thread::sleep(Duration::from_millis(100));
+            rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let early = waiting.is_finished();
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        let status = waiting.join().unwrap();
+        child.wait().unwrap();
+        drop(pty.master);
+        reading.join().unwrap();
+        early.then_some(status)
+    };
+    println!("a stopped shell: {:?}", told(true));
+    let early: Vec<String> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| s.spawn(|| (0..250).filter_map(|_| told(false)).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    println!(
+        "answered though the shell ran: {} of 1000; {:?}",
+        early.len(),
+        early.iter().take(5).collect::<Vec<_>>()
+    );
+}
+
+/// A program that a signal ended did not exit with a code of its own.
+#[cfg(unix)]
+#[test]
+fn a_signal_that_ends_the_program_is_named() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let term = start(TerminalLimits::default());
+    term.write(b"kill -HUP $$\r").unwrap();
+    wait("the exit", || term.exit().is_some());
+    let exit = term.exit().unwrap();
+    assert!(!exit.killed && !exit.success, "{exit:?}");
+    assert!(
+        exit.signal.as_deref().is_some_and(|s| s.contains("angup")),
+        "{exit:?}"
+    );
+    assert_eq!((exit.own_code(), &exit.wait_error), (None, &None));
+    assert!(exit.describe().starts_with("signal: "), "{exit:?}");
+}
+
+/// A program that is stopped has not ended, and goes on when it is told to
+/// (P4H-019: macOS reports it to a wait for its end all the same).
+#[cfg(unix)]
+#[test]
+fn a_stopped_program_goes_on() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let term = start(TerminalLimits::default());
+    // The helper outlives the stop of its parent and ends it.
+    term.write(b"(sleep 1; kill -CONT $$) & kill -STOP $$; echo went''-on\r")
+        .unwrap();
+    wait("the shell to go on", || {
+        assert_eq!(term.exit(), None, "ended while stopped");
+        term.contents().contains("went-on")
+    });
+    term.write(b"exit 4\r").unwrap();
+    wait("the exit", || term.exit().is_some());
+    assert_eq!(term.exit().unwrap().own_code(), Some(4));
 }

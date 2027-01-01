@@ -117,6 +117,28 @@ pub struct TerminalExit {
     pub success: bool,
     /// The terminal was closed (killed) rather than exiting by itself.
     pub killed: bool,
+    /// The signal that ended it, by name (Unix). `code` is 1 then.
+    pub signal: Option<String>,
+    /// Waiting for the program failed, so how it ended is not known.
+    /// `code` is 1 then.
+    pub wait_error: Option<String>,
+}
+
+impl TerminalExit {
+    /// The exit code the program itself gave: none when a signal ended it
+    /// or nobody could tell.
+    pub fn own_code(&self) -> Option<u32> {
+        (self.signal.is_none() && self.wait_error.is_none()).then_some(self.code)
+    }
+
+    /// How it ended, in a few words: `exit code 3`, `signal: Hangup`.
+    pub fn describe(&self) -> String {
+        match (&self.wait_error, &self.signal) {
+            (Some(error), _) => format!("how it ended is not known: {error}"),
+            (None, Some(signal)) => format!("signal: {signal}"),
+            (None, None) => format!("exit code {}", self.code),
+        }
+    }
 }
 
 /// What the UI draws.
@@ -497,18 +519,26 @@ impl Terminal {
                 // in a blocked write forever: discard it.
                 drain_input(&owner);
                 let killed = owner.killed.load(std::sync::atomic::Ordering::SeqCst);
-                *lock(&owner.exit) = Some(match status {
+                let exit = match status {
                     Ok(status) => TerminalExit {
                         code: status.exit_code(),
                         success: status.success(),
                         killed,
+                        signal: status.signal().map(str::to_owned),
+                        wait_error: None,
                     },
-                    Err(_) => TerminalExit {
+                    Err(err) => TerminalExit {
                         code: 1,
                         success: false,
                         killed,
+                        signal: None,
+                        wait_error: Some(err.to_string()),
                     },
-                });
+                };
+                if !killed && exit.own_code().is_none() {
+                    log::warn!("a terminal's program ended, {}", exit.describe());
+                }
+                *lock(&owner.exit) = Some(exit);
                 waker();
             });
             if let Err(err) = started {

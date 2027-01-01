@@ -1444,9 +1444,9 @@ jobs:
           python3 tools/ci/repeat.py --times 100 --minutes 15 --expect "5 passed" -- \
             cargo test --locked -q -p ide-core --features testing --test resource_monitor \
             | tee -a "$RUNNER_TEMP/repeated.txt"
-      # What ended there was the terminal's own program. This says how, beside
-      # terminals that end, and whether it matters when those are closed.
-      - name: Terminals that end beside new ones, measured (macOS)
+      # What ended there was the terminal's own program. This says what a wait
+      # for the end of a shell is told while the shell still runs.
+      - name: What a wait for the end of a shell is told, measured (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
           cargo test --locked -q -p ide-terminal --test pty -- --ignored --nocapture \
@@ -2408,7 +2408,8 @@ jobs:
           # Resource safety, not a performance gate: every closed CodeMirror
           # view must be destroyed, and closed documents must not stay in
           # the web process (H08: 20 x 10 MB kept about 180 MiB; after the fix
-          # it is 4-32 MiB, depending on when WebKit last collected).
+          # it is 4-32 MiB). Judged once WebKit was made to collect; how long
+          # it takes by itself is measured apart and warned about when late.
           xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/memory_cycles.py "$BIN" --cycles 20 --size-mb 10 --max-web-growth-mib 80
           # The accessibility tree screen readers read (AT-SPI), on a
           # session bus with the accessibility bus it activates.

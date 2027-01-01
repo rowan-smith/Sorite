@@ -2019,11 +2019,11 @@ One call was refused, for a field `regex` that the tool does not have; the answe
 
 | Asked | Answer |
 |---|---|
-| Does it come from other terminals that end beside it? macOS takes a terminal away from everybody when its session ends, and its number is used again | **Not seen.** 2,000 programs that wait in a new terminal, with three others opening and ending beside them all the time: none ended early on macOS, none on Linux, whether the old terminal was closed before or after its program had ended (`measure_terminals_that_end_beside_new_ones`). It used `/bin/sh` and no other part of the core |
+| Does it come from other terminals that end beside it? macOS takes a terminal away from everybody when its session ends, and its number is used again | **Not seen.** 2,000 programs that wait in a new terminal, with three others opening and ending beside them all the time: none ended early on macOS, none on Linux, whether the old terminal was closed before or after its program had ended. It used `/bin/sh` and no other part of the core |
 | Did the shell leave by itself, or did a signal end it? | **Not known.** The library for terminals gives code 1 for a signal too and names the signal apart. Sorite does not keep that name, nor an error while waiting for the program |
 | On Linux or Windows? | Not seen |
 
-The next step is to keep the signal's name with the terminal's end, which also tells the person more, and to repeat the test. That changes the product, so it is not done after the run that covers the last code. The assertion stays, and the test prints what became of the terminal.
+**2027-01-01:** the signal and a failed wait are now reported, and a likely cause is corrected: [below](#p4h-017-terminal).
 
 ## P4H-017: the whole phase, measured {#p4h-017}
 
@@ -2399,3 +2399,8 @@ For Phase 4E the owner set [rules for performance and architecture](./phase-4e.m
 
 **Both experimental window hosts are gone.** Searched before removing them: outside their own folder only two lines of the review rules and an example in a measuring script named them. They included the product's shell by path; nothing included theirs. The frozen WebView, the browser architecture (session host and transport) and every test stay as they were. What was learned is in [ADR 0028](../adr/0028-rendering-runtime-independence.md). GitHub's four alerts end when this reaches `main`.
 
+**How a terminal ended is now said.** {#p4h-017-terminal} `TerminalExit` keeps the signal's name and an error while waiting. Both had become "exit code 1", which no program had given. The terminal says "Exited (signal: Hangup)", its tab "(ended)", and a task run in a terminal no longer claims an exit code then. The frozen WebView still shows the code. Test: `a_signal_that_ends_the_program_is_named`.
+
+**A likely cause of the terminals that end at once on macOS, found by reading.** Sorite waits for the *end* of the shell, and when the wait answers it kills what is left of its group, then reads how it ended. On macOS that wait was seen to answer for a program that is only **stopped or continued** ([AG-012](./agentic-operation-validation.md)). Tasks knew that since December; terminals did not. Such an answer would make Sorite itself kill a healthy shell. That fits what was seen: code 1, an empty screen, "not killed by Sorite", and no failure when terminals were opened without this part. Tasks, terminals and supervised programs now share one wait that takes only a real end for an end (`a_stopped_program_goes_on`). **Whether it was the cause, CI's macOS has to show:** the results are added here, and the defect stays open until then.
+
+**The frozen WebView's check for kept documents** {#p4h-017-webview} now judges the memory after the engine was made to collect, still with 80 MiB as the limit. Before that it waits up to two more minutes for WebKit to clean up by itself and reports after how many seconds it had. More than 80 MiB after 30 s without work is shown as a warning in CI, with that time, so a very late cleaning up stays visible. A run without figures fails. Tests: `tools/ci/test_memory_cycles.py`.
