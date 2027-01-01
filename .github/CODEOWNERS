@@ -11,8 +11,6 @@
 /Cargo.toml                                           @rowan-smith
 /apps/desktop-web/src-tauri/Cargo.toml                @rowan-smith
 /apps/desktop-web/session-host/Cargo.toml             @rowan-smith
-/apps/desktop-web/hosts/tauri3-wry/Cargo.toml         @rowan-smith
-/apps/desktop-web/hosts/tauri2-servo/Cargo.toml       @rowan-smith
 /experiments/native-frontend/Cargo.toml               @rowan-smith
 /experiments/native-frontend/webview-lab/Cargo.toml   @rowan-smith
 /experiments/extension-runtime/Cargo.toml             @rowan-smith

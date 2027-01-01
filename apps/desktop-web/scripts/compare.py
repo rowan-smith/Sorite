@@ -8,11 +8,9 @@ gate. Needs release builds and a display (Xvfb on headless Linux):
     (cd apps/desktop-web && npm ci && npm run build && cd src-tauri && cargo build --release)
     DISPLAY=:99 python3 apps/desktop-web/scripts/compare.py --runs 10
 
-More candidates (004G), each NAME=PATH with optional :ENV=VALUE,...:
+More candidates, each NAME=PATH with optional :ENV=VALUE,...:
 
-    --app tauri3-wry=apps/desktop-web/hosts/tauri3-wry/target/release/sorite-web-tauri3
     --app tauri2-wry-dmabuf-off=.../sorite-web:WEBKIT_DISABLE_DMABUF_RENDERER=1
-    --app tauri2-servo=.../sorite-web-servo
 
 Prints one JSON object per measurement, then a summary table.
 """

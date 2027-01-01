@@ -1398,7 +1398,7 @@ RUSTSEC-2026-0724 is corrected by `zbus` 5.19.1. The exception is gone ([depende
 
 | Risk | State |
 |---|---|
-| 4 alerts in the experimental window hosts | Open, [asked again](#p4h-013-owner) |
+| 4 alerts in the experimental window hosts | The hosts were [removed](#p4h-017-followups) on 2027-01-01 |
 | Audit and conversations without an access list of their own on Windows; owner of a pipe; names of child processes | Open, [asked](#p4h-013-owner) |
 | Project in a shared folder; no home folder; the instant between check and start of a build; a late `.gitignore`; redaction knows patterns | Accepted as they were. Nothing here changed them |
 
@@ -2394,3 +2394,8 @@ For Phase 4E the owner set [rules for performance and architecture](./phase-4e.m
 - Measured: correctness and regressions; time to completion; input, output and cached tokens; cost, and cost for each task solved; delay of tools and failed calls; language servers started without need; the highest and the remaining use of the whole process tree; the cost of preparing, cold and warm.
 - Eight runs test the method and show the cost. They prove no gain in productivity.
 - Phase 4E does not wait for it.
+
+### Done after the acceptance {#p4h-017-followups}
+
+**Both experimental window hosts are gone.** Searched before removing them: outside their own folder only two lines of the review rules and an example in a measuring script named them. They included the product's shell by path; nothing included theirs. The frozen WebView, the browser architecture (session host and transport) and every test stay as they were. What was learned is in [ADR 0028](../adr/0028-rendering-runtime-independence.md). GitHub's four alerts end when this reaches `main`.
+

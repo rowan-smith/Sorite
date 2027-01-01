@@ -30,8 +30,8 @@ Measured facts that drive this decision:
 ## Decision
 
 1. **The frontend is runtime-independent by construction.** Components use a typed `Host` client over a `Transport` interface. Only `src/bridge/tauri.ts` may import Tauri, and a test enforces this. The Rust session owner, document bridge and wire protocol live in `sorite-session-host`, which has no Tauri dependency. The shell (`app.rs`) is generic over `tauri::Runtime`. A future runtime or transport adds an adapter, not a fork of the frontend or the core.
-2. **Wry (the system WebView) is the preferred runtime** for the WebView frontend, on **Tauri 2** until Tauri 3 is stable. Moving to Tauri 3 is a dependency upgrade, already shown to work (004B), to be done once 3.0 is stable and its underlying dependencies (Wry, Tao, the WebKit bindings) are at least as current as Tauri 2's. The Tauri 3 host stays in the repository as the migration reference.
-3. **Servo is deferred and not a supported runtime.** No Servo host is shipped, built in CI, maintained or used for alpha builds. The experimental host stays in `apps/desktop-web/hosts/tauri2-servo` only as a record and is deleted if it stops building. Re-evaluate when all of these hold, using the same 004D/004E/004H checks:
+2. **Wry (the system WebView) is the preferred runtime** for the WebView frontend, on **Tauri 2** until Tauri 3 is stable. Moving to Tauri 3 is a dependency upgrade, already shown to work (004B), to be done once 3.0 is stable and its underlying dependencies (Wry, Tao, the WebKit bindings) are at least as current as Tauri 2's. The Tauri 3 host was the migration reference; see the amendment.
+3. **Servo is deferred and not a supported runtime.** No Servo host is shipped, built in CI, maintained or used for alpha builds. The experimental host was kept as a record until 2027-01-01; see the amendment. Re-evaluate when all of these hold, using the same 004D/004E/004H checks:
    - an integration supports the current Tauri and a current Servo release;
    - the app loads under its CSP from a custom scheme, with storage, using stock or upstreamed engine code;
    - real keyboard, pointer and IME input reach CodeMirror;
@@ -65,3 +65,17 @@ Tasks 004A–004J ([evidence](../roadmap/phase-2-5-feasibility.md#004a--bridge-c
 - IME and screen-reader checks;
 - enabling the WebKitGTK sandbox;
 - explaining the memory retained after close.
+
+## Amendment 2027-01-01: both experimental hosts removed
+
+The owner decided to remove the Tauri 3 and the Servo host ([decision](../roadmap/phase-4h-validation.md#p4h-017-decided)). Both were never built by CI nor shipped, and their lockfiles held the last four dependency alerts of Sorite's own code.
+
+**Nothing that is kept depends on them.** They used the product's shell, not the other way round: no product crate, test, CI job or tool built or started them. The browser and cloud work builds on `sorite-session-host` and the `Transport` interface, which stay, as does the shell that is generic over the runtime.
+
+**What they showed stays valid and is kept here:**
+
+- One frontend, one shell and one session host ran on three combinations; a host was about 30 lines that choose the runtime ([004B](../roadmap/phase-2-5-feasibility.md)).
+- Going to Tauri 3 is an upgrade of a dependency. When its stable version is there, start from `src-tauri`.
+- Servo failed on its content policy, on input and on large replies. The conditions for another look, in decision 3, are unchanged.
+
+Their source is in the history: [the last commit that has them](https://github.com/rowan-smith/Sorite/tree/a26123e3/apps/desktop-web/hosts).

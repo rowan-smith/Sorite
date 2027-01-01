@@ -180,7 +180,6 @@ Confirmed decisions that the plan preserves: Rust-first shared core; language-in
 | Allocator, binary transport and view-cache adoption after the experiments | P4H checkpoints |
 | Distribution: installers, signing, notarisation, updates, channels | after P4H-015; separate approval |
 | Whether any third-party tool is bundled in Sorite's archives | Phase 3 038, P5-019 |
-| Dependabot findings in the reference hosts' lockfiles (open since Phase 3 001) | any time |
 
 ## Risks
 
