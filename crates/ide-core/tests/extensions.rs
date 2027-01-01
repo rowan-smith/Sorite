@@ -289,8 +289,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     ide.set_extension_enabled("sorite.solarized", false)
         .unwrap();
     assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
-    // Colour Preview, Error Lens and the two rainbow extensions are off by
-    // default.
+    // What draws into the editor all the time is off by default.
     let disabled = ide.extensions_view("@disabled");
     let ids: Vec<&str> = disabled.rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
@@ -298,6 +297,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
         [
             "sorite.colour-preview",
             "sorite.error-lens",
+            "sorite.literal-hints",
             "sorite.rainbow-brackets",
             "sorite.rainbow-indents",
             "sorite.solarized"

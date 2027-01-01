@@ -7,7 +7,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 # Editor appearance extensions
 
-Four bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line, and [**Colour Preview**](#colour-preview) (`sorite.colour-preview`) shows the colours a file writes. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+Five bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line, [**Colour Preview**](#colour-preview) (`sorite.colour-preview`) shows the colours a file writes, and [**Literal Hints**](#literal-hints) (`sorite.literal-hints`) says what numbers mean. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
 
 <ThemedImage
   alt="The Appearance page of Settings: colour theme Sorite Dark, icon size, high-contrast icons, the icon packs and the caret style."
@@ -158,4 +158,49 @@ The change is one step: **Undo** brings the old colour back. If the text changed
 
 :::note[Known limits]
 Colours that only a tool can work out have no sample: variables such as `var(--brand)`, Tailwind classes, `color()`, `color-mix()` and texts put together in code. Other languages are not read yet. A colour outside what ordinary screens show (sRGB) is shown as the nearest one, and the popup says so. `lab()` and `lch()` are read, but a changed one is written as `oklab()` or `oklch()` unless you type it. A breakpoint or another mark in the same place beside the line number hides the sample there. The WebView workbench shows no samples.
+:::
+
+## Literal Hints {#literal-hints}
+
+After a number, the editor says what it means: `90_000` milliseconds are `1 min 30 s`, status `429` is `Too Many Requests`.
+
+<ThemedImage
+  alt="A Rust file with hints after its numbers: a timeout of 1 min 30 s, a limit of 10 MiB, a date in 2023 and the name of an HTTP status."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/numbers-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/numbers-dark.png'),
+  }}
+/>
+
+The name that the number is given to decides, never the number alone:
+
+| Hint | The name | Examples |
+|---|---|---|
+| HTTP status | says status or status code | `status_code == 404`, `res.status(201)`, `StatusCode::from_u16(404)` |
+| Point in time, in UTC | says a time and its unit | `created_at_ms`, `expiresAtSeconds`, `iat`, `exp` and `nbf` in JSON, `new Date(…)` |
+| Duration | ends with its unit | `timeoutMs`, `RETRY_SECONDS`, `Duration::from_secs(…)`, Python's `time.sleep(…)` |
+| Size | ends with bytes, KiB, MiB or GiB | `max_bytes`, `cacheMiB` |
+
+Products such as `10 * 1024 * 1024` count as one number. Languages: Rust, C, C++, C#, Java, JavaScript, TypeScript, Python and JSON.
+
+A size is exact in units of 1,024 (`MiB`) or of 1,000 (`MB`), whichever fits. `≈` marks a rounded one.
+
+### Explain Number {#explain-number}
+
+Click a hint, or put the caret on any whole number or on a date with a time and choose **Explain Number** from the editor's menu or the command palette. It lists what the number can mean, and each line can be copied. Nothing in the file changes.
+
+<ThemedImage
+  alt="Explain Number on a number without a unit: its date as seconds since 1970, as a duration in seconds and in milliseconds, as a size in both kinds of units, and in hexadecimal, each with a Copy button."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/numbers-explain-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/numbers-explain-dark.png'),
+  }}
+/>
+
+### Settings {#literal-hints-settings}
+
+**HTTP statuses**, **Points in time**, **Durations** and **Sizes in bytes** are each on at first, and each can be turned off on its own, per workspace and per language too.
+
+:::note[Known limits]
+Times are shown in UTC, not in your own time zone. A name that could mean two things has no hint: `timestamp` without a unit, `time_ms`, `size`, `bytes_per_second`, `kb`. The second part of a call is not read, as in `setTimeout(run, 90000)`, and neither are numbers in lists, numbers with a point and those in a longer calculation. A status that is not registered has no hint. A screen reader does not read the hints in the text; Explain Number has names for everything. The WebView workbench shows no hints.
 :::

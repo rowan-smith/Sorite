@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-316 commands.
+317 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -84,6 +84,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Delete Line | Ctrl+Shift+K | ⌘⇧K | an editor has focus | `editor.deleteLine` |
 | Duplicate Line | Alt+Shift+Down | ⌥⇧↓ | an editor has focus | `editor.duplicateLine` |
 | Expand Selection | Ctrl+Alt+Shift+Right | ⌘⌥⇧→ | an editor has focus | `edit.expandSelection` |
+| Explain Number |  |  | an editor has focus | `editor.explainNumber` |
 | Find | Ctrl+F | ⌘F | an editor has focus | `edit.find` |
 | Move Line Down | Alt+Down | ⌥↓ | an editor has focus | `editor.moveLineDown` |
 | Move Line Up | Alt+Up | ⌥↑ | an editor has focus | `editor.moveLineUp` |

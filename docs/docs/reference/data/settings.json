@@ -654,6 +654,62 @@
     "type": "boolean"
   },
   {
+    "default": true,
+    "description": "A length of time in larger units, such as 1 min 30 s.",
+    "extension": "sorite.literal-hints",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.literal-hints\".durations",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Durations",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "A size in KiB, MiB and so on, or in kB and MB where that is exact.",
+    "extension": "sorite.literal-hints",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.literal-hints\".sizes",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Sizes in bytes",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "The name of a status, such as Not Found after 404.",
+    "extension": "sorite.literal-hints",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.literal-hints\".statuses",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "HTTP statuses",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "The date and time in UTC of a number of seconds or milliseconds since 1970.",
+    "extension": "sorite.literal-hints",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.literal-hints\".times",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Points in time",
+    "type": "boolean"
+  },
+  {
     "default": [],
     "description": "The six colours, outermost first. Defaults come from the theme.",
     "extension": "sorite.rainbow-brackets",

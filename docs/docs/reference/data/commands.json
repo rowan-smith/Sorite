@@ -811,6 +811,16 @@
     ]
   },
   {
+    "category": "Edit",
+    "id": "editor.explainNumber",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Explain Number",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "View",
     "id": "editor.fold",
     "shortcut": {},

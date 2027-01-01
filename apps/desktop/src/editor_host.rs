@@ -400,6 +400,8 @@ pub struct EditorOutput {
     pub fix_at: Option<usize>,
     /// The sample of a colour was clicked: where the text writes it.
     pub colour_at: Option<(usize, Pos2)>,
+    /// The hint of a number was clicked: where the number starts.
+    pub number_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -884,6 +886,23 @@ impl Source for AppSource<'_> {
                     }
                 }
                 DecorationKind::Computed(ComputedKind::Guide { .. }) => {}
+                // What a number means: after it, as an inlay hint is drawn.
+                DecorationKind::Computed(ComputedKind::Explained { meaning, value }) => {
+                    if bytes.end <= range.end
+                        && let Some(text) = meaning.explain(i128::from(value))
+                    {
+                        let weak = rgba(theme.gutter_foreground);
+                        out.inlays.push(Inlay {
+                            at: bytes.end,
+                            text: format!(" {text} "),
+                            color: weak,
+                            caret_before: true,
+                            underline: false,
+                            background: Some(tint(weak, 0.18)), // not a size: a tint
+                            swatch: None,
+                        });
+                    }
+                }
                 // A colour the text writes: a sample of it before the text.
                 DecorationKind::Computed(ComputedKind::Swatch { colour, place, .. }) => {
                     if place != SwatchPlace::Gutter && bytes.start >= range.start {
@@ -1699,6 +1718,12 @@ pub fn show(
             } else if let Some(line) = lens_line {
                 // A code lens at the end of the line: run it (or choose).
                 output.lens_line = Some(line);
+            } else if let Some(at) = (x >= view.gutter_width())
+                .then(|| hint_at(&mut view, shared, &src!(), x, y))
+                .flatten()
+                .and_then(|pos| at_char(ide, id, pos))
+            {
+                output.number_at = Some((at, p));
             } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
                 output.colour_at = Some((at, p));
             } else if let Some(at) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
@@ -2861,6 +2886,32 @@ fn swatch_at(
             && (top..top + h).contains(&y)
         {
             return Some(pos);
+        }
+    }
+    None
+}
+
+/// Where the number starts whose hint is under the pointer.
+fn hint_at(
+    view: &mut View,
+    shared: &mut Shared,
+    src: &AppSource<'_>,
+    x: f32,
+    y: f32,
+) -> Option<ide_editor_view::Pos> {
+    let line = view.line_at(y)?;
+    for (bytes, kind) in src.line_decorations(line).iter() {
+        let DecorationKind::Computed(ComputedKind::Explained { meaning, value }) = kind else {
+            continue;
+        };
+        let end = ide_editor_view::Pos::new(line, bytes.end);
+        // The caret after the number stands before its hint.
+        if let Some(text) = meaning.explain(i128::from(*value))
+            && let Some((start, top, h)) = view.point_of(shared, src, end)
+            && (start..start + (text.chars().count() + 2) as f32 * shared.char_w).contains(&x)
+            && (top..top + h).contains(&y)
+        {
+            return Some(ide_editor_view::Pos::new(line, bytes.start));
         }
     }
     None

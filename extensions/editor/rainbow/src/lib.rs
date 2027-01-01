@@ -21,6 +21,7 @@ pub mod colours;
 pub mod error_lens;
 pub mod indents;
 mod lexical;
+pub mod literals;
 
 /// Every provider compiled into this build.
 pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
@@ -28,6 +29,7 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
         Arc::new(brackets::Brackets),
         Arc::new(indents::Indents),
         Arc::new(colours::Colours),
+        Arc::new(literals::Literals),
     ]
 }
 

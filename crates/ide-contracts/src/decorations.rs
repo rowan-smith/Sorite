@@ -127,6 +127,15 @@ pub enum ComputedKind {
         clipped: bool,
         place: SwatchPlace,
     },
+    /// The range writes a whole number whose unit the code says: what it
+    /// means stands after it, as [`Meaning::explain`] words it.
+    ///
+    /// [`Meaning::explain`]: crate::quantity::Meaning::explain
+    Explained {
+        meaning: crate::quantity::Meaning,
+        /// The number, or what a product of numbers comes to.
+        value: i64,
+    },
     /// An indentation guide segment on the range's line.
     Guide {
         /// Display column of the guide (tabs expanded).

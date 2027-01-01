@@ -241,7 +241,9 @@ impl Owner {
                             ComputedKind::Syntax(class) => {
                                 Some(hex(self.ide.theme().editor.syntax_color(class.into())))
                             }
-                            ComputedKind::Guide { .. } | ComputedKind::Swatch { .. } => None,
+                            ComputedKind::Guide { .. }
+                            | ComputedKind::Swatch { .. }
+                            | ComputedKind::Explained { .. } => None,
                         };
                         if let Some(colour) = colour
                             && d.range.start < d.range.end

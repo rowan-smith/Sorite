@@ -81,7 +81,7 @@ impl ScanProvider for Brackets {
                         None => continue,
                     },
                     Event::Unmatched { at } if unmatched => (at, ComputedKind::Error),
-                    Event::Unmatched { .. } | Event::Text { .. } => continue,
+                    Event::Unmatched { .. } | Event::Text { .. } | Event::Number { .. } => continue,
                 };
                 out.push(ComputedDecoration {
                     range: line.start + at..line.start + at + 1,

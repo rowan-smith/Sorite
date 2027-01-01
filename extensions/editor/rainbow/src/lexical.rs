@@ -243,6 +243,8 @@ pub(crate) enum Event {
     /// Text in quotes that begins and ends on this line: the characters
     /// between the quotes.
     Text { from: usize, to: usize },
+    /// A word of code that begins with a digit.
+    Number { from: usize, to: usize },
 }
 
 /// Encode readings as state bytes: a count, then per reading the mode, the
@@ -415,6 +417,19 @@ fn walk(
                     let start = i;
                     while i < n && ident(chars[i]) {
                         i += 1;
+                    }
+                    if c.is_ascii_digit() {
+                        // `1'000'000`
+                        while rules.cpp
+                            && at(chars, i, "'")
+                            && chars.get(i + 1).is_some_and(|c| c.is_ascii_hexdigit())
+                        {
+                            i += 1;
+                            while i < n && ident(chars[i]) {
+                                i += 1;
+                            }
+                        }
+                        events.push(Event::Number { from: start, to: i });
                     }
                     if rules.regex {
                         let word: String = chars[start..i].iter().collect();
@@ -738,9 +753,9 @@ mod tests {
             let (next, events) = line(rules, &chars, &readings, ALL).unwrap();
             let line_out: Vec<String> = events
                 .iter()
-                .filter(|e| !matches!(e, Event::Text { .. }))
+                .filter(|e| !matches!(e, Event::Text { .. } | Event::Number { .. }))
                 .map(|e| match e {
-                    Event::Text { .. } => unreachable!("left out above"),
+                    Event::Text { .. } | Event::Number { .. } => unreachable!("left out above"),
                     Event::Bracket { at, level } => format!("{}:{level}", chars[*at]),
                     Event::Unmatched { at } => format!("{}!", chars[*at]),
                 })

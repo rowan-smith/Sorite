@@ -484,6 +484,13 @@
    "package": "NF-013",
    "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
+  "editor.explainNumber": {
+   "native": "working",
+   "native_entry": "palette, click on a number's hint, editor context menu",
+   "place": "Editor: a popup at the number",
+   "package": "P4E-040",
+   "note": "With Literal Hints on; each reading can be copied, nothing is changed"
+  },
   "editor.fold": {
    "native": "working",
    "native_entry": "palette, application menu, key, gutter",

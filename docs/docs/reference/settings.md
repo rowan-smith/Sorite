@@ -833,6 +833,50 @@ Add who reported the problem and the name of the rule.
 - **Scopes:** user
 - **Note:** from the extension `sorite.error-lens`, which is off by default
 
+### Durations
+
+`extensions."sorite.literal-hints".durations`
+
+A length of time in larger units, such as 1 min 30 s.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.literal-hints`, which is off by default
+
+### Sizes in bytes
+
+`extensions."sorite.literal-hints".sizes`
+
+A size in KiB, MiB and so on, or in kB and MB where that is exact.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.literal-hints`, which is off by default
+
+### HTTP statuses
+
+`extensions."sorite.literal-hints".statuses`
+
+The name of a status, such as Not Found after 404.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.literal-hints`, which is off by default
+
+### Points in time
+
+`extensions."sorite.literal-hints".times`
+
+The date and time in UTC of a number of seconds or milliseconds since 1970.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.literal-hints`, which is off by default
+
 ### Nesting colours
 
 `extensions."sorite.rainbow-brackets".colours`

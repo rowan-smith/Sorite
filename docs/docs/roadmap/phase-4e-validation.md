@@ -357,6 +357,10 @@ On or off from the start: asked on a card. Recommended: off, like the rainbow ex
 - Notes stand at the end of the line only; there is no block under the line.
 - Start time, memory and program size with this one extension were not measured apart: it adds one manifest, whose cost is in [the baseline](#p4e-001-baseline).
 
+### CI {#p4e-048-ci}
+
+Extended run [53116916052](https://github.com/rowan-smith/Sorite/actions/runs/53116916052) on `b02e916e`: every job that ran passed, on Linux, Windows and macOS. The jobs started only by hand did not run.
+
 ## P4E-027: Colour Preview {#p4e-027}
 
 2027-01-01. Done, off by default under the same rule as Error Lens until the owner decides.
@@ -411,3 +415,59 @@ On or off from the start: the package proposed on. It is off for now, as the oth
 - A screen reader does not read the samples in the text. Change Colour… and everything in its popup have names.
 - The frozen WebView shows no samples.
 - Start time, memory and program size with this one extension were not measured apart.
+
+## P4E-040: Literal Hints {#p4e-040}
+
+2027-01-01. Done, off by default under the same rule as Error Lens until the owner decides.
+
+### In short {#p4e-040-summary}
+
+- **After a number stands what it means**: the name of an HTTP status, a date, a duration or a size. [Guide](../guides/editor-appearance.md#literal-hints).
+- **The name decides, never the number alone.** `TIMEOUT_MS = 90_000` has a hint, `x = 90000` has none. A name that could mean two things has none either.
+- **Explain Number** lists what any whole number or date can mean, for the person to choose from. Each line can be copied. The file is not changed.
+- **No process, no server, no new dependency.** The numbers come from the scan that Rainbow Brackets uses ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#explained)). Only the meaning and the value go to the window, which writes the text.
+
+### What was asked and what shows it {#p4e-040-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Known conversions are exact; 1,024 and 1,000 apart; overflow and negative numbers | five tests in `ide-contracts` (`quantity`) |
+| Statuses, times and units only where the name says so | `names_say_what_a_number_is`, `names_fall_into_words` |
+| Nothing for a number alone or an unclear name | `a_number_alone_or_an_unclear_name_says_nothing` |
+| Any text is read without failing | `any_text_is_read_without_failing` |
+| Settings for each kind, and edits seen at once | `each_kind_can_be_turned_off_and_edits_show_at_once` |
+| Dead while off | `off_nothing_of_it_is_left` |
+| Large files and very long lines | `a_line_has_a_bounded_number_of_hints`; the measurement below |
+| An unclear unit is the person's choice | `a_number_without_a_unit_shows_its_readings`, `what_the_code_says_comes_first` |
+| Dates with and without a zone | `dates_with_and_without_a_zone` |
+| Mouse, keyboard alone, copying, and the command while off | `a_numbers_hint_opens_its_readings`, in the real window |
+
+### Cost {#p4e-040-cost}
+
+Optimised build, Linux, one machine. The window drawn in the test harness, two hints on each of 2,000 lines, 400 frames each, two rounds:
+
+| | Off | On |
+|---|---|---|
+| A frame, nothing moves, median | 8.85 and 8.78 ms | 9.28 and 9.21 ms |
+| A frame while scrolling, median | 9.46 and 9.44 ms | 10.17 and 10.08 ms |
+| A frame while scrolling, 95 of 100 below | 11.88 and 10.65 ms | 12.81 and 12.66 ms |
+
+So a screen full of hints costs 0.4 to 0.7 ms a frame. In a file of 50,000 lines with two hints on each, an edit and the 60 lines of the screen take 0.30 ms at the top and 0.47 ms in the middle. After a jump to the middle the hints appear after 28 ms of reading, spread so that the window stays free.
+
+### Sorite's own CLI, session 55 {#p4e-040-cli}
+
+Question, for the Unicode Inspector that comes next: where does Sorite already decide which characters are invisible or change the direction of text? Six calls, 1.5 s, 8 KiB. Five crates do, each with a list of its own, and the lists differ. The next package therefore starts with one shared list. Two limits showed. Looking for the characters needs their codes, because the lists have no common name. And the symbol index was still being built 1.5 s after the folder was opened; it said so instead of answering "nothing". No language server was started.
+
+### Question for the owner {#p4e-040-owner}
+
+On or off from the start: the package proposed no default for it. The answer for [Error Lens](#p4e-048-owner) can count for this one too.
+
+### Limits {#p4e-040-limits}
+
+- Times are in UTC. The local time zone is not shown, so its doubtful hours are not either.
+- Explain Number offers a date only between 1990 and 2100.
+- The hint stands after the number. There is no display beside the line number or on hover.
+- The second part of a call is not read, as in `setTimeout(run, 90000)`, and no types are asked for: that would need a language server.
+- Status numbers that are not registered have no hint; an application's own are not known.
+- A screen reader does not read the hints in the text. Explain Number has names for everything.
+- The frozen WebView shows no hints.

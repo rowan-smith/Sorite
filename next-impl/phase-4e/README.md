@@ -135,7 +135,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 038: Sorite Font Inspector, `sorite.font-inspector` (`038-font-inspector.md`; P2; depends: P4E-001; NF-021; P4-023; shared asset decoder/rendering)
 - 039: Sorite Project Scaffolder and File Templates, `sorite.scaffolding` (`039-scaffolding.md`; P1; depends: P4E-001; P4-007–009/013/020–023/037; existing project creation and live templates)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 040: Sorite Literal Hints, `sorite.literal-hints` (`040-literal-hints.md`; P2; depends: P4E-001; P4-002/023; ADR 0073; optional P4E-016/017)
 - 041: Sorite Dependency Version Lens, `sorite.dependency-version-lens` (`041-dependency-version-lens.md`; P2; depends: P4E-001; P4-007–009/030; Phase 3 audits ADR 0086; optional P4E-005/010)
 - 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)
 - 043: Sorite Clipboard History, `sorite.clipboard-history` (`043-clipboard-history.md`; P2; depends: P4E-001; P4-023; ADR 0091/0092; native clipboard service)
@@ -188,7 +187,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 Numbers record the order ideas arrived. **The execution order is the one of P4E-001** (/docs/docs/roadmap/phase-4e-validation.md#p4e-001-order, with what each package needs and which shared addition it builds first):
 
 1. Foundations: 072
-2. Small editor tools, after one shared addition to decorations: 040, 050, 033, 035, 034, 041, 032
+2. Small editor tools, after one shared addition to decorations: 050, 033, 035, 034, 041, 032
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037, 038
 4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010

@@ -3771,6 +3771,55 @@ fn colours_change(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/colours-change", theme);
 }
 
+/// A client of the shop's price service, with hints after its numbers.
+const PRICE_CLIENT: &str = "\
+//! Asks the price service and keeps its answers.
+
+const TIMEOUT_MS: u64 = 90_000;
+const MAX_ANSWER_BYTES: usize = 10 * 1024 * 1024;
+const KEEP_SECONDS: u64 = 86_400;
+
+/// The day the service opened.
+const OPENED_AT_SECONDS: i64 = 1_700_000_000;
+const LAST_PRICE_LIST: i64 = 1735689600;
+
+pub fn may_ask_again(status_code: u16) -> bool {
+    if status_code == 429 {
+        return true;
+    }
+    status_code >= 500 && status_code != 501
+}
+
+pub fn is_fresh(age: std::time::Duration) -> bool {
+    age < std::time::Duration::from_secs(5400)
+}
+";
+
+fn price_client(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = themed(theme).settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.literal-hints\"]\n"
+    ));
+    std::fs::write(ws.path("prices.rs"), PRICE_CLIENT).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("prices.rs"));
+    settle(&mut h);
+    (ws, h)
+}
+
+fn numbers(theme: &str) {
+    let (_ws, mut h) = price_client(theme);
+    shoot(&mut h, "guides/editor-appearance/numbers", theme);
+}
+
+/// A number whose name says no unit.
+fn numbers_explain(theme: &str) {
+    let (_ws, mut h) = price_client(theme);
+    caret_on(&mut h, 9, "1735689600");
+    command(&mut h, "editor.explainNumber");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/numbers-explain", theme);
+}
+
 /// A merge conflict on the VAT line, in the merge editor.
 fn vcs_merge(theme: &str) {
     let ws = shop_repo(theme);
@@ -5321,6 +5370,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/editor-appearance/colours-change",
         colours_change,
+        BOTH,
+    ),
+    ("guides/editor-appearance/numbers", numbers, BOTH),
+    (
+        "guides/editor-appearance/numbers-explain",
+        numbers_explain,
         BOTH,
     ),
     ("languages/sql/plan", sql_plan, DARK),

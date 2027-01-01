@@ -59,6 +59,7 @@ pub mod menus;
 pub mod merge;
 pub mod navigation;
 pub mod notifications;
+pub mod numbers;
 pub mod output;
 pub mod palette;
 pub mod problems;

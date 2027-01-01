@@ -139,3 +139,12 @@ P4E-027 (Colour Preview) shows the colours that a text writes. They are found by
 - **The web's files had no names.** CSS, SCSS, Less, HTML and SVG were plain text to Sorite. A bundled extension with data only, `sorite.web-files`, now names them and their comments. It is no language support: no grammar, no server.
 
 Rejected: asking a CSS language server for its colours. It is exact for variables, but starts a process for something the text alone answers in most places. A server's colours can be added as another source later.
+
+## What a number means (2027-01-01) {#explained}
+
+P4E-040 (Literal Hints) adds one more kind to version 2.
+
+- **`ComputedKind::Explained { meaning, value }`** carries what the number counts (an HTTP status, a point in time, a length of time, bytes) and the number. The words are made by `quantity` in the contracts crate, so the editor, Explain Number and later extensions say the same.
+- **No free text in version 2.** A kind stays small, comparable and copyable, and a provider cannot put words of its own into the code. Free text belongs to a note of version 3, after the line.
+- **The name decides.** A provider may not conclude a unit from the size of a number. Where the name leaves it open, nothing is drawn and the person can ask.
+- **Times are UTC.** The time zone of the machine needs a library or calls of the operating system that Sorite does not use; neither was added for this.

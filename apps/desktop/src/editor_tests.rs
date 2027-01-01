@@ -2119,6 +2119,59 @@ fn a_sample_in_the_gutter_is_no_breakpoint() {
     assert_eq!(breakpoints(&h), 1);
 }
 
+/// A number's hint opens its readings, and so does the command; off, the
+/// command says what to turn on (P4E-040).
+#[test]
+fn a_numbers_hint_opens_its_readings() {
+    let code = "const TIMEOUT_MS: u64 = 90_000;\nlet x = 1700000000;\n";
+    let on = "enabled_extensions = [\"sorite.literal-hints\"]\n";
+    let (_dir, mut h) = editor_in("a.rs", code, on, None);
+    frames(&mut h, 3);
+    caret(&mut h, 0);
+    // The hint follows the number, before the semicolon.
+    let after = char_point(&h, 0, code.find(';').unwrap() - 1);
+    let at = egui::pos2(after.x + 40.0, after.y);
+    pointer(&mut h, at, Some(true), Modifiers::NONE);
+    pointer(&mut h, at, Some(false), Modifiers::NONE);
+    frames(&mut h, 3);
+    let popup = h.state().number_popup.as_ref().expect("the readings");
+    assert_eq!(popup.number.source, "90_000");
+    assert_eq!(core_selection(&h), (0, 0), "the caret stays");
+    assert!(h.query_by_label("Copy 1 min 30 s").is_some());
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().number_popup.is_none());
+
+    // A number whose name says no unit, with the keyboard alone.
+    let ctx = h.ctx.clone();
+    caret(&mut h, code.find("1700000000").unwrap() + 2);
+    h.state_mut().run_command("editor.explainNumber", &ctx);
+    frames(&mut h, 4);
+    let time = "2023-11-14 22:13:20 UTC";
+    assert!(h.get_by_label(&format!("Copy {time}")).is_focused());
+    // Only the press: each event is a frame, and the last one's output stays.
+    h.event(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    assert_eq!(copied(&h).as_deref(), Some(time));
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), code);
+
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.literal-hints", false)
+        .unwrap();
+    h.state_mut().run_command("editor.explainNumber", &ctx);
+    frames(&mut h, 2);
+    assert!(h.state().number_popup.is_none());
+}
+
 /// What a frame full of problems costs in the editor (P4E-048):
 /// `cargo test --release ... -- --ignored --nocapture`.
 #[test]
@@ -2183,6 +2236,45 @@ fn what_a_frame_of_colours_costs() {
                 .map(|i| {
                     if scrolled {
                         let at = (i % 400) * 5 * rule.len();
+                        h.state_mut().ide.set_selection(id, Selection::caret(at));
+                        h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
+                    }
+                    let t = Instant::now();
+                    h.step();
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "on={on} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
+                times[200], times[380]
+            );
+        }
+    }
+}
+
+/// What a frame full of numbers with hints costs in the editor (P4E-040):
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_frame_of_hints_costs() {
+    let line =
+        "let (timeout_ms, max_bytes) = f(timeout_ms: 90_000, max_bytes: 10 * 1024 * 1024);\n";
+    let code = line.repeat(2000);
+    for on in [false, true, false, true] {
+        let settings = if on {
+            "enabled_extensions = [\"sorite.literal-hints\"]\n"
+        } else {
+            ""
+        };
+        let (_dir, mut h) = editor_in("a.rs", &code, settings, None);
+        let id = doc_id(&h);
+        frames(&mut h, 20);
+        for scrolled in [false, true] {
+            let mut times: Vec<f64> = (0..400)
+                .map(|i| {
+                    if scrolled {
+                        let at = (i % 400) * 5 * line.len();
                         h.state_mut().ide.set_selection(id, Selection::caret(at));
                         h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
                     }

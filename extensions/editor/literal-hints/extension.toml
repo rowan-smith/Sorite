@@ -1,0 +1,63 @@
+# Bundled, disabled by default (P4E-040). What numbers in code mean, from
+# the compiled-in provider in ide-editor-decorations. Data only: no code
+# runs from this file.
+manifest_version = 5
+id = "sorite.literal-hints"
+name = "Literal Hints"
+version = "0.1.0"
+publisher = "sorite"
+description = "Says what a number in code means where its name gives the unit: HTTP statuses, times, durations and sizes."
+categories = ["editor"]
+tags = ["editor", "hints", "http", "time"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Numbers are in files of many languages; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.literal-hints/numbers"
+
+[[contributes.settings]]
+id = "statuses"
+title = "HTTP statuses"
+description = "The name of a status, such as Not Found after 404."
+order = 1
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "times"
+title = "Points in time"
+description = "The date and time in UTC of a number of seconds or milliseconds since 1970."
+order = 2
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "durations"
+title = "Durations"
+description = "A length of time in larger units, such as 1 min 30 s."
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "sizes"
+title = "Sizes in bytes"
+description = "A size in KiB, MiB and so on, or in kB and MB where that is exact."
+order = 4
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

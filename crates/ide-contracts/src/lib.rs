@@ -63,6 +63,7 @@ pub mod appearance;
 pub mod colour;
 pub mod colour_roles;
 pub mod decorations;
+pub mod quantity;
 pub mod runtime;
 pub mod services;
 pub mod wire;
