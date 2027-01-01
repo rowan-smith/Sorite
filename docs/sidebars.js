@@ -229,6 +229,7 @@ module.exports = {
         'roadmap/phase-4h-validation',
         'roadmap/agent-effectiveness-benchmark',
         'roadmap/phase-4e',
+        'roadmap/phase-4e-validation',
         'roadmap/phase-5',
         'roadmap/unified-ui',
         'roadmap/unified-ui-inventory',

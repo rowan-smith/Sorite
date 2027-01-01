@@ -96,3 +96,40 @@ Complete the prepared runner rather than introduce another harness. Record the a
 Expand fresh bug-fix, refactor, diagnosis, feature and multi-language tasks with independent oracles, pinned fixtures and protected verification paths. Keep hidden tests, reference patches and evaluator code outside the agent's disposable container and inaccessible to both arms. Verify on a separate copy after the run with trusted tests, fixed toolchain and evaluator; neither agent-modified tests nor its own claims establish success. Preserve all failed/time-out/assisted runs, distinguish their outcomes, and use seeded randomised paired trials. Report per-task and per-arm success, paired differences, sample sizes, distributions and uncertainty appropriate to repeated tasks, not just successful runs; exploratory small samples do not establish superiority. Subsequent ablations may use the same harness after a sound baseline.
 
 No model-run authority is added by this amendment. Obtain the existing authentication, explicit consent and cost approval first; no paid calls or uploads during deterministic preparation. Missing usage readers, workspace freshness, isolation or independent verification are blockers to claiming the corresponding model-driven metrics, not results to invent. Preserve no normal-runtime overhead.
+
+## The pilot, proposed for approval {#pilot-proposal}
+
+Written on 2027-01-01. The owner approved **preparing** it ([decision](./phase-4h-validation.md#p4h-018-pilot)). **No run has been made, and none is made before the owner approves this section.**
+
+| Point | Proposal |
+|---|---|
+| Model | Claude Opus 5.6, exactly `claude-opus-5-6`, effort `medium` (the model's default), no replacement model. If the provider answers with another one, the run counts as invalid and is kept |
+| Client | Claude Code 2.1.358, pinned, without a person (`claude -p --bare`), so that no settings, skills or memory of anybody get in. Both arms have its shell, reading and editing. Only the Sorite arm also gets Sorite's tools, over MCP |
+| Sign-in | An API key made for this in the Claude Console, in a workspace of its own, deleted afterwards. Not a personal subscription |
+| Where | The prepared container, on a computer of the owner with Docker. A key in the cloud environment would be readable by everyone who uses that environment, so that is the second choice |
+| Tasks | `requests-redirect-cookie` (find and fix a fault, Python) and `ripgrep-min-filesize` (a feature through three layers, Rust). Each in both arms, twice: eight runs, one after the other, in an order drawn from a recorded seed |
+| Start | Warm: Sorite has read the project before the agent's time begins. What that cost is recorded apart. One preparation without a model is measured cold |
+| Time | 20 and 40 minutes at most for a run, so 4 hours at most altogether |
+
+**Cost.** [Prices on 2027-01-01](https://platform.claude.com/docs/en/about-claude/pricing), for a million tokens: 4 USD input, 5 USD written to the five-minute cache (8 for an hour), 0.20 USD read from it, 20 USD output. The amounts for one run are **assumed, not measured**:
+
+| For one run | Low | High |
+|---|---|---|
+| Read from the cache | 1 million, 0.20 USD | 5 million, 1.00 USD |
+| Written to the cache | 60,000, 0.30 USD | 150,000, 1.20 USD |
+| Output | 15,000, 0.30 USD | 50,000, 1.00 USD |
+| **Together** | **0.80 USD** | **3.20 USD** |
+
+Eight runs: **about 6 to 26 USD**. Replacing this guess by a measurement is one purpose of the pilot.
+
+**Limits on spending:**
+
+1. Each run ends at 4 USD by the client's own count (`--max-budget-usd 4`). The client [estimates, and can go somewhat over](https://code.claude.com/docs/en/cli-reference).
+2. **The one that holds:** 40 USD of prepaid credit for an account or workspace used for nothing else, with automatic top-up off. When it is used up, requests are refused.
+3. No run is repeated automatically. After the first two, their cost is compared with the table, and the pilot stops if the rest would not fit.
+
+**What leaves the computer:** the two task statements, and whatever the agent reads of Requests (Apache 2.0) and ripgrep (MIT or Unlicense), both public, with the output of its commands. In the Sorite arm also the descriptions and answers of Sorite's tools about those projects. Not Sorite's source, the hidden checks, the solutions or any other file. This model needs the provider to keep requests for 30 days.
+
+**Kept:** every run, also failed, ended or incomplete ones, with everything listed under [Measures](#measures). Eight runs show whether the method works and what it costs. They show no gain in productivity.
+
+**Still to be built after approval, before the first run:** the image with the client, a network that reaches only the provider, and a test without a key that proves both.
