@@ -378,6 +378,8 @@ fn a_signal_that_ends_the_program_is_named() {
     );
     assert_eq!((exit.own_code(), &exit.wait_error), (None, &None));
     assert!(exit.describe().starts_with("signal: "), "{exit:?}");
+    // And it was known before Sorite signalled the rest of the group.
+    assert_eq!(exit.before_cleanup.as_deref(), Some("signal 1"));
 }
 
 /// A program that is stopped has not ended, and goes on when it is told to

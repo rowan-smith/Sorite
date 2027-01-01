@@ -122,6 +122,9 @@ pub struct TerminalExit {
     /// Waiting for the program failed, so how it ended is not known.
     /// `code` is 1 then.
     pub wait_error: Option<String>,
+    /// How it had ended before Sorite signalled what was left of its group
+    /// (Unix), to tell a signal of Sorite's from one of somebody else.
+    pub before_cleanup: Option<String>,
 }
 
 impl TerminalExit {
@@ -514,7 +517,8 @@ impl Terminal {
             let owner = Arc::clone(&shared);
             let waker = Arc::clone(&waker);
             let started = spawn_thread("terminal-wait", move || {
-                let status = owner.tree.wait_and_reap(&owner.reaped, || child.wait());
+                let (status, before_cleanup) =
+                    owner.tree.wait_and_reap(&owner.reaped, || child.wait());
                 // Input nobody reads any more would hold the writer thread
                 // in a blocked write forever: discard it.
                 drain_input(&owner);
@@ -526,6 +530,7 @@ impl Terminal {
                         killed,
                         signal: status.signal().map(str::to_owned),
                         wait_error: None,
+                        before_cleanup,
                     },
                     Err(err) => TerminalExit {
                         code: 1,
@@ -533,10 +538,15 @@ impl Terminal {
                         killed,
                         signal: None,
                         wait_error: Some(err.to_string()),
+                        before_cleanup,
                     },
                 };
                 if !killed && exit.own_code().is_none() {
-                    log::warn!("a terminal's program ended, {}", exit.describe());
+                    log::warn!(
+                        "a terminal's program ended, {}; before the clean-up: {}",
+                        exit.describe(),
+                        exit.before_cleanup.as_deref().unwrap_or("not known")
+                    );
                 }
                 *lock(&owner.exit) = Some(exit);
                 waker();

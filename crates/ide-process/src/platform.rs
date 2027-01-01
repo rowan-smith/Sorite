@@ -110,7 +110,7 @@ mod imp {
         let mut zombie = false;
         #[cfg(not(target_os = "openbsd"))]
         match crate::session::wait_for_end(pid) {
-            Ok(()) => zombie = true,
+            Ok(_) => zombie = true,
             Err(err) => log::warn!("waitid failed for {}: {err}", shared.pid),
         }
         // The root is a zombie: the group id is still ours. Remove any

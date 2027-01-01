@@ -73,12 +73,13 @@ impl SessionTree {
     }
 
     /// Block until the leader has exited, leaving it unreaped. `Ok` means
-    /// the session may still be signalled; an error means it may not
+    /// the session may still be signalled, and says how the leader had ended
+    /// before anything here signalled it; an error means it may not
     /// (the leader is gone or was reaped elsewhere).
-    pub fn wait_exited(&self) -> io::Result<()> {
+    pub fn wait_exited(&self) -> io::Result<Option<String>> {
         #[cfg(not(target_os = "openbsd"))]
         {
-            wait_for_end(pid(self.leader)?)
+            wait_for_end(pid(self.leader)?).map(|end| Some(in_words(&end)))
         }
         #[cfg(target_os = "openbsd")]
         Err(io::Error::other("unsupported"))
@@ -115,7 +116,7 @@ impl SessionTree {
 /// of its group (P4H-019). The state stays, so look again, less and less
 /// often.
 #[cfg(all(unix, not(target_os = "openbsd")))]
-pub(crate) fn wait_for_end(pid: rustix::process::Pid) -> io::Result<()> {
+pub(crate) fn wait_for_end(pid: rustix::process::Pid) -> io::Result<rustix::process::WaitIdStatus> {
     use rustix::process::{WaitId, WaitIdOptions};
     let mut pause = std::time::Duration::from_millis(5);
     loop {
@@ -123,7 +124,7 @@ pub(crate) fn wait_for_end(pid: rustix::process::Pid) -> io::Result<()> {
             WaitId::Pid(pid),
             WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
         ) {
-            Ok(Some(status)) if has_ended(&status) => return Ok(()),
+            Ok(Some(status)) if has_ended(&status) => return Ok(status),
             Ok(_) => {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(std::time::Duration::from_millis(250));
@@ -138,6 +139,16 @@ pub(crate) fn wait_for_end(pid: rustix::process::Pid) -> io::Result<()> {
 #[cfg(all(unix, not(target_os = "openbsd")))]
 pub(crate) fn has_ended(status: &rustix::process::WaitIdStatus) -> bool {
     status.exited() || status.killed() || status.dumped()
+}
+
+/// An end as the wait told it: `exit code 3`, `signal 9`.
+#[cfg(all(unix, not(target_os = "openbsd")))]
+fn in_words(status: &rustix::process::WaitIdStatus) -> String {
+    match (status.exit_status(), status.terminating_signal()) {
+        (Some(code), _) => format!("exit code {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        (None, None) => format!("{status:?}"),
+    }
 }
 
 #[cfg(unix)]
@@ -232,8 +243,8 @@ impl SessionTree {
     }
 
     /// Nothing to wait for here: the caller's handle keeps the pid.
-    pub fn wait_exited(&self) -> io::Result<()> {
-        Ok(())
+    pub fn wait_exited(&self) -> io::Result<Option<String>> {
+        Ok(None)
     }
 
     pub fn kill_leader(&self) {
@@ -260,7 +271,7 @@ impl SessionTree {
             "process-tree ownership is not supported on this platform",
         ))
     }
-    pub fn wait_exited(&self) -> io::Result<()> {
+    pub fn wait_exited(&self) -> io::Result<Option<String>> {
         Err(io::Error::other("unsupported"))
     }
     pub fn kill_leader(&self) {}
@@ -274,7 +285,14 @@ impl SessionTree {
     /// whatever is left of its tree, then reap it with `reap` (the
     /// caller's blocking wait on its child handle) and mark it reaped.
     /// Signals are sent only while the leader is known to be unreaped.
-    pub fn wait_and_reap<T>(&self, reaped: &Reaped, reap: impl FnOnce() -> T) -> T {
+    /// Returns what `reap` says and how the leader had ended before the rest
+    /// was signalled, where the system tells: if the two differ, the signal
+    /// came from here.
+    pub fn wait_and_reap<T>(
+        &self,
+        reaped: &Reaped,
+        reap: impl FnOnce() -> T,
+    ) -> (T, Option<String>) {
         if cfg!(windows) {
             // The caller's process handle keeps the pid; closing the job
             // afterwards removes the descendants.
@@ -282,23 +300,23 @@ impl SessionTree {
             let mut done = lock(&reaped.0);
             self.kill_all();
             *done = true;
-            return status;
+            return (status, None);
         }
         match self.wait_exited() {
-            Ok(()) => {
+            Ok(before) => {
                 // A zombie: its ids are still ours, and reaping is instant.
                 let mut done = lock(&reaped.0);
                 self.kill_all();
                 let status = reap();
                 *done = true;
-                status
+                (status, before)
             }
             Err(err) => {
                 log::warn!("waiting for {} failed: {err}", self.leader);
                 // The leader may already be gone: stop signalling, then
                 // wait without holding the lock.
                 *lock(&reaped.0) = true;
-                reap()
+                (reap(), None)
             }
         }
     }

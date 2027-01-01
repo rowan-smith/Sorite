@@ -2413,7 +2413,11 @@ Measured on CI's macOS on 2027-01-01 ([53101269656](https://github.com/rowan-smi
 | Does that happen by itself when a terminal starts? | Not seen: 0 of 1,000 |
 | Repeats of the test that had failed | 100 of 100 passed |
 
-So the wrong answer and what Sorite did with it are certain. **That it caused the failures is likely, not proven.** With 5 failures in 300 before, 100 clean repeats happen by luck about one time in five. The defect stays open until about 300 have passed.
+So the wrong answer and what Sorite did with it are certain.
+
+**It was not the whole cause.** The second set failed in its 38th pass ([53102836407](https://github.com/rowan-smith/Sorite/actions/runs/53102836407), `7a965e53`): one failure in 138 repeats since the correction, 5 in 300 before. That is too few to say that it became rarer. What is new is how the shell ended: **signal 9**, with an empty screen, no error while waiting, and Sorite had not closed the terminal.
+
+Signal 9 comes either from outside, for example from macOS when it refuses a program, or from Sorite's own clean-up of the group after a wrong answer of the wait. To tell the two apart, `TerminalExit::before_cleanup` now keeps what the wait said before Sorite signalled anything, and the macOS job saves what the system's log says about ended programs when it fails. The defect stays open.
 
 #### The frozen WebView's check for kept documents {#p4h-017-webview}
 

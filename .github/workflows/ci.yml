@@ -1444,6 +1444,16 @@ jobs:
           python3 tools/ci/repeat.py --times 100 --minutes 15 --expect "5 passed" -- \
             cargo test --locked -q -p ide-core --features testing --test resource_monitor \
             | tee -a "$RUNNER_TEMP/repeated.txt"
+      # Its shell was ended by signal 9. What the system itself says about
+      # that: a refused program, short memory, or nothing.
+      - name: What macOS says about programs it ended (macOS)
+        if: ${{ failure() && runner.os == 'macOS' }}
+        run: |
+          log show --last 8m --style compact --predicate \
+            '(process == "kernel" OR process == "ReportCrash" OR process == "amfid") AND (eventMessage CONTAINS[c] "bash" OR eventMessage CONTAINS[c] "sigkill" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "killed" OR eventMessage CONTAINS[c] "AMFI")' \
+            | tail -n 150 | tee -a "$RUNNER_TEMP/repeated.txt"
+          ls -lt ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | head -n 20 \
+            | tee -a "$RUNNER_TEMP/repeated.txt"
       # What ended there was the terminal's own program. This says what a wait
       # for the end of a shell is told while the shell still runs.
       - name: What a wait for the end of a shell is told, measured (macOS)
