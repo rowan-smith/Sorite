@@ -112,3 +112,17 @@ The transitional exception of clarification 2 is closed. The WebView workbench n
 ## Version 2.1: syntax colours from a lexer (2026-12-25)
 
 P4-035 (decision D-2) colours languages without a grammar through this contract. `ComputedKind::Syntax(SyntaxClass)` is new: text drawn in the theme's syntax colour for a class, under every other decoration. Such a scanner is not bound as a capability. It belongs to a language's analysis provider (`LanguageProvider::highlighter`), so it follows the language's extension without a manifest change, shares the budget of all decorations, and is not listed among optional decorations. The syntax worker runs the same scanner over snippets inside other languages. See [lexical highlighting](../architecture/language-analysers.md#lexical-highlighting).
+
+## Version 3: what belongs to a whole line (2027-01-01) {#version-3}
+
+P4E-048 (Error Lens) needs text after a line, and problems instead of a scan of the text. Version 3 adds this beside versions 1 and 2, which do not change.
+
+- **The provider.** `LineProvider::decorate(cx, facts, out)` gets named facts of the lines on the screen and returns data. A manifest binds it like a version 2 provider, with `version = 3`, and only to its own extension.
+- **The facts** are what the core already has: the problems that start on these lines and the caret's line. A provider reads no file, runs nothing and waits for nothing. Later needs (blame, coverage) are new fields here, not new channels.
+- **The forms.** `Note` (text after the line, how serious it is, and the place it is about), `Tint` of the line, `Mark` beside its number. Colours are the theme's for error, warning, information and hint; no provider names a colour. Swatches (P4E-027) and pictures (P4E-041) get their form with the package that needs it.
+- **Bounds.** One of each form for a line and provider, at most 400 characters in a note, nothing on lines that were not asked for. Control characters and the marks that reverse the direction of text are taken out, because a message can quote anything.
+- **Layout.** A note takes no part in it. It moves no caret, wraps no line, changes no scroll width, is cut at the edge of the view and is left out where about 12 columns are not free. It stands after everything drawn on the line's last row, also in text that runs from right to left.
+- **Order.** The debugger's tint and marks win over a provider's.
+- **Nothing is kept.** The answer is computed for the lines on the screen and dropped with the frame, so there is nothing to invalidate. Without a bound provider, or without problems in the file, the call returns at once.
+
+Rejected: an inlay at the end of the line, as the debugger's values are drawn. It is part of layout, so a long message would wrap lines and widen the scroll range.

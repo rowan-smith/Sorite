@@ -364,8 +364,15 @@ pub struct View {
     buf: String,
     deco: LineDeco,
     marks: LineMarks,
+    /// Where the last frame drew notes: line, x, y and width.
+    notes: Vec<(usize, f32, f32, f32)>,
     pub stats: PaintStats,
 }
+
+/// Columns between the end of a line and its note, and the fewest a note
+/// is drawn in.
+const NOTE_GAP: f32 = 4.0;
+const NOTE_LEAST: f32 = 12.0;
 
 impl Default for View {
     fn default() -> Self {
@@ -412,6 +419,7 @@ impl View {
             buf: String::new(),
             deco: LineDeco::default(),
             marks: LineMarks::default(),
+            notes: Vec::new(),
             stats: PaintStats::default(),
         }
     }
@@ -2146,6 +2154,7 @@ impl View {
             color: colors.bg,
         });
         self.slots.clear();
+        self.notes.clear();
         self.max_w = 0.0;
         let text_x = self.gutter + pad - self.scroll_x;
         let clip_l = self.gutter;
@@ -2200,6 +2209,7 @@ impl View {
             self.marks.gutter.clear();
             self.marks.guides = None;
             self.marks.placed_guides.clear();
+            self.marks.note = None;
             src.marks(line, &mut self.marks);
             for g in &self.marks.placed_guides {
                 // A band fills its columns; a line is one pixel wide, or
@@ -2361,6 +2371,11 @@ impl View {
                         });
                     }
                 }
+                if i + 1 == n
+                    && let Some(note) = self.marks.note.take()
+                {
+                    self.paint_note(sh, scene, line, &note, &laid, (ox, oy));
+                }
             }
             // Line number, right-aligned in the gutter.
             let number = if self.numbers {
@@ -2429,6 +2444,54 @@ impl View {
         stats.built = sh.built - built;
         stats.hits = sh.hits - hits;
         self.stats = stats;
+    }
+
+    /// A line's note, after the end of its last row, `laid` at `at`.
+    fn paint_note(
+        &mut self,
+        sh: &mut Shared,
+        scene: &mut Scene,
+        line: usize,
+        note: &crate::LineNote,
+        laid: &Laid,
+        at: (f32, f32),
+    ) {
+        let row_h = sh.style.row_h;
+        let row = laid.rows.saturating_sub(1) as f32 * row_h;
+        // Past everything drawn on the row: with text in both directions
+        // the end of the line is not its right edge.
+        let (caret, _, _) = laid.caret(laid.len, false);
+        let end = laid
+            .glyphs
+            .iter()
+            .filter(|g| g.y + g.slot.h as f32 * 0.5 >= row)
+            .map(|g| g.x + g.slot.w as f32)
+            .fold(caret, f32::max);
+        let x = (at.0 + end + sh.char_w * NOTE_GAP).round();
+        let y = at.1 + row;
+        let room = self.width - sh.char_w - x;
+        if x < self.gutter || room < sh.char_w * NOTE_LEAST || y + row_h <= 0.0 || y >= self.height
+        {
+            return;
+        }
+        let label = sh.label(&note.text, note.color, room);
+        for g in &label.glyphs {
+            scene.glyphs.push(Quad {
+                x: x + g.x,
+                y: y + g.y,
+                ..*g
+            });
+        }
+        self.notes.push((line, x, y, label.width));
+    }
+
+    /// The line whose note is at a point of the view.
+    pub fn note_at(&self, sh: &Shared, x: f32, y: f32) -> Option<usize> {
+        let row_h = sh.style.row_h;
+        let found = self.notes.iter().find(|(_, nx, ny, w)| {
+            y >= self.sticky_h && (*nx..nx + w).contains(&x) && (*ny..ny + row_h).contains(&y)
+        });
+        found.map(|(line, ..)| *line)
     }
 
     /// Sticky scroll: the enclosing scopes' header lines over the top of the

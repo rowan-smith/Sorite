@@ -254,6 +254,7 @@ use semantics::SemanticState;
 /// manifest validation as user extensions.
 const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
+    include_str!("../../../extensions/editor/error-lens/extension.toml"),
     include_str!("../../../extensions/themes/solarized/extension.toml"),
     include_str!("../../../extensions/keymaps/intellij/extension.toml"),
     include_str!("../../../extensions/languages/rust/extension.toml"),
@@ -442,6 +443,9 @@ pub struct IdeOptions {
     /// Computed decoration providers compiled in (`sorite.decorations` 2):
     /// the `editor-decorations` crate's by default; tests add their own.
     pub decoration_providers: Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>>,
+    /// Line decoration providers compiled in (`sorite.decorations` 3), from
+    /// the same crate.
+    pub line_providers: Vec<std::sync::Arc<dyn ide_contracts::decorations::LineProvider>>,
     /// Bounds of the workspace listing used for project discovery.
     pub snapshot_limits: SnapshotLimits,
     /// Bounds of the unsaved-changes recovery store.
@@ -500,6 +504,7 @@ impl IdeOptions {
             extra_extensions: Vec::new(),
             indexers: Vec::new(),
             decoration_providers: default_decoration_providers(),
+            line_providers: default_line_providers(),
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
             tasks: tasks::TaskLimits::default(),
@@ -1176,7 +1181,10 @@ impl Ide {
             extensions,
             themes: Vec::new(),
             theme: theme::builtin_dark(),
-            decorations: crate::decorations::Decorations::new(options.decoration_providers.clone()),
+            decorations: crate::decorations::Decorations::new(
+                options.decoration_providers.clone(),
+                options.line_providers.clone(),
+            ),
             commands: CommandRegistry::with_builtins(),
             trust,
             roots: Vec::new(),
@@ -2967,6 +2975,38 @@ impl Ide {
         diagnostic_decorations(&doc.text, &doc.diagnostics, &doc.inactive, lines, &mut out);
         out.sort_by_key(|d| d.layer);
         out
+    }
+
+    /// Notes, tints and marks that extensions put on whole lines of
+    /// `lines`, by line. Empty, and no work, while no such extension is on.
+    pub fn line_decorations(
+        &self,
+        id: DocumentId,
+        lines: Range<usize>,
+    ) -> Vec<ide_contracts::decorations::LineDecoration> {
+        let Some(doc) = self.documents.get(&id) else {
+            return Vec::new();
+        };
+        if !self.decorations.has_lines() || doc.diagnostics.is_empty() {
+            return Vec::new();
+        }
+        let problems = crate::decorations::problems_on(&doc.text, &doc.diagnostics, &lines);
+        if problems.is_empty() {
+            return Vec::new();
+        }
+        let language = doc.language.as_str();
+        let input = self.scan_input(doc);
+        let facts = ide_contracts::decorations::Facts {
+            problems: &problems,
+            caret_line: input.caret_line,
+        };
+        self.decorations.of_lines(
+            language,
+            input.tab_size,
+            &facts,
+            &|extension, key| self.decoration_setting(extension, key, language),
+            &lines,
+        )
     }
 
     /// What a computed decoration scan of `doc` reads.
@@ -5451,7 +5491,7 @@ impl Ide {
                                 BindingStatus::Unsupported(
                                     "a decoration provider is bound by its own extension".into(),
                                 )
-                            } else if self.decorations.is_available(&b.item.provider) {
+                            } else if self.decorations.is_available(&b.item.provider, b.item.version) {
                                 BindingStatus::Available
                             } else {
                                 BindingStatus::Unsupported(format!(
@@ -6215,6 +6255,18 @@ fn line_format_spans(
         }
     }
     out
+}
+
+/// The line decoration providers compiled into this build.
+fn default_line_providers() -> Vec<std::sync::Arc<dyn ide_contracts::decorations::LineProvider>> {
+    #[cfg(feature = "editor-decorations")]
+    {
+        ide_editor_decorations::line_providers()
+    }
+    #[cfg(not(feature = "editor-decorations"))]
+    {
+        Vec::new()
+    }
 }
 
 /// The computed decoration providers compiled into this build.

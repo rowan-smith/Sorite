@@ -7,7 +7,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 # Editor appearance extensions
 
-Two bundled extensions colour code by nesting: **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`). Both are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+Three bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
 
 <ThemedImage
   alt="The Appearance page of Settings: colour theme Sorite Dark, icon size, high-contrast icons, the icon packs and the caret style."
@@ -69,3 +69,42 @@ The old `[editor] rainbow_brackets = true` turns Rainbow Brackets on the first t
 ## VCS change markers
 
 The gutter marks lines added, modified or deleted since the version-control provider's base (for Git, the index). Markers are not a Git feature: any provider that supplies file content gets them, and actions such as staging appear only when the provider offers them. They are core editor functionality, not an extension. See [version control](../architecture/version-control.md).
+
+## Error Lens {#error-lens}
+
+Errors and warnings are written at the end of the line they are on, and the line gets a light tint. You read the message without moving the pointer or opening the Problems window.
+
+<ThemedImage
+  alt="A Rust function being written. Two lines are tinted red and end with their problem: a text where a number is expected, with one more problem counted, and a name that cannot be found."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/error-lens-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/error-lens-dark.png'),
+  }}
+/>
+
+- **One message for a line:** the worst one. `+2 more` at its end says that the line has others. Two tools that report the same words count once.
+- **Too long for the window:** the message is cut with `…`. Rest the pointer on it to read it up to its [longest length](#error-lens-settings). The underline in the code and the Problems window have all of it.
+- **Click a message** to put the caret at the problem and open its fixes, the same list as **Quick Fix…** (**Ctrl+.**). Nothing is changed until you choose one.
+
+<ThemedImage
+  alt="A Dockerfile whose MAINTAINER line ends with the message that it is deprecated. The Quick Fix list over the editor offers to change it to a label."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/error-lens-fix-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/error-lens-fix-dark.png'),
+  }}
+/>
+
+### Settings {#error-lens-settings}
+
+| Setting | Default | Effect |
+|---|---|---|
+| Show messages | all | `all` lines, only the line of the `caret`, or `none`; per workspace and per language too |
+| Least severity | warning | `error`, `warning`, `information` or `hint`; milder problems are left out here only; per workspace and per language too |
+| Longest message | 120 | characters after which a message is cut, 20 to 400 |
+| Name the source | on | adds who reported it and the name of the rule, such as `(rustc E0308)` |
+| Tint the line | on | a light tint in the colour of the worst problem |
+| Mark beside the line number | off | `×` error, `!` warning, `i` the rest |
+
+:::note[Known limits]
+Error Lens shows what the language servers and analysers reported, and finds nothing itself: without a running server there is nothing to show. A message never covers code. Where fewer than about 12 characters fit beside the line, it is left out. Places that belong to a problem elsewhere in the code are not named, and a screen reader does not read the messages in the text: both are in the Problems window. When the debugger shows values on a line, the message follows them.
+:::

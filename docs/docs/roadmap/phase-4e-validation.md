@@ -301,3 +301,58 @@ Question: what would sharing a server touch? Seven calls. `indexed_symbols` name
 - clangd started again once its first index is on disk: 696 to 210 MiB here. Economy reaches this only when a file has been hidden.
 - Promotion of native answers: none proposed. What is native and what a server answers stays as in [who answers](../architecture/language-analysers.md#precedence).
 - Linux on one machine. Windows and macOS run the tests of the modes in CI; memory was not measured there. Small and medium projects, two rounds, Java one.
+
+### CI {#p4e-072-ci}
+
+Extended run [53106713888](https://github.com/rowan-smith/Sorite/actions/runs/53106713888) on `98904b44`, the state before this package: every job passed on Windows and macOS, and on Linux every job but one. "Rust (Linux)" ran out of disk while it linked its last test program; every test before that had passed. The test script now deletes programs that have run when less than 15 GB are free (`make_room` in `tools/ci/selection.py`). In the frozen WebView, 6.3 MiB stayed after a forced collection; it did not collect by itself during the check.
+
+## P4E-048: Error Lens {#p4e-048}
+
+2027-01-01. Done, off by default until the owner decides.
+
+### In short {#p4e-048-summary}
+
+- **Problems stand at the end of their line**, with a tint, and a click opens the fixes that Quick Fix… offers. [Guide](../guides/editor-appearance.md#error-lens).
+- **It finds nothing itself.** It shows what servers and analysers reported, from the same list as the Problems window.
+- **The shared way for this is version 3 of the decorations contract** ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#version-3)): a note, a tint and a mark, from facts the core has. The next editor tools use it. Swatches and pictures come with the packages that need them.
+
+### What was asked and what shows it {#p4e-048-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Severity, source, code, number of others, counted once when two tools say the same | `a_line_shows_its_worst_problem_and_counts_the_others` |
+| Settings for severity, length, place and display, per language | `settings_choose_where_and_how_much`; the scopes are in the manifest |
+| Dead while off | `error_lens_is_bundled_off_and_dead_while_off` |
+| Stale problems | `notes_follow_edits_and_go_with_their_problem`: the note moves with its text at once and goes with the problem |
+| Hostile text: control characters, reversed text, very long messages | `what_a_provider_returns_is_bounded_and_harmless` |
+| Never moves the caret or covers code; wrapped lines, right to left, wide characters, tabs, empty lines | `a_note_follows_its_line_without_moving_anything` compares every glyph and caret with and without the note |
+| Cut at the edge, left out without room, folded lines, scrolled sideways | `a_note_is_cut_at_the_edge_and_left_out_without_room` |
+| The whole message, and the fixes | `a_problem_beside_its_line_opens_its_fixes`, in the real window |
+
+### Cost {#p4e-048-cost}
+
+Optimised build, the window drawn in the test harness, a Dockerfile with a problem on each of its 2,000 lines (the analyser reports 1,000 of them), 400 frames each, two rounds. Linux, one machine.
+
+| | Off | On |
+|---|---|---|
+| A frame, nothing moves, median | 8.54 and 8.45 ms | 8.78 and 8.79 ms |
+| A frame while scrolling, median | 9.25 and 9.16 ms | 9.36 and 9.36 ms |
+| A frame while scrolling, 95 of 100 below | 9.46 and 9.35 ms | 9.73 and 9.75 ms |
+
+So a screen full of problems costs 0.1 to 0.35 ms a frame. Without problems in the file the call returns at once, and it holds no memory between frames, starts no process and keeps no timer.
+
+### Sorite's own CLI, session 53 {#p4e-048-cli}
+
+Question: does anything besides the editor draw decorations, and so need the new ones? Six calls, 1.0 s, 7 KiB. `indexed_symbols` found the function on the third try; until then it said that the index was still being built. One text search gave the answer: the editor is the only place in the product. No language server was started. The frozen WebView was not searched for its own way to draw them; it does not show notes.
+
+### Question for the owner {#p4e-048-owner}
+
+On or off from the start: asked on a card. Recommended: off, like the rainbow extensions, since it draws into the editor all the time.
+
+### Limits {#p4e-048-limits}
+
+- Places that belong to a problem elsewhere in the code are not named: the core does not keep them for a document's problems.
+- A screen reader does not read the notes in the text. The Problems window has them.
+- The debugger's values stay before the note on the same line.
+- Notes stand at the end of the line only; there is no block under the line.
+- Start time, memory and program size with this one extension were not measured apart: it adds one manifest, whose cost is in [the baseline](#p4e-001-baseline).

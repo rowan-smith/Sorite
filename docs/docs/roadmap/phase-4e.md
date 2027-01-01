@@ -113,7 +113,7 @@ Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.m
 | P4E-045 | Sorite CSS Explorer (`sorite.css-explorer`): Selectors, variables, design tokens and stylesheet relationships (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-046 | Sorite Accessibility Lens (`sorite.accessibility-lens`): Inline accessibility and contrast inspections (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions |
 | P4E-047 | Sorite Game Development Tools (`sorite.game-development`): Game project and asset inspection, local run/debug workflows (P2) | 2026-12-19 | Planned; proposed scope; see package for decisions; proposed checkpoint |
-| P4E-048 | Sorite Error Lens (`sorite.error-lens`): Inline diagnostic messages, severity and quick fixes (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
+| P4E-048 | Sorite Error Lens (`sorite.error-lens`): Inline diagnostic messages, severity and quick fixes (P1, proposed) | 2026-12-19 | [Done](./phase-4e-validation.md#p4e-048); on or off at first waits for the owner |
 | P4E-049 | Sorite Coverage Lens (`sorite.coverage-lens`): Line and branch coverage overlays and associated tests (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
 | P4E-050 | Sorite Unicode Inspector (`sorite.unicode-inspector`): Invisible characters, suspicious code points and encoding inspection (P1, proposed) | 2026-12-19 | Planned; see package for decisions |
 | P4E-051 | Sorite Smart Paste (`sorite.smart-paste`): Context-aware indentation, escaping and format transformations (P2, proposed) | 2026-12-19 | Planned; see package for decisions |

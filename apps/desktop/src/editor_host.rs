@@ -20,14 +20,16 @@ use eframe::egui::{
     self, Align2, Event, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
     text::LayoutJob,
 };
-use ide_core::contracts::decorations::{ComputedKind, GuideStyle, RoleRef};
+use ide_core::contracts::decorations::{
+    ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, Tone,
+};
 use ide_core::decorations::{Decoration, DecorationKind};
 use ide_core::documents::DocumentId;
 use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
-    A11yLimits, A11yTree, Action, Colors, Guides, Inlay, LineDeco, LineMarks, Mark, MarkShape,
-    Motion, PlacedGuide, Rgba, Scene, Sel, Shared, Source, View,
+    A11yLimits, A11yTree, Action, Colors, Guides, Inlay, LineDeco, LineMarks, LineNote, Mark,
+    MarkShape, Motion, PlacedGuide, Rgba, Scene, Sel, Shared, Source, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::changes::{ChangeKind, ChangeMark, Changes};
@@ -394,6 +396,8 @@ pub struct EditorOutput {
     pub goto_definition: bool,
     /// The code lenses at the end of this line were clicked.
     pub lens_line: Option<usize>,
+    /// The note of a problem was clicked: where the problem is.
+    pub fix_at: Option<usize>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -484,6 +488,9 @@ struct Extras {
     test_colors: [Rgba; 3],
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
+    /// What extensions put on whole lines, by block of lines, for this
+    /// frame only.
+    on_lines: RefCell<HashMap<usize, Rc<Vec<LineDecoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
     /// this frame only: a long line is decorated piece by piece.
     lines: RefCell<HashMap<usize, Rc<LineDecos>>>,
@@ -538,6 +545,7 @@ impl Extras {
             tests: Rc::default(),
             test_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
+            on_lines: RefCell::default(),
             lines: RefCell::default(),
             roles: RefCell::default(),
         };
@@ -575,6 +583,35 @@ impl AppSource<'_> {
         let decos = Rc::new(self.core.ide.decorations(self.core.id, lines));
         self.extras.blocks.borrow_mut().insert(block, decos.clone());
         decos
+    }
+
+    /// What extensions put on whole `line` (Error Lens).
+    fn on_line(&self, line: usize) -> Vec<LineForm> {
+        let block = line / DECO_BLOCK;
+        let mut blocks = self.extras.on_lines.borrow_mut();
+        let found = blocks.entry(block).or_insert_with(|| {
+            let lines = block * DECO_BLOCK..(block + 1) * DECO_BLOCK;
+            Rc::new(self.core.ide.line_decorations(self.core.id, lines))
+        });
+        let here = found.iter().filter(|d| d.line == line);
+        here.map(|d| d.form.clone()).collect()
+    }
+
+    /// The notes of `line` in full and where the first of them points.
+    fn note(&self, line: usize) -> Option<(String, Tone, Option<usize>)> {
+        let mut whole: Option<(String, Tone, Option<usize>)> = None;
+        for form in self.on_line(line) {
+            if let LineForm::Note { text, tone, about } = form {
+                match &mut whole {
+                    Some((all, ..)) => {
+                        all.push_str("    ");
+                        all.push_str(&text);
+                    }
+                    None => whole = Some((text, tone, about)),
+                }
+            }
+        }
+        whole
     }
 
     /// The decorations of `line` in byte offsets of the line.
@@ -1077,6 +1114,32 @@ impl Source for AppSource<'_> {
                 column: TEST_COLUMN,
             });
         }
+        // Tints and marks of extensions give way to the editor's own.
+        for form in self.on_line(line) {
+            match form {
+                LineForm::Tint(tone) if out.background.is_none() => {
+                    out.background = Some(tint(tone_colour(theme, tone), 0.1)); // not a size: a tint
+                }
+                LineForm::Mark(tone) if out.gutter.iter().all(|m| m.column != 1) => {
+                    // A shape each, not only a colour.
+                    let glyph = match tone {
+                        Tone::Error => '×',
+                        Tone::Warning => '!',
+                        Tone::Information | Tone::Hint => 'i',
+                    };
+                    out.gutter.push(Mark {
+                        shape: MarkShape::Glyph(glyph),
+                        color: tone_colour(theme, tone),
+                        column: 1,
+                    });
+                }
+                _ => {}
+            }
+        }
+        out.note = self.note(line).map(|(text, tone, _)| LineNote {
+            text,
+            color: tone_colour(theme, tone),
+        });
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
         if folded || self.folding.can_fold(&self.core, line, self.tab) {
@@ -1585,11 +1648,15 @@ pub fn show(
             let lens_line = (x >= view.gutter_width())
                 .then(|| lens_line_at(ide, id, &state.semantic, &mut view, shared, &src!(), x, y))
                 .flatten();
+            let note = view.note_at(shared, x, y);
             if x < view.gutter_width() {
                 gutter_click = view.line_at(y).map(|line| (line, x));
             } else if let Some(line) = lens_line {
                 // A code lens at the end of the line: run it (or choose).
                 output.lens_line = Some(line);
+            } else if let Some(at) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
+                // A problem's note: the caret goes there and its fixes open.
+                output.fix_at = Some(at);
             } else {
                 let pv = &mut state.panes[pane];
                 let clicks = match pv.last_press {
@@ -2117,7 +2184,14 @@ pub fn show(
     // server hover after the pointer rests on a word.
     if let Some(p) = response.hover_pos() {
         let (x, y) = to_view(p);
-        if x >= view.gutter_width()
+        if let Some(line) = view.note_at(shared, x, y) {
+            // A note says all of itself: in the editor it may be cut.
+            state.pointer_hover = None;
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            if let Some((text, ..)) = src!().note(line) {
+                response.clone().on_hover_text_at_pointer(text);
+            }
+        } else if x >= view.gutter_width()
             && let Some(pos) = view.pos_at(shared, &src!(), x, y)
         {
             let d = ide.document(id).expect("open");
@@ -2202,6 +2276,16 @@ pub fn show(
     }
     output.response = Some(response);
     output
+}
+
+/// The theme's colour for how serious something is.
+fn tone_colour(theme: &EditorTheme, tone: Tone) -> Rgba {
+    rgba(match tone {
+        Tone::Error => theme.error,
+        Tone::Warning => theme.warning,
+        Tone::Information => theme.info,
+        Tone::Hint => theme.gutter_foreground,
+    })
 }
 
 /// Guides drawn at most (the WebView editor's `MAX_GUIDE_LEVELS`).

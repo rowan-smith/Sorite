@@ -129,7 +129,7 @@ fn golden_queries() {
     assert_eq!(sorted(ids(&r, "@bundled @tag:languages")), LANGUAGES);
     assert_eq!(sorted(ids(&r, "@bundled @category:languages")), LANGUAGES);
     let sorite = ids(&r, "@author:Sorite");
-    assert_eq!(sorite.len(), 21, "{sorite:?}");
+    assert_eq!(sorite.len(), 22, "{sorite:?}");
     assert!(sorite.iter().all(|id| id.starts_with("sorite.")));
     assert_eq!(ids(&r, "@author:\"acme ltd\""), ["acme.midnight"]);
     let themes = ids(&r, "@category:languages @category:themes");

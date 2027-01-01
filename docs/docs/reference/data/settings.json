@@ -528,6 +528,99 @@
     "type": "boolean"
   },
   {
+    "default": 120,
+    "description": "Characters after which a message is cut.",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "Messages",
+    "key": "extensions.\"sorite.error-lens\".length",
+    "scopes": [
+      "user"
+    ],
+    "title": "Longest message",
+    "type": "integer"
+  },
+  {
+    "default": false,
+    "description": "",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The line",
+    "key": "extensions.\"sorite.error-lens\".marks",
+    "scopes": [
+      "user"
+    ],
+    "title": "Mark beside the line number",
+    "type": "boolean"
+  },
+  {
+    "default": "all",
+    "description": "On every line with a problem, only on the line of the caret, or not at all.",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "Messages",
+    "key": "extensions.\"sorite.error-lens\".messages",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Show messages",
+    "type": "enum",
+    "values": [
+      "all",
+      "caret",
+      "none"
+    ]
+  },
+  {
+    "default": "warning",
+    "description": "Problems below it are left out here. The Problems window and the underlines still show them.",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "Messages",
+    "key": "extensions.\"sorite.error-lens\".severity",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Least severity",
+    "type": "enum",
+    "values": [
+      "error",
+      "warning",
+      "information",
+      "hint"
+    ]
+  },
+  {
+    "default": true,
+    "description": "Add who reported the problem and the name of the rule.",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "Messages",
+    "key": "extensions.\"sorite.error-lens\".source",
+    "scopes": [
+      "user"
+    ],
+    "title": "Name the source",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.error-lens",
+    "extensionEnabledByDefault": false,
+    "group": "The line",
+    "key": "extensions.\"sorite.error-lens\".tint",
+    "scopes": [
+      "user"
+    ],
+    "title": "Tint the line",
+    "type": "boolean"
+  },
+  {
     "default": [],
     "description": "The six colours, outermost first. Defaults come from the theme.",
     "extension": "sorite.rainbow-brackets",

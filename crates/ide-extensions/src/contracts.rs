@@ -40,11 +40,7 @@ pub struct ContractSpec {
 /// does not need (P4-032: line-range history in the VCS provider contract,
 /// version 1.1, answered through `sorite.vcs.history`; AW-012: the status
 /// report's revision identity, version 1.2).
-pub const MINOR_VERSIONS: &[(&str, u16)] = &[
-    ("sorite.vcs.provider", 2),
-    ("sorite.vcs.history", 1),
-    ("sorite.decorations", 1),
-];
+pub const MINOR_VERSIONS: &[(&str, u16)] = &[("sorite.vcs.provider", 2), ("sorite.vcs.history", 1)];
 
 /// The language roles of manifest formats 1 and 2 (`languages.providers`)
 /// map one to one onto these contracts. Their version is the language
@@ -387,7 +383,7 @@ pub const CONTRACTS: &[ContractSpec] = &[
         id: "sorite.decorations",
         version: ide_contracts::decorations::DECORATIONS_VERSION,
         title: "Pattern and computed editor decorations",
-        owner: "ide-core decorations (version 1 patterns from the manifest; version 2 compiled-in scan providers)",
+        owner: "ide-core decorations (version 1 patterns from the manifest; version 2 compiled-in scan providers; version 3 line decorations from the host's facts)",
         consumers: &["editor"],
         status: ContractStatus::Implemented,
     },

@@ -1941,3 +1941,87 @@ fn closed_files_leave_nothing_behind_in_the_window() {
     // The first round may still add what is made once.
     assert!(seen[1..].iter().all(|r| *r == seen[1]), "{seen:?}");
 }
+
+/// P4E-048: a problem is drawn after its line, says all of itself under
+/// the pointer, and a click opens its fixes; off, nothing is drawn.
+#[test]
+fn a_problem_beside_its_line_opens_its_fixes() {
+    let recipe = "FROM alpine:3.20\nMAINTAINER ana\nRUN echo ok\n";
+    let (_dir, mut h) = editor_in(
+        "Dockerfile",
+        recipe,
+        "enabled_extensions = [\"sorite.error-lens\"]\n",
+        None,
+    );
+    let id = doc_id(&h);
+    wait_until(&mut h, "the problem", |app| {
+        !app.ide.line_decorations(id, 1..2).is_empty()
+    });
+    frames(&mut h, 2);
+    caret(&mut h, 0);
+    let start = char_point(&h, 1, "MAINTAINER an".len());
+    let at = egui::pos2(start.x + 90.0, start.y);
+    pointer(&mut h, at, None, Modifiers::NONE);
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_label_contains("MAINTAINER is deprecated")
+            .is_some()
+    );
+    pointer(&mut h, at, Some(true), Modifiers::NONE);
+    pointer(&mut h, at, Some(false), Modifiers::NONE);
+    wait_until(&mut h, "the fixes", |app| {
+        app.ide.code_actions().is_some_and(|a| !a.is_empty())
+    });
+    assert_eq!(core_selection(&h), (17, 17));
+    assert_eq!(active_text(h.state()), recipe);
+
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.error-lens", false)
+        .unwrap();
+    frames(&mut h, 2);
+    assert!(h.state().ide.line_decorations(id, 0..9).is_empty());
+}
+
+/// What a frame full of problems costs in the editor (P4E-048):
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_frame_of_problems_costs() {
+    let recipe = format!("FROM alpine:3.20\n{}", "MAINTAINER ana\n".repeat(2000));
+    for on in [false, true, false, true] {
+        let settings = if on {
+            "enabled_extensions = [\"sorite.error-lens\"]\n"
+        } else {
+            ""
+        };
+        let (_dir, mut h) = editor_in("Dockerfile", &recipe, settings, None);
+        let id = doc_id(&h);
+        wait_until(&mut h, "the problems", |app| {
+            app.ide
+                .document(id)
+                .is_some_and(|d| d.diagnostics.len() > 1)
+        });
+        frames(&mut h, 20);
+        let count = h.state().ide.document(id).unwrap().diagnostics.len();
+        for scrolled in [false, true] {
+            let mut times: Vec<f64> = (0..400)
+                .map(|i| {
+                    if scrolled {
+                        let at = 17 + (i % 400) * 5 * 15;
+                        h.state_mut().ide.set_selection(id, Selection::caret(at));
+                        h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
+                    }
+                    let t = Instant::now();
+                    h.step();
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "on={on} problems={count} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
+                times[200], times[380]
+            );
+        }
+    }
+}

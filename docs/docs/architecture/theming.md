@@ -69,7 +69,7 @@ flowchart BT
 - Providers see only the visible lines, are capped at 2 000 decorations per call and skip lines over 4 096 chars.
 - Decorations are `Background(style)`, `Underline(style)` or `Computed(kind)`, with an optional tooltip.
 
-Today the providers are extension pattern rules (`sorite.decorations` 1), LSP diagnostics, and computed providers (`sorite.decorations` 2).
+Today the providers are extension pattern rules (`sorite.decorations` 1), LSP diagnostics, computed providers (`sorite.decorations` 2) and line providers (`sorite.decorations` 3: [a note after a line, a tint, a mark](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#version-3)).
 
 ## Computed decorations and nesting roles
 

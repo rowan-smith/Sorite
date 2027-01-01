@@ -168,6 +168,17 @@ pub struct LineMarks {
     /// Guides a decoration provider placed on this line (Rainbow
     /// Indents), drawn instead of [`LineMarks::guides`] where present.
     pub placed_guides: Vec<PlacedGuide>,
+    /// A note after the end of the line.
+    pub note: Option<LineNote>,
+}
+
+/// Text after the end of a line that is not part of it: it takes no part in
+/// layout, so it moves no caret and wraps nothing, and is cut where the view
+/// ends. Without room for a few words it is left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineNote {
+    pub text: String,
+    pub color: Rgba,
 }
 
 /// One indentation guide at a display column, in its own colour.

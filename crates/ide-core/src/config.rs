@@ -1376,7 +1376,11 @@ impl WorkspaceExtensions {
     }
 }
 
-pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[RAINBOW_BRACKETS, "sorite.rainbow-indents"];
+pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
+    RAINBOW_BRACKETS,
+    "sorite.rainbow-indents",
+    "sorite.error-lens",
+];
 
 /// Typing conveniences; both default to on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

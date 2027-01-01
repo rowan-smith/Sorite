@@ -749,6 +749,68 @@ Offer pull and merge requests for repositories whose remotes are on github.com, 
 
 ## Bundled extensions
 
+### Longest message
+
+`extensions."sorite.error-lens".length`
+
+Characters after which a message is cut.
+
+- **Type:** integer
+- **Default:** `120`
+- **Scopes:** user
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
+### Mark beside the line number
+
+`extensions."sorite.error-lens".marks`
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
+### Show messages
+
+`extensions."sorite.error-lens".messages`
+
+On every line with a problem, only on the line of the caret, or not at all.
+
+- **Type:** enum: `all`, `caret`, `none`
+- **Default:** `all`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
+### Least severity
+
+`extensions."sorite.error-lens".severity`
+
+Problems below it are left out here. The Problems window and the underlines still show them.
+
+- **Type:** enum: `error`, `warning`, `information`, `hint`
+- **Default:** `warning`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
+### Name the source
+
+`extensions."sorite.error-lens".source`
+
+Add who reported the problem and the name of the rule.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
+### Tint the line
+
+`extensions."sorite.error-lens".tint`
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user
+- **Note:** from the extension `sorite.error-lens`, which is off by default
+
 ### Nesting colours
 
 `extensions."sorite.rainbow-brackets".colours`

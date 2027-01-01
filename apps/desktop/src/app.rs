@@ -3268,6 +3268,7 @@ impl SoriteApp {
         self.merge_frame_start();
         let mut output = editor_host::EditorOutput::default();
         let mut lens_click = None;
+        let mut fix_click = None;
         let mut menus = Vec::new();
         for (pane, rect) in panes {
             let Some(tab) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
@@ -3369,6 +3370,9 @@ impl SoriteApp {
             if let Some(line) = out.lens_line {
                 lens_click = Some((doc, line));
             }
+            if let Some(at) = out.fix_at {
+                fix_click = Some((doc, at));
+            }
             if let Some((line, at)) = out.change_click {
                 self.change_preview = Some(ChangePopup { doc, line, at });
             }
@@ -3424,6 +3428,11 @@ impl SoriteApp {
         }
         if let Some((doc, line)) = lens_click {
             self.code_lenses(doc, line, true);
+        }
+        if let Some((doc, at)) = fix_click {
+            self.ide
+                .set_selection(doc, ide_core::text::Selection::caret(at));
+            self.run_command(ide_core::commands::ids::QUICK_FIX, ui.ctx());
         }
     }
 

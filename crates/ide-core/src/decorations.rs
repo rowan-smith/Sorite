@@ -16,6 +16,11 @@
 //!   mark `Invalidation::Decorations` when they can be drawn. Nothing is
 //!   guessed.
 //!
+//! - **Version 3, line decorations**: a compiled-in [`LineProvider`] that
+//!   turns facts of the session (problems) into a note after a line, a tint
+//!   or a mark ([`crate::Ide::line_decorations`]). Nothing is cached: the
+//!   facts change more often than they are drawn.
+//!
 //! Providers compute decorations for the visible lines only and are capped
 //! at [`MAX_DECORATIONS_PER_PROVIDER`]. Providers never draw: the UI owns
 //! rendering and paints layers in ascending [`DecorationLayer`] order, so a
@@ -28,8 +33,9 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use ide_contracts::decorations::{
-    ACTIVE_REACH, ComputedDecoration, ComputedKind, Line, MAX_PER_LINE, ScanContext, ScanProvider,
-    ScanState,
+    ACTIVE_REACH, ComputedDecoration, ComputedKind, Facts, Line, LineDecoration, LineForm,
+    LineProvider, MAX_NOTE_CHARS, MAX_PER_LINE, Problem, ScanContext, ScanProvider, ScanState,
+    Tone,
 };
 use ide_extensions::{Contributed, DecorationContribution, DecorationStyle};
 use ide_languages::LanguageId;
@@ -223,6 +229,9 @@ pub(crate) struct Decorations {
     available: BTreeMap<String, Arc<dyn ScanProvider>>,
     /// Bound by active extensions, in binding order.
     bound: Vec<Arc<dyn ScanProvider>>,
+    /// Line providers compiled into this build, by id, and those bound.
+    available_lines: BTreeMap<String, Arc<dyn LineProvider>>,
+    bound_lines: Vec<Arc<dyn LineProvider>>,
     /// The lexical highlighters of languages without a grammar (P4-035),
     /// from the languages' analysis providers. They draw first, under the
     /// bound providers' decorations.
@@ -234,8 +243,12 @@ pub(crate) struct Decorations {
 impl crate::subsystem::Subsystem for Decorations {}
 
 impl Decorations {
-    pub(crate) fn new(available: Vec<Arc<dyn ScanProvider>>) -> Self {
+    pub(crate) fn new(
+        available: Vec<Arc<dyn ScanProvider>>,
+        lines: Vec<Arc<dyn LineProvider>>,
+    ) -> Self {
         Self {
+            available_lines: lines.into_iter().map(|p| (p.id().to_owned(), p)).collect(),
             available: available
                 .into_iter()
                 .map(|p| (p.id().to_owned(), p))
@@ -244,9 +257,64 @@ impl Decorations {
         }
     }
 
-    /// Whether a provider with this id is compiled in.
-    pub(crate) fn is_available(&self, id: &str) -> bool {
-        self.available.contains_key(id)
+    /// Whether a provider with this id is compiled in, for a binding of
+    /// `version` of the contract.
+    pub(crate) fn is_available(&self, id: &str, version: u32) -> bool {
+        if version >= 3 {
+            self.available_lines.contains_key(id)
+        } else {
+            self.available.contains_key(id)
+        }
+    }
+
+    /// Whether a line provider is bound: without one there is nothing to
+    /// compute for a line.
+    pub(crate) fn has_lines(&self) -> bool {
+        !self.bound_lines.is_empty()
+    }
+
+    /// The line decorations of `facts` on `lines`, by line, at most one of
+    /// each form for a line and provider.
+    pub(crate) fn of_lines(
+        &self,
+        language: &str,
+        tab_size: u32,
+        facts: &Facts,
+        settings: SettingsOf,
+        lines: &Range<usize>,
+    ) -> Vec<LineDecoration> {
+        let mut all = Vec::new();
+        for provider in &self.bound_lines {
+            let extension = provider.id().split_once('/').map_or("", |(e, _)| e);
+            let memo = Memo::default();
+            let lookup = |key: &str| memo.get(key, || settings(extension, key));
+            let cx = ScanContext {
+                language,
+                tab_size,
+                settings: &lookup,
+            };
+            let mut out = Vec::new();
+            provider.decorate(&cx, facts, &mut out);
+            let mut seen = BTreeSet::new();
+            for mut d in out {
+                let form = match &mut d.form {
+                    LineForm::Note { text, .. } => {
+                        *text = plain(text);
+                        if text.is_empty() {
+                            continue;
+                        }
+                        0
+                    }
+                    LineForm::Tint(_) => 1,
+                    LineForm::Mark(_) => 2,
+                };
+                if lines.contains(&d.line) && seen.insert((d.line, form)) {
+                    all.push(d);
+                }
+            }
+        }
+        all.sort_by_key(|d| d.line);
+        all
     }
 
     pub(crate) fn set_patterns(&mut self, patterns: Vec<PatternDecorationProvider>) {
@@ -260,12 +328,25 @@ impl Decorations {
             .iter()
             .filter_map(|id| self.available.get(id).cloned())
             .collect();
-        let before: Vec<&str> = self.bound.iter().map(|p| p.id()).collect();
-        let after: Vec<&str> = bound.iter().map(|p| p.id()).collect();
-        if before == after {
+        let lines: Vec<Arc<dyn LineProvider>> = ids
+            .iter()
+            .filter_map(|id| self.available_lines.get(id).cloned())
+            .collect();
+        let same = self
+            .bound
+            .iter()
+            .map(|p| p.id())
+            .eq(bound.iter().map(|p| p.id()))
+            && self
+                .bound_lines
+                .iter()
+                .map(|p| p.id())
+                .eq(lines.iter().map(|p| p.id()));
+        if same {
             return false;
         }
         self.bound = bound;
+        self.bound_lines = lines;
         self.drop_unbound();
         true
     }
@@ -325,7 +406,10 @@ impl Decorations {
 
     /// The bound computed providers' ids.
     pub(crate) fn bound_ids(&self) -> Vec<String> {
-        self.bound.iter().map(|p| p.id().to_owned()).collect()
+        let scans = self.bound.iter().map(|p| p.id().to_owned());
+        scans
+            .chain(self.bound_lines.iter().map(|p| p.id().to_owned()))
+            .collect()
     }
 
     /// Lines of `document` changed from `line` on: drop the checkpoints
@@ -775,6 +859,59 @@ fn mark_active_run(document: &Document, caret: usize, found: &mut [ComputedDecor
 /// the document's inactive regions) as faded text. A hint tagged
 /// unnecessary (rust-analyzer's inactive code) is only faded, as editors
 /// conventionally draw it.
+/// Text for one line of the editor: without control characters and without
+/// the marks that reorder text, cut to [`MAX_NOTE_CHARS`].
+fn plain(text: &str) -> String {
+    let reorders = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let shown = text.chars().filter(|c| !reorders(*c));
+    let shown = shown.map(|c| if c.is_control() { ' ' } else { c });
+    let text: String = shown.take(MAX_NOTE_CHARS).collect();
+    text.trim_end().to_owned()
+}
+
+/// The problems of `diagnostics` that start on `lines`, by place.
+pub(crate) fn problems_on<'a>(
+    document: &Document,
+    diagnostics: &'a [DocumentDiagnostic],
+    lines: &Range<usize>,
+) -> Vec<Problem<'a>> {
+    // Compared by place: a file can have thousands of problems, and only
+    // those on the screen are worth finding the line of.
+    let count = document.len_lines();
+    let end = document.len_chars();
+    if lines.start >= count {
+        return Vec::new();
+    }
+    let from = document.line_to_char(lines.start);
+    let to = if lines.end < count {
+        document.line_to_char(lines.end)
+    } else {
+        end + 1
+    };
+    let mut found: Vec<Problem> = diagnostics
+        .iter()
+        .filter_map(|d| {
+            let at = d.range.start.min(end);
+            (from..to).contains(&at).then(|| Problem {
+                line: document.char_to_line(at),
+                at,
+                tone: match d.severity {
+                    Severity::Error => Tone::Error,
+                    Severity::Warning => Tone::Warning,
+                    Severity::Information => Tone::Information,
+                    Severity::Hint => Tone::Hint,
+                },
+                message: &d.message,
+                source: d.source.as_deref(),
+                code: d.code.as_deref(),
+            })
+        })
+        .take(MAX_DECORATIONS_PER_PROVIDER)
+        .collect();
+    found.sort_by_key(|p| p.at);
+    found
+}
+
 pub(crate) fn diagnostic_decorations(
     document: &Document,
     diagnostics: &[DocumentDiagnostic],

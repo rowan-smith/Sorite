@@ -656,3 +656,126 @@ fn alt_drag_selects_a_column_on_every_line() {
     view.act(&mut sh, &src, Action::Drag { x: x1, y: y1 });
     assert_eq!(view.selections().len(), 1);
 }
+
+/// Lines with a note each, after the end of their text.
+struct Noted {
+    lines: Lines,
+    notes: Vec<(usize, String)>,
+}
+
+impl Source for Noted {
+    fn revision(&self) -> u64 {
+        self.lines.revision()
+    }
+    fn len_lines(&self) -> usize {
+        self.lines.len_lines()
+    }
+    fn line_len(&self, line: usize) -> usize {
+        self.lines.line_len(line)
+    }
+    fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+        self.lines.floor_boundary(line, byte)
+    }
+    fn read(&self, line: usize, range: std::ops::Range<usize>, out: &mut String) {
+        self.lines.read(line, range, out);
+    }
+    fn decorate(&self, _: usize, _: std::ops::Range<usize>, _: &mut LineDeco) {}
+    fn marks(&self, line: usize, out: &mut ide_editor_view::LineMarks) {
+        let found = self.notes.iter().find(|(l, _)| *l == line);
+        out.note = found.map(|(_, text)| ide_editor_view::LineNote {
+            text: text.clone(),
+            color: NOTE,
+        });
+    }
+}
+
+const NOTE: [u8; 4] = [200, 30, 40, 255];
+
+/// The extent of the note's own glyphs in a frame: left, right, top, bottom.
+fn noted(scene: &Scene) -> Option<(f32, f32, f32, f32)> {
+    scene.glyphs.iter().filter(|g| g.color == NOTE).fold(
+        None,
+        |all: Option<(f32, f32, f32, f32)>, g| {
+            let (l, r, t, b) = all.unwrap_or((f32::MAX, 0.0, f32::MAX, 0.0));
+            Some((l.min(g.x), r.max(g.x + g.w), t.min(g.y), b.max(g.y + g.h)))
+        },
+    )
+}
+
+#[test]
+fn a_note_follows_its_line_without_moving_anything() {
+    for (text, wrap) in [
+        ("let a = 1;\nnext", false),
+        (
+            "a line that is long enough to take several rows here\nnext",
+            true,
+        ),
+        ("שלום עולם abc\nnext", false),
+        ("日本語 👍🏽 é\tx\nnext", false),
+        ("\nnext", false),
+    ] {
+        let (lines, mut sh, mut view) = setup(text);
+        let (w, h) = (sh.char_w, sh.style.row_h);
+        view.set_size((w * 46.0).round(), h * 8.0);
+        view.set_wrap(wrap);
+        let mut scene = Scene::default();
+        view.paint(&mut sh, &lines, &mut scene);
+        let (plain, carets) = (scene.glyphs.clone(), scene.carets.clone());
+        let end = Pos::new(0, lines.line_len(0));
+        let at_end = view.point_of(&mut sh, &lines, end);
+        let bottom = at_end.unwrap().1 + h;
+
+        let src = Noted {
+            lines,
+            notes: vec![(0, "something is wrong here".into())],
+        };
+        view.paint(&mut sh, &src, &mut scene);
+        let (l, r, t, b) = noted(&scene).expect("drawn");
+        let own: Vec<_> = scene.glyphs.iter().filter(|g| g.color != NOTE).collect();
+        assert_eq!(own, plain.iter().collect::<Vec<_>>(), "{text}");
+        assert_eq!(scene.carets, carets, "{text}");
+        assert_eq!(view.point_of(&mut sh, &src, end), at_end, "{text}");
+        // Nothing of the last row is under it, and it stays on that row.
+        let covered = own.iter().filter(|g| g.y + g.h > t && g.y < b);
+        assert!(covered.clone().all(|g| g.x + g.w < l), "{text}");
+        assert!(r <= w * 46.0, "{text}");
+        assert!(t >= bottom - h && b <= bottom + h * 0.3, "{text}");
+        let (mx, my) = ((l + r) / 2.0, (t + b) / 2.0);
+        assert_eq!(view.note_at(&sh, mx, my), Some(0), "{text}");
+        assert_eq!(view.note_at(&sh, mx, my + h), None, "{text}");
+        assert_eq!(view.note_at(&sh, view.gutter_width() + 1.0, my), None);
+    }
+}
+
+#[test]
+fn a_note_is_cut_at_the_edge_and_left_out_without_room() {
+    let (lines, mut sh, mut view) = setup(&format!("short\n{}\nfolded\nlast", "x".repeat(60)));
+    let (w, h) = (sh.char_w, sh.style.row_h);
+    let long = "words ".repeat(60);
+    let src = Noted {
+        lines,
+        notes: vec![(0, long.clone()), (1, long.clone()), (2, long)],
+    };
+    view.set_size((w * 50.0).round(), h * 6.0);
+    view.set_folds(vec![2..3]);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let (_, right, _, bottom) = noted(&scene).unwrap();
+    assert!(right <= w * 50.0 && right > w * 40.0, "{right}");
+    assert!(bottom <= h * 1.3, "only the first line has a note");
+    // Scrolled to the side, the long line's note is there again.
+    view.act(
+        &mut sh,
+        &src,
+        Action::Scroll {
+            dx: w * 40.0,
+            dy: 0.0,
+        },
+    );
+    view.paint(&mut sh, &src, &mut scene);
+    assert!(view.note_at(&sh, w * 45.0, h * 1.5).is_some());
+    assert!(
+        view.note_at(&sh, w * 45.0, h * 2.5).is_none(),
+        "folded away"
+    );
+}

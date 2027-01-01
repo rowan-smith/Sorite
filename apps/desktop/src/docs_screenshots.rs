@@ -3667,6 +3667,53 @@ fn rainbow(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/rainbow", theme);
 }
 
+/// Error Lens: what rust-analyzer says about a function being written, at
+/// the end of each line.
+fn error_lens(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.error-lens\"]\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    let id = h.state().active().unwrap();
+    let end = h.state().ide.document(id).unwrap().text.len_chars();
+    let half = "\n/// What a customer pays in the sale.\npub fn sale_price(net: u32) -> u32 {\n    let percent: u32 = \"15\";\n    let rounded = net / 10;\n    net - net * percent / hundred\n}\n";
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(end));
+    h.state_mut()
+        .ide
+        .edit(id, ide_core::text::EditCommand::Insert(half.into()));
+    h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
+    // The compiler reads saved files.
+    h.state_mut().ide.save(id).unwrap();
+    wait_long(&mut h, "the problems", |app| {
+        let doc = app.ide.document(id).unwrap();
+        let lines = doc.text.len_lines();
+        app.ide.line_decorations(id, 0..lines).len() >= 6
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/error-lens", theme);
+}
+
+/// The fixes behind the note of a problem.
+fn error_lens_fix(theme: &str) {
+    let ws = shop_recipes(theme).settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.error-lens\"]\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("Dockerfile"));
+    wait_until(&mut h, "the problem", |app| {
+        let mut all = app.ide.documents();
+        all.any(|d| d.path.ends_with("Dockerfile") && !d.diagnostics.is_empty())
+    });
+    caret_on(&mut h, 9, "MAINTAINER");
+    command(&mut h, ids::QUICK_FIX);
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/error-lens-fix", theme);
+}
+
 /// A merge conflict on the VAT line, in the merge editor.
 fn vcs_merge(theme: &str) {
     let ws = shop_repo(theme);
@@ -5207,6 +5254,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
+    ("guides/editor-appearance/error-lens", error_lens, BOTH),
+    (
+        "guides/editor-appearance/error-lens-fix",
+        error_lens_fix,
+        BOTH,
+    ),
     ("languages/sql/plan", sql_plan, DARK),
     ("guides/http-client/response", http_client, DARK),
     ("guides/version-control/history", vcs_history, DARK),

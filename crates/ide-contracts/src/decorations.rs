@@ -1,5 +1,5 @@
-//! `sorite.decorations` version 2 (ADR 0073): computed editor decorations
-//! from compiled-in providers.
+//! `sorite.decorations` versions 2 and 3 (ADR 0073): computed editor
+//! decorations from compiled-in providers.
 //!
 //! A provider is a line scanner. The host keeps the scan state at
 //! checkpoints, so decorating the visible lines starts from the nearest
@@ -13,6 +13,12 @@
 //! a language without a grammar colours its text from its lexer, in the
 //! theme's syntax colours.
 //!
+//! Version 3 adds line decorations ([`LineProvider`]): a note after the
+//! end of a line, a tint of the whole line and a mark beside its number,
+//! computed from facts the host already has ([`Facts`]) and not from a scan
+//! of the text. They take part in no layout: a note never moves the caret,
+//! wraps a line or covers its text.
+//!
 //! Version 1 (pattern decorations from the manifest) is unchanged.
 
 use std::ops::Range;
@@ -20,7 +26,7 @@ use std::ops::Range;
 use crate::colour_roles;
 
 /// The decoration contract version this build implements.
-pub const DECORATIONS_VERSION: u32 = 2;
+pub const DECORATIONS_VERSION: u32 = 3;
 /// Most bytes of scan state a provider may keep per checkpoint.
 pub const MAX_STATE_BYTES: usize = 256;
 /// Most decorations one line may produce.
@@ -256,6 +262,82 @@ pub trait ScanProvider: Send + Sync + std::fmt::Debug {
         state: &mut ScanState,
         out: Option<&mut Vec<ComputedDecoration>>,
     ) -> Result<(), Unresolved>;
+}
+
+/// Most characters of a note; the host cuts longer ones.
+pub const MAX_NOTE_CHARS: usize = 400;
+
+/// How serious something is, drawn in the theme's colour for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tone {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+/// A problem that a language server, compiler or analyser reported for the
+/// open document, where it is now. Providers show it; they never judge it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Problem<'a> {
+    /// 0-based line it starts on.
+    pub line: usize,
+    /// Char offset of its start in the document.
+    pub at: usize,
+    pub tone: Tone,
+    /// As reported: possibly several lines, from a program that is not
+    /// trusted to format it.
+    pub message: &'a str,
+    /// Who says so (`rustc`, `ruff`).
+    pub source: Option<&'a str>,
+    /// Their name for the rule.
+    pub code: Option<&'a str>,
+}
+
+/// What the host knows about the lines asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Facts<'a> {
+    /// Problems that start on these lines, in the order of their place.
+    pub problems: &'a [Problem<'a>],
+    /// The line of the caret, when it is known.
+    pub caret_line: Option<usize>,
+}
+
+/// What a line decoration draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineForm {
+    /// Text after the end of the line, as far as there is room.
+    Note {
+        text: String,
+        tone: Tone,
+        /// Char offset the note is about: choosing it puts the caret there
+        /// and offers the fixes for it.
+        about: Option<usize>,
+    },
+    /// The whole line tinted.
+    Tint(Tone),
+    /// A mark beside the line number.
+    Mark(Tone),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineDecoration {
+    /// 0-based line.
+    pub line: usize,
+    pub form: LineForm,
+}
+
+/// A compiled-in provider of `sorite.decorations` version 3.
+///
+/// It computes from the facts alone, on the thread that draws: no files, no
+/// programs, no waiting. The host keeps one decoration of each form for a
+/// line and provider, and only those on lines it asked about.
+pub trait LineProvider: Send + Sync + std::fmt::Debug {
+    /// `extension/name`, as manifests bind it.
+    fn id(&self) -> &str;
+
+    /// Decorate the lines of `facts`.
+    fn decorate(&self, cx: &ScanContext, facts: &Facts, out: &mut Vec<LineDecoration>);
 }
 
 #[cfg(test)]
