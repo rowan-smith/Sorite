@@ -449,6 +449,13 @@
    "package": "UI-005",
    "note": ""
   },
+  "editor.changeColour": {
+   "native": "working",
+   "native_entry": "palette, click on a colour's sample, editor context menu",
+   "place": "Editor: a popup at the colour",
+   "package": "P4E-027",
+   "note": "With Colour Preview on; changes the text as one step to undo"
+  },
   "editor.codeLensActions": {
    "native": "working",
    "native_entry": "palette, click on a lens, editor context menu",

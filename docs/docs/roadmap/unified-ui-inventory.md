@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 385 working, 0 partial, 0 missing.
+Totals: 386 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -83,6 +83,7 @@ Totals: 385 working, 0 partial, 0 missing.
 | Shrink Selection | `edit.shrinkSelection` | palette, application menu, key | palette, main menu, key | working | Editor: keys | P4-023 |
 | Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
+| Change Colour… | `editor.changeColour` | palette, click on a colour's sample, editor context menu | none (native shell only) | working | Editor: a popup at the colour | P4E-027 |
 | Code Lens Actions… | `editor.codeLensActions` | palette, click on a lens, editor context menu | none (native shell only) | working | Editor: code lenses at the end of the line | NF-014 |
 | Copy Line Up | `editor.copyLineUp` | palette, application menu, key | none (native shell only) | working | Editor: keys | NF-013 |
 | Delete Line | `editor.deleteLine` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
