@@ -52,7 +52,7 @@ A provider contract must follow the **shape rules** so it can be served from out
 | Handler kind | Runs | Used by |
 |---|---|---|
 | Native | A function in the owning subsystem, called directly | First-party commands |
-| Declarative | A built-in action from a manifest (`insert_text`, `set_editor_theme`, and later a small fixed set) | Declarative extensions (Existing) |
+| Declarative | A built-in action from a manifest (`insert_text`, `insert_comment`, `set_editor_theme`, and later a small fixed set) | Declarative extensions (Existing) |
 | Frontend | Nothing in the core; the frontend handles it (open a dialog, focus a view) | UI-only commands, declared as such |
 | Endpoint | A proxy to an extension or external endpoint | Later |
 

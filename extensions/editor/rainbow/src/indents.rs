@@ -282,6 +282,7 @@ mod tests {
         let cx = ScanContext {
             language,
             tab_size,
+            comments: Default::default(),
             settings: &settings,
         };
         let mut state = Indents.initial(&cx);
@@ -403,6 +404,7 @@ mod tests {
         let cx = ScanContext {
             language: "python",
             tab_size: 4,
+            comments: Default::default(),
             settings: &|_| None,
         };
         let mut state = Indents.initial(&cx);

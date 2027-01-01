@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-318 commands.
+319 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -348,6 +348,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Show Output |  |  | always | `view.showOutput` |
 | Show Project |  |  | a folder is open | `view.showExplorer` |
 | Show Structure |  |  | an editor has focus | `view.outline` |
+| Show TODO Explorer |  |  | a folder is open | `sorite.todo-highlights.showExplorer` |
 | Split Editor |  |  | an editor has focus | `view.splitEditor` |
 | Split Right |  |  | always | `tabs.splitRight` |
 | Toggle Bottom Panel |  |  | always | `view.togglePanel` |

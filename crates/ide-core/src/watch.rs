@@ -764,6 +764,7 @@ impl Ide {
         self.workspace_analysis_paths_changed(&changed);
         self.project_model_paths_changed(&changed);
         self.search_paths_changed(&changed, &rechecked, rescan);
+        self.markers_paths_changed(&changed, &rechecked, rescan);
         for path in &changed {
             self.coverage_file_changed(path);
             self.dependency_file_changed(path, true);

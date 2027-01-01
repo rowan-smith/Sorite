@@ -199,6 +199,7 @@ mod tests {
         let cx = ScanContext {
             language: "sql",
             tab_size: 4,
+            comments: Default::default(),
             settings: &settings,
         };
         let chars: Vec<char> = text.chars().collect();

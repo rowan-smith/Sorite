@@ -36,6 +36,13 @@ fn fixture(settings: &str) -> Fixture {
     fs::write(work.join("main.rs"), SOURCE).unwrap();
     let config = dir.path().join("config");
     fs::create_dir_all(&config).unwrap();
+    // These tests look at two providers alone: TODO Explorer, which is on
+    // from the start, would be a third.
+    let alone = "disabled_extensions = [\"sorite.todo-highlights\"";
+    let settings = match settings.strip_prefix("disabled_extensions = [") {
+        Some(more) => format!("{alone}, {more}"),
+        None => format!("{alone}]\n{settings}"),
+    };
     fs::write(config.join("settings.toml"), settings).unwrap();
     Fixture {
         work: ide_core::workspace::canonicalize(&work).unwrap(),

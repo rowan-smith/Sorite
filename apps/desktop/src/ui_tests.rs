@@ -1333,6 +1333,63 @@ fn the_linq_inspector_labels_what_it_shows() {
     assert!(!h.state().shell_view_shown("queries"));
 }
 
+/// P4E-035: the TODO Explorer lists what comments say, filters and groups
+/// it, opens a place, and proposes a change for review.
+#[test]
+fn the_todo_explorer_lists_opens_and_changes() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn main() {\n    old(); // TODO(sam): rename\n}\n// FIXME: exit code\n",
+    )
+    .unwrap();
+    fs::write(f.root.join("notes.txt"), "TODO buy milk\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let idle = ide_core::markers::MarkersState::Idle;
+    assert_eq!(h.state().ide.markers().state, idle, "nothing is read");
+    h.state_mut().run_command(ide_core::markers::SHOW, &ctx);
+    wait_until(&mut h, "the markers", |app| {
+        app.ide.markers().markers.len() == 3
+    });
+    frames(&mut h, 2);
+    h.get_by_label("3 markers in 2 files");
+    h.get_by_label("src/main.rs 2 markers");
+    h.get_by_label("TODO buy milk, line 1, may not be a comment");
+    let row = "TODO(sam) rename, line 2";
+    h.get_by_label(row).click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()), (1, 14));
+    h.state_mut().markers.by = ide_workbench::model::markers::GroupBy::Word;
+    h.state_mut().markers.comments_only = true;
+    frames(&mut h, 2);
+    h.get_by_label("2 markers in 1 file of 3");
+    h.get_by_label("FIXME 1 marker");
+    h.get_by_label("TODO(sam) rename, line 2, src/main.rs")
+        .click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Change to FIXME…");
+    h.get_by_label("Remove Comment…").click();
+    frames(&mut h, 2);
+    assert!(matches!(h.state().dialog, Some(Dialog::Review(_))));
+    assert!(active_text(h.state()).contains("TODO(sam)"), "not yet");
+    h.get_by_label("Apply selected").click();
+    frames(&mut h, 2);
+    let after = "fn main() {\n    old();\n}\n// FIXME: exit code\n";
+    assert_eq!(active_text(h.state()), after);
+    wait_until(&mut h, "the list to follow", |app| {
+        app.ide.markers().markers.len() == 2
+    });
+    // Off: the window goes with its command.
+    h.state_mut()
+        .ide
+        .set_extension_enabled(ide_core::markers::EXTENSION, false)
+        .unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(ide_core::markers::VIEW));
+}
+
 /// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
 /// rows expand level by level from the server and open their place; a
 /// library file outside the folder says it is read-only.
@@ -2264,19 +2321,19 @@ api = "^0.1"
     let enabled = |h: &Harness<'static, SoriteApp>, id: &str| {
         h.state().ide.extensions().get(id).unwrap().is_enabled()
     };
-    h.get_by_label("Disable TODO Highlights").click();
+    h.get_by_label("Disable TODO Explorer").click();
     frames(&mut h, 3);
-    h.get_by_label("Disable TODO Highlights?");
+    h.get_by_label("Disable TODO Explorer?");
     h.get_by_label("Extensions that need it are disabled too");
     h.get_by_label("Marker Helper");
     assert!(enabled(&h, "sorite.todo-highlights"), "nothing changed yet");
     h.get_by_label("Cancel").click();
     frames(&mut h, 3);
-    assert!(h.query_by_label("Disable TODO Highlights?").is_none());
+    assert!(h.query_by_label("Disable TODO Explorer?").is_none());
     assert!(enabled(&h, "sorite.todo-highlights"));
     assert!(enabled(&h, "acme.helper"));
 
-    h.get_by_label("Disable TODO Highlights").click();
+    h.get_by_label("Disable TODO Explorer").click();
     frames(&mut h, 3);
     h.get_by_label("Disable").click();
     frames(&mut h, 3);
@@ -2396,10 +2453,10 @@ fn an_extension_is_set_for_this_workspace_from_the_extensions_view() {
     frames(&mut h, 3);
     pick(
         &mut h,
-        "This workspace preference for TODO Highlights",
+        "This workspace preference for TODO Explorer",
         "Disabled",
     );
-    h.get_by_label("Disable TODO Highlights?");
+    h.get_by_label("Disable TODO Explorer?");
     h.get_by_label("Marker Helper");
     assert_eq!(
         decided(&h, "sorite.todo-highlights"),

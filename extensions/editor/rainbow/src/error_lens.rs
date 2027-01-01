@@ -120,6 +120,7 @@ mod tests {
         let cx = ScanContext {
             language: "rust",
             tab_size: 4,
+            comments: Default::default(),
             settings: &lookup,
         };
         let mut out = Vec::new();

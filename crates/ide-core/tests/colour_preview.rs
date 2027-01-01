@@ -24,6 +24,9 @@ fn ide(files: &[(&str, &str)]) -> (tempfile::TempDir, Ide) {
     }
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
     ide.open_workspace(&base.join("work")).unwrap();
+    // On from the start; the tests look at this extension's work alone.
+    ide.set_extension_enabled("sorite.todo-highlights", false)
+        .unwrap();
     ide.set_extension_enabled(ID, true).unwrap();
     (dir, ide)
 }

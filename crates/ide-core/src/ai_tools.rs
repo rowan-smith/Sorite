@@ -1579,7 +1579,7 @@ impl ScanJob {
         let (mut too_large, mut other_text, mut unread) = (0usize, 0usize, 0usize);
         let mut limited: Option<std::borrow::Cow<'static, str>> = None;
         let prefilter = self.index.as_ref().and_then(|q| {
-            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
+            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.branches)
         });
         let stopped = || self.stopped();
         let stop = files

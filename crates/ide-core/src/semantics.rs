@@ -714,6 +714,8 @@ pub(crate) struct SemanticState {
     pub(crate) history_context: crate::session::history_context::HistoryContextStore,
     /// Structural search and its server requests (P4-019).
     pub(crate) structural: crate::session::structural_search::StructuralSearchState,
+    /// The words left for later in the folder's comments (P4E-035).
+    pub(crate) markers: crate::session::markers::MarkerState,
     /// Template sets from the configuration folder, read the first time a
     /// template is asked for (P4-023).
     pub(crate) template_sets: std::sync::OnceLock<crate::templates::TemplateSets>,

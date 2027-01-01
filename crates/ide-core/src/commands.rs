@@ -1885,8 +1885,10 @@ impl CommandRegistry {
             let item = &contributed.item;
             let id = contributed.qualified_id(&item.id);
             let mut when = item.when.clone();
-            if matches!(item.action, CommandAction::InsertText(_))
-                && !when.contains(&CommandContext::Editor)
+            if matches!(
+                item.action,
+                CommandAction::InsertText(_) | CommandAction::InsertComment(_)
+            ) && !when.contains(&CommandContext::Editor)
             {
                 // Inserting text needs an editor whatever the manifest says.
                 when.push(CommandContext::Editor);

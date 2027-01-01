@@ -895,6 +895,18 @@ impl Source for AppSource<'_> {
                         out.backgrounds.push((bytes.clone(), fill));
                     }
                 }
+                // A word left for later in a comment: by how much it asks.
+                DecorationKind::Computed(ComputedKind::Marker { urgency, sure, .. }) => {
+                    if bytes.start < bytes.end {
+                        let mut fill = rgba(theme.decoration_color(urgency.into()));
+                        if !sure {
+                            fill = tint(fill, 0.12); // not a size: a tint
+                        } else if fill[3] == 255 {
+                            fill = tint(fill, 0.25); // not a size: a tint
+                        }
+                        out.backgrounds.push((bytes.clone(), fill));
+                    }
+                }
                 // What a number means: after it, as an inlay hint is drawn.
                 DecorationKind::Computed(ComputedKind::Explained { meaning, value }) => {
                     if bytes.end <= range.end

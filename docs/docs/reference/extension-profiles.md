@@ -54,4 +54,4 @@ Sorite suggests extensions from these profiles. A suggestion turns nothing on. S
 | Profile | Matches | Needed for support | Recommended | Optional |
 |---|---|---|---|---|
 | Git<br />`sorite.git` | file `.git` (name only) | Git: changes, history, branches and merges |  |  |
-| Reading aids<br />`sorite.reading` | chosen by hand |  |  | Rainbow Brackets: colours brackets by nesting depth<br />Rainbow Indents: colours indentation guides by depth<br />TODO Highlights: marks TODO and FIXME comments |
+| Reading aids<br />`sorite.reading` | chosen by hand |  |  | Rainbow Brackets: colours brackets by nesting depth<br />Rainbow Indents: colours indentation guides by depth<br />TODO Explorer: marks TODO and FIXME comments |

@@ -20,6 +20,9 @@ fn open(on: bool, text: &str) -> (tempfile::TempDir, Ide, DocumentId) {
     fs::write(base.join("work/a.css"), text).unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
     ide.open_workspace(&base.join("work")).unwrap();
+    // On from the start; the tests look at this extension's work alone.
+    ide.set_extension_enabled("sorite.todo-highlights", false)
+        .unwrap();
     if on {
         ide.set_extension_enabled("sorite.colour-preview", true)
             .unwrap();

@@ -346,7 +346,10 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         )
         .unwrap();
         assert_eq!(old.manifest_version, 4);
-        assert_eq!(new.manifest_version, 5);
+        // TODO Highlights became the TODO Explorer (P4E-035): a provider
+        // and settings in place of its pattern, and another insert action.
+        let todo = old.id == "sorite.todo-highlights";
+        assert_eq!(new.manifest_version, if todo { 7 } else { 5 });
         assert_eq!(old.id, new.id, "{name}");
         assert_eq!(old.version, new.version, "{name}");
         assert_eq!(old.publisher, new.publisher, "{name}");
@@ -361,6 +364,12 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         }
         // EM-005A added the nesting colour roles to the bundled themes
         // after the format 4 copies were taken; everything else matches.
+        if todo {
+            let of = |m: &Manifest| m.contributes.commands[0].id.clone();
+            assert_eq!(of(&old), of(&new), "the command keeps its id");
+            seen += 1;
+            continue;
+        }
         let mut contributes = new.contributes.clone();
         for theme in &mut contributes.themes {
             theme.editor.retain(|key, _| {

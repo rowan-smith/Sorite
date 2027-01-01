@@ -866,6 +866,71 @@
     ]
   },
   {
+    "default": false,
+    "description": "Count `todo` as well as `TODO`.",
+    "extension": "sorite.todo-highlights",
+    "extensionEnabledByDefault": true,
+    "group": "Words",
+    "key": "extensions.\"sorite.todo-highlights\".anycase",
+    "scopes": [
+      "user"
+    ],
+    "title": "Ignore case",
+    "type": "boolean"
+  },
+  {
+    "default": false,
+    "description": "Also mark the words in code and in text in quotes. They are labelled as a guess.",
+    "extension": "sorite.todo-highlights",
+    "extensionEnabledByDefault": true,
+    "group": "Places",
+    "key": "extensions.\"sorite.todo-highlights\".anywhere",
+    "scopes": [
+      "user"
+    ],
+    "title": "Mark words outside comments",
+    "type": "boolean"
+  },
+  {
+    "default": "",
+    "description": "Marked quietly, for words such as NOTE.",
+    "extension": "sorite.todo-highlights",
+    "extensionEnabledByDefault": true,
+    "group": "Words",
+    "key": "extensions.\"sorite.todo-highlights\".notes",
+    "scopes": [
+      "user"
+    ],
+    "title": "Notes",
+    "type": "string"
+  },
+  {
+    "default": "FIXME",
+    "description": "Marked in the error colour. Words of letters, digits, `-` and `_`, separated by commas.",
+    "extension": "sorite.todo-highlights",
+    "extensionEnabledByDefault": true,
+    "group": "Words",
+    "key": "extensions.\"sorite.todo-highlights\".urgent",
+    "scopes": [
+      "user"
+    ],
+    "title": "Urgent words",
+    "type": "string"
+  },
+  {
+    "default": "TODO, HACK",
+    "description": "Marked in the warning colour.",
+    "extension": "sorite.todo-highlights",
+    "extensionEnabledByDefault": true,
+    "group": "Words",
+    "key": "extensions.\"sorite.todo-highlights\".words",
+    "scopes": [
+      "user"
+    ],
+    "title": "Words",
+    "type": "string"
+  },
+  {
     "default": true,
     "description": "Characters without a width, control characters, and marks that change the direction of text.",
     "extension": "sorite.unicode-inspector",

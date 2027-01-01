@@ -105,6 +105,15 @@ pub enum SwatchPlace {
     Both,
 }
 
+/// How much a marker in a comment asks for attention.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Urgency {
+    High,
+    #[default]
+    Normal,
+    Low,
+}
+
 /// What a computed decoration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComputedKind {
@@ -140,6 +149,17 @@ pub enum ComputedKind {
     Suspect {
         character: char,
         concern: crate::characters::Concern,
+    },
+    /// A word left in a comment for later, such as `TODO`, with the name in
+    /// brackets after it.
+    Marker {
+        urgency: Urgency,
+        /// It stands in a comment. Else it was found by its letters alone.
+        sure: bool,
+        /// How many characters of its comment, or else of its line, stand
+        /// before and after it on that line.
+        before: u32,
+        after: u32,
     },
     /// The blanks a line begins with mix tabs and spaces so that how deep it
     /// stands depends on the tab size.
@@ -201,6 +221,15 @@ pub enum SettingValue {
     List(Vec<String>),
 }
 
+/// The marks a language writes comments with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Comments<'a> {
+    /// What begins a comment to the end of the line.
+    pub line: Option<&'a str>,
+    /// What begins and what ends one over several lines.
+    pub block: Option<(&'a str, &'a str)>,
+}
+
 /// What a provider knows about the document it scans.
 #[derive(Clone, Copy)]
 pub struct ScanContext<'a> {
@@ -208,6 +237,8 @@ pub struct ScanContext<'a> {
     pub language: &'a str,
     /// Columns per tab for guide columns.
     pub tab_size: u32,
+    /// The language's comment marks, as its definition has them.
+    pub comments: Comments<'a>,
     /// The extension's effective settings for this document.
     pub settings: &'a dyn Fn(&str) -> Option<SettingValue>,
 }

@@ -41,6 +41,19 @@ pub struct LanguageDefinition {
     pub comments: Option<CommentSyntax>,
 }
 
+impl LanguageDefinition {
+    /// The comment tokens as a decoration provider reads them.
+    pub fn comment_marks(&self) -> ide_contracts::decorations::Comments<'_> {
+        let marks = self.comments.as_ref();
+        ide_contracts::decorations::Comments {
+            line: marks.and_then(|m| m.line.as_deref()),
+            block: marks
+                .and_then(|m| m.block.as_ref())
+                .map(|(open, close)| (open.as_str(), close.as_str())),
+        }
+    }
+}
+
 /// A language's comment tokens: `//` and `/* */` for Rust.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommentSyntax {

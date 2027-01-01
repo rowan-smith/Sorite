@@ -3713,6 +3713,76 @@ THE CORNER SHOP
     shoot(&mut h, "guides/editor-appearance/indents", theme);
 }
 
+/// A shop with words left for later in three languages, its window open.
+fn todo_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\n\
+         [extensions.\"sorite.todo-highlights\".settings]\nnotes = \"NOTE\"\n"
+    ));
+    std::fs::create_dir_all(ws.path("scripts")).unwrap();
+    for (name, text) in [
+        (
+            "src/receipt.rs",
+            "\
+//! Receipts as plain text.
+
+pub struct Line {
+    pub name: String,
+    pub cents: u32,
+}
+
+/// The receipt for `lines`.
+pub fn receipt(lines: &[Line]) -> String {
+    let mut text = String::from(\"TODO list of the shop\\n\"); // TODO(sam): print the date
+    for line in lines {
+        // FIXME: long names push the price off the paper
+        text.push_str(&line.name);
+        text.push_str(&format!(\" {}\\n\", line.cents)); // HACK: cents, not euros
+    }
+    /* NOTE: the printer adds the last line break */
+    text
+}
+",
+        ),
+        (
+            "scripts/prices.py",
+            "\"\"\"Load the price list.\"\"\"\n\nURL = \"https://example.com/prices#TODO\"  # TODO: read from the settings\n\n\ndef load(path):\n    # FIXME: an empty file ends the script\n    return open(path).read()\n",
+        ),
+        (
+            "opening-hours.yaml",
+            "monday: closed\nsunday: 10-16  # TODO(ana): ask about holidays\n",
+        ),
+        ("ideas.txt", "TODO a second till\n"),
+    ] {
+        std::fs::write(ws.path(name), text).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/receipt.rs"));
+    wait_for_server(&mut h);
+    command(&mut h, ide_core::markers::SHOW);
+    wait_until(&mut h, "the markers", |app| {
+        app.ide.markers().markers.len() >= 8
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+/// The TODO Explorer beside the marks in the editor.
+fn todo_explorer(theme: &str) {
+    let (_ws, mut h) = todo_shop(theme);
+    shoot(&mut h, "guides/todo-explorer/window", theme);
+}
+
+/// Grouped by word, with what a marker's menu offers.
+fn todo_menu(theme: &str) {
+    let (_ws, mut h) = todo_shop(theme);
+    h.state_mut().markers.by = ide_workbench::model::markers::GroupBy::Word;
+    settle(&mut h);
+    h.get_by_label_contains("HACK cents").click_secondary();
+    settle(&mut h);
+    shoot(&mut h, "guides/todo-explorer/menu", theme);
+}
+
 /// Error Lens: what rust-analyzer says about a function being written, at
 /// the end of each line.
 fn error_lens(theme: &str) {
@@ -5454,6 +5524,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/todo-explorer/window", todo_explorer, BOTH),
+    ("guides/todo-explorer/menu", todo_menu, BOTH),
     ("guides/editor-appearance/error-lens", error_lens, BOTH),
     (
         "guides/editor-appearance/error-lens-fix",

@@ -124,6 +124,7 @@ impl Ide {
         self.ai_bind_model_providers();
         self.ai_follow_enablement();
         self.ai_workbench_sync();
+        self.markers_sync();
         self.toolchains_deactivate_unowned();
         // What a disabled, invalid or ungranted extension registered on
         // screen goes with it (its views, tab types and status items).

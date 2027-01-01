@@ -56,6 +56,7 @@ pub mod icons;
 pub mod keymap;
 pub mod layouts;
 pub mod markdown_preview;
+pub mod markers;
 pub mod menus;
 pub mod merge;
 pub mod navigation;

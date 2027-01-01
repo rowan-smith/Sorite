@@ -9,8 +9,8 @@ use std::path::Path;
 
 use ide_contracts::wire::{AccessClass, Privilege, Sensitivity};
 use ide_extensions::{
-    ActivationEvent, ExtensionRegistry, ExtensionSource, ExtensionState, Grants, Installations,
-    Lifecycle, MANIFEST_FILE, Manifest,
+    ActivationEvent, CommandAction, CommandContribution, ExtensionRegistry, ExtensionSource,
+    ExtensionState, Grants, Installations, Lifecycle, MANIFEST_FILE, Manifest,
 };
 
 fn none() -> BTreeSet<String> {
@@ -54,11 +54,16 @@ fn bundled_manifests_are_of_a_current_format_and_clean() {
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(ide_extensions::validate(&text), [], "{}", path.display());
         let manifest = Manifest::parse(&text).unwrap();
-        // Format 6 only where a contribution needs it, so that the others
+        // Formats 6 and 7 only where a contribution needs it, so that the others
         // still load in a Sorite that knows format 5.
         let c = &manifest.contributes;
         let newer = !c.services.is_empty() || !c.references.is_empty() || !c.templates.is_empty();
-        let format = if newer { 6 } else { 5 };
+        let comment = |c: &CommandContribution| matches!(c.action, CommandAction::InsertComment(_));
+        let format = match () {
+            () if c.commands.iter().any(comment) => 7,
+            () if newer => 6,
+            () => 5,
+        };
         assert_eq!(manifest.manifest_version, format, "{}", path.display());
         assert!(manifest.id.starts_with("sorite."), "{}", path.display());
     }

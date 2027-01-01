@@ -447,6 +447,8 @@ pub struct SoriteApp {
     pub(crate) search: ide_workbench::model::search::Search,
     pub(crate) problems: ide_workbench::model::problems::Problems,
     pub(crate) references: ide_workbench::model::references::References,
+    /// The TODO Explorer (P4E-035).
+    pub(crate) markers: ide_workbench::model::markers::MarkersModel,
     /// The open preview of a change mark (NF-019).
     pub(crate) change_preview: Option<ChangePopup>,
     /// The colour being changed (P4E-027).
@@ -636,6 +638,7 @@ impl SoriteApp {
             search: Default::default(),
             problems: Default::default(),
             references: Default::default(),
+            markers: Default::default(),
             change_preview: None,
             colour_change: None,
             number_popup: None,
@@ -1458,6 +1461,7 @@ impl SoriteApp {
             || self.run_documentation_command(id, ctx)
             || self.run_frontend_command(id, ctx)
             || self.run_ai_workbench_command(id)
+            || self.run_markers_command(id)
         {
             return;
         }
@@ -5262,6 +5266,8 @@ mod ai_ui;
 mod ai_workbench_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
+#[path = "markers_ui.rs"]
+mod markers_ui;
 #[path = "run_files_ui.rs"]
 mod run_files_ui;
 

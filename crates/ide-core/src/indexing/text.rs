@@ -298,23 +298,75 @@ fn walk(hir: &Hir, current: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
 
 /// Folded trigrams every match of the search pattern must contain, or
 /// empty when nothing can be required (then no file is skipped).
+#[cfg(test)]
 pub fn query_trigrams(pattern: &str, regex: bool, case_sensitive: bool) -> Vec<[u8; 3]> {
+    parse(pattern, regex, case_sensitive).map_or_else(Vec::new, |hir| required(&hir))
+}
+
+/// Most branches of one choice the index is asked for.
+const MAX_BRANCHES: usize = 64;
+
+/// What each branch of a pattern such as `TODO|FIXME` requires: every match
+/// contains all trigrams of one of them. Empty when a branch requires
+/// nothing (then no file is skipped). A pattern without a choice is one
+/// branch.
+pub fn query_branches(pattern: &str, regex: bool, case_sensitive: bool) -> Vec<Vec<[u8; 3]>> {
+    let Some(hir) = parse(pattern, regex, case_sensitive) else {
+        return Vec::new();
+    };
+    let whole = required(&hir);
+    if !whole.is_empty() {
+        return vec![whole];
+    }
+    let mut hir = &hir;
+    while let HirKind::Capture(cap) = hir.kind() {
+        hir = &cap.sub;
+    }
+    let one = std::slice::from_ref(hir);
+    let items = match hir.kind() {
+        HirKind::Concat(items) => items.as_slice(),
+        _ => one,
+    };
+    let Some(choices) = items.iter().find_map(|item| {
+        let mut item = item;
+        while let HirKind::Capture(cap) = item.kind() {
+            item = &cap.sub;
+        }
+        match item.kind() {
+            HirKind::Alternation(choices) => Some(choices),
+            _ => None,
+        }
+    }) else {
+        return Vec::new();
+    };
+    if choices.len() > MAX_BRANCHES {
+        return Vec::new();
+    }
+    let branches: Vec<_> = choices.iter().map(required).collect();
+    if branches.iter().any(Vec::is_empty) {
+        return Vec::new();
+    }
+    branches
+}
+
+fn parse(pattern: &str, regex: bool, case_sensitive: bool) -> Option<Hir> {
     let body = if regex {
         pattern.to_owned()
     } else {
         regex_syntax::escape(pattern)
     };
-    let Ok(hir) = regex_syntax::ParserBuilder::new()
+    regex_syntax::ParserBuilder::new()
         .case_insensitive(!case_sensitive)
         .multi_line(true)
         .nest_limit(64)
         .build()
         .parse(&body)
-    else {
-        return Vec::new();
-    };
+        .ok()
+}
+
+fn required(hir: &Hir) -> Vec<[u8; 3]> {
     let mut found = Vec::new();
-    runs(&hir, &mut found);
+    runs(hir, &mut found);
     found.sort_by_key(|r| std::cmp::Reverse(r.len()));
     let mut out: Vec<[u8; 3]> = Vec::new();
     for run in found {
@@ -351,10 +403,10 @@ impl std::fmt::Debug for TextPrefilter {
 }
 
 impl TextPrefilter {
-    /// Read the postings of `trigrams` for each root. `None` when the
-    /// index is not usable (no store, no trigrams).
-    pub fn build(store: &IndexStore, roots: &[PathBuf], trigrams: &[[u8; 3]]) -> Option<Self> {
-        if trigrams.is_empty() {
+    /// Read the postings of each branch's trigrams for each root. `None`
+    /// when the index is not usable (no store, no trigrams).
+    pub fn build(store: &IndexStore, roots: &[PathBuf], branches: &[Vec<[u8; 3]>]) -> Option<Self> {
+        if branches.is_empty() || branches.iter().any(Vec::is_empty) {
             return None;
         }
         let files = store.read(&FILES_FAMILY).ok()?;
@@ -363,18 +415,21 @@ impl TextPrefilter {
         let mut candidates = HashMap::new();
         for root in roots {
             let id = super::worker::root_id(root);
-            let mut slots: Option<std::collections::BTreeSet<u32>> = None;
-            for t in trigrams {
-                let with = postings::slots_with(&posts, t, &id);
-                slots = Some(match slots {
-                    None => with,
-                    Some(s) => s.intersection(&with).copied().collect(),
-                });
-                if slots.as_ref().is_some_and(|s| s.is_empty()) {
-                    break;
+            let mut slots = std::collections::BTreeSet::new();
+            for trigrams in branches {
+                let mut all: Option<std::collections::BTreeSet<u32>> = None;
+                for t in trigrams {
+                    let with = postings::slots_with(&posts, t, &id);
+                    all = Some(match all {
+                        None => with,
+                        Some(s) => s.intersection(&with).copied().collect(),
+                    });
+                    if all.as_ref().is_some_and(|s| s.is_empty()) {
+                        break;
+                    }
                 }
+                slots.extend(all.unwrap_or_default());
             }
-            let mut slots = slots.unwrap_or_default();
             slots.extend(postings::slots_with(&posts, postings::ALL, &id));
             let paths: HashSet<String> = slots
                 .into_iter()
@@ -430,12 +485,33 @@ impl TextPrefilter {
 pub struct TextQuery {
     pub store: Arc<IndexStore>,
     pub roots: Vec<PathBuf>,
-    pub trigrams: Vec<[u8; 3]>,
+    /// A file that matches contains all trigrams of one of these.
+    pub branches: Vec<Vec<[u8; 3]>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_asks_for_each_of_its_branches() {
+        let of = |pattern: &str, cased: bool| {
+            let branches = query_branches(pattern, true, cased);
+            let text = |t: &[u8; 3]| String::from_utf8_lossy(t).into_owned();
+            let text = |b: &Vec<[u8; 3]>| b.iter().map(text).collect::<Vec<_>>().join(" ");
+            branches.iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(of("TODO", true), ["tod odo"]);
+        let both = ["tod odo", "fix ixm xme"];
+        assert_eq!(of("TODO|FIXME", true), both);
+        assert_eq!(of(r"(?:\bTODO\b|\bFIXME\b)", false), both);
+        assert_eq!(of(r"\b(TODO|FIXME)\b", true), both);
+        // What all matches share is enough, and one branch without any
+        // trigram may be anywhere.
+        assert_eq!(of("(a|b)note", true).len(), 1);
+        assert!(of("TODO|ab", true).is_empty());
+        assert!(of("TODO|.*", true).is_empty());
+    }
 
     /// The pieces of a short text are the text: what is in a file made to
     /// hold secrets is not kept, and every search reads the file.

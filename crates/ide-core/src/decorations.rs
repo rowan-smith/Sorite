@@ -194,6 +194,8 @@ pub(crate) struct ScanInput<'a> {
     pub(crate) revision: u64,
     pub(crate) language: &'a str,
     pub(crate) tab_size: u32,
+    /// The language's comment marks.
+    pub(crate) comments: ide_contracts::decorations::Comments<'a>,
     /// The primary caret's line, for the active guide run.
     pub(crate) caret_line: Option<usize>,
     /// The block the syntax tree knows around that line.
@@ -297,6 +299,7 @@ impl Decorations {
             let cx = ScanContext {
                 language,
                 tab_size,
+                comments: Default::default(),
                 settings: &lookup,
             };
             let mut out = Vec::new();
@@ -395,6 +398,7 @@ impl Decorations {
             p.marks_active(&ScanContext {
                 language,
                 tab_size: 4,
+                comments: Default::default(),
                 settings: &lookup,
             })
         })
@@ -408,6 +412,11 @@ impl Decorations {
             .iter()
             .find(|(id, p)| id.starts_with(&prefix) && p.preview().is_some())
             .map(|(_, p)| Arc::clone(p))
+    }
+
+    /// The bound computed provider with this id.
+    pub(crate) fn bound(&self, id: &str) -> Option<Arc<dyn ScanProvider>> {
+        self.bound.iter().find(|p| p.id() == id).cloned()
     }
 
     /// The bound computed providers' ids.
@@ -479,6 +488,7 @@ impl Decorations {
             let cx = ScanContext {
                 language: input.language,
                 tab_size: input.tab_size,
+                comments: input.comments,
                 settings: &lookup,
             };
             caches.clock += 1;
@@ -551,8 +561,13 @@ impl Decorations {
                         layer: DecorationLayer::Extension,
                         range: d.range,
                         kind: DecorationKind::Computed(d.kind),
-                        tooltip: (d.kind == ComputedKind::MixedIndentation)
-                            .then(|| MIXED_INDENTATION.into()),
+                        tooltip: match d.kind {
+                            ComputedKind::MixedIndentation => Some(MIXED_INDENTATION.into()),
+                            ComputedKind::Marker { sure: false, .. } => {
+                                Some(crate::markers::A_GUESS.into())
+                            }
+                            _ => None,
+                        },
                     }),
             );
         }
@@ -601,6 +616,7 @@ impl Decorations {
             let cx = ScanContext {
                 language: input.language,
                 tab_size: input.tab_size,
+                comments: input.comments,
                 settings: &lookup,
             };
             let cache = caches.entries.entry(key.clone()).or_default();
@@ -794,6 +810,7 @@ pub(crate) fn preview(
     let cx = ScanContext {
         language,
         tab_size,
+        comments: Default::default(),
         settings: &lookup,
     };
     let mut state = provider.initial(&cx);

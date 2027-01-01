@@ -162,6 +162,7 @@ mod tests {
         let cx = ScanContext {
             language: "regex",
             tab_size: 4,
+            comments: Default::default(),
             settings: &|_| None,
         };
         let chars: Vec<char> = text.chars().collect();

@@ -833,6 +833,43 @@ impl Ide {
         ))
     }
 
+    /// Find in Files for `query` in the whole workspace, or in `paths` of
+    /// it, to run on a worker (TODO Explorer, P4E-035): its index, ignore
+    /// rules and unsaved documents, without touching its own results.
+    pub(crate) fn files_search_job(
+        &mut self,
+        query: &SearchQuery,
+        limits: SearchLimits,
+        cancel: &Arc<AtomicBool>,
+        paths: Option<Vec<PathBuf>>,
+    ) -> Result<SearchJob, String> {
+        let mut scope = query.scope.clone();
+        let mut plan =
+            self.search_plan(&crate::search_targets::SearchTarget::Workspace, &mut scope)?;
+        // The index may not have seen a file that just changed.
+        let index = paths.is_none().then(|| self.text_query(query)).flatten();
+        plan.refresh = paths;
+        let filter = ScopeFilter::compile(&scope)?;
+        let open = self
+            .documents
+            .values()
+            .filter(|d| d.is_dirty())
+            .map(|d| (d.path.clone(), d.text.rope().clone()))
+            .collect();
+        Ok(self.search_job(
+            Some(query.compile()?),
+            &scope,
+            filter,
+            open,
+            None,
+            limits,
+            Arc::clone(cancel),
+            index,
+            None,
+            plan,
+        ))
+    }
+
     /// A whole-word, case-sensitive search for `name` to run on a worker
     /// (textual reference candidates, P4-006): the same matcher, ignore
     /// rules, unsaved buffers and text index as Find in Files, without

@@ -106,7 +106,7 @@ languages = ["*"]                   # language ids or "*"
 [[contributes.commands]]            # appear in the command palette
 id = "insert-todo"
 title = "Insert TODO Comment"
-action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }, { call = "count" } (format 7)
+action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }, { call = "count" } or { insert_comment = "TODO: " }, which writes it as the language does (format 7)
 description = "Insert a TODO marker"
 category = "Edit"
 icon = "edit"
@@ -366,11 +366,11 @@ One chord per command, with `Ctrl` meaning Command on macOS. Two-stroke chords a
 
 ## Bundled extensions
 
-All are format 5, built in (trusted, no consent) and active from start-up. Each declares categories, tags, its licence and Sorite as its author.
+All are format 5 unless the table says otherwise, built in (trusted, no consent) and active from start-up. Each declares categories, tags, its licence and Sorite as its author.
 
 | Extension | Contributes |
 |---|---|
-| `sorite.todo-highlights` | A decoration for TODO/FIXME/HACK and an "Insert TODO Comment" command. |
+| `sorite.todo-highlights` | Marks TODO/FIXME/HACK and your own words in comments, the [TODO Explorer](../guides/todo-explorer.md) window, and an "Insert TODO Comment" command. Format 7. |
 | `sorite.solarized` | Solarized light and dark editor themes. |
 | `sorite.keymap-intellij` | The IntelliJ keymap (JetBrains default keys for Windows and Linux), chosen with `keymap = "sorite.keymap-intellij/intellij"`. |
 | `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |

@@ -114,7 +114,8 @@ fn an_sql_file_is_coloured_from_its_lexer_wherever_it_is_scrolled() {
     let (f, mut ide) = open(&[("big.sql", &sql)]);
     let doc = ide.open_file(&f.work.join("big.sql")).unwrap();
     // It is a file's syntax, not an optional decoration.
-    assert!(ide.decoration_providers().is_empty());
+    let todo = ["sorite.todo-highlights/markers"];
+    assert_eq!(ide.decoration_providers(), todo);
     for i in [0, 3, 700, 1_499] {
         let found = drawn(&mut ide, doc, i * 5..i * 5 + 5);
         assert_eq!(

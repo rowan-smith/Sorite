@@ -1329,7 +1329,9 @@ fn without_the_rainbow_extensions_the_ordinary_guides_stay() {
     let (_dir, h) = editor_in("doc.rs", text, "", None);
     let id = doc_id(&h);
     let app = h.state();
-    assert!(app.ide.decoration_providers().is_empty());
+    // Only the one that marks TODO in comments is on from the start.
+    let todo = ["sorite.todo-highlights/markers"];
+    assert_eq!(app.ide.decoration_providers(), todo);
     let theme = ide_workbench::model::tokens::editor_theme(app.ide.theme());
     let ordinary = crate::editor_host::guide_color(&theme);
     let count = app

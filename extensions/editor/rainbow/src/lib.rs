@@ -22,6 +22,7 @@ pub mod error_lens;
 pub mod indents;
 mod lexical;
 pub mod literals;
+pub mod markers;
 pub mod suspects;
 
 /// Every provider compiled into this build.
@@ -32,6 +33,7 @@ pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
         Arc::new(colours::Colours),
         Arc::new(literals::Literals),
         Arc::new(suspects::Suspects),
+        Arc::new(markers::Markers),
     ]
 }
 

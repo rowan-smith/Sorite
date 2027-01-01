@@ -40,6 +40,9 @@ fn fixture(settings: &str, lines: Option<Arc<dyn LineProvider>>) -> Fixture {
         options.line_providers = vec![provider];
     }
     let mut ide = Ide::new(options);
+    // On from the start; the tests look at this extension's work alone.
+    ide.set_extension_enabled("sorite.todo-highlights", false)
+        .unwrap();
     ide.open_workspace(&base.join("work")).unwrap();
     let doc = ide.open_file(&base.join("work/Dockerfile")).unwrap();
     let mut f = Fixture {

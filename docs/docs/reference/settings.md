@@ -988,6 +988,61 @@ How SQL files are read: quoting, comments, parameters, batch separators and keyw
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.sql`
 
+### Ignore case
+
+`extensions."sorite.todo-highlights".anycase`
+
+Count `todo` as well as `TODO`.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user
+- **Note:** from the extension `sorite.todo-highlights`
+
+### Mark words outside comments
+
+`extensions."sorite.todo-highlights".anywhere`
+
+Also mark the words in code and in text in quotes. They are labelled as a guess.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user
+- **Note:** from the extension `sorite.todo-highlights`
+
+### Notes
+
+`extensions."sorite.todo-highlights".notes`
+
+Marked quietly, for words such as NOTE.
+
+- **Type:** string
+- **Default:** (empty)
+- **Scopes:** user
+- **Note:** from the extension `sorite.todo-highlights`
+
+### Urgent words
+
+`extensions."sorite.todo-highlights".urgent`
+
+Marked in the error colour. Words of letters, digits, `-` and `_`, separated by commas.
+
+- **Type:** string
+- **Default:** `FIXME`
+- **Scopes:** user
+- **Note:** from the extension `sorite.todo-highlights`
+
+### Words
+
+`extensions."sorite.todo-highlights".words`
+
+Marked in the warning colour.
+
+- **Type:** string
+- **Default:** `TODO, HACK`
+- **Scopes:** user
+- **Note:** from the extension `sorite.todo-highlights`
+
 ### Hidden characters
 
 `extensions."sorite.unicode-inspector".hidden`

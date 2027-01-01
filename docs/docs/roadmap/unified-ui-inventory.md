@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 388 working, 0 partial, 0 missing.
+Totals: 389 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -428,6 +428,7 @@ Totals: 388 working, 0 partial, 0 missing.
 | Terminal | `terminal` | left bar, bottom group (bottom dock) | working | Bottom dock: Terminal | NF-016 | model::terminal, terminal_ui.rs drawn by the editor view (NF-016) |
 | Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
 | Profiler | `profiler` | Bottom panel tab | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C | profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks) |
+| TODO Explorer | `sorite.todo-highlights.explorer` | Bottom panel tab, palette | working | Bottom panel: TODO Explorer | P4E-035 | markers_ui.rs on model::markers (groups, words, filter, reviewed changes) |
 
 ## Status items
 

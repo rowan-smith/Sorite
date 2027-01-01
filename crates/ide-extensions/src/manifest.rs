@@ -1089,6 +1089,18 @@ pub enum DecorationStyle {
     Highlight,
 }
 
+/// How a word left for later in a comment is marked (P4E-035).
+impl From<ide_contracts::decorations::Urgency> for DecorationStyle {
+    fn from(urgency: ide_contracts::decorations::Urgency) -> Self {
+        use ide_contracts::decorations::Urgency;
+        match urgency {
+            Urgency::High => DecorationStyle::Error,
+            Urgency::Normal => DecorationStyle::Warning,
+            Urgency::Low => DecorationStyle::Info,
+        }
+    }
+}
+
 /// A pattern-based editor decoration, evaluated only on visible lines.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1212,6 +1224,9 @@ pub const MAX_COMMAND_CATEGORY: usize = 32;
 pub enum CommandAction {
     /// Replace the active selection with text (an undoable edit).
     InsertText(String),
+    /// The same, as a comment of the document's language (format 7). In a
+    /// language without comments the text stands alone.
+    InsertComment(String),
     /// Switch the editor theme to a theme id (qualified or from the same extension).
     SetEditorTheme(String),
     /// Show a view of the same extension (format 6).
@@ -1554,12 +1569,15 @@ impl RawManifest {
                 p.error("code", ManifestError::NeedsFormat7("code"));
             }
             for (i, command) in self.contributes.commands.iter().enumerate() {
-                if matches!(command.action, CommandAction::Call(_)) {
-                    p.error(
-                        format!("contributes.commands.{i}"),
-                        ManifestError::NeedsFormat7("call"),
-                    );
-                }
+                let action = match command.action {
+                    CommandAction::Call(_) => "call",
+                    CommandAction::InsertComment(_) => "insert_comment",
+                    _ => continue,
+                };
+                p.error(
+                    format!("contributes.commands.{i}"),
+                    ManifestError::NeedsFormat7(action),
+                );
             }
         }
         let metadata = metadata.validate(p);
@@ -2321,6 +2339,7 @@ impl Manifest {
                 bad("title", "title, description or category is too long");
             }
             if let CommandAction::InsertText(text)
+            | CommandAction::InsertComment(text)
             | CommandAction::SetEditorTheme(text)
             | CommandAction::Call(text) = &command.action
                 && text.len() > MAX_SETTING_STRING

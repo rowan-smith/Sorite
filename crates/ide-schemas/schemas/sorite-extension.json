@@ -197,7 +197,7 @@
             "properties": {
               "id": {"$ref": "#/definitions/localId"},
               "title": {"type": "string", "minLength": 1, "maxLength": 300},
-              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "set_editor_theme": {"type": "string"}, "open_view": {"$ref": "#/definitions/localId", "description": "Format 6: show a view of this extension."}, "open_tab": {"$ref": "#/definitions/localId", "description": "Format 6: open a tab of this extension."}, "call": {"$ref": "#/definitions/localId", "description": "Format 7: call the code of this extension by this name."}}},
+              "action": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"insert_text": {"type": "string"}, "insert_comment": {"type": "string", "description": "Format 7: insert the text as a comment of the document's language."}, "set_editor_theme": {"type": "string"}, "open_view": {"$ref": "#/definitions/localId", "description": "Format 6: show a view of this extension."}, "open_tab": {"$ref": "#/definitions/localId", "description": "Format 6: open a tab of this extension."}, "call": {"$ref": "#/definitions/localId", "description": "Format 7: call the code of this extension by this name."}}},
               "description": {"type": "string", "maxLength": 300},
               "category": {"type": "string", "maxLength": 32},
               "icon": {"enum": ["file", "folder", "search", "play", "debug", "stop", "gear", "history", "terminal", "sparkle", "check", "close", "edit", "copy", "link", "list", "tag", "beaker"]},
@@ -309,7 +309,7 @@
                 "allOf": [
     {
       "if": {"properties": {"manifest_version": {"maximum": 6}}},
-      "then": {"properties": {"code": {"not": {}}, "contributes": {"properties": {"commands": {"items": {"properties": {"action": {"properties": {"call": {"not": {}}}}}}}}}}}
+      "then": {"properties": {"code": {"not": {}}, "contributes": {"properties": {"commands": {"items": {"properties": {"action": {"properties": {"call": {"not": {}}, "insert_comment": {"not": {}}}}}}}}}}}
     },{"$ref": "#/definitions/colours"}],
                 "description": "Colours of the window by role. Trust, permission and approval prompts always keep Sorite's own colours. Only `hover` may be translucent.",
                 "propertyNames": {"enum": ["panel", "toolbar", "rail", "status", "border", "text", "text_muted", "text_strong", "accent", "on_accent", "selection", "success", "warning", "error", "hover", "pressed", "focus_ring", "disabled", "badge", "input", "tone_green", "tone_blue", "tone_yellow", "tone_orange", "tone_purple", "tone_red", "tone_teal"]}

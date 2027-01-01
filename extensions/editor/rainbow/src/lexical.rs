@@ -245,6 +245,8 @@ pub(crate) enum Event {
     Text { from: usize, to: usize },
     /// A word of code that begins with a digit.
     Number { from: usize, to: usize },
+    /// A comment, or the part of one that is on this line, with its marks.
+    Comment { from: usize, to: usize },
 }
 
 /// Encode readings as state bytes: a count, then per reading the mode, the
@@ -390,6 +392,8 @@ fn walk(
     let mut continued = false;
     // Where the text in quotes that began on this line starts.
     let mut text = None;
+    // Where the comment that is open starts on this line.
+    let mut comment = matches!(r.mode, Mode::Comment(_)).then_some(i);
     while i < n {
         match r.mode.clone() {
             Mode::Code => {
@@ -442,12 +446,14 @@ fn walk(
                     continue;
                 }
                 if rules.line_comments.iter().any(|c| at(chars, i, c)) {
+                    events.push(Event::Comment { from: i, to: n });
                     break;
                 }
                 if let Some((open, _)) = rules.block_comment
                     && at(chars, i, open)
                 {
                     r.mode = Mode::Comment(1);
+                    comment = Some(i);
                     i += open.chars().count();
                     continue;
                 }
@@ -515,6 +521,11 @@ fn walk(
                         Mode::Comment(depth - 1)
                     };
                     i += close.chars().count();
+                    if r.mode == Mode::Code
+                        && let Some(from) = comment.take()
+                    {
+                        events.push(Event::Comment { from, to: i });
+                    }
                 } else {
                     i += 1;
                 }
@@ -570,6 +581,9 @@ fn walk(
                 }
             }
         }
+    }
+    if let Some(from) = comment {
+        events.push(Event::Comment { from, to: n });
     }
     if let Mode::Quoted(q) = r.mode {
         let quote = rules.quotes.get(usize::from(q))?;
@@ -753,11 +767,10 @@ mod tests {
             let (next, events) = line(rules, &chars, &readings, ALL).unwrap();
             let line_out: Vec<String> = events
                 .iter()
-                .filter(|e| !matches!(e, Event::Text { .. } | Event::Number { .. }))
-                .map(|e| match e {
-                    Event::Text { .. } | Event::Number { .. } => unreachable!("left out above"),
-                    Event::Bracket { at, level } => format!("{}:{level}", chars[*at]),
-                    Event::Unmatched { at } => format!("{}!", chars[*at]),
+                .filter_map(|e| match e {
+                    Event::Text { .. } | Event::Number { .. } | Event::Comment { .. } => None,
+                    Event::Bracket { at, level } => Some(format!("{}:{level}", chars[*at])),
+                    Event::Unmatched { at } => Some(format!("{}!", chars[*at])),
                 })
                 .collect();
             out.push(line_out.join(" "));

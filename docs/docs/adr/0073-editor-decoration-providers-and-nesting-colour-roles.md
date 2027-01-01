@@ -166,3 +166,16 @@ P4E-033 extends Rainbow Indents. The provider, its id and its settings stay; no 
 - **Guides read text and comments with the shared lexer**, the one of Rainbow Brackets. Where it gives up, indentation alone goes on; the guides do not stop, as colours of brackets must, because a guide says where the text stands and not what belongs together.
 - **`ComputedKind::MixedIndentation`** is new in version 2: the blanks a line begins with, where their depth depends on the tab size. The host words the hint.
 - **The depth of the state** falls from 128 to 127 levels, for two bytes of its own.
+
+## Markers in comments, and their list (2027-01-01) {#markers}
+
+P4E-035 extends TODO Highlights. The id, the command and enablement (on) stay; the manifest's pattern is replaced by a compiled-in provider, `sorite.todo-highlights/markers`.
+
+- **`ComputedKind::Marker`** is new in version 2: how urgent, whether it is known to stand in a comment, and how much of the comment stands before and after it on its line. Frontends choose the colours.
+- **`ScanContext.comments`** gives every provider the language's comment marks. The marker provider uses the shared lexer where it reads the language, those marks elsewhere, and in files without comments every place, marked as a guess.
+- **The list of the folder asks the same provider**, so the list and the editor cannot disagree. Which files hold a word is asked of Find in Files: its text index, ignore rules, limits and unsaved documents. There is no second scanner, index or watcher.
+- **Closed folders are not watched**, as everywhere in Sorite, so that the number of watches does not grow with the workspace. A list that was read is read again when the window gets the focus back, at most every five seconds, and the old one stays until then.
+- **Only the shown window reads.** A hidden window costs the set of changed paths it was told about, at most 256.
+- **The text index answers a choice.** `TODO|FIXME` used to read every file, because no single piece of text is in all matches. Now each branch is asked for. Find in Files and agents' searches gain the same.
+- **The window is the core's**, registered while the extension is on, as the AI workbench's are. A declarative view has no filter, no grouping and no reviewed change; making one that has them was not needed for a single user of it.
+- **`insert_comment`** is a new declarative action (manifest format 7): text written as a comment of the document's language.

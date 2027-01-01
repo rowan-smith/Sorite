@@ -485,7 +485,7 @@ impl SearchJob {
         let mut bytes_read = 0u64;
         let mut limit_reason = None;
         let prefilter = self.index.as_ref().and_then(|q| {
-            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.trigrams)
+            crate::indexing::text::TextPrefilter::build(&q.store, &q.roots, &q.branches)
         });
         results.index_used = prefilter.is_some();
         for unit in self.plan.units(&self.roots) {

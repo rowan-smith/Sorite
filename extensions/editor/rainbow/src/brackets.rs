@@ -81,7 +81,10 @@ impl ScanProvider for Brackets {
                         None => continue,
                     },
                     Event::Unmatched { at } if unmatched => (at, ComputedKind::Error),
-                    Event::Unmatched { .. } | Event::Text { .. } | Event::Number { .. } => continue,
+                    Event::Unmatched { .. }
+                    | Event::Text { .. }
+                    | Event::Number { .. }
+                    | Event::Comment { .. } => continue,
                 };
                 out.push(ComputedDecoration {
                     range: line.start + at..line.start + at + 1,
@@ -103,6 +106,7 @@ mod tests {
         let cx = ScanContext {
             language,
             tab_size: 4,
+            comments: Default::default(),
             settings: &settings,
         };
         let mut state = Brackets.initial(&cx);
@@ -181,6 +185,7 @@ mod tests {
         let cx = ScanContext {
             language: "rust",
             tab_size: 4,
+            comments: Default::default(),
             settings: &|_| None,
         };
         let scan = |depth: usize| {

@@ -209,6 +209,7 @@ fn reference(text: &str, lines: std::ops::Range<usize>, start: u16) -> Vec<(usiz
     let cx = ScanContext {
         language: "rust",
         tab_size: 4,
+        comments: Default::default(),
         settings: &settings,
     };
     let mut state = Depth.initial(&cx);

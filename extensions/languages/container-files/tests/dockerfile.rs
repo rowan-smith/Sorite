@@ -381,6 +381,7 @@ fn colours(text: &str) -> Vec<(String, SyntaxClass)> {
     let cx = ScanContext {
         language: "dockerfile",
         tab_size: 4,
+        comments: Default::default(),
         settings: &settings,
     };
     let mut state = Highlighter.initial(&cx);

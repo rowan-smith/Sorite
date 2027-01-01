@@ -228,6 +228,10 @@ impl Owner {
                 let (background, style) = match d.kind {
                     DecorationKind::Background(s) => (true, s),
                     DecorationKind::Underline(s) => (false, s),
+                    // A word left for later (P4E-035), as its pattern was.
+                    DecorationKind::Computed(ComputedKind::Marker { urgency, .. }) => {
+                        (true, urgency.into())
+                    }
                     // Computed decorations (ADR 0073), as the native
                     // workbench draws them: text in a role's colour or the
                     // error colour. Guides are not drawn by this frontend's
@@ -243,6 +247,7 @@ impl Owner {
                             }
                             ComputedKind::Guide { .. }
                             | ComputedKind::MixedIndentation
+                            | ComputedKind::Marker { .. }
                             | ComputedKind::Swatch { .. }
                             | ComputedKind::Explained { .. }
                             | ComputedKind::Suspect { .. } => None,

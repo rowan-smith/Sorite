@@ -1,18 +1,20 @@
-# Example declarative extension bundled with the IDE. It uses only the public
-# manifest format; the core gives it no special treatment.
-manifest_version = 5
+# Bundled and on. Words left for later in comments, from the compiled-in
+# provider in ide-editor-decorations; the list of the folder and its window
+# are the core's and there while this is on. Data only: no code runs from
+# this file.
+manifest_version = 7
 id = "sorite.todo-highlights"
-name = "TODO Highlights"
+name = "TODO Explorer"
 version = "0.1.0"
 publisher = "sorite"
-description = "Highlights TODO, FIXME and HACK markers and adds a command to insert one."
+description = "Marks TODO, FIXME, HACK and your own words in comments, lists those of the whole folder, and inserts a TODO comment."
 categories = ["editor", "productivity"]
 tags = ["todo", "fixme", "markers"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/rowan-smith/sorite"
 homepage = "https://sorite.dev"
 
-# Built in: active from start-up, as before format 4. Data only.
+# Marks apply to every language; binding the provider is all start-up does.
 activation = ["onStartup"]
 
 [[authors]]
@@ -23,12 +25,62 @@ url = "https://sorite.dev"
 [host]
 api = "^0.1"
 
-[[contributes.decorations]]
-id = "markers"
-pattern = "\\b(TODO|FIXME|HACK)\\b"
-style = "warning"
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.todo-highlights/markers"
+
+[[contributes.setting_groups]]
+id = "words"
+title = "Words"
+order = 1
+
+[[contributes.setting_groups]]
+id = "places"
+title = "Places"
+order = 2
+
+[[contributes.settings]]
+id = "urgent"
+title = "Urgent words"
+description = "Marked in the error colour. Words of letters, digits, `-` and `_`, separated by commas."
+group = "words"
+order = 1
+value = { string = { default = "FIXME", max_length = 400 } }
+
+[[contributes.settings]]
+id = "words"
+title = "Words"
+description = "Marked in the warning colour."
+group = "words"
+order = 2
+value = { string = { default = "TODO, HACK", max_length = 400 } }
+
+[[contributes.settings]]
+id = "notes"
+title = "Notes"
+description = "Marked quietly, for words such as NOTE."
+group = "words"
+order = 3
+value = { string = { default = "", max_length = 400 } }
+
+[[contributes.settings]]
+id = "anycase"
+title = "Ignore case"
+description = "Count `todo` as well as `TODO`."
+group = "words"
+order = 4
+value = { bool = { default = false } }
+
+[[contributes.settings]]
+id = "anywhere"
+title = "Mark words outside comments"
+description = "Also mark the words in code and in text in quotes. They are labelled as a guess."
+group = "places"
+order = 1
+value = { bool = { default = false } }
 
 [[contributes.commands]]
 id = "insert-todo"
 title = "Insert TODO Comment"
-action = { insert_text = "// TODO: " }
+action = { insert_comment = "TODO: " }

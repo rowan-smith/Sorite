@@ -107,6 +107,8 @@ pub mod frameworks;
 pub mod guidance;
 #[path = "history_context.rs"]
 pub mod history_context;
+#[path = "markers.rs"]
+pub mod markers;
 #[path = "queries.rs"]
 pub mod queries;
 #[path = "structural_search.rs"]
@@ -1226,6 +1228,7 @@ impl Ide {
         ide.ai_bind_model_providers();
         ide.ai_follow_enablement();
         ide.ai_workbench_sync();
+        ide.markers_sync();
         ide.services_follow_extensions();
         ide.scan_interrupted_changes();
         ide
@@ -2725,6 +2728,7 @@ impl Ide {
     /// a save, reload or check in progress are skipped; results arrive
     /// through [`Ide::poll`].
     pub fn check_external_changes_async(&mut self) {
+        self.markers_focus();
         let ids: HashSet<DocumentId> = self.documents.keys().copied().collect();
         self.check_documents_async(&ids);
         // Folders that are not watched (not expanded) may have changed too.
@@ -3058,12 +3062,16 @@ impl Ide {
     }
 
     /// What a computed decoration scan of `doc` reads.
-    fn scan_input<'a>(&self, doc: &'a OpenDocument) -> crate::decorations::ScanInput<'a> {
+    fn scan_input<'a>(&'a self, doc: &'a OpenDocument) -> crate::decorations::ScanInput<'a> {
         crate::decorations::ScanInput {
             document: &doc.text,
             revision: doc.revision().0,
             language: doc.language.as_str(),
             tab_size: self.settings.formatting_for(doc.language.as_str()).tab_size,
+            comments: self.languages.get(&doc.language).map_or_else(
+                Default::default,
+                ide_languages::LanguageDefinition::comment_marks,
+            ),
             caret_line: Some(
                 doc.text
                     .char_to_line(doc.selection.head.min(doc.text.len_chars())),
@@ -3599,6 +3607,7 @@ impl Ide {
         self.mcp_tick();
         self.history_context_tick();
         self.structural_tick();
+        self.markers_tick();
         self.framework_tick();
         self.query_tick();
         self.debug_tick(now, &mut events);
@@ -4930,6 +4939,10 @@ impl Ide {
             CommandAction::InsertText(text) => {
                 let doc = active.ok_or("open a document first")?;
                 self.edit(doc, EditCommand::Insert(text));
+            }
+            CommandAction::InsertComment(text) => {
+                let doc = active.ok_or("open a document first")?;
+                self.insert_comment(doc, &text)?;
             }
             CommandAction::SetEditorTheme(theme) => {
                 let qualified = if theme.contains('/') || theme.starts_with("builtin.") {

@@ -55,6 +55,7 @@ impl LexicalLanguage {
         let cx = ScanContext {
             language: self.language.as_str(),
             tab_size: 4,
+            comments: Default::default(),
             settings: &settings,
         };
         let mut state = self.highlighter.initial(&cx);

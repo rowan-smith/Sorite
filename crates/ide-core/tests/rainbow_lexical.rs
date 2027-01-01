@@ -81,7 +81,10 @@ fn fixture(files: &[(&str, &str)], enabled: &[&str]) -> Fixture {
     let list: Vec<String> = enabled.iter().map(|e| format!("{e:?}")).collect();
     fs::write(
         config.join("settings.toml"),
-        format!("enabled_extensions = [{}]\n", list.join(", ")),
+        format!(
+            "disabled_extensions = [\"sorite.todo-highlights\"]\nenabled_extensions = [{}]\n",
+            list.join(", ")
+        ),
     )
     .unwrap();
     Fixture {
@@ -132,6 +135,7 @@ fn full_scan(language: &str, text: &str) -> (BTreeMap<usize, String>, Vec<usize>
     let cx = ScanContext {
         language,
         tab_size: 4,
+        comments: Default::default(),
         settings: &|_| None,
     };
     let mut state = Brackets.initial(&cx);

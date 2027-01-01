@@ -528,6 +528,10 @@ In a file of 50,000 lines, an edit and the 60 lines of the screen take 0.06 ms i
 
 Session 55 was for this package; it is [recorded with Literal Hints](#p4e-040-cli). It found the five lists.
 
+### CI {#p4e-050-ci}
+
+On `9e2296cc`: the push run [53130282013](https://github.com/rowan-smith/Sorite/actions/runs/53130282013) and the extended run [53130301016](https://github.com/rowan-smith/Sorite/actions/runs/53130301016). Every job that ran passed, on Linux, Windows and macOS. The jobs started only by hand did not run.
+
 ### Question for the owner {#p4e-050-owner}
 
 On or off from the start. The package proposed on, and here that is the recommendation: it draws nothing in an ordinary file, and it is of use exactly when nobody thought of turning it on.
@@ -583,6 +587,10 @@ After an edit the parser's block arrives in 28 ms. That is nearly all the parser
 
 Question, for the TODO Explorer that comes next: what does Sorite already have for it, and where? Ten calls, 0.6 s, 5 KiB. TODO Highlights is a manifest with one pattern and one command, and no code. So it marks the word in text and names as well as in comments, and its command inserts `//` in every language, Python too. Both are for the next package to correct. What showed as limits: the symbol index was still being built and said so, so two of four questions about names had no answer; and one file over 256 KiB was left out of a search, which the answer said without naming it. No language server was started.
 
+### CI {#p4e-033-ci}
+
+The push run [53134025335](https://github.com/rowan-smith/Sorite/actions/runs/53134025335) on `0f8800a6` failed in one test on Linux, `the_foundations_cost_nothing_until_used_and_leave_nothing_behind`: it found a thread `index-store` in a window where nothing was used. The cause is a race in the test, not Indent Guides and not a worker that stays. That thread opens the index on disk once and ends; the test looked after a fixed 300 ms. With each write to the disk held up by 250 ms the old test fails 5 times in 5, with the same message. The test now waits until that one errand has ended, at most 10 s, and its list of allowed threads is the same as before. With the same slow disk it passes.
+
 ### Limits {#p4e-033-limits}
 
 - Languages without a grammar in Sorite have the active scope from their indentation, as before.
@@ -590,3 +598,67 @@ Question, for the TODO Explorer that comes next: what does Sorite already have f
 - A tab-indented line under one with tabs and aligning spaces is not marked, though its depth depends on the tab size too.
 - Two views of one file show the scope of the same caret, the file's. Folded lines have no guide.
 - The frozen WebView shows neither the guides nor the marks.
+
+## P4E-035: TODO Explorer {#p4e-035}
+
+2027-01-01. Done. It extends TODO Highlights and keeps its id, its command and its default (on). The name people see is TODO Explorer now.
+
+### In short {#p4e-035-summary}
+
+- **Only comments count.** Before, `TODO` in a text or a name was marked too. [Guide](../guides/todo-explorer.md).
+- **A window lists the markers of the whole folder**, by file, project or word, with a filter. Nothing is read before it is opened.
+- **A word can be changed and a comment removed from the list**, after a review and with undo.
+- **Insert TODO Comment writes a comment of the language.** It wrote `//` in every file, Python too.
+- **No second scanner, index or watcher, no process, no new dependency** ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#markers)).
+- **Searches for a choice are faster everywhere:** the text index now answers patterns such as `TODO|FIXME`, which used to read every file.
+- **A gap found by measuring:** a file changed by another program in a folder that is not open never reached the list, because such folders are not watched. The list is now read again when the window gets the focus back.
+
+### What was asked and what shows it {#p4e-035-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Comments against text and code; a guess where a language has no comments | `the_list_and_the_editor_agree_and_strings_do_not_count` |
+| Words, urgency, case as settings | `the_words_are_settings_and_both_follow_them` |
+| Edits, files, deletions, a second folder | `the_list_follows_edits_files_and_folders` |
+| Closed folders | `coming_back_to_the_window_reads_the_closed_folders` |
+| Reviewed change and removal, undo, a file that changed meanwhile | `changes_are_proposed_checked_and_undone` |
+| The comment of each language | `a_comment_is_inserted_as_the_language_writes_it` |
+| Bounds, and saying so | `a_folder_full_of_them_is_cut_and_says_so` |
+| Off is dead | `off_is_dead` |
+| The index for a choice | `a_choice_asks_for_each_of_its_branches` |
+| The real window | `the_todo_explorer_lists_opens_and_changes`, and the two scenes of the guide in light and dark |
+
+Some older tests expected that nothing marks text from the start, or count the views. They now turn this extension off first, or name it.
+
+### Cost {#p4e-035-cost}
+
+Optimised build, Linux, one machine (`what_markers_cost`): a file of 50,000 lines, and a folder of 5,000 files with 200 lines each.
+
+| | |
+|---|---|
+| An edit and the 60 lines of the screen, top | 0.08 ms |
+| The same in the middle | 0.19 ms |
+| The list of the folder, every file read | 178 to 210 ms, beside the window's own thread |
+| One changed file until it is in the list | 118 ms, of which 100 ms are the watcher's pause |
+| The shown window asking when nothing changed | 0.01 ms |
+
+The editor's marks were on before this package as well, as a pattern. What is new at the start is one view in a list. Off, neither runs.
+
+### Sorite's own CLI, session 57 {#p4e-035-cli}
+
+Question, for Git Lens that comes next: what does Sorite have for who changed a line, and where? Ten calls, 0.8 s, 30 KiB, no language server. The answer is most of it: `vcs_history.rs` in the core holds annotations of documents and revisions, limits, and the history of lines, and the AI's context already reads them. What showed as limits: a search for "blame" found almost nothing, because Sorite's code says "annotate", and no tool offers the other word; the symbol index was still being built for the first two questions and said so; and the agents' text search takes literal text only, so the faster choice above does not reach it.
+
+### Questions for the owner {#p4e-035-owner}
+
+- Should `NOTE` be marked from the start, quietly? It is not now; it can be added in the settings.
+- In files without comments, such as plain text, a word is marked as a guess. Should only comments be marked there, so nothing?
+
+Both stay as they are until there is an answer.
+
+### Limits {#p4e-035-limits}
+
+- Text that goes on in the next line of a comment is not part of the marker.
+- In a language known by its comment marks alone, a comment mark inside a text of several lines counts as a comment.
+- While you stay in Sorite, a change in a closed folder, by a task for example, shows after **Read All Files Again**.
+- The list holds 5,000 markers and leaves out files over 2 MiB, as Find in Files does. It says both.
+- The frozen WebView shows the marks as the old background and has no list.

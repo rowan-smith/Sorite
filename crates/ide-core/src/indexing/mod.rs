@@ -955,8 +955,8 @@ impl Ide {
             return None;
         }
         let store = self.index_store()?;
-        let trigrams = text::query_trigrams(&query.pattern, query.regex, query.case_sensitive);
-        if trigrams.is_empty() {
+        let branches = text::query_branches(&query.pattern, query.regex, query.case_sensitive);
+        if branches.is_empty() {
             return None;
         }
         Some(text::TextQuery {
@@ -966,7 +966,7 @@ impl Ide {
                 .iter()
                 .map(|r| r.root().to_path_buf())
                 .collect(),
-            trigrams,
+            branches,
         })
     }
 

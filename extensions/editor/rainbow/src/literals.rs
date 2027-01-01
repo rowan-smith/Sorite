@@ -359,6 +359,7 @@ mod tests {
         let cx = ScanContext {
             language,
             tab_size: 4,
+            comments: Default::default(),
             settings: &settings,
         };
         let mut state = Literals.initial(&cx);
