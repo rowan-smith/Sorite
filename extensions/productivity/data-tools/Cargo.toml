@@ -1,0 +1,16 @@
+[package]
+name = "ide-data-tools"
+description = "Data Tools (P4E-007): queries, conversion, comparison, encodings, hashes, tokens and made-up data, as functions over text that is given. Nothing is read, sent or kept."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

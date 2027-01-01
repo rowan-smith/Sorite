@@ -777,6 +777,14 @@ Off, no manifest is read for it, and what was read goes when it is turned off. O
 
 Session 58. Two questions. Who else plans a change by a package's bare name, as the Dependencies window did? And, for Icon Preview that comes next, what draws SVG and what looks into `node_modules`? Seven calls, 0.8 s, 12 KiB, no language server. The first answer is complete: one other place, the removal of an unused dependency, and that one has the package manager's own name already. The second named the checked renderer of icon packs at once. Limits: the search leaves out files over 256 KiB, among them the desktop's largest ones, and says so; and the symbol index had just started and said that too.
 
+### CI {#p4e-041-ci}
+
+On `28d0c70b`. The push run [53152558518](https://github.com/rowan-smith/Sorite/actions/runs/53152558518) passed. In the extended run [53152934641](https://github.com/rowan-smith/Sorite/actions/runs/53152934641) everything that ran passed on Linux and macOS, and three tests failed on Windows:
+
+- **`files_read_right_after_a_change_are_confirmed_together`: the test stopped waiting too early.** It waited for the first confirmation and an idle index. A folder that is read again on the way confirms some files before the others are due, and then both hold while files are left. Forced on Linux: one confirmation, idle, three files left. The index now says how many are left, and the test waits for none.
+- **`the_carets_line_says_who_changed_it_and_edits_do_not_ask_again`: most likely the test.** It wrote the file after the folder was watched. A change on disk is a reason to ask again, and its notice can come after the 400 ms that the test gave it. The file now has its text before the folder is opened. This was read from the code and not reproduced.
+- **`an_agents_build_is_approved_from_the_agents_window`: unresolved.** The build still ran after 15 s. Whether it was slow or stood still is not in the log. The limit stays; a failure now prints what the build had said until then.
+
 ### Question for the owner {#p4e-041-owner}
 
 - Should Dependency Version Lens be on from the start? It costs little and asks nothing, but it puts a note on many lines of a manifest, so it is off for now.
@@ -842,3 +850,70 @@ Session 59. Two questions. Does anything else draw SVG, or call the checked rend
 - There is no command to copy an icon's text; **Open File** leads to it.
 - Plain text files show no icons, as a path there is often only an example.
 - The frozen WebView does not show them.
+
+## P4E-007: Data Tools {#p4e-007}
+
+2027-01-01. First part done; the package stays open for XML, CSV and the rest listed below. A new extension, `sorite.data-tools`, off until the owner decides.
+
+### In short {#p4e-007-summary}
+
+- **One window, eight tools**: query (JSONPath), convert and compare JSON, YAML and TOML, make data from an example or a JSON Schema, encode, decode, hash, and read a web token. [Guide](../guides/data-tools.md).
+- **It works on the open file, its selection or a text typed into the window**, and changes a file only with **Replace**, as one step to undo.
+- **One reader.** JSON, YAML and TOML are read by the parser that the editor already has, so the places of results are those of the document. Queries, conversion, comparison and the rest are functions in a crate of their own without access to files, processes or the network.
+- **No new library.** JSONPath, the writers and the made-up data are our own code; `sha2` and `serde_json` were there.
+
+### What was asked and what shows it {#p4e-007-evidence}
+
+| Asked | Shown by |
+|---|---|
+| JSONPath with live results and a way to the place | `the_examples_of_the_standard`, `slices_and_comparisons_follow_the_standard`, `a_wrong_query_says_where`, `places_are_those_of_the_document`, `the_data_tools_ask_about_what_is_open` |
+| Conversion with a word for what does not come along | `every_format_comes_back_through_the_others`, `hard_texts_survive_yaml_and_toml`, `what_a_conversion_loses_is_said` |
+| Comparison whatever the order, with a choice for lists | `a_comparison_sees_values_and_not_their_writing`, `items_of_lists_are_matched_as_asked`, `two_formats_are_compared_by_what_they_say` |
+| The same made-up data from the same seed, bounded | `made_data_keeps_to_its_schema_and_its_seed`, `data_like_an_example_has_its_names_and_kinds` |
+| Tokens: times in words, a signature only with a key | the token tests of the crate, `what_is_typed_is_saved_nowhere` |
+| Encodings and hashes as other programs make them | the encoding and hash tests of the crate, `a_hash_is_that_of_the_saved_file` |
+| Bounds on hostile input | `a_small_text_that_stands_for_a_lot_is_refused` (aliases of YAML that grow, deep nesting, size) |
+| Nothing logged, kept or sent | `nothing_that_was_asked_is_in_the_debug_text`, `what_is_typed_is_saved_nowhere`; the crate depends on `serde_json` and `sha2` alone |
+| Off is dead | `off_is_dead` in `tests/data_tools.rs` of the workbench |
+| The real window | `the_data_tools_ask_about_what_is_open`, and three scenes of the guide in both themes |
+
+### Cost {#p4e-007-cost}
+
+Optimised build, Linux, one machine, one run (`what_data_tools_cost`): a JSON list of small objects. All of it happens on a background thread.
+
+| | 0.1 MiB, 1,353 objects | 1 MiB, 13,036 objects |
+|---|---|---|
+| Query that looks at every object | 4 ms | 38 ms |
+| To YAML | 4 ms | 34 ms |
+| Compare with a changed copy | 6 ms | 59 ms |
+| All four hashes | 1 ms | 8 ms |
+
+A list of 100,199 such objects (7.9 MiB) has more than the half million values that are allowed, and is refused after 0.13 s with that reason. Hashes of it take 66 ms. While the window is not shown, or the extension is off, there is no question, no answer and no work. It starts no program. The whole-program memory and start of this build were not measured apart.
+
+### Sorite's own CLI {#p4e-007-cli}
+
+Session 60. One question: what is there already for the parts that come next, XML and CSV? Five searches of `crates/`, 0.17 to 0.29 s each, no language server. Answer: the XML parser `roxmltree` is already used by the coverage reader, the languages and the SVG check, each refusing document types; nothing reads CSV; nothing knows XPath. What helped: three "No matches" that could be trusted, as the one file that was not searched was counted. What did not: a search for `delimiter` also gave a whole schema file of one line.
+
+### Decided on the way {#p4e-007-decided}
+
+- **Base64 stays where it is written.** Session 59 suggested to share it. There are five small copies, and they differ on purpose: the debugger refuses what Data Tools reads, the HTTP client encodes from a shifted start to find secrets, the source maps have another use of the digits. Sharing them would tie five crates together for about twenty lines each.
+- **The folder is `extensions/productivity/`**, not the proposed `tools/`, because a folder has to be one of the known categories.
+
+### Questions for the owner {#p4e-007-owner}
+
+- Should Data Tools be on from the start? The package proposed it. It adds one button to the right bar and does nothing until opened.
+- Checking XML against an XSD needs a library that is not there. Should one be looked for, or should XML stop at formatting and XPath?
+
+### Left for the next parts {#p4e-007-left}
+
+- XML: formatting and XPath. CSV: the table, together with Rainbow CSV (P4E-052), which shares its reader.
+- A tree of a JSON file that follows the caret. Until then the **Structure** window shows one.
+- Larger files than 8 MiB, and the 50 MB file that the package names.
+- Checking against a schema exists in the editor and has no place in this window.
+
+### Limits {#p4e-007-limits}
+
+- JSONPath has no `match` and `search`, and says so.
+- Tokens signed with a key pair are shown, not checked.
+- The signature, its key and the texts are in memory while Sorite runs, as in any editor.
+- The frozen WebView does not show the window.

@@ -1390,6 +1390,128 @@ fn the_todo_explorer_lists_opens_and_changes() {
     assert!(!h.state().shell_view_shown(ide_core::markers::VIEW));
 }
 
+/// P4E-007: a tool asks about the active file or a part of it, follows
+/// changes, goes to a value, and puts its text where the other stood.
+#[test]
+fn the_data_tools_ask_about_what_is_open() {
+    use ide_core::data_tools::{EXTENSION, SHOW, VIEW};
+    use ide_workbench::model::data_tools::ToolKind;
+    let f = fixture();
+    let json = "{\"list\": [{\"a\": 1}, {\"a\": 2}]}\n";
+    fs::write(f.root.join("data.json"), json).unwrap();
+    fs::write(f.root.join("other.toml"), "list = [{ a = 1 }, { a = 3 }]\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().open_file(&f.root.join(name));
+        wait_until(h, "the file", |app| {
+            let doc = app.active().and_then(|d| app.ide.document(d));
+            doc.is_some_and(|d| d.path.ends_with(name))
+        });
+    };
+    open(&mut h, "other.toml");
+    let other = h.state().active();
+    open(&mut h, "data.json");
+    h.state_mut().run_command(SHOW, &ctx);
+    let ready = |h: &mut Harness<'static, SoriteApp>| {
+        frames(h, 2);
+        wait_until(h, "the answer", |app| {
+            app.data_tools.answer(&app.ide).is_some() && !app.data_tools.is_waiting()
+        });
+        frames(h, 2);
+    };
+    h.state_mut().data_tools.choices.query = "$..a".into();
+    ready(&mut h);
+    h.get_by_label("2 matches");
+    h.get_by_label("2, $.list[1].a").click();
+    frames(&mut h, 2);
+    let at = json.find("2}").unwrap();
+    assert_eq!(caret(h.state()), (0, at));
+    // A part of the file, which stays asked about when a value is shown.
+    let doc = h.state().active().unwrap();
+    let part = json.find("{\"a\": 2").unwrap();
+    let selection = ide_core::text::Selection::new(part, part + 8);
+    h.state_mut().ide.set_selection(doc, selection);
+    ready(&mut h);
+    h.get_by_label("Selection in data.json");
+    h.get_by_label("2, $.a").click();
+    ready(&mut h);
+    h.get_by_label("Selection in data.json");
+    assert_eq!(caret(h.state()), (0, at));
+    // Elsewhere: the whole file again.
+    h.state_mut()
+        .ide
+        .set_selection(doc, ide_core::text::Selection::caret(0));
+    ready(&mut h);
+    h.get_by_label("2 matches");
+
+    // A difference leads to either side, and the sides stay as they are.
+    h.state_mut().data_tools.choices.tool = ToolKind::Compare;
+    frames(&mut h, 2);
+    h.get_by_label("Choose the file to compare with. It has to be open.");
+    h.state_mut().data_tools.choices.other = other;
+    ready(&mut h);
+    h.get_by_label("1 difference");
+    let row = "2 → 3, $.list[1].a, changed";
+    h.get_by_label(row).click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Go to the Other Value").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().active(), other);
+    ready(&mut h);
+    h.get_by_label(row).click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().active(), Some(doc));
+
+    // What is made can take the place of the text, and back.
+    h.state_mut().data_tools.choices.tool = ToolKind::Convert;
+    ready(&mut h);
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
+    let yaml = active_text(h.state());
+    assert!(yaml.starts_with("list:\n"), "{yaml}");
+    h.state_mut().ide.undo(doc);
+    assert_eq!(active_text(h.state()), json);
+    ready(&mut h);
+    h.get_by_label("Open in New Tab").click();
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), yaml);
+    let made = h.state().active().unwrap();
+    let language = &h.state().ide.document(made).unwrap().language;
+    assert_eq!(language.as_str(), "yaml");
+
+    // Own text, typed.
+    let tools = &mut h.state_mut().data_tools;
+    tools.choices.own = true;
+    tools.choices.tool = ToolKind::Hash;
+    frames(&mut h, 2);
+    h.get_by_label("Type or paste a text above.");
+    h.state_mut().data_tools.text = "abc".into();
+    h.state_mut().data_tools.typed();
+    ready(&mut h);
+    h.get_by_label("900150983cd24fb0d6963f7d28e17f72");
+    h.get_by_label("Copy MD5");
+
+    // Not shown: nothing is kept but what was typed. Off: no window.
+    h.state_mut().show_view("history");
+    frames(&mut h, 2);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, false)
+        .unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.data_tools_answer().is_none());
+    assert!(!h.state().data_tools.is_asking());
+}
+
 /// P4-012: a hierarchy opens as a tree in the Hierarchy tool window, its
 /// rows expand level by level from the server and open their place; a
 /// library file outside the folder says it is read-only.
@@ -6742,9 +6864,26 @@ fn an_agents_build_is_approved_from_the_agents_window() {
     // program in doubt. A run is shown as running before the project is
     // compared, so inside it this went well only when it came first.
     fs::write(f.root.parent().unwrap().join("go"), "").unwrap();
-    wait_until(&mut h, "the build", |app| {
-        app.ide.agent_build_settled(session, build)
-    });
+    // How far the build had come, for a wait that ends too early.
+    let so_far = std::cell::RefCell::new(String::new());
+    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        wait_until(&mut h, "the build", |app| {
+            use ide_core::languages::provider::OutputStream;
+            use ide_core::tasks::RunId;
+            let run = RunId(build);
+            let text = app.ide.task_output(run, OutputStream::Stderr);
+            *so_far.borrow_mut() = format!(
+                "{:?}\n{}",
+                app.ide.task_run(run).map(|v| v.state),
+                text.unwrap_or_default()
+            );
+            app.ide.agent_build_settled(session, build)
+        });
+    }));
+    if let Err(why) = told {
+        eprintln!("the build's own words:\n{}", so_far.borrow());
+        std::panic::resume_unwind(why);
+    }
     // What the build came to, before how the window words it.
     let report = h
         .state_mut()

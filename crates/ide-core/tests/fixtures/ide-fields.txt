@@ -193,3 +193,6 @@ service_connections
 # limits. Its jobs report to it alone, and it is emptied when the extension
 # goes off. It reads no other feature's state.
 pictures
+# Own state of Data Tools (P4E-007): the last question and its answer. It is
+# emptied when the window is not shown and when the extension goes off.
+data_tools

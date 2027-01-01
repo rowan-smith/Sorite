@@ -3870,6 +3870,102 @@ fn todo_menu(theme: &str) {
     shoot(&mut h, "guides/todo-explorer/menu", theme);
 }
 
+/// A shop's orders and its settings, with the Data Tools beside them.
+fn data_shop(theme: &str, file: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = Workspace::new().settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.data-tools\"]\n"
+    ));
+    for (name, text) in [
+        (
+            "orders.json",
+            r#"{
+  "day": "2026-11-28",
+  "orders": [
+    {
+      "id": 1041,
+      "customer": { "name": "Ines", "city": "Porto" },
+      "paid": true,
+      "lines": [
+        { "item": "green tea", "count": 2, "price": 6.50 },
+        { "item": "teapot", "count": 1, "price": 34.00 }
+      ]
+    },
+    {
+      "id": 1042,
+      "customer": { "name": "Tomas", "city": "Brno" },
+      "paid": false,
+      "lines": [
+        { "item": "honey", "count": 3, "price": 4.20 }
+      ]
+    },
+    {
+      "id": 1043,
+      "customer": { "name": "Mei", "city": "Lyon" },
+      "paid": true,
+      "lines": [
+        { "item": "tea tray", "count": 1, "price": 21.90 },
+        { "item": "black tea", "count": 1, "price": 5.80 }
+      ]
+    }
+  ]
+}
+"#,
+        ),
+        (
+            "live.yaml",
+            "# What the shop runs with.\nshop:\n  name: Leaf and Pot\n  currency: EUR\n  languages: [en, pt, cs]\nmail:\n  host: mail.example.com\n  port: 587\n  retries: 3\n",
+        ),
+        (
+            "test.toml",
+            "[mail]\nport = 2525\nhost = \"localhost\"\nretries = 3\n\n[shop]\ncurrency = \"EUR\"\nlanguages = [\"en\", \"cs\"]\nname = \"Leaf and Pot\"\nbanner = \"Test shop\"\n",
+        ),
+    ] {
+        std::fs::write(ws.path(name), text).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path(file));
+    command(&mut h, ide_core::data_tools::SHOW);
+    settle(&mut h);
+    (ws, h)
+}
+
+fn data_answer(h: &mut Harness<'static, SoriteApp>) {
+    settle(h);
+    wait_until(h, "the answer", |app| {
+        app.data_tools.answer(&app.ide).is_some()
+    });
+    settle(h);
+}
+
+/// A query over the open file.
+fn data_query(theme: &str) {
+    let (_ws, mut h) = data_shop(theme, "orders.json");
+    let query = "$.orders[?@.paid == true].lines[?@.price > 6].item";
+    h.state_mut().data_tools.choices.query = query.into();
+    data_answer(&mut h);
+    shoot(&mut h, "guides/data-tools/query", theme);
+}
+
+/// The same file as YAML.
+fn data_convert(theme: &str) {
+    let (_ws, mut h) = data_shop(theme, "orders.json");
+    h.state_mut().data_tools.choices.tool = ide_workbench::model::data_tools::ToolKind::Convert;
+    data_answer(&mut h);
+    shoot(&mut h, "guides/data-tools/convert", theme);
+}
+
+/// YAML against TOML: only what they say counts.
+fn data_compare(theme: &str) {
+    let (ws, mut h) = data_shop(theme, "test.toml");
+    let other = h.state().active();
+    open_file(&mut h, &ws.path("live.yaml"));
+    let choices = &mut h.state_mut().data_tools.choices;
+    choices.tool = ide_workbench::model::data_tools::ToolKind::Compare;
+    choices.other = other;
+    data_answer(&mut h);
+    shoot(&mut h, "guides/data-tools/compare", theme);
+}
+
 /// Error Lens: what rust-analyzer says about a function being written, at
 /// the end of each line.
 fn error_lens(theme: &str) {
@@ -5674,6 +5770,9 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("guides/editor-appearance/indents", indents, BOTH),
+    ("guides/data-tools/query", data_query, BOTH),
+    ("guides/data-tools/convert", data_convert, BOTH),
+    ("guides/data-tools/compare", data_compare, BOTH),
     ("guides/todo-explorer/window", todo_explorer, BOTH),
     ("guides/todo-explorer/menu", todo_menu, BOTH),
     ("guides/editor-appearance/error-lens", error_lens, BOTH),

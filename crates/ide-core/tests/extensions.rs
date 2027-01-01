@@ -289,13 +289,15 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     ide.set_extension_enabled("sorite.solarized", false)
         .unwrap();
     assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
-    // What draws into the editor all the time is off by default.
+    // What draws into the editor all the time is off by default, and so
+    // is a new window.
     let disabled = ide.extensions_view("@disabled");
     let ids: Vec<&str> = disabled.rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
         [
             "sorite.colour-preview",
+            "sorite.data-tools",
             "sorite.dependency-version-lens",
             "sorite.error-lens",
             "sorite.git-lens",

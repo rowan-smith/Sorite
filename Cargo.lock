@@ -2234,6 +2234,7 @@ dependencies = [
  "ide-core",
  "ide-coverage",
  "ide-credentials",
+ "ide-data-tools",
  "ide-debug",
  "ide-editor-decorations",
  "ide-extension-channel",
@@ -2290,6 +2291,14 @@ dependencies = [
  "zbus",
  "zbus-secret-service-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "ide-data-tools"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

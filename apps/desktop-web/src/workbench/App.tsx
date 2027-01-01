@@ -353,13 +353,14 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("tasks");
       case "terminal":
         return !!workspace && !!host?.has("terminal");
-      // Drawn by the native workbench only (Phase 3 030, 031, 034, P4E-035);
+      // Drawn by the native workbench only (Phase 3 030, 031, 034, P4E-007, P4E-035);
       // this page has nothing to show for them.
       case "resources":
       case "profiler":
       case "http":
       case "documentation":
       case "sorite.todo-highlights.explorer":
+      case "sorite.data-tools.tools":
         return false;
       default: {
         // Only views in the core's list; contributed ones by their own

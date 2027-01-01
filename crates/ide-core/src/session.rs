@@ -139,6 +139,9 @@ pub mod analysis;
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
+#[path = "data_tools.rs"]
+pub mod data_tools;
+
 #[path = "pictures.rs"]
 pub mod pictures;
 
@@ -266,6 +269,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/version-control/git-lens/extension.toml"),
     include_str!("../../../extensions/editor/dependency-version-lens/extension.toml"),
     include_str!("../../../extensions/editor/icon-preview/extension.toml"),
+    include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/editor/colour-preview/extension.toml"),
     include_str!("../../../extensions/editor/literal-hints/extension.toml"),
     include_str!("../../../extensions/editor/unicode-inspector/extension.toml"),
@@ -621,6 +625,7 @@ enum PendingJob {
     /// The mapping file of a chosen icon pack, by id (P4-035).
     IconPack(String),
     Picture,
+    Data,
     /// A journalled save of a transaction (or the resolution of an
     /// interrupted one).
     SaveSet(transaction_save::SavePending),
@@ -646,6 +651,7 @@ impl PendingJob {
             | PendingJob::ExtensionPackage
             | PendingJob::IconPack(_)
             | PendingJob::Picture
+            | PendingJob::Data
             | PendingJob::SaveSet(_) => None,
         }
     }
@@ -792,6 +798,8 @@ pub struct Ide {
     /// Icons of contributed packs, drawn on a thread of their own.
     icon_images: Arc<crate::icon_images::IconImages>,
     pictures: pictures::Pictures,
+    /// The last question to the Data Tools (P4E-007).
+    data_tools: data_tools::DataTools,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
@@ -1147,6 +1155,7 @@ impl Ide {
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
+            data_tools: data_tools::DataTools::default(),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
                 &base_languages,
@@ -1242,6 +1251,7 @@ impl Ide {
         ide.ai_follow_enablement();
         ide.ai_workbench_sync();
         ide.markers_sync();
+        ide.data_tools_sync();
         ide.services_follow_extensions();
         ide.scan_interrupted_changes();
         ide
@@ -1906,6 +1916,18 @@ impl Ide {
     pub(crate) fn new_untitled_with(&mut self, text: &str) -> DocumentId {
         self.next_untitled += 1;
         let name = PathBuf::from(format!("Untitled-{}", self.next_untitled));
+        let id = self.insert_document(name, ide_text::Document::from_text(text), None);
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.untitled = true;
+        }
+        id
+    }
+
+    /// Like [`Self::new_untitled_with`], in the language of files that end
+    /// with `.extension`.
+    pub(crate) fn new_untitled_as(&mut self, text: &str, extension: &str) -> DocumentId {
+        self.next_untitled += 1;
+        let name = PathBuf::from(format!("Untitled-{}.{extension}", self.next_untitled));
         let id = self.insert_document(name, ide_text::Document::from_text(text), None);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.untitled = true;
@@ -4118,6 +4140,10 @@ impl Ide {
                 }
                 (PendingJob::ExtensionPackage, outcome) => {
                     self.finish_extension_package(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Data, outcome) => {
+                    self.finish_data_tool(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Picture, outcome) => {

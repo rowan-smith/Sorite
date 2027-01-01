@@ -1,0 +1,23 @@
+# Bundled and off until it is switched on. Tools for JSON, YAML, TOML and
+# short texts: functions compiled into ide-data-tools, run by the core on its
+# background lanes; the window is the core's and there while this is on. Data
+# only: no code runs from this file, and nothing is read from disk or sent.
+manifest_version = 5
+id = "sorite.data-tools"
+name = "Data Tools"
+version = "0.1.0"
+publisher = "sorite"
+description = "Query, convert and compare JSON, YAML and TOML, make up data, encode and decode texts, hash them and read web tokens. Everything stays on this computer."
+categories = ["productivity"]
+tags = ["json", "yaml", "toml", "jsonpath", "base64", "hash", "jwt"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

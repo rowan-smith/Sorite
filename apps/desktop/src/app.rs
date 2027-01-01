@@ -449,6 +449,9 @@ pub struct SoriteApp {
     pub(crate) references: ide_workbench::model::references::References,
     /// The TODO Explorer (P4E-035).
     pub(crate) markers: ide_workbench::model::markers::MarkersModel,
+    /// The Data Tools window (P4E-007).
+    pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
+    data_lines: data_tools_ui::Lines,
     /// The open preview of a change mark (NF-019).
     pub(crate) change_preview: Option<ChangePopup>,
     /// The colour being changed (P4E-027).
@@ -645,6 +648,8 @@ impl SoriteApp {
             problems: Default::default(),
             references: Default::default(),
             markers: Default::default(),
+            data_tools: Default::default(),
+            data_lines: Default::default(),
             change_preview: None,
             colour_change: None,
             number_popup: None,
@@ -1471,6 +1476,7 @@ impl SoriteApp {
             || self.run_frontend_command(id, ctx)
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
+            || self.run_data_tools_command(id)
         {
             return;
         }
@@ -2153,6 +2159,7 @@ impl SoriteApp {
     }
 
     fn process_events(&mut self, ctx: &egui::Context) {
+        self.rest_data_tools();
         let events = self.ide.poll(Instant::now());
         if let Some(terminal) = self.ide.take_opened_terminal() {
             self.show_view("terminal");
@@ -5308,6 +5315,8 @@ mod ai_management_ui;
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]
 mod ai_workbench_ui;
+#[path = "data_tools_ui.rs"]
+mod data_tools_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
 #[path = "markers_ui.rs"]

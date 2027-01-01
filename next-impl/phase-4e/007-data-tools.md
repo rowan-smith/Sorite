@@ -2,13 +2,15 @@
 
 **Task identifier:** P4E-007. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite Data Tools", supplied by the owner on 2026-12-19 03:32 UTC in the thread "Plan first-party extensions phase". Everything marked *Proposed* is the planner's.
 
+> **State (2027-01-01):** the first part is done: query, convert, compare, made-up data, encodings, hashes and tokens, in `extensions/productivity/data-tools`. Left: XML (formatting, XPath; XSD needs an owner decision on a library; `roxmltree` is in the workspace), the CSV table with P4E-052, a tree that follows the caret, larger files. See the ledger, `#p4e-007-left`.
+
 ## Objective
 
 A collection of useful structured-data utilities without needing external websites. The owner expects it to be comparatively straightforward and useful almost every day.
 
 ## Extension identity
 
-- Id: `sorite.data-tools`. Display name: Sorite Data Tools. Category (ADR 0070): *Proposed* an existing tools category. Directory (ADR 0078): `/extensions/tools/data-tools/` (*Proposed*).
+- Id: `sorite.data-tools`. Display name: Sorite Data Tools. Category (ADR 0070): *Proposed* an existing tools category. Directory (ADR 0078): `/extensions/productivity/data-tools/` (*Proposed*).
 - Default enablement: *Proposed* enabled. Workspace enablement: yes.
 - Activation: lazy, on a Data Tools command, opening a tool tab, or opening a CSV file in table view.
 

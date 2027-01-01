@@ -44,6 +44,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::ai_workbench::AGENTS_VIEW,
     // Registered by the core while TODO Highlights is on (P4E-035).
     ide_core::markers::VIEW,
+    // And this one while Data Tools is on (P4E-007).
+    ide_core::data_tools::VIEW,
     "history",
     "search",
     "vcs",
@@ -674,6 +676,7 @@ impl SoriteApp {
                 self.ai_workbench_view(ui, id);
             }
             ide_core::markers::VIEW => self.markers_view(ui),
+            ide_core::data_tools::VIEW => self.data_tools_view(ui),
             _ if views::view_def(id).is_some_and(|v| v.declarative.is_some()) => {
                 self.contributed_view(ui, id);
             }

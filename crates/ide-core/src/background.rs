@@ -120,6 +120,8 @@ pub(crate) enum Job {
     /// Look for an SVG file a document names, or check one it writes
     /// (P4E-032).
     Picture(crate::pictures::PictureJob),
+    /// Ask one of the Data Tools (P4E-007).
+    Data(std::sync::Arc<crate::data_tools::Request>),
     /// Write a transaction's documents as one journalled change, or
     /// resolve an interrupted one.
     SaveSet(crate::session::transaction_save::SaveSetJob),
@@ -201,6 +203,7 @@ pub(crate) enum Outcome {
     ExtensionPackage(crate::session::extension_packages::PackageOutcome),
     IconPack(crate::icon_packs::LoadOutcome),
     Picture(crate::pictures::PictureOutcome),
+    Data(crate::data_tools::Answer),
     SaveSet(crate::session::transaction_save::SaveSetOutcome),
     /// Cancelled before it started.
     Skipped,
@@ -529,6 +532,7 @@ fn run(job: Job) -> Outcome {
         Job::ExtensionPackage(job) => Outcome::ExtensionPackage(job.run()),
         Job::IconPack(job) => Outcome::IconPack(job.run()),
         Job::Picture(job) => Outcome::Picture(job.run()),
+        Job::Data(request) => Outcome::Data(request.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {
             if let crate::session::fileops::FileOp::Delete(target) = &op {

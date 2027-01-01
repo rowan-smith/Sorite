@@ -371,6 +371,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | Extension | Contributes |
 |---|---|
 | `sorite.todo-highlights` | Marks TODO/FIXME/HACK and your own words in comments, the [TODO Explorer](../guides/todo-explorer.md) window, and an "Insert TODO Comment" command. Format 7. |
+| `sorite.data-tools` | The [Data Tools](../guides/data-tools.md) window: queries, conversion and comparison of JSON, YAML and TOML, made-up data, encodings, hashes and web tokens. Off until switched on. Format 5. |
 | `sorite.solarized` | Solarized light and dark editor themes. |
 | `sorite.keymap-intellij` | The IntelliJ keymap (JetBrains default keys for Windows and Linux), chosen with `keymap = "sorite.keymap-intellij/intellij"`. |
 | `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
