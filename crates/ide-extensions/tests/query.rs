@@ -149,7 +149,7 @@ fn golden_queries() {
             "example.tools"
         ]
     );
-    assert_eq!(ids(&r, "@official").len(), 21);
+    assert_eq!(ids(&r, "@official").len(), 22);
     // Sorite AI and the four model provider kinds (EM-011).
     assert_eq!(
         sorted(ids(&r, "@category:ai")),
@@ -182,6 +182,7 @@ fn golden_queries() {
     assert_eq!(
         sorted(ids(&r, "@category:editor @bundled")),
         [
+            "sorite.error-lens",
             "sorite.rainbow-brackets",
             "sorite.rainbow-indents",
             "sorite.todo-highlights"
