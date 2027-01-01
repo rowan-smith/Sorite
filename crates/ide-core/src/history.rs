@@ -1155,7 +1155,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let file = root.join("a.txt");
         fs::write(&file, "a\n").unwrap();
-        let mut ide = crate::Ide::new(IdeOptions::new(ConfigPaths::at(&base.join("config"))));
+        let mut ide = crate::Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
         ide.open_workspace(&root).unwrap();
         ide.set_history_enabled(&root, true).unwrap();
         let limits = ide.history_settings().limits();
