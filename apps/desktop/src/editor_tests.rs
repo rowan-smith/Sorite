@@ -1286,6 +1286,41 @@ fn rainbow_extensions_draw_the_cores_computed_decorations() {
     );
 }
 
+/// The active guide is the block the parser knows: on the line that opens
+/// it, and past text in quotes that stands at the margin. Mixed tabs and
+/// spaces are marked and say so.
+#[test]
+fn the_active_guide_is_the_parsers_block_and_mixed_blanks_are_marked() {
+    let text = "fn a() {\n    let t = \"\nmargin\n\";\n    if t {\n\t\tb();\n    }\n}\n";
+    let settings = "enabled_extensions = [\"sorite.rainbow-indents\"]\n\
+         [extensions.\"sorite.rainbow-indents\".settings]\nactive_scope = true\nmixed = true\n";
+    let (_dir, mut h) = editor_in("doc.rs", text, settings, None);
+    let id = doc_id(&h);
+    let active = |app: &SoriteApp, n: usize| {
+        let color = app
+            .ide
+            .colour_role(&format!("editor.indentNesting.{n}"))
+            .unwrap()
+            .0;
+        let below = &app.editor.scene().below;
+        below.iter().filter(|r| r.color == color).count()
+    };
+    // On `fn a() {`: lines 1, 4, 5 and 6, not the text between.
+    caret(&mut h, 3);
+    wait_until(&mut h, "the body's guide", |app| active(app, 1) == 4);
+    // On `if t {`: the one line in it.
+    let at = text.find("if t").unwrap();
+    caret(&mut h, at);
+    wait_until(&mut h, "the guide of `if`", |app| {
+        active(app, 2) == 1 && active(app, 1) == 0
+    });
+    let app = h.state();
+    let marked = |line: usize| app.views[&id].line_deco(&app.ide, id, line).backgrounds;
+    assert_eq!(marked(5).len(), 1);
+    assert_eq!(marked(5)[0].0, 0..2, "the two tabs");
+    assert!(marked(4).is_empty());
+}
+
 /// With Rainbow Indents off (the default), the ordinary guides stay and no
 /// bracket is recoloured.
 #[test]

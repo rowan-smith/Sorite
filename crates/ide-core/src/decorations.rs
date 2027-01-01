@@ -185,6 +185,10 @@ pub const MAX_CACHES: usize = 128;
 pub const MAX_SCANNED_LINE_CHARS: usize = 65_536;
 
 /// The text a computed scan reads, with what the context needs.
+/// What a pointer on mixed indentation is told.
+const MIXED_INDENTATION: &str =
+    "Tabs and spaces are mixed here: how deep this line stands depends on the tab size";
+
 pub(crate) struct ScanInput<'a> {
     pub(crate) document: &'a Document,
     pub(crate) revision: u64,
@@ -192,6 +196,8 @@ pub(crate) struct ScanInput<'a> {
     pub(crate) tab_size: u32,
     /// The primary caret's line, for the active guide run.
     pub(crate) caret_line: Option<usize>,
+    /// The block the syntax tree knows around that line.
+    pub(crate) block: Option<&'a ide_languages::Block>,
 }
 
 /// The settings of one extension, as a provider reads them.
@@ -524,7 +530,10 @@ impl Decorations {
             };
             found.retain(|d| d.range.end <= stop);
             if let Some(caret) = caret {
-                mark_active_run(input.document, caret, &mut found);
+                match input.block {
+                    Some(block) => mark_block(input.document, block, &mut found),
+                    None => mark_active_run(input.document, caret, &mut found),
+                }
             }
             let window = input
                 .document
@@ -542,7 +551,8 @@ impl Decorations {
                         layer: DecorationLayer::Extension,
                         range: d.range,
                         kind: DecorationKind::Computed(d.kind),
-                        tooltip: None,
+                        tooltip: (d.kind == ComputedKind::MixedIndentation)
+                            .then(|| MIXED_INDENTATION.into()),
                     }),
             );
         }
@@ -809,6 +819,18 @@ pub(crate) fn preview(
     out
 }
 
+/// Mark the guides of `block` as active: its own column on its lines.
+fn mark_block(document: &Document, block: &ide_languages::Block, found: &mut [ComputedDecoration]) {
+    for d in found {
+        if let ComputedKind::Guide { column, active, .. } = &mut d.kind
+            && *column == block.column
+            && block.lines.contains(&document.char_to_line(d.range.start))
+        {
+            *active = true;
+        }
+    }
+}
+
 /// Mark the innermost guide run through `caret`'s line as active: the
 /// guides at that line's deepest column on the contiguous lines around it
 /// that have a guide at the same column. Only the scanned lines are
@@ -855,10 +877,6 @@ fn mark_active_run(document: &Document, caret: usize, found: &mut [ComputedDecor
     }
 }
 
-/// Diagnostics for visible lines as underlines; unnecessary ones (and
-/// the document's inactive regions) as faded text. A hint tagged
-/// unnecessary (rust-analyzer's inactive code) is only faded, as editors
-/// conventionally draw it.
 /// Text for one line of the editor: without control characters and without
 /// the marks that reorder text, cut to [`MAX_NOTE_CHARS`].
 fn plain(text: &str) -> String {
@@ -911,6 +929,10 @@ pub(crate) fn problems_on<'a>(
     found
 }
 
+/// Diagnostics for visible lines as underlines; unnecessary ones (and
+/// the document's inactive regions) as faded text. A hint tagged
+/// unnecessary (rust-analyzer's inactive code) is only faded, as editors
+/// conventionally draw it.
 pub(crate) fn diagnostic_decorations(
     document: &Document,
     diagnostics: &[DocumentDiagnostic],

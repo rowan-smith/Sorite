@@ -274,7 +274,14 @@ impl Laid {
         if self.text.is_empty() || a >= b {
             return;
         }
-        self.disp_rects(self.to_disp(a), self.to_disp_end(b), &mut f);
+        // A tab that ends the range takes its whole width.
+        let tab: usize = self
+            .ins
+            .iter()
+            .filter(|i| i.at == b && i.pad)
+            .map(|i| i.len)
+            .sum();
+        self.disp_rects(self.to_disp(a), self.to_disp_end(b) + tab, &mut f);
     }
 
     fn disp_rects(&self, a: usize, b: usize, f: &mut impl FnMut(f32, f32, f32, f32)) {

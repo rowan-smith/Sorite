@@ -640,6 +640,43 @@ impl std::fmt::Debug for SyntaxTree {
     }
 }
 
+/// Most lines read on each side to find where a block ends.
+const MAX_BLOCK_LINES: usize = 5_000;
+
+/// A block of code and the guide that stands for it
+/// ([`SyntaxTree::block_around`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// The display column of the line that opens the block.
+    pub column: u32,
+    /// The lines inside it, without the line that opens it and, where it
+    /// stands at the same depth, the one that closes it.
+    pub lines: Range<usize>,
+}
+
+/// Whether the part of `node` at byte `at` is what closes it: a bracket, a
+/// word such as `end`, or an end tag.
+fn closes(node: &tree_sitter::Node, at: usize) -> bool {
+    node.child(node.child_count().saturating_sub(1))
+        .into_iter()
+        .chain(node.first_child_for_byte(at))
+        .any(|c| {
+            c.start_byte() == at
+                && (!c.is_named() || c.kind().contains("end_tag") || c.kind().contains("closing"))
+        })
+}
+
+/// The last line a node covers (a node that ends at the start of a line
+/// ends on the line before).
+fn last_line_of(node: &tree_sitter::Node) -> usize {
+    let end = node.end_position();
+    if end.column == 0 && end.row > node.start_position().row {
+        end.row - 1
+    } else {
+        end.row
+    }
+}
+
 fn point(position: ByteTextPosition) -> Point {
     Point {
         row: position.line,
@@ -812,6 +849,119 @@ impl SyntaxTree {
         out
     }
 
+    /// The block around `line` (from 0), for the guide that is drawn for it
+    /// (P4E-033). On the first line of a block and on the line that closes
+    /// one it is that block, elsewhere the innermost one around the line.
+    /// Parts at the same depth, as of `if` and `else`, are blocks of their
+    /// own. `None` without a tree and where the tree knows none.
+    pub fn block_around(&self, rope: &Rope, line: usize, tab_size: u32) -> Option<Block> {
+        let root = self.tree.as_ref()?.root_node();
+        if line >= rope.len_lines() {
+            return None;
+        }
+        let indent = |line: usize| {
+            let text = rope.get_line(line)?;
+            ide_text::indentation(text.chars(), tab_size)
+        };
+        // The smallest node at a character, and those around it up to the
+        // whole file, which is not a block.
+        let around = |byte: usize| {
+            let node = root.descendant_for_byte_range(byte, byte + 1);
+            std::iter::successors(node, tree_sitter::Node::parent)
+                .filter(|n| n.parent().is_some())
+                .take(crate::syntax_service::MAX_ENCLOSING)
+        };
+        // Where a line's text starts and the node there, for a line of code:
+        // not a blank one, a comment, a directive or the middle of a text.
+        let code = |line: usize| {
+            let (column, chars) = indent(line)?;
+            let start = rope.line_to_byte(line) + chars;
+            let node = root.descendant_for_byte_range(start, start + 1)?;
+            // The text between two tags begins before its first line.
+            let skipped = node.start_position().row < line && node.kind() != "jsx_text"
+                || node.parent().is_some_and(|text| {
+                    // The quotes that close a text, or an escape in it.
+                    text.kind().contains("string") && text.start_position().row < line
+                })
+                || std::iter::successors(Some(node), tree_sitter::Node::parent)
+                    .take_while(|n| n.start_byte() == start)
+                    .any(|n| {
+                        let kind = n.kind();
+                        kind.contains("comment")
+                            || kind.starts_with(['#'])
+                            || kind.starts_with("preproc")
+                    });
+            (!skipped).then_some(column)
+        };
+        // Whether the code after a block's first line is deeper than it.
+        let opens = |first: usize, last: usize, column: u32| {
+            (first + 1..=last.min(first + MAX_BLOCK_LINES))
+                .find_map(code)
+                .is_some_and(|c| c > column)
+        };
+        let block = |first: usize, last: usize, column: u32| {
+            let at = line.clamp(first + 1, last);
+            // Cut at the nearest code at the block's own depth.
+            let above = (first + 1..at)
+                .rev()
+                .take(MAX_BLOCK_LINES)
+                .find(|l| code(*l) == Some(column));
+            let below = (at..=last)
+                .take(MAX_BLOCK_LINES)
+                .find(|l| code(*l) == Some(column));
+            Block {
+                column,
+                lines: above.map_or(first + 1, |l| l + 1)..below.unwrap_or(last + 1),
+            }
+        };
+        let own = indent(line);
+        let start = rope.line_to_byte(line) + own.map_or(0, |(_, chars)| chars);
+        if let Some(column) = code(line) {
+            let text = rope.line(line);
+            let blanks = text
+                .bytes_at(text.len_bytes())
+                .reversed()
+                .take_while(u8::is_ascii_whitespace)
+                .count();
+            let end = rope.line_to_byte(line) + text.len_bytes() - blanks;
+            let opened = around(end.saturating_sub(1))
+                .chain(around(start))
+                .filter(|n| n.start_position().row == line)
+                .map(|n| last_line_of(&n))
+                .find(|last| *last > line && opens(line, *last, column));
+            if let Some(last) = opened {
+                return Some(block(line, last, column));
+            }
+        }
+        // A comment, a directive and text in quotes may stand anywhere:
+        // like a blank line, they are where the code around them is.
+        let own = code(line);
+        for node in around(start) {
+            let (first, last) = (node.start_position().row, last_line_of(&node));
+            if first >= line || last < line {
+                continue;
+            }
+            let Some(column) = code(first) else {
+                continue;
+            };
+            let inside = match own {
+                Some(own) => {
+                    own > column || (own == column && last == line && closes(&node, start))
+                }
+                // A list of statements is no block of its first one.
+                None => !node.child(0).is_some_and(|c| {
+                    c.start_byte() == node.start_byte()
+                        && last_line_of(&c) > first
+                        && last_line_of(&c) < line
+                }),
+            };
+            if inside && opens(first, last, column) {
+                return Some(block(first, last, column));
+            }
+        }
+        None
+    }
+
     /// Folds the syntax tree knows that indentation does not (P4-023):
     /// runs of comments, runs of imports, and `region` / `endregion`
     /// marker pairs, each spanning at least two lines, in document order.
@@ -822,16 +972,6 @@ impl SyntaxTree {
         let mut out = SyntaxFolds::default();
         let Some(tree) = &self.tree else {
             return out;
-        };
-        // The last line a node covers (a node ending at a line start ends
-        // on the line before).
-        let last_line_of = |node: &tree_sitter::Node| {
-            let end = node.end_position();
-            if end.column == 0 && end.row > node.start_position().row {
-                end.row - 1
-            } else {
-                end.row
-            }
         };
         let mut markers: Vec<(usize, bool)> = Vec::new();
         let mut stack = vec![tree.root_node()];
@@ -2024,6 +2164,101 @@ fn b() {}
             first[0].class,
             HighlightClass::Keyword,
             "reparse sees `struct`"
+        );
+    }
+
+    /// The lines of the block around each line, and its column.
+    fn blocks(grammar: GrammarId, text: &str) -> Vec<String> {
+        let doc = Document::from_text(text);
+        let mut tree = SyntaxTree::new(grammar).unwrap();
+        assert!(tree.parse(doc.rope()));
+        (0..text.lines().count())
+            .map(|line| {
+                tree.block_around(doc.rope(), line, 4)
+                    .map_or("-".into(), |b| {
+                        format!("{}:{}-{}", b.column, b.lines.start, b.lines.end - 1)
+                    })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_line_is_in_the_block_it_opens_closes_or_stands_in() {
+        let text = "\
+fn a(
+    x: u8,
+) -> u8 {
+    let t = \"
+one
+    two
+\";
+
+    if x > 1 {
+        b();
+// note
+
+        c();
+    } else {
+        d();
+    }
+    x
+}
+
+fn e() {}
+";
+        assert_eq!(
+            blocks(GrammarId::Rust, text),
+            [
+                // The parameters, from the line that opens them.
+                "0:1-1", "0:1-1", // The body, over the text that stands at the margin.
+                "0:3-16", "0:3-16", "0:3-16", "0:3-16", "0:3-16", "0:3-16",
+                // `if` and `else` apart; a comment at the margin ends neither.
+                "4:9-12", "4:9-12", "4:9-12", "4:9-12", "4:9-12", "4:14-14", "4:14-14", "4:14-14",
+                "0:3-16", "0:3-16", "-", "-",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_directive_and_a_closing_tag() {
+        let c = "void f(void) {\n    if (x) {\n#ifdef A\n        a();\n#endif\n    }\n}\n";
+        assert_eq!(
+            blocks(GrammarId::C, c),
+            [
+                "0:1-5", "4:2-4", "4:2-4", "4:2-4", "4:2-4", "4:2-4", "0:1-5"
+            ]
+        );
+        let tags = "const a = <ul>\n\t<li>\n\t\tone\n\t</li>\n\t<li>two</li>\n</ul>;\n";
+        assert_eq!(
+            blocks(GrammarId::Tsx, tags),
+            ["0:1-4", "4:2-2", "4:2-2", "4:2-2", "0:1-4", "0:1-4"]
+        );
+    }
+
+    #[test]
+    fn blocks_of_a_language_without_braces() {
+        let text = "\
+class A:
+    def f(self):
+        if self:
+            return 1
+
+        elif other:
+            pass
+        else:
+            return 2
+
+    x = 1
+
+
+y = 2
+";
+        assert_eq!(
+            blocks(GrammarId::Python, text),
+            [
+                "0:1-10", "4:2-8", "8:3-4", "8:3-4", "8:3-4", "8:6-6", "8:6-6", "8:8-8", "8:8-8",
+                "0:1-10", "0:1-10", "-", "-", "-",
+            ]
         );
     }
 

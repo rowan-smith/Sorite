@@ -108,6 +108,10 @@ pub(crate) struct SyntaxState {
     /// revision, once asked for (P4-023), and the revision last asked.
     pub folds: Option<ide_languages::FoldsAnswer>,
     pub folds_asked: Option<u64>,
+    /// The block around the caret's line as the tree last knew it, with how
+    /// many lines the text had then, and what was last asked (P4E-033).
+    pub block: Option<(ide_languages::BlockAnswer, usize)>,
+    pub block_asked: Option<ide_languages::BlockQuestion>,
 }
 
 /// Edits kept for mapping stale highlights.
@@ -126,6 +130,8 @@ impl SyntaxState {
             parse_time: None,
             folds: None,
             folds_asked: None,
+            block: None,
+            block_asked: None,
         }
     }
 

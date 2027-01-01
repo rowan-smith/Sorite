@@ -349,3 +349,146 @@ fn the_legacy_setting_initialises_enablement_once_and_never_overrides() {
     );
     assert!(enabled(&restart(&f), BRACKETS));
 }
+
+/// Ask for the caret's block and poll until the answer for it came.
+fn caret_block(ide: &mut Ide, doc: DocumentId, line: usize) -> Vec<String> {
+    let at = ide.document(doc).unwrap().text.line_to_char(line);
+    ide.set_selection(doc, Selection::caret(at));
+    ide.request_caret_block(doc);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    while !ide.caret_block_is_current(doc) {
+        assert!(Instant::now() < deadline, "no answer for line {line}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        ide.poll(Instant::now());
+    }
+    guides(ide, doc)
+        .into_iter()
+        .filter(|g| g.ends_with('*'))
+        .collect()
+}
+
+#[test]
+fn the_active_guide_is_the_block_the_parser_knows() {
+    let f = fixture("enabled_extensions = [\"sorite.rainbow-indents\"]\n");
+    let text = "fn a() {\n    let t = \"\nmargin\n\";\n    if t {\n        b();\n    } else {\n        c();\n    }\n}\n";
+    fs::write(f.work.join("main.rs"), text).unwrap();
+    let mut ide = ide(&f);
+    let doc = open(&mut ide, &f);
+    let active = |ide: &mut Ide, on: bool| {
+        ide.set_extension_setting(
+            INDENTS,
+            "active_scope",
+            SettingLayer::User,
+            SettingData::Bool(on),
+        )
+        .unwrap();
+    };
+    // Off: nothing is asked.
+    ide.request_caret_block(doc);
+    assert!(!ide.caret_block_is_current(doc));
+    active(&mut ide, true);
+
+    // The whole body, over the text that stands at the margin.
+    let body = ["1:0:1*", "4:0:1*", "5:0:1*", "6:0:1*", "7:0:1*", "8:0:1*"];
+    for line in [0, 1, 2, 3, 9] {
+        assert_eq!(caret_block(&mut ide, doc, line), body, "line {line}");
+    }
+    // The line that opens a block and the one that closes it are in it.
+    assert_eq!(caret_block(&mut ide, doc, 4), ["5:4:2*"]);
+    assert_eq!(caret_block(&mut ide, doc, 5), ["5:4:2*"]);
+    for line in [6, 7, 8] {
+        assert_eq!(caret_block(&mut ide, doc, line), ["7:4:2*"], "line {line}");
+    }
+
+    // While the text is ahead of the parser the last block stays; once a
+    // line came, the indentation answers until the parser does.
+    ide.edit(doc, EditCommand::Insert(" ".into()));
+    let now: Vec<_> = guides(&ide, doc);
+    assert!(now.contains(&"7:4:2*".to_owned()), "{now:?}");
+    ide.edit(doc, EditCommand::Insert("\n".into()));
+    assert!(!ide.caret_block_is_current(doc));
+    assert_eq!(caret_block(&mut ide, doc, 5), ["5:4:2*"]);
+
+    // Turned off, no guide is active.
+    active(&mut ide, false);
+    assert!(guides(&ide, doc).iter().all(|g| !g.ends_with('*')));
+}
+
+#[test]
+fn mixed_indentation_is_marked_when_asked_for() {
+    let f = fixture("enabled_extensions = [\"sorite.rainbow-indents\"]\n");
+    let mut ide = ide(&f);
+    let doc = open(&mut ide, &f);
+    let marked = |ide: &Ide| {
+        let text = &ide.document(doc).unwrap().text;
+        ide.decorations(doc, 0..10)
+            .into_iter()
+            .filter(|d| d.kind == DecorationKind::Computed(ComputedKind::MixedIndentation))
+            .map(|d| {
+                assert!(d.tooltip.as_ref().unwrap().contains("tab size"));
+                (
+                    text.char_to_line(d.range.start),
+                    text.slice_to_string(d.range),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(marked(&ide).is_empty(), "off by default");
+    ide.set_extension_setting(
+        INDENTS,
+        "mixed",
+        SettingLayer::User,
+        SettingData::Bool(true),
+    )
+    .unwrap();
+    // Two tabs in a block whose lines are indented with spaces.
+    assert_eq!(marked(&ide), [(3, "\t\t".to_owned())]);
+}
+
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_guides_cost() {
+    let block = "fn a() {\n    let t = \"(\";\n    if t {\n        b(); // c\n    }\n}\n";
+    for (name, file) in [("indentation alone", "a.txt"), ("with the lexer", "a.rs")] {
+        let f = fixture(
+            "enabled_extensions = [\"sorite.rainbow-indents\"]\n[extensions.\"sorite.rainbow-indents\".settings]\nactive_scope = true\nmixed = true\n",
+        );
+        fs::write(f.work.join(file), block.repeat(8_334)).unwrap();
+        let mut ide = ide(&f);
+        let doc = ide.open_file(&f.work.join(file)).unwrap();
+        ide.wait_for_syntax(std::time::Duration::from_secs(30));
+        for (place, first) in [("top", 0), ("middle", 25_002)] {
+            let count = |ide: &Ide| ide.decorations(doc, first..first + 60).len();
+            let t = Instant::now();
+            while count(&ide) < 50 {
+                ide.poll(Instant::now());
+                assert!(t.elapsed().as_secs() < 30, "{name} {place}");
+            }
+            let there = t.elapsed().as_secs_f64() * 1e3;
+            let mut ms: Vec<(f64, f64)> = (0..50)
+                .map(|n| {
+                    let line = first + n;
+                    let at = ide.document(doc).unwrap().text.line_to_char(line);
+                    ide.set_selection(doc, Selection::caret(at));
+                    ide.edit(doc, EditCommand::Insert(" ".into()));
+                    let t = Instant::now();
+                    assert!(count(&ide) >= 50);
+                    let drawn = t.elapsed().as_secs_f64() * 1e3;
+                    ide.request_caret_block(doc);
+                    while file == "a.rs" && !ide.caret_block_is_current(doc) {
+                        ide.poll(Instant::now());
+                    }
+                    (drawn, t.elapsed().as_secs_f64() * 1e3)
+                })
+                .collect();
+            ms.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let drawn = ms[25].0;
+            ms.sort_by(|a, b| a.1.total_cmp(&b.1));
+            println!(
+                "{name}, {place}: there after {there:.1} ms; an edit and a screen {drawn:.2} ms; the block after the edit {:.1} ms",
+                ms[25].1
+            );
+        }
+    }
+}

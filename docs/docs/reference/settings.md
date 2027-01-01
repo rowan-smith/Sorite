@@ -948,6 +948,17 @@ The six colours, outermost first. Defaults come from the theme.
 - **Scopes:** user
 - **Note:** from the extension `sorite.rainbow-indents`, which is off by default
 
+### Mark mixed tabs and spaces
+
+`extensions."sorite.rainbow-indents".mixed`
+
+Mark blanks at the start of a line whose depth depends on the tab size: a tab after spaces, or tabs inside a block indented with spaces.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user
+- **Note:** from the extension `sorite.rainbow-indents`, which is off by default
+
 ### Band opacity
 
 `extensions."sorite.rainbow-indents".opacity`

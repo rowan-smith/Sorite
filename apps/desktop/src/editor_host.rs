@@ -889,6 +889,12 @@ impl Source for AppSource<'_> {
                     }
                 }
                 DecorationKind::Computed(ComputedKind::Guide { .. }) => {}
+                DecorationKind::Computed(ComputedKind::MixedIndentation) => {
+                    if bytes.start < bytes.end {
+                        let fill = tint(rgba(theme.warning), 0.25); // not a size: a tint
+                        out.backgrounds.push((bytes.clone(), fill));
+                    }
+                }
                 // What a number means: after it, as an inlay hint is drawn.
                 DecorationKind::Computed(ComputedKind::Explained { meaning, value }) => {
                     if bytes.end <= range.end
@@ -1454,6 +1460,7 @@ pub fn show(
     if main {
         let now = Instant::now();
         state.folding.update(ide, id, now);
+        ide.request_caret_block(id);
         // Ask the server for folding ranges at the end of a typing pause.
         if let Some(at) = state.folding.next_update() {
             ctx.request_repaint_after(at.saturating_duration_since(now));

@@ -141,6 +141,9 @@ pub enum ComputedKind {
         character: char,
         concern: crate::characters::Concern,
     },
+    /// The blanks a line begins with mix tabs and spaces so that how deep it
+    /// stands depends on the tab size.
+    MixedIndentation,
     /// An indentation guide segment on the range's line.
     Guide {
         /// Display column of the guide (tabs expanded).

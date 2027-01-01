@@ -3667,6 +3667,52 @@ fn rainbow(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/rainbow", theme);
 }
 
+/// Rainbow Indents with the block around the caret and mixed blanks: a
+/// function whose text stands at the margin, with the caret on its first line.
+fn indents(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.rainbow-indents\"]\n\
+         [extensions.\"sorite.rainbow-indents\".settings]\nactive_scope = true\nmixed = true\n"
+    ));
+    std::fs::write(
+        ws.path("src/receipt.rs"),
+        "\
+//! Receipts as plain text.
+
+pub struct Line {
+    pub name: String,
+    pub cents: u32,
+}
+
+/// The receipt for `lines`, with the shop's greeting above them.
+pub fn receipt(lines: &[Line]) -> String {
+    let mut text = String::from(
+        \"
+THE CORNER SHOP
+---------------
+\",
+    );
+    for line in lines {
+        if line.cents > 0 {
+            text.push_str(&line.name);
+\t\t\ttext.push('\\n');
+        } else {
+            text.push_str(\"(free)\\n\");
+        }
+    }
+    text
+}
+",
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/receipt.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 9, "pub fn");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/indents", theme);
+}
+
 /// Error Lens: what rust-analyzer says about a function being written, at
 /// the end of each line.
 fn error_lens(theme: &str) {
@@ -5407,6 +5453,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
+    ("guides/editor-appearance/indents", indents, BOTH),
     ("guides/editor-appearance/error-lens", error_lens, BOTH),
     (
         "guides/editor-appearance/error-lens-fix",

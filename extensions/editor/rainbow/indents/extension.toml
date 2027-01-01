@@ -69,3 +69,11 @@ group = "guides"
 order = 3
 visible_when = { setting = "style", equals = "band" }
 value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }
+
+[[contributes.settings]]
+id = "mixed"
+title = "Mark mixed tabs and spaces"
+description = "Mark blanks at the start of a line whose depth depends on the tab size: a tab after spaces, or tabs inside a block indented with spaces."
+group = "guides"
+order = 4
+value = { bool = { default = false } }

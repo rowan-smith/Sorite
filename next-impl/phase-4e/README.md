@@ -127,7 +127,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 032: Sorite Icon Preview, `sorite.icon-preview` (`032-icon-preview.md`; P2; depends: P4E-001; P4-023; ADR 0073; NF-021; optional P4E-037)
-- 033: Sorite Indent Guides, extends `sorite.rainbow-indents` (`033-indent-guides.md`; P2; depends: P4E-001; ADR 0073; EM-005B/016; P4-023)
 - 034: Sorite Git Lens, `sorite.git-lens` (`034-git-lens.md`; P2; depends: P4E-001; EM-009; P4-032; P4-023; ADR 0073)
 - 035: Sorite TODO Explorer, extends `sorite.todo-highlights` (`035-todo-explorer.md`; P2; depends: P4E-001; P4-004–006/023; ADR 0073; EM-016)
 - 036: Sorite Bookmarks Plus, `sorite.bookmarks-plus` (`036-bookmarks-plus.md`; P2; depends: P4E-001; P4-010/023/032; existing bookmark and session state if delivered)
@@ -186,7 +185,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 Numbers record the order ideas arrived. **The execution order is the one of P4E-001** (/docs/docs/roadmap/phase-4e-validation.md#p4e-001-order, with what each package needs and which shared addition it builds first):
 
 1. Foundations: 072
-2. Small editor tools, after one shared addition to decorations: 033, 035, 034, 041, 032
+2. Small editor tools, after one shared addition to decorations: 035, 034, 041, 032
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037, 038
 4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010

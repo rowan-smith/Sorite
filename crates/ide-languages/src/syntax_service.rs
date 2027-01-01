@@ -114,6 +114,21 @@ pub struct Enclosing {
     pub chains: Vec<Vec<Range<usize>>>,
 }
 
+/// The block around a line of one revision ([`SyntaxService::request_block`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockAnswer {
+    pub asked: BlockQuestion,
+    pub block: Option<crate::syntax::Block>,
+}
+
+/// What [`SyntaxService::request_block`] is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockQuestion {
+    pub revision: u64,
+    pub line: usize,
+    pub tab_size: u32,
+}
+
 /// The syntax folds of one revision ([`SyntaxService::request_folds`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldsAnswer {
@@ -155,6 +170,8 @@ struct Mailbox {
     enclosing: Option<(u64, Vec<Range<usize>>)>,
     /// Revision whose folds were asked for, until answered.
     folds: Option<u64>,
+    /// The line whose block was asked for, until answered.
+    block: Option<BlockQuestion>,
 }
 
 #[derive(Default)]
@@ -163,6 +180,7 @@ struct State {
     results: HashMap<SyntaxDoc, SyntaxUpdate>,
     enclosing: HashMap<SyntaxDoc, Enclosing>,
     folds: HashMap<SyntaxDoc, FoldsAnswer>,
+    blocks: HashMap<SyntaxDoc, BlockAnswer>,
     /// Languages coloured by a lexer inside other languages.
     lexical: Arc<Vec<LexicalLanguage>>,
     shutdown: bool,
@@ -303,6 +321,7 @@ impl SyntaxService {
                 literals: None,
                 enclosing: None,
                 folds: None,
+                block: None,
             },
         );
         drop(state);
@@ -422,6 +441,26 @@ impl SyntaxService {
         self.shared.work.notify_one();
     }
 
+    /// Ask for the block around a line ([`crate::SyntaxTree::block_around`]),
+    /// answered after the next parse of that revision through
+    /// [`Self::take_blocks`]; a newer revision drops the question and a
+    /// newer question replaces an unanswered one.
+    pub fn request_block(&self, doc: SyntaxDoc, question: BlockQuestion) {
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        mailbox.block = Some(question);
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Take the answers to [`Self::request_block`].
+    pub fn take_blocks(&self) -> Vec<(SyntaxDoc, BlockAnswer)> {
+        lock(&self.shared).blocks.drain().collect()
+    }
+
     /// Take the answers to [`Self::request_folds`].
     pub fn take_folds(&self) -> Vec<(SyntaxDoc, FoldsAnswer)> {
         lock(&self.shared).folds.drain().collect()
@@ -438,6 +477,7 @@ impl SyntaxService {
         state.results.remove(&doc);
         state.enclosing.remove(&doc);
         state.folds.remove(&doc);
+        state.blocks.remove(&doc);
         if let Some(mailbox) = state.docs.get_mut(&doc) {
             mailbox.closed = true;
             mailbox.dirty = true;
@@ -520,6 +560,7 @@ struct Job {
     lexical: Arc<Vec<LexicalLanguage>>,
     enclosing: Option<(u64, Vec<Range<usize>>)>,
     folds: Option<u64>,
+    block: Option<BlockQuestion>,
 }
 
 struct WorkerDoc {
@@ -587,6 +628,7 @@ fn take_job(state: &mut State) -> Option<Job> {
         lexical,
         enclosing: mailbox.enclosing.take(),
         folds: mailbox.folds.take(),
+        block: mailbox.block.take(),
     };
     mailbox.edits_from = mailbox.revision;
     if job.closed {
@@ -632,6 +674,15 @@ fn worker_loop(shared: &Shared) {
             (revision == entry.revision && !entry.tree.is_stale()).then(|| FoldsAnswer {
                 revision,
                 folds: entry.tree.folds(&job.snapshot),
+            })
+        });
+        let block = job.block.and_then(|asked| {
+            let entry = trees.get(&job.doc)?;
+            (asked.revision == entry.revision && !entry.tree.is_stale()).then(|| BlockAnswer {
+                asked,
+                block: entry
+                    .tree
+                    .block_around(&job.snapshot, asked.line, asked.tab_size),
             })
         });
         round += 1;
@@ -693,7 +744,21 @@ fn worker_loop(shared: &Shared) {
         {
             mailbox.folds = Some(asked);
         }
-        let answered = state.enclosing.contains_key(&job.doc) || state.folds.contains_key(&job.doc);
+        if let Some(answer) = block
+            && current
+        {
+            state.blocks.insert(job.doc, answer);
+        } else if let Some(asked) = job.block
+            && current
+            && update.is_none()
+            && let Some(mailbox) = state.docs.get_mut(&job.doc)
+            && mailbox.block.is_none()
+        {
+            mailbox.block = Some(asked);
+        }
+        let answered = state.enclosing.contains_key(&job.doc)
+            || state.folds.contains_key(&job.doc)
+            || state.blocks.contains_key(&job.doc);
         if let Some(update) = update
             && current
         {

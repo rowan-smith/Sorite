@@ -462,6 +462,10 @@ So a screen full of hints costs 0.4 to 0.7 ms a frame. In a file of 50,000 lines
 
 Question, for the Unicode Inspector that comes next: where does Sorite already decide which characters are invisible or change the direction of text? Six calls, 1.5 s, 8 KiB. Five crates do, each with a list of its own, and the lists differ. The next package therefore starts with one shared list. Two limits showed. Looking for the characters needs their codes, because the lists have no common name. And the symbol index was still being built 1.5 s after the folder was opened; it said so instead of answering "nothing". No language server was started.
 
+### CI {#p4e-040-ci}
+
+Extended run [53126405633](https://github.com/rowan-smith/Sorite/actions/runs/53126405633) on `d2f05824`: every job that ran passed, on Linux, Windows and macOS. The jobs started only by hand did not run.
+
 ### Question for the owner {#p4e-040-owner}
 
 On or off from the start: the package proposed no default for it. The answer for [Error Lens](#p4e-048-owner) can count for this one too.
@@ -537,3 +541,52 @@ On or off from the start. The package proposed on, and here that is the recommen
 - **Write as** is right inside a text in quotes only; the inspector does not check where the character stands.
 - A screen reader does not read the marks in the text. Inspect Characters has names for everything.
 - The frozen WebView shows no marks.
+
+## P4E-033: Indent Guides {#p4e-033}
+
+2027-01-01. Done. It extends Rainbow Indents and keeps its name, id, settings and default (off).
+
+### In short {#p4e-033-summary}
+
+- **The active guide is the block the parser sees**, also on the line that opens it or closes it. [Guide](../guides/editor-appearance.md#rainbow-indents).
+- **Text in quotes, comments and directives no longer disturb the guides.** Before, one line of text at the margin ended every guide around it.
+- **Mixed tabs and spaces can be marked**, where the depth of a line depends on the tab size. Off by default.
+- **No second engine, no process, no new dependency** ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#block)).
+- **A defect found on the way:** whatever is drawn behind text, the selection too, was too short when it ended with a tab. It was seen in a screenshot for the guide and is corrected.
+
+### What was asked and what shows it {#p4e-033-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Guides from the parser, `if` and `else` apart | `a_line_is_in_the_block_it_opens_closes_or_stands_in` (Rust), `blocks_of_a_language_without_braces` (Python), `a_directive_and_a_closing_tag` (C, TSX) |
+| Indentation where the parser has no answer | `guides_use_visual_columns_and_the_active_run_follows_the_caret`, `the_active_guide_is_the_block_the_parser_knows` |
+| Text, comments, directives | `text_and_comments_disturb_no_guide` |
+| Mixed and ambiguous indentation | `blanks_that_depend_on_the_tab_size_are_marked`, `mixed_indentation_is_marked_when_asked_for` |
+| Text the lexer cannot follow | `a_lexer_that_gives_up_leaves_the_indentation` |
+| Old settings and behaviour unchanged, dead while off | the tests of EM-005B, unchanged |
+| The real window | `the_active_guide_is_the_parsers_block_and_mixed_blanks_are_marked`, and the older `rainbow` tests |
+| The tab at the end of a range | `a_range_that_ends_with_a_tab_is_as_wide_as_the_tab`, which fails without the correction |
+
+### Cost {#p4e-033-cost}
+
+Optimised build, Linux, one machine, a file of 50,000 lines with the active scope and the marks on (`what_guides_cost`). "Indentation alone" is the same text in a file whose language has no lexer, as it was for every file before:
+
+| | Indentation alone | With the lexer |
+|---|---|---|
+| An edit and the 60 lines of the screen, top | 0.06 ms | 0.09 ms |
+| The same in the middle | 0.16 ms | 0.24 ms |
+| First guides after a jump to the middle | 15 ms | 22 ms |
+
+After an edit the parser's block arrives in 28 ms. That is nearly all the parser reading the edit, which it does for the syntax colours anyway, and it happens beside the window's own thread. Off, as it is at first, nothing of this runs. No process is started, on or off.
+
+### Sorite's own CLI, session 56 {#p4e-033-cli}
+
+Question, for the TODO Explorer that comes next: what does Sorite already have for it, and where? Ten calls, 0.6 s, 5 KiB. TODO Highlights is a manifest with one pattern and one command, and no code. So it marks the word in text and names as well as in comments, and its command inserts `//` in every language, Python too. Both are for the next package to correct. What showed as limits: the symbol index was still being built and said so, so two of four questions about names had no answer; and one file over 256 KiB was left out of a search, which the answer said without naming it. No language server was started.
+
+### Limits {#p4e-033-limits}
+
+- Languages without a grammar in Sorite have the active scope from their indentation, as before.
+- The lexer reads the languages of Rainbow Brackets, without JSX. While a quote or comment is not closed yet, the lines after it count as its text, as in the colours.
+- A tab-indented line under one with tabs and aligning spaces is not marked, though its depth depends on the tab size too.
+- Two views of one file show the scope of the same caret, the file's. Folded lines have no guide.
+- The frozen WebView shows neither the guides nor the marks.

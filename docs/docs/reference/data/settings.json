@@ -800,6 +800,19 @@
     "type": "colourSequence"
   },
   {
+    "default": false,
+    "description": "Mark blanks at the start of a line whose depth depends on the tab size: a tab after spaces, or tabs inside a block indented with spaces.",
+    "extension": "sorite.rainbow-indents",
+    "extensionEnabledByDefault": false,
+    "group": "Guides",
+    "key": "extensions.\"sorite.rainbow-indents\".mixed",
+    "scopes": [
+      "user"
+    ],
+    "title": "Mark mixed tabs and spaces",
+    "type": "boolean"
+  },
+  {
     "default": 40,
     "description": "",
     "extension": "sorite.rainbow-indents",

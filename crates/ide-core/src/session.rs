@@ -2945,6 +2945,50 @@ impl Ide {
         self.syntax.request_folds(id.0, revision);
     }
 
+    /// Ask the syntax worker for the block around the caret's line, for the
+    /// guide drawn as active; later polls have it. Does nothing while no
+    /// extension marks one, the file has no grammar, or the same was asked.
+    pub fn request_caret_block(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let language = doc.language.as_str();
+        if !doc.syntax.as_ref().is_some_and(|s| s.failed.is_none())
+            || !self.decorations.follows_caret(language, &|extension, key| {
+                self.decoration_setting(extension, key, language)
+            })
+        {
+            return;
+        }
+        let input = self.scan_input(doc);
+        let question = ide_languages::BlockQuestion {
+            revision: input.revision,
+            line: input.caret_line.unwrap_or(0),
+            tab_size: input.tab_size,
+        };
+        if let Some(syntax) = self.documents.get_mut(&id).and_then(|d| d.syntax.as_mut())
+            && syntax.block_asked != Some(question)
+        {
+            syntax.block_asked = Some(question);
+            self.syntax.request_block(id.0, question);
+        }
+    }
+
+    /// Whether the parser's answer for where the caret stands has come
+    /// ([`Self::request_caret_block`]).
+    pub fn caret_block_is_current(&self, id: DocumentId) -> bool {
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        let input = self.scan_input(doc);
+        doc.syntax
+            .as_ref()
+            .and_then(|s| s.block.as_ref())
+            .is_some_and(|(b, _)| {
+                b.asked.revision == input.revision && Some(b.asked.line) == input.caret_line
+            })
+    }
+
     /// The syntax folds of the current revision, once answered.
     pub fn syntax_folds(&self, id: DocumentId) -> Option<&ide_languages::SyntaxFolds> {
         let d = self.documents.get(&id)?;
@@ -3024,6 +3068,14 @@ impl Ide {
                 doc.text
                     .char_to_line(doc.selection.head.min(doc.text.len_chars())),
             ),
+            // The last answer stands until the next, so that the guide does
+            // not jump while typing, but not once lines came or went.
+            block: doc
+                .syntax
+                .as_ref()
+                .and_then(|s| s.block.as_ref())
+                .filter(|(_, lines)| *lines == doc.text.len_lines())
+                .and_then(|(answer, _)| answer.block.as_ref()),
         }
     }
 
@@ -3734,6 +3786,22 @@ impl Ide {
         for (key, answer) in self.syntax.take_enclosing() {
             self.selection_syntax_answer(DocumentId(key), answer);
             changed = true;
+        }
+        for (key, answer) in self.syntax.take_blocks() {
+            let id = DocumentId(key);
+            if let Some(doc) = self.documents.get_mut(&id)
+                && doc.revision().0 == answer.asked.revision
+                && let Some(syntax) = doc.syntax.as_mut()
+            {
+                let moved = syntax.block.as_ref().map(|(b, _)| &b.block) != Some(&answer.block);
+                syntax.block = Some((answer, doc.text.len_lines()));
+                if moved {
+                    self.mark(crate::invalidations::Invalidation::Decorations {
+                        doc: Some(crate::invalidations::document(id)),
+                    });
+                    changed = true;
+                }
+            }
         }
         for (key, answer) in self.syntax.take_folds() {
             if let Some(syntax) = self

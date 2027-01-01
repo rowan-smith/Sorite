@@ -413,6 +413,30 @@ fn coloured_spans_draw_each_glyph_once() {
     assert_eq!(place(&coloured), place(&plain));
 }
 
+/// What is drawn behind a range that ends with a tab, such as a selection,
+/// reaches as far as the text after it (found in a screenshot of Rainbow
+/// Indents).
+#[test]
+fn a_range_that_ends_with_a_tab_is_as_wide_as_the_tab() {
+    let (src, mut sh, mut view) = setup("\t\tx\n        x");
+    view.set_size(600.0, 200.0);
+    let mut wide = |line: usize, end: usize| {
+        view.set_selections(vec![Sel {
+            anchor: Pos::new(line, 0),
+            head: Pos::new(line, end),
+            ..Sel::caret(Pos::new(line, 0))
+        }]);
+        let mut scene = Scene::default();
+        view.paint(&mut sh, &src, &mut scene);
+        let color = Colors::default().selection;
+        let drawn = scene.below.iter().filter(|r| r.color == color);
+        drawn.map(|r| r.w.round() as i32).collect::<Vec<_>>()
+    };
+    let spaces = wide(1, 8);
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(wide(0, 2), spaces);
+}
+
 #[test]
 fn assistive_technology_gets_document_text_around_inlays_and_tabs() {
     let (mut src, mut sh, mut view) = setup("\tlet x = 1;\nnext");

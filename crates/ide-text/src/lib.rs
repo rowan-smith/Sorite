@@ -25,6 +25,7 @@ mod document;
 mod editing;
 mod grapheme;
 mod history;
+mod indentation;
 mod movement;
 mod position;
 mod selection;
@@ -37,6 +38,7 @@ pub use document::{
 };
 pub use editing::{DETECT_INDENT_LINES, EditCommand, EditOptions, IndentUnit, detect_indent};
 pub use history::{EditGroupHint, MAX_UNDO_BYTES};
+pub use indentation::indentation;
 pub use movement::Movement;
 pub use position::{ByteTextPosition, TextPosition, Utf16Position};
 pub use ropey::Rope;

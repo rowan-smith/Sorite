@@ -1457,6 +1457,7 @@ fn preview_block(ui: &mut egui::Ui, ide: &ide_core::Ide, preview: &ext::Preview)
             ComputedKind::Error => Some(c.error),
             // Settings previews show an extension's own decorations.
             ComputedKind::Syntax(_)
+            | ComputedKind::MixedIndentation
             | ComputedKind::Swatch { .. }
             | ComputedKind::Explained { .. }
             | ComputedKind::Suspect { .. } => None,

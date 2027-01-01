@@ -37,12 +37,27 @@ Brackets are found with each language's comment and string rules, not the full p
 
 Indentation guides take the colour of their level. Guides follow the visual column, so spaces, tabs and mixed indentation line up; the tab size is the language's (`[language.<id>] tab_size`). A blank line shows the guides of the line above it.
 
+Text in quotes and comments that run over several lines may stand anywhere. In C, C++, C#, Java, JavaScript, TypeScript, JSON, Python and Rust they do not disturb the guides around them, and neither do `#if` and other directives at the margin. Elsewhere, and in files with JSX, indentation alone decides.
+
 | Setting | Default | Effect |
 |---|---|---|
 | Nesting colours | the theme's | six colours, outermost first |
 | Highlight the active scope | off | the guide of the block around the caret is drawn as active |
 | Guide style | line | `line` or `band`; per workspace and per language too |
 | Band opacity | 40 % | shown when the style is `band` |
+| Mark mixed tabs and spaces | off | the blanks at the start of a line are marked where its depth depends on the tab size |
+
+**The active scope** is the block that the parser sees around the caret. On the line that opens a block, or on the one that closes it, it is that block. `if` and `else` are blocks of their own. In a file without a grammar, and for the moment until the parser has read an edit, the indentation around the caret decides.
+
+**Mixed tabs and spaces** are marked in two cases: a tab after a space, and a line whose blanks are not those of the indented lines around it, such as tabs inside a block that is indented with spaces. Spaces after tabs, as used to align text, are not marked. Point at the mark to read what is wrong.
+
+<ThemedImage
+  alt="A Rust function whose text in quotes stands at the margin. The caret is on the function's first line, and the guide of the whole body is drawn stronger. Three tabs among lines indented with spaces are marked."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/indents-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/indents-dark.png'),
+  }}
+/>
 
 With Rainbow Indents off, the ordinary single-colour guides return if `[editor] indent_guides` is on.
 

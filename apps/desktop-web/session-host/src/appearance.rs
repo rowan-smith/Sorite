@@ -242,6 +242,7 @@ impl Owner {
                                 Some(hex(self.ide.theme().editor.syntax_color(class.into())))
                             }
                             ComputedKind::Guide { .. }
+                            | ComputedKind::MixedIndentation
                             | ComputedKind::Swatch { .. }
                             | ComputedKind::Explained { .. }
                             | ComputedKind::Suspect { .. } => None,

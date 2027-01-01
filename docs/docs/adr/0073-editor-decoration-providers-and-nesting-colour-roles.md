@@ -156,3 +156,13 @@ P4E-050 (Unicode Inspector) adds `ComputedKind::Suspect { character, concern }` 
 - **One list of hidden characters.** `characters` in the contracts crate says which characters are invisible and which reorder text. Five crates had lists of their own, and they differed; they ask this one now.
 - **Facts from Unicode, no new dependency.** Names, scripts, look-alikes and composed forms come from a table of 441 KiB in `ide-text`, made from Unicode's files by `tools/unicode/tables.py`. An answer reads it where it lies; nothing is unpacked.
 - **Never a letter only because it is not ASCII.** A look-alike is marked only in a word that also has ASCII letters, and only if every other letter of the word looks like one too.
+
+## The block around the caret (2027-01-01) {#block}
+
+P4E-033 extends Rainbow Indents. The provider, its id and its settings stay; no second guide engine is added.
+
+- **The host asks the parser for the active guide.** `SyntaxTree::block_around` names the block around a line: where it opens, which lines are in it, and the column of its guide. It runs on the syntax worker, only for a provider that marks the active scope, and only when the caret's line or the text changed. The frontend asks (`Ide::request_caret_block`), as it does for folds.
+- **Indentation remains the answer without a parser**: no grammar, no answer yet, or no block known. While the number of lines is the same, the last block stays until the next answer, so the guide does not jump with each key.
+- **Guides read text and comments with the shared lexer**, the one of Rainbow Brackets. Where it gives up, indentation alone goes on; the guides do not stop, as colours of brackets must, because a guide says where the text stands and not what belongs together.
+- **`ComputedKind::MixedIndentation`** is new in version 2: the blanks a line begins with, where their depth depends on the tab size. The host words the hint.
+- **The depth of the state** falls from 128 to 127 levels, for two bytes of its own.

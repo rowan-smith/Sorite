@@ -46,10 +46,10 @@ pub use language::{
 };
 pub use lexical::LexicalLanguage;
 pub use syntax::{
-    FoldKind, GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxFold,
+    Block, FoldKind, GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxFold,
     SyntaxFolds, SyntaxTree,
 };
 pub use syntax_service::{
-    Enclosing, FoldsAnswer, Highlights, LiteralsSpec, MAX_ENCLOSING, RegionSet, SyntaxDoc,
-    SyntaxLimits, SyntaxService, SyntaxUpdate,
+    BlockAnswer, BlockQuestion, Enclosing, FoldsAnswer, Highlights, LiteralsSpec, MAX_ENCLOSING,
+    RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
 };
