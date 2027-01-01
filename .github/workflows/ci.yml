@@ -1441,6 +1441,8 @@ jobs:
       - name: Failed once, processes of tasks and terminals (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
+          # Built first: a pass has to end in time, its build need not.
+          cargo test --locked -p ide-core --features testing --test resource_monitor --no-run
           python3 tools/ci/repeat.py --times 100 --minutes 15 --expect "5 passed" -- \
             cargo test --locked -q -p ide-core --features testing --test resource_monitor \
             | tee -a "$RUNNER_TEMP/repeated.txt"
