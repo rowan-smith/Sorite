@@ -174,4 +174,32 @@ None of these stops the work. Until an answer comes, what is proposed here is us
 
 ### The baseline {#p4e-001-baseline}
 
-Being measured; the figures follow with the end of this package.
+**One machine for all of it:** the VM of [P4H-001](./phase-4h-validation.md#p4h-001-conditions). What the product needs by itself is in the [acceptance of Phase 4H](./phase-4h-validation.md#p4h-017-compare), whose workloads and raw data every package compares with:
+
+| | Phase 4H, accepted |
+|---|---|
+| Memory, one small file, idle | 140 MiB |
+| Memory, folder open, idle | 147 MiB |
+| Memory, 50 files open | 178 MiB |
+| Start until usable, warm | 108 ms |
+| Interface work for a key, 100 KB file | 1.24 ms |
+| Turn an extension off | 1.8 ms |
+
+**Many inactive extensions together.** New: [`tools/perf/inactive_extensions.py`](https://github.com/rowan-smith/Sorite/blob/main/tools/perf/inactive_extensions.py). It installs made-up extensions with five commands, eight settings and a decoration each, all inactive, and starts the real program with one small file. Release build of `5d4b9f44`, five rounds in turns, middle values. Raw data: `data/phase-4e-001-inactive.json`.
+
+| Installed and inactive | 0 | 50 | 200 | For each one |
+|---|---|---|---|---|
+| Memory at rest, MiB | 160.2 | 162.1 | 164.9 | 25 to 40 KiB (limit B-4: 64) |
+| Start until usable, ms | 93.9 | 96.1 | 111.7 | 0.04 to 0.09 ms |
+| Processor time of the whole run, 12 s at rest, s | 0.37 | 0.37 | 0.36 | nothing seen |
+
+- **All 69 extensions of this phase, installed and inactive, would cost about 2 to 3 MiB and 3 to 6 ms at the start.** That is an estimate from these figures, for what they declare. Their code makes the program larger, and each package measures that.
+- The spread between rounds is up to 3.5 MiB and 5 ms, so the figures for 50 are rough.
+- The program had just been built; the system then counts its pages differently, so 160 MiB is not to be compared with the 140 above. Only the differences between the columns are.
+- The first attempt was wrong: the opened file lay beside the made-up extensions, so Sorite indexed them as well. The script keeps them apart now.
+
+**Others, from `sorite-perf` on the same build:** opening the first file of a language, and so turning its extension on, 0.3 ms; 100 times on and off again leaves the memory where it was (52.2 and 52.0 MiB); at rest 0.01 s of processor time in 10 s.
+
+### Limits {#p4e-001-limits}
+
+Linux on one virtual machine only. The needs of the packages were read from their text and will be read again when each begins. This package changed nothing that a person sees. Sorite's own CLI was not used for it; the next use is in P4E-072.

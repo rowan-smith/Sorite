@@ -2403,7 +2403,17 @@ For Phase 4E the owner set [rules for performance and architecture](./phase-4e.m
 
 `TerminalExit` keeps the signal's name and an error while waiting. Both had become "exit code 1", which no program had given. The terminal says "Exited (signal: Hangup)", its tab "(ended)", and a task run in a terminal no longer claims an exit code then. The frozen WebView still shows the code. Test: `a_signal_that_ends_the_program_is_named`.
 
-**A likely cause of the terminals that end at once on macOS, found by reading.** Sorite waits for the *end* of the shell, and when the wait answers it kills what is left of its group, then reads how it ended. On macOS that wait was seen to answer for a program that is only **stopped or continued** ([AG-012](./agentic-operation-validation.md)). Tasks knew that since December; terminals did not. Such an answer would make Sorite itself kill a healthy shell. That fits what was seen: code 1, an empty screen, "not killed by Sorite", and no failure when terminals were opened without this part. Tasks, terminals and supervised programs now share one wait that takes only a real end for an end (`a_stopped_program_goes_on`). **Whether it was the cause, CI's macOS has to show:** the results are added here, and the defect stays open until then.
+**A likely cause of the terminals that end at once on macOS, found by reading.** Sorite waits for the *end* of the shell, and when the wait answers it kills what is left of its group, then reads how it ended. On macOS that wait was seen to answer for a program that is only **stopped or continued** ([AG-012](./agentic-operation-validation.md)). Tasks knew that since December; terminals did not. Such an answer would make Sorite itself kill a healthy shell. That fits what was seen: code 1, an empty screen, "not killed by Sorite", and no failure when terminals were opened without this part. Tasks, terminals and supervised programs now share one wait that takes only a real end for an end (`a_stopped_program_goes_on`). **Whether it was the cause, CI's macOS has to show.**
+
+Measured on CI's macOS on 2027-01-01 ([53101269656](https://github.com/rowan-smith/Sorite/actions/runs/53101269656), `5d4b9f44`):
+
+| Question | Result |
+|---|---|
+| Does the wait for an end answer for a shell that was only stopped? | **Yes.** It said `stopped: true, exited: false` though only ends were asked for. The old code took that for an end |
+| Does that happen by itself when a terminal starts? | Not seen: 0 of 1,000 |
+| Repeats of the test that had failed | 100 of 100 passed |
+
+So the wrong answer and what Sorite did with it are certain. **That it caused the failures is likely, not proven.** With 5 failures in 300 before, 100 clean repeats happen by luck about one time in five. The defect stays open until about 300 have passed.
 
 #### The frozen WebView's check for kept documents {#p4h-017-webview}
 

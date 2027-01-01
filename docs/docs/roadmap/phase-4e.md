@@ -41,11 +41,33 @@ Set by the owner on 2027-01-01, when Phase 4H was [accepted](./phase-4h-validati
 
 **Limits:** no correctness is given up for less memory. No language gets an IDE architecture of its own, and no shared subsystem is built twice. The figures stay advisory; a regression is not carried on without the owner's acceptance.
 
+## Conventions for an extension {#conventions}
+
+Set by [P4E-001](./phase-4e-validation.md#p4e-001). `next-impl/phase-4e/README.md` holds the longer rules for the work itself.
+
+| Subject | Rule |
+|---|---|
+| Place | `extensions/<category>/<name>/`: `extension.toml`, a crate if data alone is not enough, fixtures and tests |
+| Id | `sorite.<name>`, and `sorite.<language>.<name>` for a framework of one language. It never changes afterwards. An extension that grows keeps its id |
+| Category | An existing one. A new one is proposed when three extensions would use it |
+| Crate | Depends on `ide-contracts` and `ide-language-api` only. A view with its own drawing is a built-in view of the desktop under the extension's id, its model in `ide-workbench` |
+| Activation | On first use. `onStartup` only for data that the first screen needs |
+| On at first | What shows local facts when asked. **Off** at first: what draws into the editor all the time, connects elsewhere, watches, or starts a tool. It is suggested for projects that fit |
+| Tools | Declared with their role, versions, systems, feature and permissions. Missing ones are explained, never installed without asking |
+| Answers about code | Asked from the host with the certainty and the scope that are needed. Labels such as approximate, partial and old are shown. No server, index or query of its own beside the shared ones |
+| AI | Nothing of an extension reaches a model except through the existing context sources and their consent |
+
+**Tests:** the manifest loads; every ability is checked against a known answer; turned off, nothing of it remains (`extension_disable`); the boundary tests; a workspace with several languages; an untrusted workspace; a file too large, damaged or cancelled midway; for meaning that a compiler decides, a comparison with the compiler on the shared fixtures.
+
+**Figures:** inactive, active and turned off again, alone and with all others (`tools/perf/inactive_extensions.py`), against the [baseline](./phase-4e-validation.md#p4e-001-baseline). With a language server, its whole process tree.
+
+**Documentation:** a page or section in the guides with real screenshots, limits and how to turn it off; settings in the reference; the matrix of languages; the catalogue of suggestions; a section in the [ledger](./phase-4e-validation.md).
+
 ## Packages
 
 | Package | Extension | Owner idea | Status |
 |---|---|---|---|
-| P4E-001 | Baseline, contract gap review, conventions | Queue scaffolding | Planned |
+| P4E-001 | Baseline, contract gap review, conventions | Queue scaffolding | **Done** 2027-01-01 ([ledger](./phase-4e-validation.md#p4e-001)) |
 | P4E-002 | Sorite Architecture (`sorite.architecture`): dependency graphs, architecture intelligence, boundary rules, metrics, export | 2026-12-19 | Planned; open decisions: overlap with P4-031, new category |
 | P4E-003 | Sorite API Studio (`sorite.api`): REST, GraphQL, gRPC and WebSocket clients, collections, environments, response comparison, contract-test runs (OpenAPI moved to P4E-017, Generate API Request to P4E-016) | 2026-12-19 | Planned; open decisions: fold in the HTTP client, private-network HTTP |
 | P4E-004 | Sorite Code Health (`sorite.code-health`): dashboard of unused code, complexity, duplication, coverage and hotspots from Git history | 2026-12-19 | Planned; open decisions: complexity and duplication sources |

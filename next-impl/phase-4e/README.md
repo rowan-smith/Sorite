@@ -86,7 +86,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 
 ## Order
 
-- 001: Phase 4E baseline and first-party extension conventions (`001-baseline-conventions.md`; depends: Phase 4H accepted by the owner (P4H-017); EM-016)
 - 002: Sorite Architecture, `sorite.architecture` (`002-architecture.md`; depends: P4E-001; P4-007 to P4-009, P4-012, P4-016, P4-024, P4-025, P4-030 to P4-032; AW-001 to AW-003)
 - 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023; P4E-017 slice 1; OpenAPI and Generate API Request moved to P4E-017 and P4E-016)
 - 004: Sorite Code Health, `sorite.code-health` (`004-code-health.md`; depends: P4E-001; P4-016, P4-017, P4-024, P4-025, P4-032; shares metrics with P4E-002)
@@ -188,7 +187,14 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 
 ## Execution order
 
-Numbers record the order ideas arrived. P4E-001 sets the execution order from the dependencies stated in each package (for example P4E-017 before P4E-003 and P4E-016); until then, take the lowest-numbered package whose dependencies are met.
+Numbers record the order ideas arrived. **The execution order is the one of P4E-001** (/docs/docs/roadmap/phase-4e-validation.md#p4e-001-order, with what each package needs and which shared addition it builds first):
+
+1. Foundations: 072
+2. Small editor tools, after one shared addition to decorations: 048, 027, 040, 050, 033, 035, 034, 041, 032
+3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037, 038
+4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
+5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010
+6. Services, investigation and effects outside the computer: 006, 042, 005, 011, 071, 026, 021, 018, 028, 063, 064, 053, 020, 024, 030, 047, 023
 
 The editor/productivity batch P4E-027–047 covers all 25 owner-selected ideas. React includes Render Inspector; Project Scaffolder includes File Templates; Literal Hints includes HTTP, timestamp and unit hints. P4E-033 and P4E-035 extend existing extension identities. Schedule shared scaffolding contract (039) before dependent framework slices (030, 031, 047); optional cross-extension integrations never create circular hard prerequisites. P4E-001 should prioritise low-risk vertical slices early, confirm proposed checkpoints, and resolve remaining contract gaps.
 
