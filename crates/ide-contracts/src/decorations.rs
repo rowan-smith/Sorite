@@ -94,6 +94,17 @@ pub enum SyntaxClass {
     Directive,
 }
 
+/// Where the sample of a colour stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SwatchPlace {
+    /// Before the text that writes it.
+    #[default]
+    Text,
+    /// Beside the line number: the first of the line.
+    Gutter,
+    Both,
+}
+
 /// What a computed decoration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ComputedKind {
@@ -105,6 +116,17 @@ pub enum ComputedKind {
     /// Text of the range drawn in a syntax colour (lexical highlighting),
     /// under every other decoration.
     Syntax(SyntaxClass),
+    /// The range writes a colour: a sample of it beside the text, in the
+    /// colour itself and not the theme's.
+    Swatch {
+        /// Red, green, blue and alpha of sRGB.
+        colour: [u8; 4],
+        /// How the text writes it, so that a change can keep to it.
+        notation: crate::colour::Notation,
+        /// sRGB cannot show it: `colour` is the nearest.
+        clipped: bool,
+        place: SwatchPlace,
+    },
     /// An indentation guide segment on the range's line.
     Guide {
         /// Display column of the guide (tabs expanded).

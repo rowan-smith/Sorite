@@ -3714,6 +3714,63 @@ fn error_lens_fix(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/error-lens-fix", theme);
 }
 
+/// A shop's style sheet with a sample beside each colour.
+const SHOP_SHEET: &str = "\
+/* The shop's prices and buttons. */
+:root {
+  --brand: #0b6e4f;
+  --brand-soft: oklch(92% 0.04 165);
+  --warning: hsl(38 92% 50%);
+}
+
+.price {
+  color: #7a8c85;
+  background: #ffffff;
+  border: 1px solid rgb(11 110 79 / 35%);
+}
+
+.price.sale {
+  color: #b3261e;
+  background: mistyrose;
+}
+
+.button {
+  color: white;
+  background: linear-gradient(#0f8a63, #0b6e4f);
+  box-shadow: 0 1px 3px #0004;
+}
+
+.button:hover {
+  /* Was #095c42 before the new brand. */
+  background: hwb(163 4% 64%);
+}
+";
+
+fn shop_sheet(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = themed(theme).settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.colour-preview\"]\n"
+    ));
+    std::fs::write(ws.path("shop.css"), SHOP_SHEET).unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("shop.css"));
+    settle(&mut h);
+    (ws, h)
+}
+
+fn colours(theme: &str) {
+    let (_ws, mut h) = shop_sheet(theme);
+    shoot(&mut h, "guides/editor-appearance/colours", theme);
+}
+
+/// The picker on the price's colour, which is too pale for its background.
+fn colours_change(theme: &str) {
+    let (_ws, mut h) = shop_sheet(theme);
+    caret_on(&mut h, 9, "#7a8c85");
+    command(&mut h, "editor.changeColour");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/colours-change", theme);
+}
+
 /// A merge conflict on the VAT line, in the merge editor.
 fn vcs_merge(theme: &str) {
     let ws = shop_repo(theme);
@@ -5258,6 +5315,12 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     (
         "guides/editor-appearance/error-lens-fix",
         error_lens_fix,
+        BOTH,
+    ),
+    ("guides/editor-appearance/colours", colours, BOTH),
+    (
+        "guides/editor-appearance/colours-change",
+        colours_change,
         BOTH,
     ),
     ("languages/sql/plan", sql_plan, DARK),

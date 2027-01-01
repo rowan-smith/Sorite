@@ -749,6 +749,28 @@ Offer pull and merge requests for repositories whose remotes are on github.com, 
 
 ## Bundled extensions
 
+### Show colours written as a name
+
+`extensions."sorite.colour-preview".names`
+
+Such as red or rebeccapurple.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.colour-preview`, which is off by default
+
+### Where samples are shown
+
+`extensions."sorite.colour-preview".place`
+
+Beside the text of the colour, beside the line number (the first colour of a line), or both.
+
+- **Type:** enum: `text`, `gutter`, `both`
+- **Default:** `text`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.colour-preview`, which is off by default
+
 ### Longest message
 
 `extensions."sorite.error-lens".length`

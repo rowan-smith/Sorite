@@ -1983,6 +1983,142 @@ fn a_problem_beside_its_line_opens_its_fixes() {
     assert!(h.state().ide.line_decorations(id, 0..9).is_empty());
 }
 
+/// A colour's sample opens the picker, and the picker changes the file in
+/// one step; the command does the same at the caret (P4E-027).
+#[test]
+fn a_colours_sample_opens_its_picker() {
+    let sheet = ".a {\n  color: #ff0000;\n  background: white;\n}\n";
+    let on = "enabled_extensions = [\"sorite.colour-preview\"]\n";
+    let (_dir, mut h) = editor_in("a.css", sheet, on, None);
+    frames(&mut h, 3);
+    caret(&mut h, 0);
+    // The sample is just before the text.
+    let start = char_point(&h, 1, "  color: ".len());
+    let at = egui::pos2(start.x - 8.0, start.y);
+    pointer(&mut h, at, Some(true), Modifiers::NONE);
+    pointer(&mut h, at, Some(false), Modifiers::NONE);
+    frames(&mut h, 3);
+    assert_eq!(core_selection(&h), (0, 0), "the caret stays");
+    let popup = h.state().colour_change.as_ref().expect("the picker");
+    assert_eq!(popup.change.was, "#ff0000");
+    assert!(
+        h.query_by_label_contains("Contrast with #ffffff on line 3: 4.0")
+            .is_some()
+    );
+
+    h.get_by_label("Use #ffffff").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().colour_change.as_ref().unwrap().field, "#ffffff");
+    assert_eq!(active_text(h.state()), sheet, "not before Change");
+    // The picker with the keys: right is more colour, down is darker.
+    h.get_by_label_contains("Saturation").focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    assert_eq!(h.state().colour_change.as_ref().unwrap().field, "#faf5f5");
+    h.get_by_label("Use #ffffff").click();
+    frames(&mut h, 2);
+    h.get_by_label("Change").click();
+    frames(&mut h, 2);
+    assert!(h.state().colour_change.is_none());
+    assert_eq!(active_text(h.state()), sheet.replace("#ff0000", "#ffffff"));
+    let id = doc_id(&h);
+    h.state_mut().ide.undo(id);
+    assert_eq!(active_text(h.state()), sheet);
+
+    // With the keyboard alone.
+    let ctx = h.ctx.clone();
+    caret(&mut h, sheet.find("white").unwrap());
+    h.state_mut().run_command("editor.changeColour", &ctx);
+    frames(&mut h, 4);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("nonsense".into()));
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("not a colour").is_some());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("oklch(70% 0.1 200)".into()));
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(
+        active_text(h.state()),
+        sheet.replace("white", "oklch(70% 0.1 200)")
+    );
+
+    h.state_mut().run_command("editor.changeColour", &ctx);
+    frames(&mut h, 4);
+    assert!(h.state().colour_change.is_some());
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().colour_change.is_none());
+
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.colour-preview", false)
+        .unwrap();
+    h.state_mut().run_command("editor.changeColour", &ctx);
+    frames(&mut h, 2);
+    assert!(h.state().colour_change.is_none());
+}
+
+/// Beside the line number, a click on the sample opens the picker and sets
+/// no breakpoint; the same place on a line without a colour still does.
+#[test]
+fn a_sample_in_the_gutter_is_no_breakpoint() {
+    use ide_core::extensions::settings::{SettingData, SettingLayer};
+    let sheet = ".a {\n  color: #ff0000;\n  width: 1px;\n}\n";
+    let on = "enabled_extensions = [\"sorite.colour-preview\"]\n";
+    let (_dir, mut h) = editor_in("a.css", sheet, on, None);
+    h.state_mut()
+        .ide
+        .set_extension_setting(
+            "sorite.colour-preview",
+            "place",
+            SettingLayer::User,
+            SettingData::Text("gutter".into()),
+        )
+        .unwrap();
+    frames(&mut h, 3);
+    let left = h
+        .get_by_role(Role::MultilineTextInput)
+        .accesskit_node()
+        .bounding_box()
+        .unwrap()
+        .x0 as f32;
+    let breakpoints = |h: &Harness<'static, SoriteApp>| {
+        let path = h.state().ide.document(doc_id(h)).unwrap().path.clone();
+        h.state()
+            .ide
+            .breakpoints()
+            .get(&path)
+            .map_or(0, |b| b.len())
+    };
+    let click = |h: &mut Harness<'static, SoriteApp>, line: usize, x: f32| {
+        let at = egui::pos2(x, char_point(h, line, 0).y);
+        pointer(h, at, Some(true), Modifiers::NONE);
+        pointer(h, at, Some(false), Modifiers::NONE);
+        frames(h, 2);
+    };
+    // The second mark column, one and a half columns from the left.
+    let column = {
+        let (a, b) = (char_point(&h, 1, 0).x, char_point(&h, 1, 1).x);
+        b - a
+    };
+    let x = left + column * 1.75;
+    click(&mut h, 1, x);
+    let popup = h.state().colour_change.as_ref().expect("the picker");
+    assert_eq!(popup.change.was, "#ff0000");
+    assert_eq!(breakpoints(&h), 0);
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    click(&mut h, 2, x);
+    assert!(h.state().colour_change.is_none());
+    assert_eq!(breakpoints(&h), 1);
+}
+
 /// What a frame full of problems costs in the editor (P4E-048):
 /// `cargo test --release ... -- --ignored --nocapture`.
 #[test]
@@ -2020,6 +2156,44 @@ fn what_a_frame_of_problems_costs() {
             times.sort_by(f64::total_cmp);
             println!(
                 "on={on} problems={count} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
+                times[200], times[380]
+            );
+        }
+    }
+}
+
+/// What a frame full of colour samples costs in the editor (P4E-027):
+/// `cargo test --release ... -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_frame_of_colours_costs() {
+    let rule = ".a { color: #123456; background: rgb(1 2 3 / 50%); border: 1px solid tan }\n";
+    let sheet = rule.repeat(2000);
+    for on in [false, true, false, true] {
+        let settings = if on {
+            "enabled_extensions = [\"sorite.colour-preview\"]\n"
+        } else {
+            ""
+        };
+        let (_dir, mut h) = editor_in("a.css", &sheet, settings, None);
+        let id = doc_id(&h);
+        frames(&mut h, 20);
+        for scrolled in [false, true] {
+            let mut times: Vec<f64> = (0..400)
+                .map(|i| {
+                    if scrolled {
+                        let at = (i % 400) * 5 * rule.len();
+                        h.state_mut().ide.set_selection(id, Selection::caret(at));
+                        h.state_mut().views.entry(id).or_default().scroll_to_caret = true;
+                    }
+                    let t = Instant::now();
+                    h.step();
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "on={on} scrolled={scrolled}: median {:.2} ms, p95 {:.2} ms",
                 times[200], times[380]
             );
         }

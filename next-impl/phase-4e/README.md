@@ -119,7 +119,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 025: Sorite Protobuf, `sorite.protobuf` (`025-protobuf.md`; P2; depends: P4E-001; P4-007–009/013/014/023/030; optional P4E-003/020 consumers)
 - 026: Sorite Package Publisher, `sorite.package-publisher` (`026-package-publisher.md`; P2; depends: P4E-001; P4-007–009/024/037; ADR 0091; optional P4E-005/008)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 027: Sorite Colour Preview, `sorite.colour-preview` (`027-colour-preview.md`; P1; depends: P4E-001; P4-023; ADR 0073; EM-016; optional P4E-045/046)
 - 028: Sorite Debug Insights, `sorite.debug-insights` (`028-debug-insights.md`; P1; depends: P4E-001; P4-025/026/027; AG production gates; ADR 0073; optional P4E-011)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 029: Sorite Gitignore Generator, `sorite.gitignore` (`029-gitignore.md`; P1; depends: P4E-001; P4-007–009/013/023; EM-009)
@@ -189,7 +188,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 Numbers record the order ideas arrived. **The execution order is the one of P4E-001** (/docs/docs/roadmap/phase-4e-validation.md#p4e-001-order, with what each package needs and which shared addition it builds first):
 
 1. Foundations: 072
-2. Small editor tools, after one shared addition to decorations: 027, 040, 050, 033, 035, 034, 041, 032
+2. Small editor tools, after one shared addition to decorations: 040, 050, 033, 035, 034, 041, 032
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037, 038
 4. Common contracts and the tools for building and testing: 039, 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010

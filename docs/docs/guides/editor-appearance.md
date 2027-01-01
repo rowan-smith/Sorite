@@ -7,7 +7,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 # Editor appearance extensions
 
-Three bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+Four bundled extensions change how the editor shows code. **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`) colour it by nesting. [**Error Lens**](#error-lens) (`sorite.error-lens`) shows problems at the end of their line, and [**Colour Preview**](#colour-preview) (`sorite.colour-preview`) shows the colours a file writes. All are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
 
 <ThemedImage
   alt="The Appearance page of Settings: colour theme Sorite Dark, icon size, high-contrast icons, the icon packs and the caret style."
@@ -107,4 +107,55 @@ Errors and warnings are written at the end of the line they are on, and the line
 
 :::note[Known limits]
 Error Lens shows what the language servers and analysers reported, and finds nothing itself: without a running server there is nothing to show. A message never covers code. Where fewer than about 12 characters fit beside the line, it is left out. Places that belong to a problem elsewhere in the code are not named, and a screen reader does not read the messages in the text: both are in the Problems window. When the debugger shows values on a line, the message follows them.
+:::
+
+## Colour Preview {#colour-preview}
+
+A sample stands before every colour that a style sheet, a page or your code writes. Click it to change the colour; the file keeps the way it writes colours.
+
+<ThemedImage
+  alt="A style sheet with a small sample before each colour: hex, oklch, hsl, hwb and named ones. A colour that lets light through has a chequered sample. The colour in a comment has none."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/colours-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/colours-dark.png'),
+  }}
+/>
+
+| Files | Where colours are looked for |
+|---|---|
+| CSS, SCSS, Less | values, not selectors such as `#add` |
+| HTML, SVG, XML, Vue | attributes, and values in `style` |
+| JavaScript, TypeScript, JSX, TSX, JSON | whole texts in quotes |
+
+Colours in comments have no sample. Sorite reads hex with 3, 4, 6 or 8 digits, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and the names of CSS, old and new spelling.
+
+### Change a colour {#colour-change}
+
+Click a sample, or put the caret on a colour and choose **Change Colour…** from the editor's menu or the command palette.
+
+<ThemedImage
+  alt="The Change Colour popup on a price's colour: the colour as text, a field of saturation and brightness, a bar of hues, opacity, how it is written, its contrast with white, black and the rule's background, and the file's other colours."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/colours-change-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/colours-change-dark.png'),
+  }}
+/>
+
+- **Colour** takes any colour Sorite reads and writes it as you typed it. **Enter** changes the file, **Escape** leaves it.
+- **The field and the bar** work with the mouse, and with the arrow keys once they have the focus.
+- **Written as** changes the notation. A name is offered only for a colour that has one.
+- **Contrast** compares it with white, with black and, in the same rule, text with its background. 4.5 is what [WCAG 2](https://www.w3.org/TR/WCAG22/#contrast-minimum) asks for ordinary text. Where a rule leaves open which colour lies under the text, only white and black are shown.
+- **The small squares** are the other colours of the file, up to 24. Click one to use it.
+
+The change is one step: **Undo** brings the old colour back. If the text changed meanwhile, nothing is written and Sorite says so.
+
+### Settings {#colour-settings}
+
+| Setting | Default | Effect |
+|---|---|---|
+| Where samples are shown | text | before the `text`, in the `gutter` beside the line number (the first colour of a line), or `both`; per workspace and per language too |
+| Show colours written as a name | on | such as `red`; per workspace and per language too |
+
+:::note[Known limits]
+Colours that only a tool can work out have no sample: variables such as `var(--brand)`, Tailwind classes, `color()`, `color-mix()` and texts put together in code. Other languages are not read yet. A colour outside what ordinary screens show (sRGB) is shown as the nearest one, and the popup says so. `lab()` and `lch()` are read, but a changed one is written as `oklab()` or `oklch()` unless you type it. A breakpoint or another mark in the same place beside the line number hides the sample there. The WebView workbench shows no samples.
 :::

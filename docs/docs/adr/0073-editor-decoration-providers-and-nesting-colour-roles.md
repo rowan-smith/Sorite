@@ -119,10 +119,23 @@ P4E-048 (Error Lens) needs text after a line, and problems instead of a scan of 
 
 - **The provider.** `LineProvider::decorate(cx, facts, out)` gets named facts of the lines on the screen and returns data. A manifest binds it like a version 2 provider, with `version = 3`, and only to its own extension.
 - **The facts** are what the core already has: the problems that start on these lines and the caret's line. A provider reads no file, runs nothing and waits for nothing. Later needs (blame, coverage) are new fields here, not new channels.
-- **The forms.** `Note` (text after the line, how serious it is, and the place it is about), `Tint` of the line, `Mark` beside its number. Colours are the theme's for error, warning, information and hint; no provider names a colour. Swatches (P4E-027) and pictures (P4E-041) get their form with the package that needs it.
+- **The forms.** `Note` (text after the line, how serious it is, and the place it is about), `Tint` of the line, `Mark` beside its number. Colours are the theme's for error, warning, information and hint; no provider names a colour. Pictures (P4E-041) get their form with the package that needs it; swatches became [a kind of version 2](#swatch).
 - **Bounds.** One of each form for a line and provider, at most 400 characters in a note, nothing on lines that were not asked for. Control characters and the marks that reverse the direction of text are taken out, because a message can quote anything.
 - **Layout.** A note takes no part in it. It moves no caret, wraps no line, changes no scroll width, is cut at the edge of the view and is left out where about 12 columns are not free. It stands after everything drawn on the line's last row, also in text that runs from right to left.
 - **Order.** The debugger's tint and marks win over a provider's.
 - **Nothing is kept.** The answer is computed for the lines on the screen and dropped with the frame, so there is nothing to invalidate. Without a bound provider, or without problems in the file, the call returns at once.
 
 Rejected: an inlay at the end of the line, as the debugger's values are drawn. It is part of layout, so a long message would wrap lines and widen the scroll range.
+
+## A sample of a colour (2027-01-01) {#swatch}
+
+P4E-027 (Colour Preview) shows the colours that a text writes. They are found by the version 2 scan, which already knows comments and strings and keeps its place between lines, so the sample is a new kind of that version and not a form of version 3.
+
+- **`ComputedKind::Swatch`** carries the colour in sRGB, how the text writes it, whether sRGB can show it, and where the sample stands (before the text, beside the number, or both). It is the one kind whose colour is the file's and not the theme's.
+- **The values are in the contracts crate** (`colour`): reading and writing nine notations, compositing and contrast. The scan, the picker and later extensions (CSS Explorer, Accessibility Lens) use the same code.
+- **Bounds** are those of version 2: 256 for a line, no line over 65,536 characters, 2,000 for a request.
+- **The sample takes two columns** and is part of layout, as an inlay hint is. The caret, copying and saving know nothing of it.
+- **Changing a colour is the workbench's**, not the provider's: a provider returns data. The change names the text it replaces and is refused when that is no longer there.
+- **The web's files had no names.** CSS, SCSS, Less, HTML and SVG were plain text to Sorite. A bundled extension with data only, `sorite.web-files`, now names them and their comments. It is no language support: no grammar, no server.
+
+Rejected: asking a CSS language server for its colours. It is exact for variables, but starts a process for something the text alone answers in most places. A server's colours can be added as another source later.

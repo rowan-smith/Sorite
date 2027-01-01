@@ -24,6 +24,7 @@ fn main() {
         caret_before: false,
         underline: false,
         background: None,
+        swatch: None,
     });
     src.deco.push((1, d));
     let mut sh = Shared::new(Style::new(15.0), Colors::default());

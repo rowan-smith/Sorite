@@ -1150,6 +1150,7 @@ impl View {
                     caret_before: false,
                     underline: true,
                     background: None,
+                    swatch: None,
                 });
             }
         }
@@ -1166,6 +1167,7 @@ impl View {
                 caret_before: true,
                 underline: false,
                 background: None,
+                swatch: None,
             });
         }
         if b == len && self.folds.iter().any(|r| r.start == line + 1) {
@@ -1176,6 +1178,7 @@ impl View {
                 caret_before: true,
                 underline: false,
                 background: None,
+                swatch: None,
             });
         }
         self.deco.inlays.sort_by_key(|i| i.at);
@@ -2598,6 +2601,15 @@ impl View {
             }
         };
         match m.shape {
+            MarkShape::Swatch(outline) => {
+                let side = (2.0 * r).round();
+                crate::layout::swatch_rects(
+                    ((cx - side * 0.5).round(), (cy - side * 0.5).round(), side),
+                    m.color,
+                    outline,
+                    |x, y, w, h, color| scene.above.push(Rect { x, y, w, h, color }),
+                );
+            }
             MarkShape::Bar => {
                 // The whole line's height, a third of a column wide.
                 let w = (col * 0.3).round().max(2.0);

@@ -289,12 +289,14 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     ide.set_extension_enabled("sorite.solarized", false)
         .unwrap();
     assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
-    // Error Lens and the two rainbow extensions are off by default.
+    // Colour Preview, Error Lens and the two rainbow extensions are off by
+    // default.
     let disabled = ide.extensions_view("@disabled");
     let ids: Vec<&str> = disabled.rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
         [
+            "sorite.colour-preview",
             "sorite.error-lens",
             "sorite.rainbow-brackets",
             "sorite.rainbow-indents",
@@ -417,7 +419,7 @@ fn bundled_languages_use_only_public_contribution_points() {
             assert!(passed, "{id}: {report}");
         }
     }
-    assert_eq!(checked, 9, "every language folder has a manifest");
+    assert_eq!(checked, 10, "every language folder has a manifest");
     // The Roslyn server takes the place of the named C# server while its
     // experiment is on (ADR 0108); a manifest cannot offer two.
     named.push_str("\"sorite.csharp/roslyn\"");

@@ -145,6 +145,7 @@ fn inlay_hints_are_drawn_but_are_not_positions() {
         caret_before: false,
         underline: false,
         background: None,
+        swatch: None,
     };
     src.deco.push((
         0,
@@ -423,6 +424,7 @@ fn assistive_technology_gets_document_text_around_inlays_and_tabs() {
         caret_before: false,
         underline: false,
         background: None,
+        swatch: None,
     });
     src.deco.push((0, deco));
     view.set_size(600.0, 200.0);

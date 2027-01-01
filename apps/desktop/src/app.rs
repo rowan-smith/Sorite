@@ -449,6 +449,8 @@ pub struct SoriteApp {
     pub(crate) references: ide_workbench::model::references::References,
     /// The open preview of a change mark (NF-019).
     pub(crate) change_preview: Option<ChangePopup>,
+    /// The colour being changed (P4E-027).
+    pub(crate) colour_change: Option<colour_ui::Popup>,
     /// A test run mark's menu (Run, Debug): where it was opened.
     pub(crate) test_menu: Option<(ChangePopup, u64)>,
     /// The theme's id, its own colours and the icon size last applied.
@@ -631,6 +633,7 @@ impl SoriteApp {
             problems: Default::default(),
             references: Default::default(),
             change_preview: None,
+            colour_change: None,
             test_menu: None,
             applied_theme: None,
             applied_fonts: None,
@@ -1408,6 +1411,11 @@ impl SoriteApp {
                 let line = d.text.char_to_position(d.selection.head).line;
                 self.code_lenses(doc, line, false);
             }
+            ctx.request_repaint();
+            return;
+        }
+        if id == "editor.changeColour" {
+            self.change_colour_at_caret();
             ctx.request_repaint();
             return;
         }
@@ -3373,6 +3381,15 @@ impl SoriteApp {
             if let Some(at) = out.fix_at {
                 fix_click = Some((doc, at));
             }
+            if let (Some(popup), Some(caret)) = (self.colour_change.as_mut(), out.caret_rect)
+                && popup.at.is_none()
+                && popup.change.doc == doc
+            {
+                popup.at = Some(caret.left_bottom());
+            }
+            if let Some((offset, at)) = out.colour_at {
+                self.colour_popup_at(doc, offset, at);
+            }
             if let Some((line, at)) = out.change_click {
                 self.change_preview = Some(ChangePopup { doc, line, at });
             }
@@ -3417,6 +3434,7 @@ impl SoriteApp {
         }
         ui.advance_cursor_after_rect(area);
         self.change_popup(&ui.ctx().clone());
+        self.colour_popup(&ui.ctx().clone());
         self.test_mark_menu(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
@@ -5265,6 +5283,9 @@ mod service_fields_ui;
 mod service_streams_ui;
 #[path = "services_ui.rs"]
 mod services_ui;
+
+#[path = "colour_ui.rs"]
+mod colour_ui;
 
 #[path = "vcs_ui.rs"]
 mod vcs_ui;

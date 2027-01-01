@@ -736,7 +736,9 @@ impl Shared {
         let mut text =
             String::with_capacity(doc.len() + ctx.prefix.len() + 2 * ctx.before.len() + 16);
         let mut ins: Vec<Ins> = Vec::new();
-        let mut colored: Vec<(Range<usize>, Rgba, bool, Option<Rgba>)> = Vec::new();
+        // Its place, colour, underline, background and colour sample.
+        type Placed = (Range<usize>, Rgba, bool, Option<Rgba>, Option<Rgba>);
+        let mut colored: Vec<Placed> = Vec::new();
         text.push_str(&ctx.prefix);
         // Tabs in the context only shape as white space; their width is
         // never shown.
@@ -792,6 +794,7 @@ impl Shared {
                         i.color,
                         i.underline,
                         i.background,
+                        i.swatch,
                     ));
                     text.push_str(&i.text);
                     col += i.text.chars().count();
@@ -886,7 +889,7 @@ impl Shared {
                 }
             }
         }
-        for (r, color, _, _) in &colored {
+        for (r, color, ..) in &colored {
             b.push(StyleProperty::Brush(*color), r.clone());
         }
         b.build_into(&mut laid.layout, &laid.text);
@@ -1037,7 +1040,7 @@ impl Shared {
         }
         // Inlay pills: inside the row by a twelfth of its height.
         let inset = (row_h / 12.0).round();
-        for (r, _, _, background) in &colored {
+        for (r, _, _, background, _) in &colored {
             if let Some(fill) = background
                 && r.start >= laid.own.start
                 && r.end <= laid.own.end
@@ -1047,8 +1050,22 @@ impl Shared {
                 });
             }
         }
+        for (r, outline, _, _, swatch) in &colored {
+            if let Some(fill) = swatch
+                && r.start >= laid.own.start
+                && r.end <= laid.own.end
+            {
+                laid.disp_rects(r.start, r.end, &mut |x, y, w, h| {
+                    let side = (h * 0.6).min(w - self.char_w * 0.4).round().max(4.0);
+                    let (x, y) = (x.round(), (y + (h - side) / 2.0).round());
+                    swatch_rects((x, y, side), *fill, *outline, |x, y, w, h, color| {
+                        back.push((x, y, w, h, color));
+                    });
+                });
+            }
+        }
         laid.back = back;
-        for (r, color, underline, _) in &colored {
+        for (r, color, underline, ..) in &colored {
             if *underline && r.start >= laid.own.start && r.end <= laid.own.end {
                 laid.disp_rects(r.start, r.end, &mut |x, y, w, _| {
                     under.push((x, y + row_h - thick - 1.0, w, *color));
@@ -1199,4 +1216,31 @@ fn place(laid: &mut Laid, wrap: Option<f32>, ctx: &Context, row_h: f32) -> Optio
         .map(|r| r.2)
         .fold(0.0, f32::max);
     Some(first..last)
+}
+
+/// A square sample of a colour, `(x, y, side)`: an outline, then the
+/// colour, over light and dark fields where it is not opaque.
+pub(crate) fn swatch_rects(
+    (x, y, side): (f32, f32, f32),
+    fill: Rgba,
+    outline: Rgba,
+    mut rect: impl FnMut(f32, f32, f32, f32, Rgba),
+) {
+    rect(x, y, side, side, outline);
+    let (x, y, side) = (x + 1.0, y + 1.0, side - 2.0);
+    if fill[3] == 255 {
+        rect(x, y, side, side, fill);
+        return;
+    }
+    let over = |ground: u8| {
+        let mix = |c: u8| {
+            let (c, a) = (u32::from(c), u32::from(fill[3]));
+            u8::try_from((c * a + u32::from(ground) * (255 - a) + 127) / 255).unwrap_or(u8::MAX)
+        };
+        [mix(fill[0]), mix(fill[1]), mix(fill[2]), 255]
+    };
+    let half = (side / 2.0).round();
+    rect(x, y, side, side, over(255));
+    rect(x + half, y, side - half, half, over(160));
+    rect(x, y + half, half, side - half, over(160));
 }

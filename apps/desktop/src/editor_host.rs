@@ -21,7 +21,7 @@ use eframe::egui::{
     text::LayoutJob,
 };
 use ide_core::contracts::decorations::{
-    ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, Tone,
+    ComputedKind, GuideStyle, LineDecoration, LineForm, RoleRef, SwatchPlace, Tone,
 };
 use ide_core::decorations::{Decoration, DecorationKind};
 use ide_core::documents::DocumentId;
@@ -398,6 +398,8 @@ pub struct EditorOutput {
     pub lens_line: Option<usize>,
     /// The note of a problem was clicked: where the problem is.
     pub fix_at: Option<usize>,
+    /// The sample of a colour was clicked: where the text writes it.
+    pub colour_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -614,6 +616,19 @@ impl AppSource<'_> {
         whole
     }
 
+    /// The first colour that `line` writes whose sample stands where
+    /// `place` says: its first byte in the line, and the colour.
+    fn swatch(&self, line: usize, place: impl Fn(SwatchPlace) -> bool) -> Option<(usize, Rgba)> {
+        self.line_decorations(line)
+            .iter()
+            .find_map(|(bytes, kind)| match kind {
+                DecorationKind::Computed(ComputedKind::Swatch {
+                    colour, place: at, ..
+                }) if place(*at) => Some((bytes.start, *colour)),
+                _ => None,
+            })
+    }
+
     /// The decorations of `line` in byte offsets of the line.
     fn line_decorations(&self, line: usize) -> Rc<LineDecos> {
         if let Some(l) = self.extras.lines.borrow().get(&line) {
@@ -776,6 +791,7 @@ impl AppSource<'_> {
                 caret_before: false,
                 underline: false,
                 background: Some(pill),
+                swatch: None,
             });
         }
         let len = self.core.line_len(line);
@@ -789,6 +805,7 @@ impl AppSource<'_> {
                 caret_before: true,
                 underline: false,
                 background: None,
+                swatch: None,
             });
         }
     }
@@ -867,6 +884,20 @@ impl Source for AppSource<'_> {
                     }
                 }
                 DecorationKind::Computed(ComputedKind::Guide { .. }) => {}
+                // A colour the text writes: a sample of it before the text.
+                DecorationKind::Computed(ComputedKind::Swatch { colour, place, .. }) => {
+                    if place != SwatchPlace::Gutter && bytes.start >= range.start {
+                        out.inlays.push(Inlay {
+                            at: bytes.start,
+                            text: " ".repeat(SWATCH_COLUMNS),
+                            color: rgba(theme.gutter_foreground),
+                            caret_before: false,
+                            underline: false,
+                            background: None,
+                            swatch: Some(colour),
+                        });
+                    }
+                }
                 // Code the build does not compile: faded, over every other
                 // colour (pushed last).
                 DecorationKind::Inactive => {
@@ -983,6 +1014,7 @@ impl Source for AppSource<'_> {
                 caret_before: true,
                 underline: false,
                 background: None,
+                swatch: None,
             });
         }
         // Hints, lenses and notes in the order of their places.
@@ -1135,6 +1167,16 @@ impl Source for AppSource<'_> {
                 }
                 _ => {}
             }
+        }
+        // The line's first colour, where nothing else stands.
+        if out.gutter.iter().all(|m| m.column != 1)
+            && let Some((_, colour)) = self.swatch(line, |place| place != SwatchPlace::Text)
+        {
+            out.gutter.push(Mark {
+                shape: MarkShape::Swatch(rgba(theme.gutter_foreground)),
+                color: colour,
+                column: 1,
+            });
         }
         out.note = self.note(line).map(|(text, tone, _)| LineNote {
             text,
@@ -1649,11 +1691,16 @@ pub fn show(
                 .then(|| lens_line_at(ide, id, &state.semantic, &mut view, shared, &src!(), x, y))
                 .flatten();
             let note = view.note_at(shared, x, y);
+            let sample = (x >= view.gutter_width())
+                .then(|| swatch_at(&mut view, shared, &src!(), x, y))
+                .flatten();
             if x < view.gutter_width() {
                 gutter_click = view.line_at(y).map(|line| (line, x));
             } else if let Some(line) = lens_line {
                 // A code lens at the end of the line: run it (or choose).
                 output.lens_line = Some(line);
+            } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
+                output.colour_at = Some((at, p));
             } else if let Some(at) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
                 // A problem's note: the caret goes there and its fixes open.
                 output.fix_at = Some(at);
@@ -1782,6 +1829,12 @@ pub fn show(
             state.folding.toggle(&mut view, &src!(), tab, line);
             doc::push_selections(ide, id, &view);
             state.agreed = doc::selection_state(ide, id);
+        } else if let Some(at) = (column == Some(1))
+            .then(|| gutter_swatch(&src!(), line))
+            .flatten()
+            .and_then(|pos| at_char(ide, id, pos))
+        {
+            output.colour_at = pointer.map(|p| (at, p));
         } else if let Some(path) = ide.document(id).map(|d| d.path.clone())
             && let Err(err) = ide.toggle_breakpoint(&path, line as u32 + 1)
         {
@@ -2778,6 +2831,52 @@ fn semantic_frame(ide: &Ide, id: DocumentId, view: &View) -> semantics::Frame {
         visible: view.visible_lines(),
         caret,
     }
+}
+
+/// The character of the document at `pos`.
+fn at_char(ide: &Ide, id: DocumentId, pos: ide_editor_view::Pos) -> Option<usize> {
+    ide.document(id).map(|d| doc::pos_to_char(&d.text, pos))
+}
+
+/// Columns that the sample of a colour takes before its text.
+const SWATCH_COLUMNS: usize = 2;
+
+/// Where the text starts whose colour sample is under the pointer.
+fn swatch_at(
+    view: &mut View,
+    shared: &mut Shared,
+    src: &AppSource<'_>,
+    x: f32,
+    y: f32,
+) -> Option<ide_editor_view::Pos> {
+    let line = view.line_at(y)?;
+    for (bytes, kind) in src.line_decorations(line).iter() {
+        let DecorationKind::Computed(ComputedKind::Swatch { place, .. }) = kind else {
+            continue;
+        };
+        let pos = ide_editor_view::Pos::new(line, bytes.start);
+        if *place != SwatchPlace::Gutter
+            && let Some((end, top, h)) = view.point_of(shared, src, pos)
+            && (end - SWATCH_COLUMNS as f32 * shared.char_w..end).contains(&x)
+            && (top..top + h).contains(&y)
+        {
+            return Some(pos);
+        }
+    }
+    None
+}
+
+/// Where the text starts whose colour sample stands beside the number of
+/// `line`.
+fn gutter_swatch(src: &AppSource<'_>, line: usize) -> Option<ide_editor_view::Pos> {
+    let mut marks = LineMarks::default();
+    src.marks(line, &mut marks);
+    let shown = |m: &Mark| m.column == 1 && matches!(m.shape, MarkShape::Swatch(_));
+    if !marks.gutter.iter().any(shown) {
+        return None;
+    }
+    let (byte, _) = src.swatch(line, |place| place != SwatchPlace::Text)?;
+    Some(ide_editor_view::Pos::new(line, byte))
 }
 
 /// The line whose code lenses are under the pointer (view pixels): the

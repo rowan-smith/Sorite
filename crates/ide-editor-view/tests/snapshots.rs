@@ -51,6 +51,7 @@ fn render_with(colors: Colors, style: Style) -> (Scene, Vec<u8>, f32, f32) {
         caret_before: false,
         underline: false,
         background: None,
+        swatch: None,
     });
     src.deco.push((1, d));
     let mut sh = Shared::new(style, colors);

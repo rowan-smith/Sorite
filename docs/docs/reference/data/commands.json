@@ -722,6 +722,16 @@
     "when": []
   },
   {
+    "category": "Edit",
+    "id": "editor.changeColour",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Change Colour…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "Language",
     "id": "editor.changeIndentation",
     "shortcut": {},

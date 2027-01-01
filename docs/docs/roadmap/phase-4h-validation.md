@@ -2419,6 +2419,8 @@ So the wrong answer and what Sorite did with it are certain.
 
 Signal 9 comes either from outside, for example from macOS when it refuses a program, or from Sorite's own clean-up of the group after a wrong answer of the wait. To tell the two apart, `TerminalExit::before_cleanup` now keeps what the wait said before Sorite signalled anything, and the macOS job saves what the system's log says about ended programs when it fails. The defect stays open.
 
+The third set ([53112495778](https://github.com/rowan-smith/Sorite/actions/runs/53112495778), `a61ab4f9`) had no failure of the terminal: 99 passes passed, and the first did not end in its 313 seconds because it was still compiling the tests. That was a fault of the job, which now builds first; the time for a pass is unchanged. Together that is one failure in 237 repeats since the correction. The defect stays open, because its cause is still not known.
+
 #### The frozen WebView's check for kept documents {#p4h-017-webview}
 
 It now judges the memory after the engine was made to collect, still with 80 MiB as the limit. Before that it waits up to two more minutes for WebKit to clean up by itself and reports after how many seconds it had. More than 80 MiB after 30 s without work is shown as a warning in CI, with that time, so a very late cleaning up stays visible. A run without figures fails. Tests: `tools/ci/test_memory_cycles.py`.

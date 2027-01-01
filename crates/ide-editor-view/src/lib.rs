@@ -93,6 +93,9 @@ pub struct Inlay {
     pub underline: bool,
     /// A pill behind the text (inlay hints), slightly inside the row.
     pub background: Option<Rgba>,
+    /// A sample of this colour in the room of the text (blanks), outlined
+    /// in `color`; what is not opaque lies over a chequered ground.
+    pub swatch: Option<Rgba>,
 }
 
 /// Styling of one line, in byte offsets of that line.
@@ -138,6 +141,8 @@ pub enum MarkShape {
     /// A fold marker: a chevron pointing down (`true`, open) or at the
     /// text (folded).
     Chevron(bool),
+    /// A sample of a colour, outlined in this one.
+    Swatch(Rgba),
     /// A bar the line's full height (lines added or changed).
     Bar,
     /// A triangle on the line's bottom edge, or its top edge (`true`):

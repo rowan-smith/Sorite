@@ -528,6 +528,39 @@
     "type": "boolean"
   },
   {
+    "default": true,
+    "description": "Such as red or rebeccapurple.",
+    "extension": "sorite.colour-preview",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.colour-preview\".names",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Show colours written as a name",
+    "type": "boolean"
+  },
+  {
+    "default": "text",
+    "description": "Beside the text of the colour, beside the line number (the first colour of a line), or both.",
+    "extension": "sorite.colour-preview",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.colour-preview\".place",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Where samples are shown",
+    "type": "enum",
+    "values": [
+      "text",
+      "gutter",
+      "both"
+    ]
+  },
+  {
     "default": 120,
     "description": "Characters after which a message is cut.",
     "extension": "sorite.error-lens",

@@ -17,13 +17,18 @@ use std::sync::Arc;
 pub use ide_contracts::decorations::{LineProvider, ScanProvider};
 
 pub mod brackets;
+pub mod colours;
 pub mod error_lens;
 pub mod indents;
 mod lexical;
 
 /// Every provider compiled into this build.
 pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
-    vec![Arc::new(brackets::Brackets), Arc::new(indents::Indents)]
+    vec![
+        Arc::new(brackets::Brackets),
+        Arc::new(indents::Indents),
+        Arc::new(colours::Colours),
+    ]
 }
 
 /// Every provider of line decorations (version 3) compiled into this build.

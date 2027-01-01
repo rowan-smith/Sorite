@@ -1,0 +1,60 @@
+# The names of the web's files that no other extension knows, so that
+# comments, settings and editor extensions work in them. No grammar and no
+# language server: their text is plain until an extension brings them.
+manifest_version = 5
+id = "sorite.web-files"
+name = "HTML, CSS and SVG files"
+version = "0.1.0"
+publisher = "sorite"
+description = "Recognises HTML, CSS, SCSS, Less and SVG files, with their comments."
+categories = ["languages"]
+tags = ["html", "css", "scss", "less", "svg"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy (EM-007): opening one of its files activates it.
+activation = []
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "css"
+name = "CSS"
+comments = { block = ["/*", "*/"] }
+icon = { badge = "CSS", tone = "blue" }
+extensions = ["css"]
+
+[[contributes.languages]]
+id = "scss"
+name = "SCSS"
+comments = { line = "//", block = ["/*", "*/"] }
+icon = { badge = "SCS", tone = "blue" }
+extensions = ["scss"]
+
+[[contributes.languages]]
+id = "less"
+name = "Less"
+comments = { line = "//", block = ["/*", "*/"] }
+icon = { badge = "LES", tone = "blue" }
+extensions = ["less"]
+
+[[contributes.languages]]
+id = "html"
+name = "HTML"
+comments = { block = ["<!--", "-->"] }
+icon = { badge = "HTM", tone = "orange" }
+extensions = ["html", "htm"]
+
+[[contributes.languages]]
+id = "svg"
+name = "SVG"
+comments = { block = ["<!--", "-->"] }
+icon = { badge = "SVG", tone = "orange" }
+extensions = ["svg"]

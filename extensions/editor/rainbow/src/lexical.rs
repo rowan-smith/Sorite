@@ -240,6 +240,9 @@ pub(crate) enum Event {
     Bracket { at: usize, level: usize },
     /// A closing bracket with no opening bracket of its kind.
     Unmatched { at: usize },
+    /// Text in quotes that begins and ends on this line: the characters
+    /// between the quotes.
+    Text { from: usize, to: usize },
 }
 
 /// Encode readings as state bytes: a count, then per reading the mode, the
@@ -383,6 +386,8 @@ fn walk(
     let n = chars.len();
     // A backslash ended the line inside a single-line string.
     let mut continued = false;
+    // Where the text in quotes that began on this line starts.
+    let mut text = None;
     while i < n {
         match r.mode.clone() {
             Mode::Code => {
@@ -442,6 +447,7 @@ fn walk(
                 if let Some(q) = rules.quotes.iter().position(|q| at(chars, i, q.open)) {
                     r.mode = Mode::Quoted(u8::try_from(q).ok()?);
                     i += rules.quotes[q].open.chars().count();
+                    text = (!rules.quotes[q].multiline).then_some(i);
                     continue;
                 }
                 if rules.regex && c == '/' {
@@ -512,6 +518,9 @@ fn walk(
                 } else if at(chars, i, quote.close) {
                     r.mode = Mode::Code;
                     r.prev = Prev::Operand;
+                    if let Some(from) = text.take() {
+                        events.push(Event::Text { from, to: i });
+                    }
                     i += close_len;
                 } else if quote.substitutions && at(chars, i, "${") {
                     r.stack.push(SUBSTITUTION);
@@ -729,7 +738,9 @@ mod tests {
             let (next, events) = line(rules, &chars, &readings, ALL).unwrap();
             let line_out: Vec<String> = events
                 .iter()
+                .filter(|e| !matches!(e, Event::Text { .. }))
                 .map(|e| match e {
+                    Event::Text { .. } => unreachable!("left out above"),
                     Event::Bracket { at, level } => format!("{}:{level}", chars[*at]),
                     Event::Unmatched { at } => format!("{}!", chars[*at]),
                 })

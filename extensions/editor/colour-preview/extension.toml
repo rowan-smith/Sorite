@@ -1,0 +1,47 @@
+# Bundled, disabled by default (P4E-027). Samples of the colours a file
+# writes, from the compiled-in provider in ide-editor-decorations. Data
+# only: no code runs from this file.
+manifest_version = 5
+id = "sorite.colour-preview"
+name = "Colour Preview"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shows a sample beside every colour in style sheets, markup and code. Click one to change it, in the notation the file uses."
+categories = ["editor"]
+tags = ["editor", "colour", "css"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Colours are in files of many languages; binding the provider is all
+# start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.colour-preview/colours"
+
+[[contributes.settings]]
+id = "place"
+title = "Where samples are shown"
+description = "Beside the text of the colour, beside the line number (the first colour of a line), or both."
+order = 1
+scopes = ["workspace", "language"]
+value = { enum = { default = "text", values = ["text", "gutter", "both"] } }
+
+[[contributes.settings]]
+id = "names"
+title = "Show colours written as a name"
+description = "Such as red or rebeccapurple."
+order = 2
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }

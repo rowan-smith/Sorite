@@ -79,6 +79,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Edit",
             &[Editor],
         ),
+        ("editor.changeColour", "Change Colour…", "Edit", &[Editor]),
         (
             "view.toggleStickyScroll",
             "Toggle Sticky Scroll",
@@ -379,6 +380,7 @@ pub fn comment_command(id: &str) -> Option<ide_editor_view::CommentKind> {
 /// Shell commands also listed in the editor's context menu (NF-014).
 pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.codeLensActions",
+    "editor.changeColour",
     "editor.surroundWith",
     "vcs.annotate",
     "vcs.fileHistory",

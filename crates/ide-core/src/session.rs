@@ -255,6 +255,8 @@ use semantics::SemanticState;
 const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
     include_str!("../../../extensions/editor/error-lens/extension.toml"),
+    include_str!("../../../extensions/editor/colour-preview/extension.toml"),
+    include_str!("../../../extensions/languages/web-files/extension.toml"),
     include_str!("../../../extensions/themes/solarized/extension.toml"),
     include_str!("../../../extensions/keymaps/intellij/extension.toml"),
     include_str!("../../../extensions/languages/rust/extension.toml"),

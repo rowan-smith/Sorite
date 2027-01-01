@@ -314,7 +314,7 @@ Extended run [53106713888](https://github.com/rowan-smith/Sorite/actions/runs/53
 
 - **Problems stand at the end of their line**, with a tint, and a click opens the fixes that Quick Fix… offers. [Guide](../guides/editor-appearance.md#error-lens).
 - **It finds nothing itself.** It shows what servers and analysers reported, from the same list as the Problems window.
-- **The shared way for this is version 3 of the decorations contract** ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#version-3)): a note, a tint and a mark, from facts the core has. The next editor tools use it. Swatches and pictures come with the packages that need them.
+- **The shared way for this is version 3 of the decorations contract** ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#version-3)): a note, a tint and a mark, from facts the core has. The next editor tools use it. Pictures come with the package that needs them.
 
 ### What was asked and what shows it {#p4e-048-evidence}
 
@@ -356,3 +356,58 @@ On or off from the start: asked on a card. Recommended: off, like the rainbow ex
 - The debugger's values stay before the note on the same line.
 - Notes stand at the end of the line only; there is no block under the line.
 - Start time, memory and program size with this one extension were not measured apart: it adds one manifest, whose cost is in [the baseline](#p4e-001-baseline).
+
+## P4E-027: Colour Preview {#p4e-027}
+
+2027-01-01. Done, off by default under the same rule as Error Lens until the owner decides.
+
+### In short {#p4e-027-summary}
+
+- **A sample stands before each colour** in style sheets, pages and code, or beside the line number. Clicking it, or **Change Colour…** at the caret, opens a picker. [Guide](../guides/editor-appearance.md#colour-preview).
+- **The picker** takes typed text, mouse and arrow keys, changes the notation, shows the contrast with the rule's background and offers the file's other colours. A change is one step to undo.
+- **No process, no server, no new dependency.** The colours come from the scan that Rainbow Brackets uses ([ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md#swatch)).
+- **CSS, SCSS, Less, HTML and SVG have a name now.** They were plain text. `sorite.web-files` (data only) names them and their comments.
+
+### What was asked and what shows it {#p4e-027-evidence}
+
+| Asked | Shown by |
+|---|---|
+| The formats, light passing through, colours a screen cannot show | five tests in `ide-contracts` (`colour`) |
+| Only real colours: not selectors, comments or words in text | tests of `colours` in `ide-editor-decorations`; `each_kind_of_file_has_the_colours_it_writes` |
+| Settings, and edits seen at once | `settings_and_edits_show_at_once` |
+| Dead while off | `off_nothing_of_it_is_left`, `off_there_are_no_colours` |
+| Large files and very long lines | `a_line_has_a_bounded_number_of_samples`; the measurement below |
+| Picker: notation kept or changed, one step to undo | `a_change_keeps_the_notation_and_is_one_step`, `every_colour_survives_the_picker` |
+| A place that is no longer there | `a_stale_place_is_not_written_over` |
+| Contrast only where the background is known | `contrast_is_with_the_one_other_colour_of_the_rule` |
+| Mouse, keyboard alone, text that is no colour | `a_colours_sample_opens_its_picker`, in the real window |
+| A sample beside the number sets no breakpoint | `a_sample_in_the_gutter_is_no_breakpoint`, in the real window |
+
+### Cost {#p4e-027-cost}
+
+Optimised build, Linux, one machine. The window drawn in the test harness, a style sheet with three colours on each of 2,000 lines, 400 frames each, two rounds:
+
+| | Off | On |
+|---|---|---|
+| A frame, nothing moves, median | 8.88 and 8.79 ms | 9.06 and 9.07 ms |
+| A frame while scrolling, median | 9.56 and 9.52 ms | 10.04 and 10.05 ms |
+| A frame while scrolling, 95 of 100 below | 9.99 and 10.05 ms | 10.82 and 10.53 ms |
+
+So a screen full of colours costs 0.2 to 0.5 ms a frame. In a sheet of 50,000 lines and 150,000 colours, an edit and the 60 lines of the screen take 0.14 ms at the top and 0.42 ms in the middle. After a jump to the middle the samples appear after 43 ms of reading, spread over 18 steps so that the window stays free.
+
+### Sorite's own CLI, session 54 {#p4e-027-cli}
+
+Question: does anything already treat `css` or `html` by name, so that naming these files changes it? Four calls, 0.7 s, 1 KiB. Only the archive viewer does, with the same names. Two limits showed. A search of the whole repository stops at 32 MiB and says before which file, so `extensions` needed a call of its own. And the copy that the CLI opens has committed files only, so this package's own new files were not in it. No language server was started.
+
+### Question for the owner {#p4e-027-owner}
+
+On or off from the start: the package proposed on. It is off for now, as the other extensions that draw into the editor all the time are. The answer for [Error Lens](#p4e-048-owner) can count for both.
+
+### Limits {#p4e-027-limits}
+
+- Variables, Tailwind classes, `color()`, `color-mix()` and texts put together in code have no sample. Nothing is guessed.
+- Other languages are not read yet.
+- The palette belongs to the open file, up to 1,000 lines on each side; it cannot be exported.
+- A screen reader does not read the samples in the text. Change Colour… and everything in its popup have names.
+- The frozen WebView shows no samples.
+- Start time, memory and program size with this one extension were not measured apart.
