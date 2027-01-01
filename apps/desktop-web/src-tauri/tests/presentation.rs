@@ -205,7 +205,10 @@ fn the_page_reads_the_core_list() {
             "terminal",
             "output",
             // Profiles (Phase 3 031): native only, like the resource monitor.
-            "profiler"
+            "profiler",
+            // TODO Explorer (P4E-035): drawn natively only, like the
+            // resource monitor.
+            "sorite.todo-highlights.explorer"
         ]
     );
     assert!(p.views.iter().all(|v| v.kind == WireViewKind::BuiltIn));

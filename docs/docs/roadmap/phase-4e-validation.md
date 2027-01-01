@@ -662,6 +662,13 @@ Question, for Git Lens that comes next: what does Sorite have for who changed a 
 
 Both stay as they are until there is an answer.
 
+### CI {#p4e-035-ci}
+
+The push run [53141866635](https://github.com/rowan-smith/Sorite/actions/runs/53141866635) and the extended run [53141911079](https://github.com/rowan-smith/Sorite/actions/runs/53141911079) on `a62d3655` failed in two tests:
+
+- **`the_page_reads_the_core_list`, on all three systems: a small defect of this package in the frozen WebView.** Its page took the new panel into its list of views, and would have shown an empty one, as it has nothing to draw there. It leaves the panel out now, like the other views that are native only, and the test's list names it. The checks before the push had not run the tests of that program.
+- **`files_read_right_after_a_change_are_confirmed_together`, on Windows:** the defect in the index that [Indent Guides' runs](#p4e-033-ci) had found already. Its correction came after this commit.
+
 ### Limits {#p4e-035-limits}
 
 - Text that goes on in the next line of a comment is not part of the marker.
