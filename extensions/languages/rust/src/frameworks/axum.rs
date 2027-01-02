@@ -364,6 +364,7 @@ fn fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
     }
 }
 

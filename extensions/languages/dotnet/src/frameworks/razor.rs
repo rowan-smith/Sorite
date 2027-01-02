@@ -65,37 +65,9 @@ impl FrameworkModule for Razor {
             .rsplit_once('.')
             .map_or(input.file_name(), |(stem, _)| stem)
             .to_owned();
-        let mut in_comment = false;
-        for (n, line) in input.text.lines().enumerate() {
+        for (n, line, visible) in visible_lines(input.text) {
             if out.len() >= MAX_FACTS_PER_FILE {
                 return;
-            }
-            // Razor comments `@* … *@` may span lines.
-            let mut rest = line;
-            let mut visible = String::new();
-            loop {
-                if in_comment {
-                    match rest.find("*@") {
-                        Some(end) => {
-                            visible.extend(std::iter::repeat_n(' ', end + 2));
-                            rest = &rest[end + 2..];
-                            in_comment = false;
-                        }
-                        None => break,
-                    }
-                } else {
-                    match rest.find("@*") {
-                        Some(start) => {
-                            visible.push_str(&rest[..start]);
-                            rest = &rest[start..];
-                            in_comment = true;
-                        }
-                        None => {
-                            visible.push_str(rest);
-                            break;
-                        }
-                    }
-                }
             }
             let trimmed = visible.trim_start();
             let Some(after) = trimmed.strip_prefix("@page") else {
@@ -118,7 +90,7 @@ impl FrameworkModule for Razor {
                 kind: FactKind::Component,
                 name: clip(route),
                 detail: component.clone(),
-                line: n as u32,
+                line: n,
                 character,
                 link: Some(FactLink::Here {
                     name: component.clone(),
@@ -128,7 +100,36 @@ impl FrameworkModule for Razor {
                 basis: Basis::Convention,
                 module: ID,
                 group: None,
+                wiring: None,
             });
         }
     }
+}
+
+/// The lines of a Razor file with their number, and as they are without
+/// comments (`@* … *@`, which may span lines), at the same columns.
+pub(super) fn visible_lines(text: &str) -> impl Iterator<Item = (u32, &str, String)> {
+    let mut in_comment = false;
+    text.lines().enumerate().map(move |(n, line)| {
+        let mut rest = line;
+        let mut visible = String::new();
+        loop {
+            if in_comment {
+                let Some(end) = rest.find("*@") else {
+                    break;
+                };
+                visible.extend(std::iter::repeat_n(' ', end + 2));
+                rest = &rest[end + 2..];
+                in_comment = false;
+            } else if let Some(start) = rest.find("@*") {
+                visible.push_str(&rest[..start]);
+                rest = &rest[start..];
+                in_comment = true;
+            } else {
+                visible.push_str(rest);
+                break;
+            }
+        }
+        (n as u32, line, visible)
+    })
 }

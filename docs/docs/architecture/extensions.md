@@ -381,6 +381,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.font-inspector` | [Fonts in a tab](../guides/font-inspector.md): the readers in `ide-fonts`, an [artifact inspector](./artifact-inspection.md#fonts). Text is drawn by the editor's text engine in `ide_editor_view::specimen`. Off until switched on. Format 5. |
 | `sorite.architecture` | [Architecture](../guides/architecture.md): neighbours, ways, cycles, places and export of any graph in `ide-architecture`; the graphs by `ide_core::architecture_graphs`. See [Graphs](#graphs). Boundary rules are in the core and stay without it. Format 5. |
 | `sorite.openapi` | [OpenAPI](../guides/openapi.md): reading, comparing, requests and mistakes of API descriptions in `ide-openapi`; the files and the window by `ide_core::api_contracts`. See [API descriptions](#api-descriptions). Off until switched on. Format 5, category `api`. |
+| `sorite.injection` | [Dependency injection](../guides/dependency-injection.md): registrations and questions brought together in `ide-injection`; the facts by framework support, the window and the commands by `ide_core::injection`. See [Dependency injection](#dependency-injection). Off until switched on. Format 5, category `frameworks`. |
 | `sorite.scaffolding` | [Templates of files and projects](../guides/file-templates.md): the catalogue and what a project suggests in `ide-scaffolding`, the form of a template in `ide_language_api::blueprints`. See [Templates](#templates). Off until switched on. Format 5. |
 | `sorite.scratchpad` | [Scratchpads](../guides/scratchpads.md): files below `<config>/scratchpads` that save themselves, by `ide_core::scratchpads`. Off until switched on. Format 5. |
 | `sorite.smart-paste` | [Paste Special](../guides/smart-paste.md): the ways to paste a text at its place, by `ide_core::smart_paste`. Off until switched on. Format 5. |
@@ -412,6 +413,16 @@ What an API offers has one form, `ide_contracts::api` 1.0 ([ADR 0122](../adr/012
 - **`ide_core::api_contracts` reads the files**, on the background lanes: unsaved text first, only inside the workspace folder or in one revision, at most 8 MiB a file, 64 MiB a question and 256 files. An address is never opened.
 - **No second engine.** Structure is checked by the shared schema engine with the bundled schemas, an answer by the same engine. Requests go to the HTTP client as unsaved text. Endpoints come from framework support.
 - **Nothing is kept** but the description in the window, and that goes when the window closes. The checks of open documents run again only when a document changes.
+
+### Dependency injection
+
+Who is registered and who asks is one kind of fact for all frameworks, `ide_language_api::injection` (provider contract 3.60).
+
+- **A framework module says it** with its other facts: `Provides`, `Asks` or `Unread`. With `InjectionRules` it also says how the framework matches: whether the last registration wins, whether a cycle or a missing registration fails, what the framework has itself. No rule of one framework is used for another.
+- **`ide-injection` brings them together.** It knows no framework by name, reads no file and runs nothing.
+- **No second scan.** It happens at the end of the framework scan that a person asks for, on the same thread, and the result goes with that report. Off, that step is left out, and the facts stay as before.
+- **What cannot be read is said.** `Unread` names what a call may register. A question that it may answer is not called missing.
+- **The diagram** is a [graph](#graphs) like the others, drawn by `sorite.architecture`.
 
 ### Templates
 

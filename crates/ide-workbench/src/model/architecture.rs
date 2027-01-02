@@ -327,7 +327,7 @@ pub fn summary(drawn: &Drawn, report: &BoundaryReport) -> String {
     let (node, edge) = match drawn.question.scope {
         Scope::Workspace { .. } => ("unit", "reference"),
         Scope::Project(_) => ("package", "relation"),
-        Scope::Hierarchy => ("item", "relation"),
+        Scope::Hierarchy | Scope::Injection => ("item", "relation"),
     };
     let mut parts = vec![
         plural(source.graph.nodes.len(), node),

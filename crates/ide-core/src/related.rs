@@ -321,7 +321,7 @@ impl Ide {
 }
 
 /// The identifier at (or just before) char offset `at`.
-fn word_at(doc: &crate::documents::OpenDocument, at: usize) -> Option<String> {
+pub(crate) fn word_at(doc: &crate::documents::OpenDocument, at: usize) -> Option<String> {
     let text = &doc.text;
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut start = at.min(text.len_chars());

@@ -1673,6 +1673,10 @@ Three calls were refused because of me: I guessed the names of two arguments and
 - Windows and macOS were not looked at by eye.
 - The frozen WebView has no window for templates.
 
+### CI {#p4e-039-ci}
+
+The push run [53215270214](https://github.com/rowan-smith/Sorite/actions/runs/53215270214) on `04a332bb` passed. The extended run [53222996923](https://github.com/rowan-smith/Sorite/actions/runs/53222996923) on `a9622440` covers P4E-039 and P4E-017. Two tests of this package failed on Windows, for one reason, **a defect of the product**: Git on Windows checks templates out with `\r\n`, and the line ends went into the new file, so that a file from a built-in template had other line ends there than elsewhere. A template's files now have `\n`, however the template was saved. `line_ends_of_the_template_do_not_reach_the_file` reads every built-in template both ways. The other results are [below](#p4e-017-ci).
+
 ## P4E-017: OpenAPI {#p4e-017}
 
 2027-01-02. New bundled extension `sorite.openapi`, off until switched on. **This package stops for the owner's acceptance.** Code generation, files of test examples and mock servers are not built: each waits for a [decision](#p4e-017-owner).
@@ -1774,6 +1778,15 @@ Two defects were found by the new tests and corrected: going to the older versio
 - Windows and macOS were not looked at by eye.
 - The frozen WebView has no API Explorer.
 
+### CI {#p4e-017-ci}
+
+The push run [53222894292](https://github.com/rowan-smith/Sorite/actions/runs/53222894292) on `a9622440` passed. The extended run [53222996923](https://github.com/rowan-smith/Sorite/actions/runs/53222996923) had three failed jobs, and no test of this package failed in any of them.
+
+- **Windows, file templates:** a defect, [corrected](#p4e-039-ci).
+- **Windows, `an_agents_build_is_approved_from_the_agents_window`:** still open, for the third time seen ([before](#p4e-038-ci)). The build was compiling when the 15 s were over and ended 9 s later. The limit stays.
+- **macOS, `a_check_still_running_at_the_bound_is_said_to_be_running`: the test looked too early.** It gives an agent's question only 60 ms. On the busy machine the language server had not taken up the text by then, and Sorite said so, correctly: "its current text has not been checked yet". The test expected "still running" at once. With a server that is 300 ms slower it failed on Linux at the same line with the same message. It now asks again after that answer too, with the same time limit, and checks that none of these answers says "No problems".
+- **macOS, extension host:** the job was cancelled after 20 minutes and left no log, so the extension host is not verified there by this run.
+
 ## P4E-002: Architecture {#p4e-002}
 
 2027-01-02. The Architecture window and diagram of P4-031 are now the bundled extension `sorite.architecture`, on as the owner's specification says. It draws more graphs and can be asked more. The package stays open for [what is left](#p4e-002-left).
@@ -1870,3 +1883,82 @@ Session 73. Who else shows architecture and has to follow the switch? 8 calls, 1
 
 - Windows and macOS were not looked at by eye. No screen reader was used.
 - With more than 20,000 places to go around, or more than 40 boxes in a row, lines go straight.
+
+## P4E-061: Dependency Injection {#p4e-061}
+
+2027-01-02. New bundled extension `sorite.injection`, off until switched on.
+
+### In short {#p4e-061-summary}
+
+- **One window for four frameworks**: .NET, Spring, Angular and FastAPI. It lists what is registered by how long it lives, who asks for it, and which class answers. [Guide](../guides/dependency-injection.md).
+- **Mistakes before the start**: missing, ambiguous, held too long, in a cycle. Each framework is judged by its own rules. They are in Problems too.
+- **From the editor**: **Go to Registration** and **Show Who Asks for This** at the caret.
+- **As a diagram** in the Architecture window.
+- **What cannot be read is said**, and is not taken for a mistake.
+
+### What was asked and what shows it {#p4e-061-evidence}
+
+| Asked | Shown by |
+|---|---|
+| The facts of P4-020 and P4-021, no second engine | `ide_language_api::injection` is part of the framework facts; the window uses the framework scan and its report |
+| .NET: conditional, keyed and open generic registrations | the tests of `ide-lang-dotnet` for registrations, `a_program_registers_the_classes_of_its_library` |
+| Spring: profiles and scopes | the tests of `ide-lang-java`: scope, name, `@Primary`, `@Profile`, `List`, `Optional`, `ObjectProvider` |
+| Angular: injectors of components | the tests of `ide-lang-javascript`; which injector answers is not worked out |
+| Registrations that only the running program knows | `a_call_that_names_a_type_leaves_only_that_type_open`, and the reader's test with `Scan`, `AddMediatR`, `AddRefitClient` and `RegisterAssemblyTypes` |
+| Rules of each framework | the tests of `ide-injection` in `tests/matching.rs` |
+| Go to registrations and to who asks | `a_name_at_the_caret_leads_to_its_registration_and_to_who_asks` |
+| Old facts are not shown as new | `a_changed_file_is_read_again_and_what_was_read_says_that_it_is_old` |
+| The graph, with the renderer of Architecture | `it_is_drawn_as_a_graph` |
+| Off leaves nothing, frameworks go on | `nothing_is_left_when_it_is_off` |
+| Window, keyboard, names for a screen reader | `the_injection_window_reads_lists_and_leads_to_places` |
+
+### Found on the way {#p4e-061-found}
+
+- **The first picture for the guide showed a false mistake.** `ShopContext` was called missing, though the program had `AddDbContext<ShopContext>`. The sample used `Npgsql.EntityFrameworkCore.PostgreSQL`, and Sorite knew Entity Framework Core only by Microsoft's own packages. It now knows it by the packages of other providers as well, also for the Frameworks window.
+- **Calls that Sorite does not know** no longer lead to a false "missing" for the type that they name.
+- **Reading C# had become slower**, and was measured before it went out. See the next part.
+
+### Cost {#p4e-061-cost}
+
+A made-up program with 2,000 services in 2,000 files of 60 methods, 8,000 questions. Debug build on the Linux virtual machine, from the question to the answer, three times each.
+
+| | Time |
+|---|---|
+| Before this package | 4.6 s |
+| First version, off | 7.2 s |
+| Now, off | 4.7 s |
+| Now, on | 4.8 s |
+
+Every framework module parsed a C# file for itself, and there was one module more. All modules now share one tree, and each looks through it once. In an optimised build, reading these files for ASP.NET Core and dependency injection takes 1.5 s, as much as ASP.NET Core alone before. With Entity Framework Core the same takes 1.6 s, by calculation 3.0 s before. Java shares its tree in the same way. It was not measured.
+
+Nothing of this runs until somebody asks. There is no process, no timer and no index for it. Off, the facts are not brought together and the commands are gone. Memory was not measured.
+
+### Sorite's own CLI {#p4e-061-cli}
+
+Session 74. Which languages have several framework modules that parse the same file? 5 calls, 2 of them refused, 0.3 s, 2 KiB, no language server.
+
+- **It helped.** One search named the modules of Java and Python as well, and led to the same correction for Java. In Python, several such frameworks in one project are rare, so it stays.
+- **Two refusals were right**: affected tests take no list of files, and framework facts need a scan that a person starts.
+
+### Decided on the way {#p4e-061-decided}
+
+- **Off until switched on**, like the other new extensions. The package proposes on.
+- **Spring may hold something shorter** without a warning, because it can put a proxy between them. Sorite cannot see from the source whether it does in every case.
+- **A missing bean in Spring is no mistake**, because auto-configuration and libraries register many.
+- **Nothing is evaluated.** The package allows evidence from a running container as an option, with an approval of its own. It was not built.
+
+### Questions for the owner {#p4e-061-owner}
+
+1. On or off by default? Recommended: on, as the package proposes. Until somebody asks, it does nothing.
+2. The form of these facts, provider contract 3.60. Recommended: yes. Spring Boot (P4E-069) and Angular (P4E-066) build on it.
+3. Evidence from the running program. Recommended: not now. It means running the workspace's code.
+
+### Limits {#p4e-061-limits}
+
+- No compiler is asked. Two types of the same name are told apart only by folder and project.
+- The parts of a partial class are brought together only within one folder.
+- Conditions are shown and not worked out.
+- At most 10,000 facts of a project are read, about 2,000 services with four questions each.
+- Autofac and other containers, Jakarta CDI, Guice and NestJS are not read.
+- Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView has no such window.

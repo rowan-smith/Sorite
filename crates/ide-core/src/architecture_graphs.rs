@@ -30,6 +30,7 @@ use crate::commands::{CommandDescriptor, CommandSource};
 use crate::dependencies::{DependencyView, Facts, Origin, ReadState};
 use crate::documents::DocumentId;
 use crate::extensions::settings::SettingData;
+use crate::injection::{Wired, position_of};
 use crate::semantics::{Children, Hierarchy, HierarchyTree, TreeStatus};
 
 /// What the workbench shows of an answer.
@@ -56,6 +57,8 @@ pub enum Scope {
     Project(String),
     /// What the open call or type hierarchy has found so far.
     Hierarchy,
+    /// Who asks for what in the project whose injection was read last.
+    Injection,
 }
 
 /// Only what is near one node.
@@ -119,6 +122,7 @@ pub(crate) enum Made {
     Units(Arc<ArchGraph>, Arc<BoundaryReport>),
     Packages(Arc<DependencyView>),
     Items(Arc<HierarchyTree>),
+    Wired(Arc<Wired>),
 }
 
 impl Made {
@@ -127,6 +131,7 @@ impl Made {
             (Self::Units(a, r), Self::Units(b, s)) => Arc::ptr_eq(a, b) && Arc::ptr_eq(r, s),
             (Self::Packages(a), Self::Packages(b)) => Arc::ptr_eq(a, b),
             (Self::Items(a), Self::Items(b)) => Arc::ptr_eq(a, b),
+            (Self::Wired(a), Self::Wired(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -497,6 +502,11 @@ fn source(made: Made) -> Source {
             (graph, from, edges)
         }
         Made::Items(tree) => of_items(tree),
+        Made::Wired(wired) => {
+            let (graph, edges) = wired.all.graph();
+            let from = (0..graph.nodes.len()).map(Stands::Item).collect();
+            (graph, from, edges)
+        }
     };
     Source::new(made, graph, from, edges)
 }
@@ -873,6 +883,13 @@ impl Ide {
                     "No hierarchy is open. Show the callers, the callees or the types of something in the editor.",
                 )),
             },
+            Scope::Injection => match self.injection() {
+                Some(wired) => Ok(Made::Wired(Arc::clone(wired))),
+                None if self.injection_is_read() => Err(Standing::Working),
+                None => Err(nothing(
+                    "No injection was read. Run Show Dependency Injection in a file of the project.",
+                )),
+            },
         }
     }
 
@@ -1101,6 +1118,10 @@ impl Ide {
                 let item = &tree.nodes[*i];
                 item.path.clone().map(|p| (p, item.position))
             }
+            (Made::Wired(wired), Some(Stands::Item(i))) => {
+                let place = wired.place_of(*i);
+                place.map(|p| (p.path.clone(), position_of(p)))
+            }
             (Made::Units(units, _), Some(Stands::Unit(i))) => {
                 let manifest = units.units[*i].manifest();
                 manifest.map(|m| (m, ide_text::Utf16Position::default()))
@@ -1144,6 +1165,10 @@ impl Ide {
                     .as_ref()
                     .and_then(|s| self.location_item(s));
                 item.map(|l| (l.path, l.position))
+            }
+            (Made::Wired(wired), Some(ask)) => {
+                let place = &wired.asked[ask];
+                Some((place.path.clone(), position_of(place)))
             }
             (Made::Items(tree), Some(i)) => {
                 let item = &tree.nodes[i];

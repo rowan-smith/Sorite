@@ -154,5 +154,6 @@ fn json_fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
     }
 }

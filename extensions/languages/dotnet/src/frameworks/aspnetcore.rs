@@ -1,6 +1,6 @@
 //! ASP.NET Core by convention: controller actions and minimal API
-//! endpoints with their routes, dependency-injection registrations,
-//! options bound to configuration sections, and launch profiles.
+//! endpoints with their routes, options bound to configuration sections,
+//! and launch profiles.
 
 use std::collections::HashMap;
 
@@ -12,8 +12,8 @@ use ide_language_api::frameworks::{
 use tree_sitter::Node;
 
 use super::syntax::{
-    argument, arguments, attribute_string, attributes, base_names, call, descendants,
-    first_string_argument, name_of, parse, position, string_value, text, typeof_name,
+    argument, arguments, attribute_string, attributes, base_names, call, classes_and_calls,
+    first_string_argument, name_of, parse, position, string_value, text,
 };
 
 pub const ID: &str = "sorite.dotnet.aspnetcore";
@@ -24,7 +24,6 @@ const SPEC: FrameworkSpec = FrameworkSpec {
     versions: &["8", "9", "10", "11"],
     kinds: &[
         FactKind::Endpoint,
-        FactKind::Service,
         FactKind::ConfigBinding,
         FactKind::LaunchProfile,
     ],
@@ -53,19 +52,6 @@ const MAPS: &[(&str, &str)] = &[
     ("MapPut", "PUT"),
     ("MapDelete", "DELETE"),
     ("MapPatch", "PATCH"),
-];
-
-const LIFETIMES: &[(&str, &str)] = &[
-    ("AddScoped", "Scoped"),
-    ("AddTransient", "Transient"),
-    ("AddSingleton", "Singleton"),
-    ("TryAddScoped", "Scoped"),
-    ("TryAddTransient", "Transient"),
-    ("TryAddSingleton", "Singleton"),
-    ("AddKeyedScoped", "Scoped"),
-    ("AddKeyedTransient", "Transient"),
-    ("AddKeyedSingleton", "Singleton"),
-    ("AddHostedService", "Singleton"),
 ];
 
 impl FrameworkModule for AspNetCore {
@@ -118,15 +104,15 @@ impl FrameworkModule for AspNetCore {
         };
         let src = input.text;
         let root = tree.root_node();
-        for class in descendants(root, &["class_declaration"], 4096) {
+        let (classes, calls) = classes_and_calls(root);
+        for class in classes {
             controller(class, src, out);
             if out.len() >= MAX_FACTS_PER_FILE {
                 return;
             }
         }
-        let invocations = descendants(root, &["invocation_expression"], 100_000);
-        let groups = route_groups(&invocations, src);
-        for inv in invocations {
+        let groups = route_groups(&calls, src);
+        for inv in calls {
             if out.len() >= MAX_FACTS_PER_FILE {
                 return;
             }
@@ -135,8 +121,6 @@ impl FrameworkModule for AspNetCore {
             };
             if let Some((_, verb)) = MAPS.iter().find(|(m, _)| *m == name) {
                 minimal_api(inv, verb, receiver, &groups, src, out);
-            } else if let Some((_, lifetime)) = LIFETIMES.iter().find(|(m, _)| *m == name) {
-                registration(inv, &name, lifetime, &types, src, out);
             } else if name == "Configure" && types.len() == 1 {
                 configure(inv, &types[0], src, out);
             } else if name == "BindConfiguration" || name == "Bind" {
@@ -271,7 +255,23 @@ fn fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
     }
+}
+
+/// Whether the class is a controller: marked `[ApiController]`, deriving
+/// from `Controller` or `ControllerBase`, or named `…Controller`.
+pub(super) fn is_controller(class: Node<'_>, name: &str, src: &str) -> bool {
+    let attrs = attributes(class, src);
+    let bases = base_names(class, src);
+    (attrs
+        .iter()
+        .any(|(n, _)| n == "ApiController" || n == "Controller")
+        || bases
+            .iter()
+            .any(|b| b == "Controller" || b == "ControllerBase")
+        || (name.ends_with("Controller") && !bases.is_empty()))
+        && !attrs.iter().any(|(n, _)| n == "NonController")
 }
 
 /// Controller actions: `[HttpGet("{id}")]` on methods of a class marked
@@ -282,15 +282,7 @@ fn controller(class: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
         return;
     };
     let attrs = attributes(class, src);
-    let bases = base_names(class, src);
-    let is_controller = attrs
-        .iter()
-        .any(|(n, _)| n == "ApiController" || n == "Controller")
-        || bases
-            .iter()
-            .any(|b| b == "Controller" || b == "ControllerBase")
-        || (class_name.ends_with("Controller") && !bases.is_empty());
-    if !is_controller || attrs.iter().any(|(n, _)| n == "NonController") {
+    if !is_controller(class, &class_name, src) {
         return;
     }
     let short = class_name
@@ -586,59 +578,6 @@ fn minimal_api(
     ));
 }
 
-/// `services.AddScoped<IOrders, Orders>()`, `AddScoped<Orders>()`,
-/// `AddScoped(typeof(IOrders), typeof(Orders))`.
-fn registration(
-    inv: Node<'_>,
-    method: &str,
-    lifetime: &str,
-    types: &[String],
-    src: &str,
-    out: &mut Vec<FrameworkFact>,
-) {
-    let (service, implementation) = match types {
-        [one] => (one.clone(), one.clone()),
-        [service, implementation] => (service.clone(), implementation.clone()),
-        _ => {
-            let Some(args) = arguments(inv) else {
-                return;
-            };
-            // Keyed registrations take the key first.
-            let skip = usize::from(method.starts_with("AddKeyed"));
-            let service = argument(args, skip).and_then(|a| typeof_name(a, src));
-            let implementation = argument(args, skip + 1).and_then(|a| typeof_name(a, src));
-            match (service, implementation) {
-                (Some(s), Some(i)) => (s, i),
-                (Some(s), None) => (s.clone(), s),
-                _ => return,
-            }
-        }
-    };
-    // A factory (`AddScoped<IA>(sp => new A())`) names no implementation
-    // type: link to the service type.
-    let factory = types.len() == 1
-        && arguments(inv)
-            .and_then(|a| argument(a, 0))
-            .is_some_and(|a| a.kind().contains("lambda"));
-    let detail = if factory {
-        format!("{lifetime}, from a factory")
-    } else if service == implementation {
-        lifetime.to_owned()
-    } else {
-        format!("{lifetime}: {implementation}")
-    };
-    out.push(fact(
-        FactKind::Service,
-        service,
-        detail,
-        inv,
-        src,
-        Some(FactLink::Type {
-            name: implementation,
-        }),
-    ));
-}
-
 /// `services.Configure<SmtpOptions>(config.GetSection("Smtp"))`.
 fn configure(inv: Node<'_>, options: &str, src: &str, out: &mut Vec<FrameworkFact>) {
     let Some(section) = arguments(inv)
@@ -765,6 +704,7 @@ fn launch_profiles(text: &str, out: &mut Vec<FrameworkFact>) {
             basis: Basis::Convention,
             module: ID,
             group: None,
+            wiring: None,
         });
     }
 }

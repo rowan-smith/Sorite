@@ -51,7 +51,7 @@ pub use hierarchy::{
 };
 pub use refactor_ops::RefactorAvailability;
 #[path = "related.rs"]
-mod related;
+pub(crate) mod related;
 pub use related::tested_name;
 #[path = "source_origin.rs"]
 mod source_origin;
@@ -3967,6 +3967,7 @@ impl Ide {
             });
         }
         // Boundary rule violations (P4-031), at the declaring manifest.
+        let mut more = Vec::new();
         for v in &self.semantic.architecture.report().violations {
             let problem = Problem {
                 severity: v.severity,
@@ -3980,7 +3981,12 @@ impl Ide {
                 certainty: None,
                 caveat: None,
             };
-            match files.iter_mut().find(|f| f.path == v.path) {
+            more.push((v.path.clone(), problem));
+        }
+        // What the last look at a project's injection found (P4E-061).
+        more.extend(self.injection_problems());
+        for (path, problem) in more {
+            match files.iter_mut().find(|f| f.path == path) {
                 Some(file) => {
                     // An open manifest may already show it in the editor.
                     if !file.problems.contains(&problem) {
@@ -3988,7 +3994,7 @@ impl Ide {
                     }
                 }
                 None => files.push(ProblemFile {
-                    path: v.path.clone(),
+                    path,
                     open: None,
                     problems: vec![problem],
                 }),

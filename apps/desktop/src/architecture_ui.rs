@@ -126,6 +126,7 @@ impl SoriteApp {
             let shown = match &view.question.scope {
                 Scope::Workspace { .. } => "Workspace".to_owned(),
                 Scope::Hierarchy => "Hierarchy".to_owned(),
+                Scope::Injection => "Dependency Injection".to_owned(),
                 Scope::Project(id) => projects
                     .iter()
                     .find(|p| p.id == *id)
@@ -146,6 +147,13 @@ impl SoriteApp {
                             .clicked()
                     {
                         chosen = Some(Scope::Hierarchy);
+                    }
+                    if ide.injection().is_some()
+                        && ui
+                            .selectable_label(*now == Scope::Injection, "Dependency Injection")
+                            .clicked()
+                    {
+                        chosen = Some(Scope::Injection);
                     }
                     for p in &projects {
                         let scope = Scope::Project(p.id.clone());

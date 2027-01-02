@@ -1,11 +1,12 @@
-//! .NET framework modules (P4-020): ASP.NET Core, Entity Framework Core
-//! and Razor components. Facts are read from C# syntax (Tree-sitter) and
+//! .NET framework modules (P4-020): ASP.NET Core, dependency injection,
+//! Entity Framework Core and Razor components. Facts are read from C# syntax (Tree-sitter) and
 //! JSON by the frameworks' conventions, never resolved by the compiler,
 //! so every fact is [`Basis::Convention`]. Compiler-backed facts wait for
 //! the .NET intelligence host of ADR 0108.
 
 pub mod aspnetcore;
 pub mod efcore;
+pub mod injection;
 pub mod razor;
 pub(crate) mod syntax;
 
@@ -20,6 +21,7 @@ use ide_language_api::frameworks::{Detected, FrameworkModule, ProjectInput};
 pub fn modules() -> Vec<Arc<dyn FrameworkModule>> {
     vec![
         Arc::new(aspnetcore::AspNetCore),
+        Arc::new(injection::Injection),
         Arc::new(efcore::EfCore),
         Arc::new(razor::Razor),
     ]

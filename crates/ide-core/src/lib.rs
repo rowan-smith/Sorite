@@ -118,7 +118,7 @@ pub use session::{
     extension_diagnostics, extension_disable, extension_packages, extension_scopes,
     extension_suggestions, extension_surfaces, feature_owners, file_templates, fileops, font_files,
     frameworks, guidance, history, history_context, hosting, http_client, ignore_files,
-    image_files, inspection_registry, markers, package_ops, pictures, prediction,
+    image_files, injection, inspection_registry, markers, package_ops, pictures, prediction,
     prediction_insight, profiling, project_model, project_requirements, project_setup,
     project_templates, queries, recent_projects, recovery, refactoring, regex_play, replica,
     requirements, resource_monitor, resources, roots, schedules, scratchpads, search,

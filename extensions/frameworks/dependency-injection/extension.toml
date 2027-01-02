@@ -1,0 +1,23 @@
+# Bundled. The facts come from framework support in the language extensions,
+# read from the source when somebody asks. ide-injection brings them together
+# by the rules of each framework. Data only: no code runs from this file, no
+# container is built, and nothing is resolved by the framework itself.
+manifest_version = 5
+id = "sorite.injection"
+name = "Dependency Injection"
+version = "0.1.0"
+publisher = "sorite"
+description = "See what is registered for dependency injection in .NET, Spring, Angular and FastAPI projects, how long it lives, who asks for it, and what is missing, ambiguous, held too long or in a cycle."
+categories = ["frameworks"]
+tags = ["injection", "services", "dotnet", "spring", "angular", "fastapi"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

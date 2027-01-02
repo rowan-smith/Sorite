@@ -7,11 +7,12 @@ use ide_language_api::frameworks::{
     Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkSpec,
     MAX_FACTS_PER_FILE, ProjectInput, clip, package_version,
 };
+use ide_language_api::injection::{InjectionRules, Lifetime, Provided, Wiring};
 use tree_sitter::Node;
 
 use super::syntax::{
-    attribute_string, attributes, base_names, call, descendants, name_of, parse, position,
-    simple_type_name, string_value, text,
+    arguments, attribute_string, attributes, base_names, call, classes_and_calls, descendants,
+    name_of, parse, position, simple_type_name, string_value, text,
 };
 
 pub const ID: &str = "sorite.dotnet.efcore";
@@ -44,13 +45,38 @@ const CONTEXT_BASES: &[&str] = &[
 
 const CONTEXT_REGISTRATIONS: &[&str] = &["AddDbContext", "AddDbContextPool", "AddDbContextFactory"];
 
+/// The package of a database provider that is not Microsoft's own
+/// (`Npgsql.EntityFrameworkCore.PostgreSQL`).
+fn provider(project: &ProjectInput<'_>) -> Option<String> {
+    let packages = project.facts.variants.iter().flat_map(|v| &v.packages);
+    let named = packages.map(|p| p.split('@').next().unwrap_or(p));
+    let text = project.file.map_or("", |(_, t)| t);
+    let written = text.split("<PackageReference").skip(1).filter_map(|tag| {
+        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+        tag.split("Include=\"").nth(1)?.split('"').next()
+    });
+    named
+        .chain(written)
+        .find(|n| n.contains("EntityFrameworkCore"))
+        .map(str::to_owned)
+}
+
 impl FrameworkModule for EfCore {
     fn spec(&self) -> &FrameworkSpec {
         &SPEC
     }
 
     fn detect(&self, project: &ProjectInput<'_>) -> Option<Detected> {
-        let version = package_version(project, "Microsoft.EntityFrameworkCore")?;
+        let Some(version) = package_version(project, "Microsoft.EntityFrameworkCore") else {
+            // A provider for another database brings it along, in a version
+            // that the project does not say.
+            let provider = provider(project)?;
+            return Some(Detected {
+                evidence: format!("PackageReference {}", provider),
+                version: None,
+                needs_facts: false,
+            });
+        };
         Some(Detected {
             evidence: format!(
                 "PackageReference Microsoft.EntityFrameworkCore*{}",
@@ -64,13 +90,24 @@ impl FrameworkModule for EfCore {
         })
     }
 
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        Some(&super::injection::RULES)
+    }
+
+    /// The program registers the context of a library, which has the
+    /// package.
+    fn reads_whole_project(&self) -> bool {
+        true
+    }
+
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>) {
         let Some(tree) = parse(input.text) else {
             return;
         };
         let src = input.text;
         let root = tree.root_node();
-        for class in descendants(root, &["class_declaration"], 4096) {
+        let (classes, calls) = classes_and_calls(root);
+        for class in classes {
             let bases = base_names(class, src);
             if bases.iter().any(|b| CONTEXT_BASES.contains(&b.as_str())) {
                 context(class, src, out);
@@ -83,20 +120,37 @@ impl FrameworkModule for EfCore {
                 return;
             }
         }
-        for inv in descendants(root, &["invocation_expression"], 100_000) {
+        for inv in calls {
             let Some((name, types, _)) = call(inv, src) else {
                 continue;
             };
             if CONTEXT_REGISTRATIONS.contains(&name.as_str()) && types.len() == 1 {
                 let context = types[0].clone();
-                out.push(fact(
-                    FactKind::Service,
-                    context.clone(),
-                    format!("{name}: data context"),
-                    inv,
-                    src,
-                    Some(FactLink::Type { name: context }),
-                ));
+                let lifetime = lifetime(arguments(inv).map_or("", |a| text(a, src)));
+                let mut add = |service: String, detail: String, lifetime| {
+                    let link = FactLink::Type {
+                        name: context.clone(),
+                    };
+                    let mut found = fact(
+                        FactKind::Service,
+                        service.clone(),
+                        detail,
+                        inv,
+                        src,
+                        Some(link),
+                    );
+                    found.wiring = Some(Box::new(Wiring::Provides(provided(
+                        service, &context, lifetime,
+                    ))));
+                    out.push(found);
+                };
+                add(context.clone(), format!("{name}: data context"), lifetime);
+                // The factory itself is one for the application.
+                if name == "AddDbContextFactory" {
+                    let service = format!("IDbContextFactory<{context}>");
+                    let detail = format!("{name}: makes data contexts");
+                    add(service, detail, Lifetime::Application);
+                }
             }
             if out.len() >= MAX_FACTS_PER_FILE {
                 return;
@@ -124,6 +178,29 @@ fn fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
+    }
+}
+
+/// The lifetime that the arguments of a registration name; without one a
+/// context is shared within a scope.
+fn lifetime(arguments: &str) -> Lifetime {
+    match arguments {
+        a if a.contains("ServiceLifetime.Singleton") => Lifetime::Application,
+        a if a.contains("ServiceLifetime.Transient") => Lifetime::Each,
+        _ => Lifetime::Scope,
+    }
+}
+
+fn provided(service: String, context: &str, lifetime: Lifetime) -> Provided {
+    // What a factory makes is not what it is.
+    let own = service == context;
+    Provided {
+        services: vec![service],
+        implementation: own.then(|| context.to_owned()),
+        lifetime: Some(lifetime),
+        lifetime_name: super::injection::word(lifetime).into(),
+        ..Provided::default()
     }
 }
 

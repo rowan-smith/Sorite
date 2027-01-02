@@ -47,6 +47,7 @@ members = [
     "extensions/editor/rainbow",
     "extensions/api/openapi",
     "extensions/code-quality/architecture",
+    "extensions/frameworks/dependency-injection",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -104,6 +105,7 @@ default-members = [
     "extensions/editor/rainbow",
     "extensions/api/openapi",
     "extensions/code-quality/architecture",
+    "extensions/frameworks/dependency-injection",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -149,6 +151,7 @@ ide-fonts = { path = "extensions/productivity/font-inspector" }
 ide-images = { path = "extensions/productivity/image-inspector" }
 ide-ignore-files = { path = "extensions/version-control/gitignore" }
 ide-architecture = { path = "extensions/code-quality/architecture" }
+ide-injection = { path = "extensions/frameworks/dependency-injection" }
 ide-openapi = { path = "extensions/api/openapi" }
 ide-scaffolding = { path = "extensions/productivity/scaffolding" }
 ide-services = { path = "crates/ide-services" }

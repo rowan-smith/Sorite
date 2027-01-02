@@ -1206,41 +1206,7 @@ impl Ide {
 
     /// The projects whose code endpoints can be found in: id and name.
     pub fn api_code_projects(&self) -> Vec<(String, String)> {
-        let Some(report) = self.current_or_stale_projects() else {
-            return Vec::new();
-        };
-        let with = |provider: &ide_languages::provider::ProviderId| {
-            self.providers().iter().any(|p| {
-                let all = p.framework_modules();
-                p.id() == provider
-                    && all
-                        .iter()
-                        .any(|m| m.spec().kinds.contains(&FactKind::Endpoint))
-            })
-        };
-        let projects = report.projects.iter().filter(|p| with(&p.provider));
-        let name = |root: &Path| {
-            let folder = self.owner_root(root).map_or(root, |w| {
-                root.strip_prefix(w.root())
-                    .ok()
-                    .filter(|r| !r.as_os_str().is_empty())
-                    .unwrap_or(w.root())
-            });
-            match folder.is_absolute() {
-                true => folder
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                false => folder.display().to_string(),
-            }
-        };
-        projects
-            .map(|p| {
-                (
-                    p.id.clone(),
-                    format!("{} ({})", name(&p.root), p.language.as_str()),
-                )
-            })
-            .collect()
+        self.framework_projects(&|m| m.spec().kinds.contains(&FactKind::Endpoint))
     }
 
     /// Look for the operations in the code of a project, with the

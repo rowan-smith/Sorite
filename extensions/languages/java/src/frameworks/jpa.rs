@@ -6,6 +6,7 @@ use ide_language_api::frameworks::{
     Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkSpec,
     MAX_FACTS_PER_FILE, ProjectInput, clip,
 };
+use ide_language_api::injection::{InjectionRules, Lifetime, Provided, Wiring};
 use tree_sitter::Node;
 
 use super::syntax::{
@@ -89,6 +90,10 @@ impl FrameworkModule for Jpa {
         })
     }
 
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        Some(&super::spring::RULES)
+    }
+
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>) {
         let Some(tree) = parse(input.text) else {
             return;
@@ -129,6 +134,7 @@ fn fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
     }
 }
 
@@ -231,12 +237,22 @@ fn repository(interface: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
     let Some(name_node) = interface.child_by_field_name("name") else {
         return;
     };
-    out.push(fact(
+    let name = text(name_node, src).to_owned();
+    let mut found = fact(
         FactKind::DataContext,
-        text(name_node, src).to_owned(),
+        name.clone(),
         format!("Spring Data {base} of {entity}"),
         name_node,
         src,
         Some(FactLink::Type { name: entity }),
-    ));
+    );
+    // Spring Data makes a bean of it.
+    found.wiring = Some(Box::new(Wiring::Provides(Provided {
+        services: vec![name.clone()],
+        implementation: Some(name),
+        lifetime: Some(Lifetime::Application),
+        lifetime_name: "singleton".into(),
+        ..Provided::default()
+    })));
+    out.push(found);
 }

@@ -9,6 +9,7 @@ use ide_language_api::frameworks::{
     Basis, Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkFinding,
     FrameworkModule, FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput, clip,
 };
+use ide_language_api::injection::{Asked, InjectionRules, Lifetime, Provided, Wiring, type_key};
 use tree_sitter::Node;
 
 use super::syntax::{
@@ -32,6 +33,26 @@ static SPEC: FrameworkSpec = FrameworkSpec {
     file_names: &[],
     project_files: super::BUILD_FILES,
     rules: &["spring/duplicate-mapping"],
+};
+
+/// How Spring matches. Several beans of a type are a mistake unless one is
+/// primary or named as it is asked for. A bean that is not found may come
+/// from auto-configuration, a library or a generated class, so absence is
+/// no mistake.
+pub static RULES: InjectionRules = InjectionRules {
+    id: "spring",
+    last_wins: false,
+    answers_itself: false,
+    holding_shorter_fails: false,
+    cycles_fail: true,
+    absence_fails: false,
+    own: &[
+        "ApplicationContext",
+        "ApplicationEventPublisher",
+        "BeanFactory",
+        "Environment",
+        "ResourceLoader",
+    ],
 };
 
 /// Stereotype annotations that make a class a bean.
@@ -107,6 +128,10 @@ impl FrameworkModule for Spring {
             evidence: "a @SpringBootApplication class".into(),
             needs_facts: false,
         })
+    }
+
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        Some(&RULES)
     }
 
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>) {
@@ -190,6 +215,7 @@ fn fact(
         basis: Basis::Convention,
         module: ID,
         group: None,
+        wiring: None,
     }
 }
 
@@ -233,14 +259,29 @@ fn class_facts(class: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
         .find(|a| STEREOTYPES.contains(&a.name.as_str()))
         .map(|a| a.name.clone());
     if let Some(stereotype) = &stereotype {
-        out.push(fact(
+        let mut found = fact(
             FactKind::Service,
             class_name.clone(),
             format!("@{stereotype} bean{}", implements(class, src)),
             name_node,
             src,
             Some(here(name_node, &class_name, src)),
-        ));
+        );
+        let named = class_annotations
+            .iter()
+            .filter(|a| a.name == *stereotype)
+            .flat_map(|a| annotation_strings(a.node, &["value"], src))
+            .next();
+        let mut services = vec![class_name.clone()];
+        services.extend(super_types(class, src));
+        found.wiring = Some(Box::new(Wiring::Provides(provided(
+            services,
+            class_name.clone(),
+            named.unwrap_or_else(|| bean_name(&class_name)),
+            &class_annotations,
+            src,
+        ))));
+        out.push(found);
     }
     // Configuration properties.
     for a in &class_annotations {
@@ -313,18 +354,30 @@ fn class_facts(class: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
                         .into_iter()
                         .next()
                         .unwrap_or_else(|| method.to_owned());
-                    out.push(fact(
+                    let mut found = fact(
                         FactKind::Service,
-                        bean,
+                        bean.clone(),
                         format!("@Bean {ty} from {class_name}.{method}"),
                         method_name,
                         src,
-                        Some(FactLink::Type { name: ty }),
-                    ));
+                        Some(FactLink::Type { name: ty.clone() }),
+                    );
+                    let written = member.child_by_field_name("type");
+                    let service = written.map_or_else(String::new, |t| type_key(text(t, src)));
+                    found.wiring = Some(Box::new(Wiring::Provides(provided(
+                        vec![service],
+                        ty.clone(),
+                        bean,
+                        &member_annotations,
+                        src,
+                    ))));
+                    out.push(found);
+                    // What the method takes, the bean is made of.
+                    injected_parameters(*member, &ty, "bean method of", src, out);
                 }
                 if has(&member_annotations, &["Autowired", "Inject"]) {
                     // Setter injection: each parameter.
-                    injected_parameters(*member, &class_name, "setter", src, out);
+                    injected_parameters(*member, &class_name, "setter of", src, out);
                 }
                 values(*member, &class_name, src, out);
             }
@@ -340,16 +393,19 @@ fn class_facts(class: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
                     let at = declarator
                         .and_then(|d| d.child_by_field_name("name"))
                         .unwrap_or(*member);
-                    out.push(fact(
+                    let field = text(at, src);
+                    let wanted = asked(&ty, &class_name, field, &member_annotations, src);
+                    let shown = simple_type(&wanted.service);
+                    let mut found = fact(
                         FactKind::Injection,
-                        simple_type(&ty),
-                        format!("field {}.{}", class_name, text(at, src)),
+                        shown.clone(),
+                        format!("field {class_name}.{field}"),
                         at,
                         src,
-                        Some(FactLink::Type {
-                            name: simple_type(&ty),
-                        }),
-                    ));
+                        Some(FactLink::Type { name: shown }),
+                    );
+                    found.wiring = Some(Box::new(Wiring::Asks(wanted)));
+                    out.push(found);
                 }
                 values(*member, &class_name, src, out);
             }
@@ -359,12 +415,126 @@ fn class_facts(class: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
                 let chosen =
                     constructors.len() == 1 || has(&member_annotations, &["Autowired", "Inject"]);
                 if stereotype.is_some() && chosen {
-                    injected_parameters(*member, &class_name, "constructor", src, out);
+                    injected_parameters(*member, &class_name, "constructor of", src, out);
                 }
                 values(*member, &class_name, src, out);
             }
             _ => {}
         }
+    }
+}
+
+/// What a class extends and implements, as types are compared.
+fn super_types(class: Node<'_>, src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cursor = class.walk();
+    for part in class.named_children(&mut cursor) {
+        let word = match part.kind() {
+            "super_interfaces" => "implements",
+            "superclass" => "extends",
+            _ => continue,
+        };
+        let written = type_key(text(part, src).trim_start_matches(word));
+        out.extend(ide_language_api::injection::split_arguments(&written));
+    }
+    out
+}
+
+/// `orderService` of `OrderService`. A name that begins with two capitals
+/// stays (`URLReader`).
+fn bean_name(class: &str) -> String {
+    let mut chars = class.chars();
+    match (chars.next(), chars.next()) {
+        (Some(_), Some(b)) if b.is_uppercase() => class.to_owned(),
+        (Some(a), _) => a.to_lowercase().chain(class.chars().skip(1)).collect(),
+        _ => String::new(),
+    }
+}
+
+/// A bean with its scope, and when it counts.
+fn provided(
+    services: Vec<String>,
+    implementation: String,
+    name: String,
+    annotations: &[Annotation<'_>],
+    src: &str,
+) -> Provided {
+    let scope = annotations.iter().find_map(|a| match a.name.as_str() {
+        "RequestScope" => Some("request".to_owned()),
+        "SessionScope" => Some("session".to_owned()),
+        "Scope" => annotation_strings(a.node, &["value", "scopeName"], src)
+            .into_iter()
+            .next()
+            // `@Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)`
+            .or_else(|| {
+                let written = text(a.node, src);
+                let at = written.rfind("SCOPE_")?;
+                let word = written[at + 6..].trim_end_matches(')').trim();
+                Some(word.to_lowercase())
+            }),
+        _ => None,
+    });
+    let scope = scope.unwrap_or_else(|| "singleton".into());
+    let when: Vec<&str> = annotations
+        .iter()
+        .filter(|a| a.name == "Profile" || a.name.starts_with("Conditional"))
+        .map(|a| text(a.node, src))
+        .collect();
+    Provided {
+        services,
+        implementation: Some(implementation),
+        lifetime: match scope.as_str() {
+            "singleton" => Some(Lifetime::Application),
+            "prototype" => Some(Lifetime::Each),
+            "request" | "session" => Some(Lifetime::Scope),
+            _ => None,
+        },
+        lifetime_name: scope,
+        key: Some(name),
+        condition: (!when.is_empty()).then(|| clip(&when.join(" "))),
+        only_if_none: has(annotations, &["ConditionalOnMissingBean"]),
+        primary: has(annotations, &["Primary"]),
+    }
+}
+
+/// What a parameter or field asks for: `List<Rule>` is all rules,
+/// `Optional<Clock>` can do without, and `ObjectProvider<Clock>` asks later.
+fn asked(
+    written: &str,
+    consumer: &str,
+    name: &str,
+    annotations: &[Annotation<'_>],
+    src: &str,
+) -> Asked {
+    let key = type_key(written);
+    let inner = |names: &[&str]| {
+        let (outer, rest) = key.split_once('<')?;
+        let all = ide_language_api::injection::split_arguments(rest.strip_suffix('>')?);
+        names.contains(&outer).then(|| all.last().cloned())?
+    };
+    let all = inner(&["List", "Set", "Collection", "Map", "Stream"])
+        .or_else(|| key.strip_suffix("[]").map(str::to_owned));
+    let maybe = inner(&["Optional"]);
+    let later = inner(&["ObjectProvider", "ObjectFactory", "Provider"]);
+    let named = annotations
+        .iter()
+        .filter(|a| ["Qualifier", "Named", "Resource"].contains(&a.name.as_str()))
+        .flat_map(|a| annotation_strings(a.node, &["value", "name"], src))
+        .next();
+    let not_required = annotations
+        .iter()
+        .any(|a| annotation_element(a.node, "required", src) == Some("false"))
+        || has(annotations, &["Nullable"]);
+    let lazy = has(annotations, &["Lazy"]);
+    Asked {
+        consumer: consumer.to_owned(),
+        many: all.is_some(),
+        optional: maybe.is_some() || not_required,
+        later: later.is_some() || lazy,
+        service: all.or(maybe).or(later).unwrap_or(key),
+        key: named,
+        name: name.to_owned(),
+        ..Asked::default()
     }
 }
 
@@ -461,18 +631,25 @@ fn injected_parameters(
             continue;
         };
         let at = p.child_by_field_name("name").unwrap_or(p);
-        let ty = simple_type(ty);
-        if ty.chars().next().is_some_and(char::is_lowercase) {
+        if simple_type(ty)
+            .chars()
+            .next()
+            .is_some_and(char::is_lowercase)
+        {
             continue; // primitives
         }
-        out.push(fact(
+        let wanted = asked(ty, class_name, text(at, src), &annotations(p, src), src);
+        let shown = simple_type(&wanted.service);
+        let mut found = fact(
             FactKind::Injection,
-            ty.clone(),
-            format!("{how} of {class_name}, parameter {}", text(at, src)),
+            shown.clone(),
+            format!("{how} {class_name}, parameter {}", text(at, src)),
             at,
             src,
-            Some(FactLink::Type { name: ty }),
-        ));
+            Some(FactLink::Type { name: shown }),
+        );
+        found.wiring = Some(Box::new(Wiring::Asks(wanted)));
+        out.push(found);
     }
 }
 

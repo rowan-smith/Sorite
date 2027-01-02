@@ -1,15 +1,35 @@
 //! Small helpers over the Java Tree-sitter tree for framework modules.
 
+use std::cell::RefCell;
+
 use ide_language_api::relations::utf16_column;
 use tree_sitter::{Node, Parser, Tree};
 
 /// Largest Java file read for facts.
 pub const MAX_SOURCE: usize = 1024 * 1024;
 
+thread_local! {
+    /// The last text and its tree. The modules read one file after the
+    /// other, each for itself, and the thread ends with the scan.
+    static LAST: RefCell<Option<(String, Tree)>> = const { RefCell::new(None) };
+}
+
+/// The tree of a Java file, read once for all modules.
 pub fn parse(text: &str) -> Option<Tree> {
     if text.len() > MAX_SOURCE {
         return None;
     }
+    LAST.with_borrow_mut(|last| {
+        if let Some((_, tree)) = last.as_ref().filter(|(of, _)| of == text) {
+            return Some(tree.clone());
+        }
+        let tree = read(text)?;
+        *last = Some((text.to_owned(), tree.clone()));
+        Some(tree)
+    })
+}
+
+fn read(text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     let language: tree_sitter::Language = tree_sitter_java::LANGUAGE.into();
     parser.set_language(&language).ok()?;

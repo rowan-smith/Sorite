@@ -1,10 +1,12 @@
 use ide_language_api::frameworks::{
     FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, ProjectInput,
 };
+use ide_language_api::injection::{Asked, Counts, Lifetime, Provided, Wiring};
 use ide_language_api::project_model::ProjectFacts;
 
 use super::aspnetcore::{AspNetCore, join_group, join_route};
 use super::efcore::EfCore;
+use super::injection::Injection;
 use super::razor::Razor;
 
 fn facts(module: &dyn FrameworkModule, rel: &str, text: &str) -> Vec<FrameworkFact> {
@@ -115,6 +117,7 @@ fn minimal_apis_registrations_and_options_are_read() {
             ("DELETE /orders/admin/{id}".into(), "inline handler".into()),
         ]
     );
+    let registered = facts(&Injection, "Program.cs", PROGRAM);
     let get = found.iter().find(|f| f.name == "GET /orders/{id}").unwrap();
     assert_eq!(
         get.link,
@@ -124,7 +127,7 @@ fn minimal_apis_registrations_and_options_are_read() {
         })
     );
     assert_eq!(
-        names(&found, FactKind::Service),
+        names(&registered, FactKind::Service),
         vec![
             ("IOrders".into(), "Scoped: OrderService".into()),
             ("Clock".into(), "Singleton".into()),
@@ -133,7 +136,7 @@ fn minimal_apis_registrations_and_options_are_read() {
             ("Cleanup".into(), "Singleton".into()),
         ]
     );
-    let orders = found.iter().find(|f| f.name == "IOrders").unwrap();
+    let orders = registered.iter().find(|f| f.name == "IOrders").unwrap();
     assert_eq!(
         orders.link,
         Some(FactLink::Type {
@@ -385,4 +388,231 @@ public class AccountController : Controller
         )
     );
     assert!(AspNetCore.inspect(&found).is_empty());
+}
+
+fn provided(found: &[FrameworkFact]) -> Vec<Provided> {
+    let wirings = found.iter().filter_map(|f| f.wiring.as_deref());
+    wirings
+        .filter_map(|w| match w {
+            Wiring::Provides(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn asked(found: &[FrameworkFact]) -> Vec<Asked> {
+    let wirings = found.iter().filter_map(|f| f.wiring.as_deref());
+    wirings
+        .filter_map(|w| match w {
+            Wiring::Asks(a) => Some(a.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn registrations_say_type_lifetime_key_and_condition() {
+    let src = r#"
+services.AddScoped(typeof(IRepo<>), typeof(Repo<>));
+services.AddScoped<App.IRepo<App.Order>, OrderRepo>();
+services.AddKeyedSingleton<ICache, FastCache>("fast");
+services.AddKeyedTransient(typeof(ICache), Keys.Slow, typeof(SlowCache));
+services.TryAddSingleton<IClock, Clock>();
+services.AddSingleton<IClock>(new TestClock());
+services.AddSingleton(new Settings());
+services.AddScoped<IReports>(sp => new Reports(sp));
+services.AddScoped<IOther>(sp => Make(sp));
+services.AddHostedService<Cleanup>();
+services.AddHttpClient<IRates, Rates>(c => { });
+services.AddHttpClient("plain");
+services.Scan(s => s.FromAssemblyOf<Program>());
+documents.Scan(5);
+services.AddMediatR(c => c.RegisterServicesFromAssembly(typeof(Program).Assembly));
+services.AddRefitClient<IRatesApi>();
+services.AddOptions<Mail>();
+services.AddControllers();
+builder.RegisterAssemblyTypes(assembly);
+"#;
+    let found = facts(&Injection, "Program.cs", src);
+    let rows: Vec<String> = (provided(&found).iter())
+        .map(|p| {
+            format!(
+                "{} <- {} {}{}{}",
+                p.services.join("|"),
+                p.implementation.as_deref().unwrap_or("?"),
+                p.lifetime_name,
+                p.key
+                    .as_ref()
+                    .map(|k| format!(" key {k}"))
+                    .unwrap_or_default(),
+                if p.only_if_none { " spare" } else { "" }
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "IRepo<> <- Repo<> Scoped",
+            "IRepo<Order> <- OrderRepo Scoped",
+            "ICache <- FastCache Singleton key fast",
+            "ICache <- SlowCache Transient key Keys.Slow",
+            "IClock <- Clock Singleton spare",
+            "IClock <- TestClock Singleton",
+            "Settings <- Settings Singleton",
+            "IReports <- Reports Scoped",
+            "IOther <- ? Scoped",
+            "IHostedService <- Cleanup Singleton",
+            "IRates <- Rates Transient",
+        ]
+    );
+    let unread = found.iter().filter_map(|f| f.wiring.as_deref());
+    let unread: Vec<&Wiring> = unread.filter(|w| matches!(w, Wiring::Unread(_))).collect();
+    let unread: Vec<String> = (unread.into_iter())
+        .filter_map(|w| match w {
+            Wiring::Unread(u) => Some(format!("{} {:?}", u.what, u.of)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        unread,
+        [
+            "Scan looks for services in an assembly []",
+            "AddMediatR looks for services in an assembly []",
+            "AddRefitClient is not a call that Sorite knows [\"IRatesApi\"]",
+            "RegisterAssemblyTypes looks for services in an assembly []",
+        ]
+    );
+
+    let src = "s.AddDbContext<Shop>(o => o.UseSqlite(\"x\"));\ns.AddDbContextFactory<Log>(o => {}, ServiceLifetime.Singleton);";
+    let all = provided(&facts(&EfCore, "Program.cs", src));
+    let rows: Vec<(&str, Option<Lifetime>)> = (all.iter())
+        .map(|p| (p.services[0].as_str(), p.lifetime))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Shop", Some(Lifetime::Scope)),
+            ("Log", Some(Lifetime::Application)),
+            ("IDbContextFactory<Log>", Some(Lifetime::Application)),
+        ]
+    );
+}
+
+#[test]
+fn constructors_actions_endpoints_and_middleware_ask() {
+    let src = r#"
+public class Orders(IRepo<Order> repo, ILogger<Orders> log) : IOrders { }
+
+public class Mail : IMail
+{
+    static Mail() { }
+    public Mail() { }
+    public Mail(IEnumerable<IRule> rules, [FromKeyedServices("fast")] ICache cache, string from, int? n, IClock? clock = null) { }
+}
+
+public class OrdersController : ControllerBase
+{
+    public OrdersController(IOrders orders) { }
+    public IActionResult Get(int id, [FromServices] IReports reports, OrderQuery query) => Ok();
+}
+
+public class Timing
+{
+    public Timing(RequestDelegate next, IClock clock) { }
+    public Task InvokeAsync(HttpContext context, IOrders orders) => next(context);
+}
+
+public static class Endpoints
+{
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/orders", (IOrders orders, IReports? reports, int page) => orders.All(page));
+        app.MapPost("/orders", ([FromServices] IMail mail, Order order) => mail.Send(order));
+        app.MapGet("/", () => "ok");
+    }
+}
+"#;
+    let all = asked(&facts(&Injection, "All.cs", src));
+    let rows: Vec<String> = (all.iter())
+        .map(|a| {
+            let mut row = format!("{} -> {} {}", a.consumer, a.service, a.name);
+            for (on, word) in [(a.many, " many"), (a.optional, " optional")] {
+                row.push_str(if on { word } else { "" });
+            }
+            if let Some(key) = &a.key {
+                row.push_str(&format!(" key {key}"));
+            }
+            format!("{row} {:?}", a.counts)
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "Orders -> IRepo<Order> repo IfConsumerIsProvided",
+            "Orders -> ILogger<Orders> log IfConsumerIsProvided",
+            "Mail -> IRule rules many IfConsumerIsProvided",
+            "Mail -> ICache cache key fast IfConsumerIsProvided",
+            "Mail -> IClock clock optional IfConsumerIsProvided",
+            "OrdersController -> IOrders orders Always",
+            "OrdersController.Get -> IReports reports Always",
+            "Timing -> RequestDelegate next Always",
+            "Timing -> IClock clock Always",
+            "Timing -> IOrders orders Always",
+            "GET /orders -> IOrders orders IfServiceIsProvided",
+            "GET /orders -> IReports reports optional IfServiceIsProvided",
+            "POST /orders -> IMail mail Always",
+            "POST /orders -> Order order IfServiceIsProvided",
+        ]
+    );
+    let page = "@page \"/\"\n@* @inject IHidden Hidden *@\n@inject IRepo<Order> Repo\n  @inject IClock Clock\n<p>@injected</p>\n";
+    let found = facts(&Injection, "Pages/Index.razor", page);
+    let all = asked(&found);
+    assert!(
+        all.iter()
+            .all(|a| a.counts == Counts::Always && a.consumer == "Index")
+    );
+    let rows: Vec<(&str, u32, u32)> = (found.iter())
+        .map(|f| (f.name.as_str(), f.line, f.character))
+        .collect();
+    assert_eq!(rows, [("IRepo<Order>", 2, 0), ("IClock", 3, 2)]);
+}
+
+/// The package of a provider brings EF Core along.
+#[test]
+fn ef_core_is_found_by_its_providers() {
+    let text = "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><PackageReference Include=\"Npgsql.EntityFrameworkCore.PostgreSQL\" Version=\"10.0.0\" /></ItemGroup></Project>";
+    let facts = project(text);
+    let input = ProjectInput {
+        file: Some(("A.csproj", text)),
+        target_frameworks: &[],
+        facts: &facts,
+    };
+    let found = EfCore.detect(&input).unwrap();
+    assert_eq!(found.version, None, "the version is that of the provider");
+    assert!(
+        found
+            .evidence
+            .ends_with("Npgsql.EntityFrameworkCore.PostgreSQL")
+    );
+}
+
+#[test]
+fn injection_is_found_in_what_hosts_and_in_libraries_that_register() {
+    let detect = |text: &str| {
+        let facts = project(text);
+        let input = ProjectInput {
+            file: Some(("A.csproj", text)),
+            target_frameworks: &[],
+            facts: &facts,
+        };
+        Injection.detect(&input).is_some()
+    };
+    assert!(detect("<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>"));
+    assert!(detect(
+        "<Project Sdk=\"Microsoft.NET.Sdk.Worker\"></Project>"
+    ));
+    assert!(detect(
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.Extensions.DependencyInjection.Abstractions\" Version=\"10.0.0\" /></ItemGroup></Project>"
+    ));
+    assert!(!detect("<Project Sdk=\"Microsoft.NET.Sdk\"></Project>"));
 }

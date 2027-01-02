@@ -1086,6 +1086,7 @@ dependencies = [
  "ide-ignore-files",
  "ide-images",
  "ide-index-store",
+ "ide-injection",
  "ide-languages",
  "ide-openapi",
  "ide-process",
@@ -1247,6 +1248,14 @@ version = "0.1.0"
 dependencies = [
  "redb",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "ide-injection"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-language-api",
 ]
 
 [[package]]

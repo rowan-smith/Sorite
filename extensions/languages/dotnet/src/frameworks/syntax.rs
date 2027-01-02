@@ -1,15 +1,36 @@
 //! Small helpers over the C# Tree-sitter tree for framework modules.
 
+use ide_language_api::injection::type_key;
+use std::cell::RefCell;
+
 use ide_language_api::relations::utf16_column;
 use tree_sitter::{Node, Parser, Tree};
 
 /// Largest C# file read for facts.
 pub const MAX_SOURCE: usize = 1024 * 1024;
 
+thread_local! {
+    /// The last text and its tree. The modules read one file after the
+    /// other, each for itself, and the thread ends with the scan.
+    static LAST: RefCell<Option<(String, Tree)>> = const { RefCell::new(None) };
+}
+
+/// The tree of a C# file, read once for all modules.
 pub fn parse(text: &str) -> Option<Tree> {
     if text.len() > MAX_SOURCE {
         return None;
     }
+    LAST.with_borrow_mut(|last| {
+        if let Some((_, tree)) = last.as_ref().filter(|(of, _)| of == text) {
+            return Some(tree.clone());
+        }
+        let tree = read(text)?;
+        *last = Some((text.to_owned(), tree.clone()));
+        Some(tree)
+    })
+}
+
+fn read(text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     let language: tree_sitter::Language = tree_sitter_c_sharp::LANGUAGE.into();
     parser.set_language(&language).ok()?;
@@ -28,22 +49,39 @@ pub fn position(node: Node<'_>, src: &str) -> (u32, u32) {
     (p.row as u32, utf16_column(line, p.column))
 }
 
-/// Every node of `kind` under `root`, in order (iterative, bounded).
+/// Every node of `kinds` under `root` and `root` itself, in order
+/// (iterative, bounded).
 pub fn descendants<'t>(root: Node<'t>, kinds: &[&str], limit: usize) -> Vec<Node<'t>> {
+    // Numbers compare faster than names, and this visits every node.
+    let language = root.language();
+    let ids: Vec<u16> = (kinds.iter())
+        .map(|k| language.id_for_node_kind(k, true))
+        .collect();
     let mut out = Vec::new();
     let mut cursor = root.walk();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if kinds.contains(&node.kind()) {
+    loop {
+        let node = cursor.node();
+        if ids.contains(&node.kind_id()) {
             out.push(node);
             if out.len() >= limit {
-                break;
+                return out;
             }
         }
-        let children: Vec<Node<'t>> = node.named_children(&mut cursor).collect();
-        stack.extend(children.into_iter().rev());
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return out;
+            }
+        }
     }
-    out
+}
+
+/// The classes of a file and its calls, from one walk.
+pub fn classes_and_calls<'t>(root: Node<'t>) -> (Vec<Node<'t>>, Vec<Node<'t>>) {
+    let kinds = ["class_declaration", "invocation_expression"];
+    (descendants(root, &kinds, 100_000).into_iter()).partition(|n| n.kind() == kinds[0])
 }
 
 /// The value of a C# string literal node (regular or verbatim; `None`
@@ -187,17 +225,30 @@ pub fn call<'t>(inv: Node<'t>, src: &str) -> Option<(String, Vec<String>, Option
     }
 }
 
+/// The type arguments of a call, as types are compared
+/// ([`ide_language_api::injection::type_key`]).
+pub fn type_keys(inv: Node<'_>, src: &str) -> Vec<String> {
+    let function = inv.child_by_field_name("function");
+    let name = function.and_then(|f| f.child_by_field_name("name").or(Some(f)));
+    let Some(name) = name.filter(|n| n.kind() == "generic_name") else {
+        return Vec::new();
+    };
+    let mut cursor = name.walk();
+    let list = name
+        .named_children(&mut cursor)
+        .find(|c| c.kind() == "type_argument_list");
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let mut c2 = list.walk();
+    list.named_children(&mut c2)
+        .map(|t| type_key(text(t, src)))
+        .collect()
+}
+
 /// The argument list of an invocation.
 pub fn arguments(inv: Node<'_>) -> Option<Node<'_>> {
     inv.child_by_field_name("arguments")
-}
-
-/// The type named by `typeof(X)`.
-pub fn typeof_name(node: Node<'_>, src: &str) -> Option<String> {
-    (node.kind() == "typeof_expression")
-        .then(|| node.child_by_field_name("type"))
-        .flatten()
-        .map(|t| simple_type_name(text(t, src)))
 }
 
 /// The declaration name of a class, method or property node.

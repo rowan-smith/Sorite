@@ -1780,8 +1780,6 @@ fn bookmarks_are_named_followed_and_listed() {
     assert!(!h.state().shell_view_shown(core::VIEW));
 }
 
-/// P4E-017: the API Explorer shows an API description, leads to its
-/// places, writes a request without sending it, and compares versions.
 /// The list and the diagram tab show one answer: what is near a node, the
 /// ways between two, groups as one, and the export as a new document.
 #[test]
@@ -1905,6 +1903,97 @@ fn the_architecture_window_and_diagram_follow_what_is_chosen() {
     );
 }
 
+/// P4E-061: the window reads the project that is asked for, lists what it
+/// registers, leads to its places and to the diagram, and answers at the
+/// caret; off, it is gone.
+#[test]
+fn the_injection_window_reads_lists_and_leads_to_places() {
+    use ide_core::injection::{EXTENSION, SHOW, SHOW_CONSUMERS, VIEW};
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    fs::write(
+        f.root.join("Shop.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("Program.cs"),
+        "builder.Services.AddScoped<IOrders, Orders>();\nbuilder.Services.AddSingleton<Cache>();\n",
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("Types.cs"),
+        "public interface IOrders { }\npublic class Orders : IOrders { }\npublic class Cache(IOrders orders) { }\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().open_file(&f.root.join("Types.cs"));
+    wait_until(&mut h, "the project model", |app| {
+        !app.ide.injection_projects().is_empty()
+    });
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "what is registered", |app| {
+        app.ide.injection().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label(
+        "2 registrations, 1 question, 1 problem. Read from the source; nothing was run.",
+    );
+    h.get_by_label("Cache is Singleton and holds IOrders, which is Scoped");
+
+    // Open one and go to where it is registered.
+    h.get_by_label("Orders, as IOrders").click();
+    frames(&mut h, 2);
+    h.get_by_label("Registered as IOrders, Program.cs:1")
+        .click();
+    let in_program = |app: &SoriteApp| {
+        let active = app.active().and_then(|d| app.ide.document(d));
+        active.is_some_and(|d| d.path.ends_with("Program.cs"))
+    };
+    wait_until(&mut h, "Program.cs", in_program);
+
+    // The same in the diagram of Sorite Architecture.
+    h.get_by_label("Show Diagram").click();
+    wait_until(&mut h, "the diagram", |app| {
+        app.ide
+            .drawn_architecture()
+            .is_some_and(|d| d.source.graph.nodes.len() == 2)
+    });
+    let groups = &h.state().shell.groups.groups;
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.tabs.contains(&TabKey::Architecture))
+    );
+
+    // At the caret: only what was asked about, until all is asked for.
+    h.state_mut().open_file(&f.root.join("Types.cs"));
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    let caret = ide_core::text::Selection::caret("public interface IO".len());
+    h.state_mut().ide.set_selection(doc, caret);
+    h.state_mut().run_command(SHOW_CONSUMERS, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Only IOrders");
+    h.get_by_label("Asked for by Cache, as IOrders");
+    h.get_all_by_label("Show All").next().unwrap().click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Only IOrders").is_none());
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.injection().is_none());
+}
+
+/// P4E-017: the API Explorer shows an API description, leads to its
+/// places, writes a request without sending it, and compares versions.
 #[test]
 fn the_api_explorer_shows_a_description_and_what_changed() {
     use ide_core::api_contracts::{Against, EXTENSION, SHOW, VIEW};

@@ -351,3 +351,56 @@ export default createRouter({
         })
     );
 }
+
+#[test]
+fn angular_providers_and_questions_are_told_apart() {
+    use ide_language_api::injection::{Lifetime, Wiring};
+    let src = r#"
+import { Component, Injectable, inject } from "@angular/core";
+@Injectable() export class Orders {}
+@Injectable({ providedIn: "root" }) export class Clock {}
+@Component({ selector: "a", providers: [Orders, { provide: LOG, useValue: console }] })
+export class Page {
+  constructor(private orders: Orders, @Optional() @Inject(LOG) log: Logger) {}
+  private clock = inject(Clock, { optional: true });
+}
+bootstrapApplication(Page, { providers: [{ provide: Clock, useClass: FastClock }, ...shared, provideRouter([])] });
+"#;
+    let found = facts(&Angular, "src/app.ts", src);
+    let rows: Vec<String> = (found.iter())
+        .filter_map(|f| match f.wiring.as_deref()? {
+            Wiring::Provides(p) => Some(format!(
+                "{} <- {} {}",
+                p.services[0],
+                p.implementation.as_deref().unwrap_or("?"),
+                match p.lifetime {
+                    Some(Lifetime::Application) => "application",
+                    Some(Lifetime::Scope) => "component",
+                    _ => "-",
+                }
+            )),
+            Wiring::Asks(a) => Some(format!(
+                "{} asks {}{}",
+                a.consumer,
+                a.service,
+                if a.optional { " optional" } else { "" }
+            )),
+            Wiring::Unread(why) => Some(why.what.clone()),
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "Clock <- Clock application",
+            "Page <- Page -",
+            "Page asks Orders",
+            "Page asks LOG optional",
+            "Page asks Clock optional",
+            "Orders <- Orders component",
+            "LOG <- ? component",
+            "Clock <- FastClock application",
+            "...shared is a list of providers",
+        ],
+        "a class without `providedIn` is registered by nobody yet"
+    );
+}

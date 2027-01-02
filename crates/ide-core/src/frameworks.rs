@@ -22,10 +22,12 @@ use ide_languages::frameworks::{
     Detected, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkRun, FrameworkStart,
     ProjectInput,
 };
+use ide_languages::injection::{Counts, Wiring, settled};
 use ide_languages::provider::TaskAction;
 use ide_languages::relations::DeclaredName;
 
 use crate::Ide;
+use crate::injection::{Declared, Wire, Wired};
 use crate::invalidations::Invalidation;
 use crate::runconfig::{RunConfiguration, RunKind};
 use crate::search_targets::SearchTarget;
@@ -34,6 +36,9 @@ use crate::search_targets::SearchTarget;
 pub const MAX_FRAMEWORK_FILES: usize = 20_000;
 /// Facts kept for a project.
 pub const MAX_FRAMEWORK_FACTS: usize = 10_000;
+/// Questions of classes that may turn out not to be registered, while the
+/// scan runs: any class has constructors.
+const MAX_UNSETTLED: usize = 200_000;
 /// Declarations kept for resolving links.
 pub const MAX_LINK_DECLARATIONS: usize = 200_000;
 /// Largest project file read for detection.
@@ -129,6 +134,9 @@ pub struct FrameworkReport {
     pub findings: Vec<FindingItem>,
     pub files_read: usize,
     pub truncated: Option<String>,
+    /// Who is registered and who asks, while the Dependency Injection
+    /// Explorer is on and a framework of the project says it.
+    pub injection: Option<Arc<Wired>>,
 }
 
 impl FrameworkReport {
@@ -150,6 +158,7 @@ struct Scan {
     findings: Vec<FindingItem>,
     files_read: usize,
     truncated: Option<String>,
+    injection: Option<Arc<Wired>>,
 }
 
 #[derive(Debug, Default)]
@@ -170,6 +179,45 @@ impl Ide {
             }
         }
         out
+    }
+
+    /// The projects whose language has a framework module that fits: id and
+    /// name.
+    pub fn framework_projects(
+        &self,
+        fits: &dyn Fn(&dyn FrameworkModule) -> bool,
+    ) -> Vec<(String, String)> {
+        let Some(report) = self.current_or_stale_projects() else {
+            return Vec::new();
+        };
+        let with = |provider: &ide_languages::provider::ProviderId| {
+            self.providers().iter().any(|p| {
+                p.id() == provider && p.framework_modules().iter().any(|m| fits(m.as_ref()))
+            })
+        };
+        let projects = report.projects.iter().filter(|p| with(&p.provider));
+        let name = |root: &Path| {
+            let folder = self.owner_root(root).map_or(root, |w| {
+                root.strip_prefix(w.root())
+                    .ok()
+                    .filter(|r| !r.as_os_str().is_empty())
+                    .unwrap_or(w.root())
+            });
+            match folder.is_absolute() {
+                true => folder
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                false => folder.display().to_string(),
+            }
+        };
+        projects
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    format!("{} ({})", name(&p.root), p.language.as_str()),
+                )
+            })
+            .collect()
     }
 
     /// The project of `path` for framework facts.
@@ -223,6 +271,7 @@ impl Ide {
         let (tx, rx) = std::sync::mpsc::channel();
         let waker = Arc::clone(&self.waker);
         let stop = Arc::clone(&cancel);
+        let injection = self.injection_on();
         std::thread::Builder::new()
             .name("framework-facts".into())
             .spawn(move || {
@@ -235,6 +284,7 @@ impl Ide {
                         findings: Vec::new(),
                         files_read: 0,
                         truncated: None,
+                        injection: None,
                     })
                 } else {
                     match listing.run() {
@@ -242,6 +292,7 @@ impl Ide {
                             Layout {
                                 root: &project.root,
                                 units: &units,
+                                with_injection: injection,
                             },
                             detected,
                             &files,
@@ -266,7 +317,9 @@ impl Ide {
             findings: Vec::new(),
             files_read: 0,
             truncated: None,
+            injection: None,
         });
+        self.injection_scan_begins();
         self.mark(Invalidation::Search);
         Ok(())
     }
@@ -354,6 +407,13 @@ impl Ide {
         Ok(config)
     }
 
+    /// Forget what is known of injection only.
+    pub(crate) fn clear_injection(&mut self) {
+        if let Some(report) = &mut self.semantic.frameworks.report {
+            report.injection = None;
+        }
+    }
+
     pub fn clear_framework_report(&mut self) {
         self.cancel_framework_facts();
         self.semantic.frameworks.report = None;
@@ -376,6 +436,7 @@ impl Ide {
                     report.findings = scan.findings;
                     report.files_read = scan.files_read;
                     report.truncated = scan.truncated;
+                    report.injection = scan.injection;
                     report.state = ReportState::Done;
                 }
                 Err(e) => report.state = ReportState::Failed(e),
@@ -662,12 +723,12 @@ struct Decl {
     container: Option<String>,
 }
 
-/// The worker's part: read the files the detected modules read, collect
-/// facts and declarations, resolve links, inspect.
 /// Where the project is: its root and its units ([`units_of`]).
 struct Layout<'a> {
     root: &'a Path,
     units: &'a [PathBuf],
+    /// Whether who is registered and who asks is brought together.
+    with_injection: bool,
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -677,6 +738,8 @@ fn relative(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// The worker's part: read the files the detected modules read, collect
+/// facts and declarations, resolve links, inspect.
 fn scan(
     layout: Layout<'_>,
     active: Vec<Active>,
@@ -686,11 +749,16 @@ fn scan(
     listing_truncated: Option<String>,
     stop: &AtomicBool,
 ) -> Scan {
-    let Layout { root, units } = layout;
+    let Layout {
+        root,
+        units,
+        with_injection,
+    } = layout;
     let mut raw: Vec<(usize, PathBuf, FrameworkFact)> = Vec::new();
     let mut decls: Vec<Decl> = Vec::new();
     let mut truncated = listing_truncated;
     let mut files_read = 0;
+    let mut unsettled = 0;
     let limits = ide_languages::declarations::DeclarationLimits {
         max_bytes: MAX_SOURCE_FILE,
         max_declarations: 10_000,
@@ -714,7 +782,10 @@ fn scan(
         let readers: Vec<usize> = wanted
             .iter()
             .copied()
-            .filter(|i| own_unit.is_none_or(|u| active[*i].units.contains(u)))
+            .filter(|i| {
+                active[*i].module.reads_whole_project()
+                    || own_unit.is_none_or(|u| active[*i].units.contains(u))
+            })
             .collect();
         if wanted.is_empty() {
             continue;
@@ -774,13 +845,18 @@ fn scan(
             let mut out = Vec::new();
             active[i].module.facts(&input, &mut out);
             out.truncate(ide_languages::frameworks::MAX_FACTS_PER_FILE);
+            unsettled += out.iter().filter(|f| is_unsettled(f)).count();
             raw.extend(out.into_iter().map(|f| (i, path.clone(), f)));
         }
-        if raw.len() >= MAX_FRAMEWORK_FACTS {
-            raw.truncate(MAX_FRAMEWORK_FACTS);
+        if raw.len() - unsettled >= MAX_FRAMEWORK_FACTS || unsettled >= MAX_UNSETTLED {
             truncated = Some(format!("stopped at {MAX_FRAMEWORK_FACTS} facts"));
             break;
         }
+    }
+    settle(&active, &mut raw);
+    if raw.len() > MAX_FRAMEWORK_FACTS {
+        raw.truncate(MAX_FRAMEWORK_FACTS);
+        truncated = Some(format!("stopped at {MAX_FRAMEWORK_FACTS} facts"));
     }
     // Listing order depends on the walk: show facts by place.
     raw.sort_by(|a, b| {
@@ -974,6 +1050,60 @@ fn scan(
             }
         }
     }
+    let injection = with_injection.then(|| {
+        // What `name` in this file means: the only one of the unit or the
+        // project, else the one of the file. The parts of one class are in
+        // one folder; functions of the same name are not the same.
+        let home = |d: &Decl| {
+            let at = match d.is_type {
+                true => d.path.parent().unwrap_or(&d.path),
+                false => &d.path,
+            };
+            (at.to_path_buf(), d.container.clone())
+        };
+        let only = |all: &[&Decl]| {
+            let (first, rest) = all.split_first()?;
+            let of = home(first);
+            rest.iter().all(|d| home(d) == of).then(|| Declared {
+                home: format!("{}|{}", of.0.display(), of.1.unwrap_or_default()),
+                place: place(first),
+            })
+        };
+        let declared = |name: &str, from: &Path| {
+            let all = by_name.get(name.split('<').next().unwrap_or(name))?;
+            let of = |types: bool| -> Vec<&Decl> {
+                let fits = |d: &&Decl| if types { d.is_type } else { d.callable };
+                all.iter().copied().filter(fits).collect()
+            };
+            let types = of(true);
+            let all = if types.is_empty() { of(false) } else { types };
+            let unit = unit_of(units, from);
+            let near = |keep: &dyn Fn(&Decl) -> bool| -> Vec<&Decl> {
+                all.iter().copied().filter(|d| keep(d)).collect()
+            };
+            let own = near(&|d| unit.is_some() && unit_of(units, &d.path) == unit);
+            only(if own.is_empty() { &all } else { &own })
+                .or_else(|| only(&near(&|d| d.path == *from)))
+        };
+        let facts: Vec<Wire<'_>> = (raw.iter())
+            .filter_map(|(i, path, f)| {
+                Some(Wire {
+                    rules: active[*i].module.injection()?,
+                    wiring: f.wiring.as_deref()?,
+                    unit: unit_of(units, path),
+                    place: Place {
+                        path: path.clone(),
+                        line: f.line,
+                        character: f.character,
+                        name: f.name.clone(),
+                    },
+                })
+            })
+            .collect();
+        let cut = (truncated.as_ref()).map(|why| format!("Not all files were read: {why}."));
+        Wired::new(&facts, &declared, cut)
+    });
+    let injection = injection.flatten().map(Arc::new);
     let frameworks = active
         .iter()
         .enumerate()
@@ -986,5 +1116,37 @@ fn scan(
         findings,
         files_read,
         truncated,
+        injection,
     }
+}
+
+/// Whether only the other files tell if the fact is one.
+fn is_unsettled(fact: &FrameworkFact) -> bool {
+    matches!(
+        fact.wiring.as_deref(),
+        Some(Wiring::Asks(a)) if a.counts != Counts::Always
+    )
+}
+
+/// Drop the questions that turned out to be none for the framework.
+fn settle(active: &[Active], raw: &mut Vec<(usize, PathBuf, FrameworkFact)>) {
+    let mut drop = vec![false; raw.len()];
+    let mut done: Vec<&str> = Vec::new();
+    for rules in active.iter().filter_map(|a| a.module.injection()) {
+        if done.contains(&rules.id) {
+            continue;
+        }
+        done.push(rules.id);
+        let of = |i: usize| active[i].module.injection().map(|r| r.id) == Some(rules.id);
+        let all: Vec<(usize, &Wiring)> = (raw.iter().enumerate())
+            .filter(|(_, (i, _, _))| of(*i))
+            .filter_map(|(n, (_, _, f))| Some((n, f.wiring.as_deref()?)))
+            .collect();
+        let counts = settled(all.iter().map(|(_, w)| *w));
+        for ((n, _), counts) in all.iter().zip(counts) {
+            drop[*n] = !counts;
+        }
+    }
+    let mut drop = drop.into_iter();
+    raw.retain(|_| !drop.next().unwrap_or(false));
 }

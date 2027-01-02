@@ -11,6 +11,7 @@ use ide_language_api::frameworks::{
     Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkFinding, FrameworkModule,
     FrameworkRun, FrameworkSpec, MAX_FACTS_PER_FILE, ProjectInput,
 };
+use ide_language_api::injection::{Asked, InjectionRules, Wiring};
 use tree_sitter::Node;
 
 use super::syntax::{
@@ -53,6 +54,10 @@ impl FrameworkModule for FastApi {
         super::detect_requirement(project, &["fastapi"])
     }
 
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        Some(&RULES)
+    }
+
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>) {
         if !input.text.contains("fastapi") && !input.text.contains("pydantic") {
             return;
@@ -80,6 +85,7 @@ impl FrameworkModule for FastApi {
             }
             prefixes.insert(name, prefix);
         }
+        let mut done = std::collections::HashSet::new();
         for (decorators, function) in decorated_functions(root) {
             let Some(name_node) = function.child_by_field_name("name") else {
                 continue;
@@ -145,6 +151,14 @@ impl FrameworkModule for FastApi {
             }
             if routed {
                 dependencies(function, &handler, src, out);
+                done.insert(function.id());
+            }
+        }
+        // What a dependency depends on.
+        for function in descendants(root, &["function_definition"], 10_000) {
+            let name = function.child_by_field_name("name");
+            if let Some(name) = name.filter(|_| !done.contains(&function.id())) {
+                dependencies(function, text(name, src), src, out);
             }
         }
         mounts(root, src, out);
@@ -172,6 +186,17 @@ impl FrameworkModule for FastApi {
     }
 }
 
+/// How FastAPI matches: what is depended on is the function itself.
+static RULES: InjectionRules = InjectionRules {
+    id: "fastapi",
+    last_wins: false,
+    answers_itself: true,
+    holding_shorter_fails: false,
+    cycles_fail: false,
+    absence_fails: false,
+    own: &[],
+};
+
 /// `Depends(get_db)` and `Security(user)` in a path operation's
 /// parameters (also inside `Annotated[…]`).
 fn dependencies(function: Node<'_>, handler: &str, src: &str, out: &mut Vec<FrameworkFact>) {
@@ -189,7 +214,8 @@ fn dependencies(function: Node<'_>, handler: &str, src: &str, out: &mut Vec<Fram
         let Some(dependency) = positional(args).first().map(|d| text(*d, src).to_owned()) else {
             continue;
         };
-        out.push(fact(
+        let service = last_part(&dependency).to_owned();
+        let mut found = fact(
             ID,
             FactKind::Injection,
             dependency.clone(),
@@ -197,9 +223,15 @@ fn dependencies(function: Node<'_>, handler: &str, src: &str, out: &mut Vec<Fram
             node,
             src,
             Some(FactLink::Symbol {
-                name: last_part(&dependency).to_owned(),
+                name: service.clone(),
             }),
-        ));
+        );
+        found.wiring = Some(Box::new(Wiring::Asks(Asked {
+            consumer: handler.to_owned(),
+            service,
+            ..Asked::default()
+        })));
+        out.push(found);
     }
 }
 

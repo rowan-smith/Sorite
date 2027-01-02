@@ -5165,6 +5165,109 @@ fn frameworks(theme: &str) {
     shoot(&mut h, "guides/frameworks/run-configuration", theme);
 }
 
+const INJECTION_PROGRAM: &str = r#"using Shop;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddControllers();
+
+builder.Services.AddDbContext<ShopContext>(o => o.UseNpgsql("Host=db"));
+builder.Services.AddScoped<IOrders, Orders>();
+builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
+builder.Services.AddSingleton<IClock, SystemClock>();
+builder.Services.AddSingleton<IPriceList, CachedPriceList>();
+builder.Services.AddKeyedTransient<INotifier, MailNotifier>("mail");
+builder.Services.AddKeyedTransient<INotifier, SmsNotifier>("sms");
+builder.Services.AddHostedService<Cleanup>();
+
+var app = builder.Build();
+app.MapControllers();
+app.MapGet("/prices", (IPriceList prices) => prices.All());
+app.Run();
+"#;
+const INJECTION_SERVICES: &str = r#"namespace Shop;
+
+public class Orders(
+    IRepository<Order> orders,
+    IPriceList prices,
+    IDiscounts discounts,
+    [FromKeyedServices("mail")] INotifier notifier,
+    ILogger<Orders> log) : IOrders
+{
+    public async Task Place(Order order)
+    {
+        order.Total = prices.Of(order);
+        await orders.Add(order);
+        await notifier.Tell(order.Customer, "Your order is on its way");
+    }
+}
+
+public class Repository<T>(ShopContext db) : IRepository<T> where T : class
+{
+    public Task Add(T item) => db.AddAsync(item).AsTask();
+}
+
+public class CachedPriceList(IRepository<Price> prices, IClock clock) : IPriceList { }
+
+public class SystemClock : IClock { }
+public class MailNotifier(IClock clock) : INotifier { }
+public class SmsNotifier(IClock clock) : INotifier { }
+public class Cleanup(IServiceScopeFactory scopes, IClock clock) : BackgroundService { }
+
+public class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options) { }
+
+public class OrdersController(IOrders orders, IClock clock) : ControllerBase { }
+"#;
+const INJECTION_TYPES: &str = r#"namespace Shop;
+
+public interface IOrders { }
+public interface IRepository<T> { }
+public interface IPriceList { }
+public interface IDiscounts { }
+public interface INotifier { }
+public interface IClock { }
+public record Order;
+public record Price;
+"#;
+
+/// The Dependency Injection window on a small ASP.NET Core service, with
+/// one of its classes open, and the same as a diagram.
+fn injection(theme: &str) {
+    use ide_core::injection::{SHOW, VIEW};
+    let ws = themed(theme)
+        .file(
+            "Shop.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Npgsql.EntityFrameworkCore.PostgreSQL\" Version=\"10.0.0\" />\n  </ItemGroup>\n</Project>\n",
+        )
+        .file("Program.cs", INJECTION_PROGRAM)
+        .file("Services.cs", INJECTION_SERVICES)
+        .file("Contracts.cs", INJECTION_TYPES);
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(ide_core::injection::EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("Services.cs"));
+    wait_long(&mut h, "the project model", |app| {
+        !app.ide.injection_projects().is_empty()
+    });
+    command(&mut h, SHOW);
+    wait_long(&mut h, "what is registered", |app| {
+        app.ide.injection().is_some()
+    });
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label_contains("Orders, as IOrders").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/dependency-injection/window", theme);
+    h.get_by_label("Show Diagram").click();
+    wait_long(&mut h, "the diagram", |app| {
+        app.ide.drawn_architecture().is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/dependency-injection/diagram", theme);
+}
+
 /// The Services window over the test service: the workers with one chosen,
 /// its details beside the tree; then the question before one is removed.
 fn services(theme: &str) {
@@ -6501,6 +6604,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/frameworks/frameworks", frameworks, BOTH),
+    ("guides/dependency-injection/window", injection, BOTH),
     (
         "guides/editor/refactoring-preview",
         refactoring_preview,

@@ -27,6 +27,7 @@ Everything comes from files that Sorite has read already. Nothing is built, run 
 | The projects of the workspace | **Show Architecture** in the command palette (**Ctrl+Shift+P**) |
 | The packages of a project | **Show Dependency Graph** in the command palette, or **Show Graph** in the [Dependencies](./dependencies.md) window |
 | Callers, callees or types | **Show as Graph** in the Hierarchy window |
+| Who asks for whom in dependency injection | **Show Diagram** in the [Dependency Injection](./dependency-injection.md) window |
 
 The diagram opens as an editor tab, and the **Architecture** window opens on the right. The first choice in either changes what both of them show.
 

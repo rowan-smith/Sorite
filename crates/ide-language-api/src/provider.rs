@@ -147,7 +147,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// that checks all of it ([`LanguageProvider::check_whole_project`]), P4E-072.
 /// 3.59 has a provider say what its package manager calls a package of the
 /// graph, and when two names mean one ([`LanguageProvider::managed_name`],
-/// [`LanguageProvider::same_package`]), P4E-041.
+/// [`LanguageProvider::same_package`]), P4E-041. 3.60 has framework facts
+/// say what is registered and who asks for it, and a module by which rules
+/// its framework matches the two ([`crate::injection`]), P4E-061.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -156,7 +158,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 59);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 60);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

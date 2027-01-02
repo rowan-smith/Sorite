@@ -109,6 +109,8 @@ pub mod frameworks;
 pub mod guidance;
 #[path = "history_context.rs"]
 pub mod history_context;
+#[path = "injection.rs"]
+pub mod injection;
 #[path = "markers.rs"]
 pub mod markers;
 #[path = "queries.rs"]
@@ -299,6 +301,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/smart-paste/extension.toml"),
     include_str!("../../../extensions/api/openapi/extension.toml"),
     include_str!("../../../extensions/code-quality/architecture/extension.toml"),
+    include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
@@ -871,6 +874,8 @@ pub struct Ide {
     /// The last question to the Data Tools (P4E-007).
     api: api_contracts::ApiContracts,
     graphs: architecture_graphs::Graphs,
+    /// Dependency Injection Explorer (P4E-061).
+    injection: injection::Injecting,
     data_tools: data_tools::DataTools,
     /// Gitignore Generator (P4E-029).
     ignore_files: ignore_files::IgnoreFiles,
@@ -1244,6 +1249,7 @@ impl Ide {
             schedules: schedules::Schedules::default(),
             api: api_contracts::ApiContracts::default(),
             graphs: architecture_graphs::Graphs::default(),
+            injection: injection::Injecting::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1350,6 +1356,7 @@ impl Ide {
         ide.markers_sync();
         ide.api_contracts_sync();
         ide.architecture_sync();
+        ide.injection_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.schedules_sync();
@@ -3798,6 +3805,7 @@ impl Ide {
         self.structural_tick();
         self.markers_tick();
         self.framework_tick();
+        self.injection_tick(&mut events);
         self.api_vcs_tick();
         self.query_tick();
         self.debug_tick(now, &mut events);

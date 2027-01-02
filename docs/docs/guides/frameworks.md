@@ -72,7 +72,8 @@ Facts resolved by the compiler (for example a registration's exact type, or what
 
 | Framework | Versions checked | What is listed |
 | --- | --- | --- |
-| ASP.NET Core | 8, 9, 10, 11 | Controller actions (`[Route]` with `[HttpGet]` and the other verbs; `[controller]` and `[action]` replaced), conventionally routed actions (the default `{controller}/{action}` assumed, and said), minimal API endpoints (`MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch`, with `MapGroup` prefixes and API versions from `HasApiVersion` and `MapToApiVersion`), service registrations (`AddScoped`, `AddTransient`, `AddSingleton`, their `TryAdd` and keyed forms, `AddHostedService`), options bindings (`Configure<T>(GetSection(…))`, `AddOptions<T>().BindConfiguration(…)` or `.Bind(GetSection(…))`), launch profiles from `Properties/launchSettings.json` |
+| ASP.NET Core | 8, 9, 10, 11 | Controller actions (`[Route]` with `[HttpGet]` and the other verbs; `[controller]` and `[action]` replaced), conventionally routed actions (the default `{controller}/{action}` assumed, and said), minimal API endpoints (`MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch`, with `MapGroup` prefixes and API versions from `HasApiVersion` and `MapToApiVersion`), options bindings (`Configure<T>(GetSection(…))`, `AddOptions<T>().BindConfiguration(…)` or `.Bind(GetSection(…))`), launch profiles from `Properties/launchSettings.json` |
+| Dependency injection | 8, 9, 10, 11 | Service registrations (`AddScoped`, `AddTransient`, `AddSingleton`, their `TryAdd` and keyed forms, `AddHostedService`, `AddHttpClient<T>`), calls that may register more than can be read, and who asks for services: constructors of what is registered, controllers, endpoints, middleware, components and Razor files |
 | Entity Framework Core | 8, 9, 10, 11 | `DbContext` classes and their `DbSet<T>` entities (with the table name the convention gives), context registrations (`AddDbContext`, `AddDbContextPool`, `AddDbContextFactory`), migrations by their `[Migration]` id and the tables they create. Read-only. |
 | Razor components (Blazor) and pages | 8, 9, 10, 11 | Routable components and pages from `@page "…"` in `.razor` and `.cshtml` files |
 
@@ -80,7 +81,7 @@ The findings are:
 
 - **aspnetcore/duplicate-route**: two endpoints of one project answer the same verb and route (parameter names, constraints and case aside) for the same API version.
 
-Detection reads the project file: `Sdk="Microsoft.NET.Sdk.Web"` or a `Microsoft.AspNetCore.*` package for ASP.NET Core, a `Microsoft.EntityFrameworkCore*` package for Entity Framework Core, and the Razor or Blazor WebAssembly SDK or a Components package for Razor. The version comes from the package reference, or from the highest target framework.
+Detection reads the project file: `Sdk="Microsoft.NET.Sdk.Web"` or a `Microsoft.AspNetCore.*` package for ASP.NET Core, a Web, Worker or Blazor SDK or a `Microsoft.Extensions.DependencyInjection` or `.Hosting` package for dependency injection, a `Microsoft.EntityFrameworkCore*` package or that of another provider, such as `Npgsql.EntityFrameworkCore.PostgreSQL`, for Entity Framework Core, and the Razor or Blazor WebAssembly SDK or a Components package for Razor. The version comes from the package reference, or from the highest target framework.
 
 ## Java
 
@@ -95,7 +96,7 @@ The findings are:
 
 Detection reads `pom.xml`, `build.gradle.kts` or `build.gradle`: the Spring Boot parent, plugin or a `spring-boot-starter-*` dependency for Spring Boot, and `jakarta.persistence-api`, `hibernate-core` or `spring-boot-starter-data-jpa` for JPA. The fixture is compiled with Maven for Spring Boot 3.5.16 and 4.2.1.
 
-An injection point links to the injected type; when several beans implement an interface, Sorite does not decide which one Spring injects (qualifiers, `@Primary` and profiles are not evaluated), and the link lists the interface's declaration.
+An injection point links to the injected type; when several beans implement an interface, Sorite does not decide which one Spring injects (qualifiers, `@Primary` and profiles are not evaluated), and the link lists the interface's declaration. [Dependency injection](./dependency-injection.md) brings beans and injection points together, with names and `@Primary`.
 
 ## JavaScript and TypeScript
 

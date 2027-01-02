@@ -403,3 +403,30 @@ def make_b():
     assert_eq!(f.iter().filter(|f| f.kind == FactKind::Endpoint).count(), 2);
     assert!(FastApi.inspect(&f).is_empty());
 }
+
+#[test]
+fn fastapi_follows_what_a_dependency_depends_on() {
+    use ide_language_api::injection::Wiring;
+    let main = r#"from fastapi import Depends, FastAPI, Security
+app = FastAPI()
+def get_db(): yield None
+def get_user(db = Depends(get_db), token: str = Security(auth.scheme)): return None
+@app.get("/me")
+def me(user = Depends(get_user)): return user
+"#;
+    let found = facts(&FastApi, "main.py", main);
+    let rows: Vec<(&str, &str)> = (found.iter())
+        .filter_map(|f| match f.wiring.as_deref()? {
+            Wiring::Asks(a) => Some((a.consumer.as_str(), a.service.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("me", "get_user"),
+            ("get_user", "get_db"),
+            ("get_user", "scheme")
+        ]
+    );
+}

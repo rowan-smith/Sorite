@@ -289,6 +289,7 @@ fn frameworks_are_detected_with_their_versions() {
         found,
         vec![
             ("ASP.NET Core", Some("11"), Some(true)),
+            ("Dependency injection", Some("11"), Some(true)),
             ("Entity Framework Core", Some("8"), Some(true)),
             (
                 "Razor components (Blazor) and pages",

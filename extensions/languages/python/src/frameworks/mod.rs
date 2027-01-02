@@ -152,6 +152,7 @@ pub(crate) fn fact(
         basis: Basis::Convention,
         module,
         group: None,
+        wiring: None,
     }
 }
 

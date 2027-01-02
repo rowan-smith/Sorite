@@ -1,0 +1,16 @@
+[package]
+name = "ide-injection"
+description = "Brings registrations and questions of dependency injection together (P4E-061): what answers, what is missing, held too long or in a cycle. Functions over facts that are given; nothing is read or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-contracts.workspace = true
+ide-language-api.workspace = true
+
+[lints]
+workspace = true

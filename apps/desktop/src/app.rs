@@ -483,6 +483,8 @@ pub struct SoriteApp {
     regex_text_id: Option<egui::Id>,
     /// The Data Tools window (P4E-007).
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
+    /// The Dependency Injection window (P4E-061).
+    pub(crate) injection: ide_workbench::model::injection::InjectionModel,
     pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
     data_lines: data_tools_ui::Lines,
     /// The open preview of a change mark (NF-019).
@@ -687,6 +689,7 @@ impl SoriteApp {
             regex_play: Default::default(),
             regex_text_id: None,
             api: Default::default(),
+            injection: Default::default(),
             data_tools: Default::default(),
             data_lines: Default::default(),
             change_preview: None,
@@ -1533,6 +1536,7 @@ impl SoriteApp {
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
             || self.run_api_command(id)
+            || self.run_injection_command(id)
             || self.run_architecture_command(id)
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
@@ -2229,6 +2233,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_api_explorer();
+        self.follow_injection();
         self.rest_architecture();
         self.rest_data_tools();
         self.rest_regex_play();
@@ -5450,6 +5455,8 @@ pub(crate) mod fonts_ui;
 mod ignore_files_ui;
 #[path = "image_ui.rs"]
 mod image_ui;
+#[path = "injection_ui.rs"]
+mod injection_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
 #[path = "regex_play_ui.rs"]

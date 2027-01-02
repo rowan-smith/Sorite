@@ -9,6 +9,9 @@ use ide_language_api::frameworks::{
     Detected, FactKind, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkSpec,
     MAX_FACTS_PER_FILE, ProjectInput,
 };
+use ide_language_api::injection::{
+    Asked, InjectionRules, Lifetime, Provided, Unread, Wiring, type_key,
+};
 use tree_sitter::Node;
 
 use super::syntax::{
@@ -35,6 +38,29 @@ static SPEC: FrameworkSpec = FrameworkSpec {
     rules: &[],
 };
 
+/// How Angular matches: a later provider replaces an earlier one. Which
+/// injector a provider belongs to is told for components only.
+static RULES: InjectionRules = InjectionRules {
+    id: "angular",
+    last_wins: true,
+    answers_itself: false,
+    holding_shorter_fails: false,
+    cycles_fail: true,
+    absence_fails: true,
+    own: &[
+        "ActivatedRoute",
+        "ChangeDetectorRef",
+        "DestroyRef",
+        "ElementRef",
+        "Injector",
+        "NgZone",
+        "Renderer2",
+        "Router",
+        "TemplateRef",
+        "ViewContainerRef",
+    ],
+};
+
 #[derive(Debug)]
 pub struct Angular;
 
@@ -45,6 +71,10 @@ impl FrameworkModule for Angular {
 
     fn detect(&self, project: &ProjectInput<'_>) -> Option<Detected> {
         super::detect_dependency(project, &["@angular/core"])
+    }
+
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        Some(&RULES)
     }
 
     fn facts(&self, input: &FileInput<'_>, out: &mut Vec<FrameworkFact>) {
@@ -63,6 +93,7 @@ impl FrameworkModule for Angular {
             }
             class_facts(class, input.rel, src, out);
         }
+        providers(root, src, out);
         // Routes only in files that use the router.
         if input.text.contains("@angular/router") || input.text.contains("Routes") {
             for (path, object) in route_objects(root, src, 10_000) {
@@ -80,6 +111,91 @@ impl FrameworkModule for Angular {
                         link,
                     ));
                 }
+            }
+        }
+    }
+}
+
+/// `providers: [Orders, { provide: Clock, useClass: FastClock }]` of a
+/// component, a module, a route or the application.
+fn providers(root: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
+    for object in descendants(root, &["object"], 10_000) {
+        let lists = ["providers", "viewProviders"];
+        let lists = lists.iter().filter_map(|k| pair(object, k, src));
+        for list in lists.filter(|l| l.kind() == "array") {
+            // Those of a component live as long as the component.
+            let component = object
+                .parent()
+                .and_then(|a| a.parent())
+                .filter(|c| c.kind() == "call_expression")
+                .and_then(|c| call(c, src))
+                .is_some_and(|(n, _)| n == "Component" || n == "Directive");
+            let (lifetime, word) = match component {
+                true => (Lifetime::Scope, "Component"),
+                false => (Lifetime::Application, "Injector"),
+            };
+            let mut cursor = list.walk();
+            for item in list.named_children(&mut cursor) {
+                if out.len() >= MAX_FACTS_PER_FILE {
+                    return;
+                }
+                let found = match item.kind() {
+                    "identifier" if text(item, src).starts_with(char::is_uppercase) => {
+                        let name = text(item, src).to_owned();
+                        Some((name.clone(), Some(name)))
+                    }
+                    "object" => pair(item, "provide", src).map(|service| {
+                        let by = ["useClass", "useExisting"];
+                        let by = by.iter().find_map(|k| pair(item, k, src));
+                        (
+                            text(service, src).to_owned(),
+                            by.map(|b| text(b, src).to_owned()),
+                        )
+                    }),
+                    // A list from elsewhere, or a function that gives some.
+                    "identifier" | "spread_element" => {
+                        let words = format!("{} is a list of providers", text(item, src));
+                        let mut f = fact(
+                            ID,
+                            FactKind::Service,
+                            text(item, src).to_owned(),
+                            "a list of providers, not read".into(),
+                            item,
+                            src,
+                            None,
+                        );
+                        f.wiring = Some(Box::new(Wiring::Unread(Unread::anything(words))));
+                        out.push(f);
+                        None
+                    }
+                    _ => None,
+                };
+                let Some((service, by)) = found else {
+                    continue;
+                };
+                let detail = match &by {
+                    Some(b) if *b != service => format!("provider: {b}"),
+                    Some(_) => "provider".to_owned(),
+                    None => "provider, a value or a factory".to_owned(),
+                };
+                let link = by.as_ref().unwrap_or(&service).clone();
+                let mut f = fact(
+                    ID,
+                    FactKind::Service,
+                    service.clone(),
+                    detail,
+                    item,
+                    src,
+                    Some(FactLink::Symbol { name: link }),
+                );
+                f.wiring = Some(Box::new(Wiring::Provides(Provided {
+                    services: vec![service],
+                    implementation: by,
+                    lifetime: Some(lifetime),
+                    lifetime_name: word.into(),
+                    ..Provided::default()
+                })));
+                out.push(f);
             }
         }
     }
@@ -136,7 +252,7 @@ fn class_facts(class: Node<'_>, rel: &str, src: &str, out: &mut Vec<FrameworkFac
                 if let Some(t) = &template {
                     detail.push_str(&format!(", template {t}"));
                 }
-                out.push(fact(
+                let mut found = fact(
                     ID,
                     FactKind::Component,
                     selector.map_or_else(|| name.clone(), |s| format!("<{s}>")),
@@ -144,7 +260,15 @@ fn class_facts(class: Node<'_>, rel: &str, src: &str, out: &mut Vec<FrameworkFac
                     name_node,
                     src,
                     Some(here(name_node, &name, src)),
-                ));
+                );
+                // What is inside it can ask for it.
+                found.wiring = Some(Box::new(Wiring::Provides(Provided {
+                    services: vec![name.clone()],
+                    implementation: Some(name.clone()),
+                    lifetime_name: "Components".into(),
+                    ..Provided::default()
+                })));
+                out.push(found);
                 // The template file as its own row.
                 if let Some(t) = template
                     && let Some(path) = super::file_import(rel, &t)
@@ -165,18 +289,29 @@ fn class_facts(class: Node<'_>, rel: &str, src: &str, out: &mut Vec<FrameworkFac
                 let provided = config(*node)
                     .and_then(|o| pair(o, "providedIn", src))
                     .and_then(|s| string_value(s, src));
-                out.push(fact(
+                let mut found = fact(
                     ID,
                     FactKind::Service,
                     name.clone(),
-                    match provided {
+                    match &provided {
                         Some(p) => format!("@Injectable, provided in {p}"),
                         None => "@Injectable".into(),
                     },
                     name_node,
                     src,
                     Some(here(name_node, &name, src)),
-                ));
+                );
+                // Without `providedIn` it needs a provider.
+                found.wiring = provided.map(|p| {
+                    Box::new(Wiring::Provides(Provided {
+                        services: vec![name.clone()],
+                        implementation: Some(name.clone()),
+                        lifetime: (p == "root" || p == "platform").then_some(Lifetime::Application),
+                        lifetime_name: p,
+                        ..Provided::default()
+                    }))
+                });
+                out.push(found);
             }
             "Directive" | "Pipe" => injectable = true,
             _ => {}
@@ -205,16 +340,34 @@ fn class_facts(class: Node<'_>, rel: &str, src: &str, out: &mut Vec<FrameworkFac
                 continue;
             };
             let at = p.child_by_field_name("pattern").unwrap_or(p);
-            let ty = ty.split('<').next().unwrap_or(&ty).to_owned();
-            out.push(fact(
+            let marks: Vec<Node<'_>> = descendants(p, &["decorator"], 8);
+            let token = marks
+                .iter()
+                .filter_map(|d| text(*d, src).strip_prefix("@Inject(")?.strip_suffix(')'))
+                .map(|t| t.trim().to_owned())
+                .next();
+            let optional = marks.iter().any(|d| text(*d, src).starts_with("@Optional"));
+            let shown = ty.split('<').next().unwrap_or(&ty).to_owned();
+            let mut found = fact(
                 ID,
                 FactKind::Injection,
-                ty.clone(),
+                shown.clone(),
                 format!("constructor of {name}, parameter {}", text(at, src)),
                 at,
                 src,
-                Some(FactLink::Type { name: ty }),
-            ));
+                Some(FactLink::Type {
+                    name: shown.clone(),
+                }),
+            );
+            found.wiring = Some(Box::new(Wiring::Asks(Asked {
+                consumer: name.clone(),
+                // Type arguments are gone when the program runs.
+                service: token.unwrap_or(shown),
+                name: text(at, src).to_owned(),
+                optional,
+                ..Asked::default()
+            })));
+            out.push(found);
         }
     }
     // `inject(Type)` anywhere in the class.
@@ -229,15 +382,26 @@ fn class_facts(class: Node<'_>, rel: &str, src: &str, out: &mut Vec<FrameworkFac
         else {
             continue;
         };
-        out.push(fact(
+        let optional = arguments(c)
+            .get(1)
+            .and_then(|o| pair(*o, "optional", src))
+            .is_some_and(|o| text(o, src) == "true");
+        let mut found = fact(
             ID,
             FactKind::Injection,
             ty.clone(),
             format!("inject() in {name}"),
             c,
             src,
-            Some(FactLink::Type { name: ty }),
-        ));
+            Some(FactLink::Type { name: ty.clone() }),
+        );
+        found.wiring = Some(Box::new(Wiring::Asks(Asked {
+            consumer: name.clone(),
+            service: type_key(&ty),
+            optional,
+            ..Asked::default()
+        })));
+        out.push(found);
     }
 }
 

@@ -23,6 +23,7 @@
 
 use std::fmt;
 
+use crate::injection::{InjectionRules, Wiring};
 use crate::project_model::ProjectFacts;
 pub use crate::relations::{DeclaredName, FileInput};
 
@@ -162,6 +163,9 @@ pub struct FrameworkFact {
     /// facts of different groups never conflict in [`FrameworkModule::inspect`].
     /// `None`: the project's one application.
     pub group: Option<String>,
+    /// What it says about injection, for a service or an injection point.
+    /// Contract 3.60.
+    pub wiring: Option<Box<Wiring>>,
 }
 
 /// A problem a module finds across a project's facts.
@@ -275,6 +279,17 @@ pub trait FrameworkModule: Send + Sync + fmt::Debug {
     /// sees, changes and saves; nothing runs. Contract 3.35.
     fn run(&self, _rel: &str, _fact: &FrameworkFact) -> Option<FrameworkRun> {
         None
+    }
+    /// How the framework brings registrations and questions together, for a
+    /// module whose facts say them. Contract 3.60.
+    fn injection(&self) -> Option<&'static InjectionRules> {
+        None
+    }
+    /// Whether it reads all parts of a project once one part uses the
+    /// framework: the classes of a library are registered by the program
+    /// that uses it. Contract 3.60.
+    fn reads_whole_project(&self) -> bool {
+        false
     }
     /// Problems across the project's facts of this module.
     fn inspect(&self, _facts: &[FrameworkFact]) -> Vec<FrameworkFinding> {

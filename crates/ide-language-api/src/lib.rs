@@ -20,6 +20,7 @@ pub mod concurrency;
 pub mod dependencies;
 pub mod embedded;
 pub mod frameworks;
+pub mod injection;
 pub mod inspections;
 mod language;
 pub mod packages;

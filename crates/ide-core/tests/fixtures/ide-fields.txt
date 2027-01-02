@@ -237,3 +237,7 @@ file_templates
 api
 # What is asked of the graphs of sorite.architecture (P4E-002).
 graphs
+# Own state of the Dependency Injection Explorer (P4E-061): a question that
+# waits for the scan, and what the documents were then; empty while it is off.
+# What was found is in the framework report.
+injection

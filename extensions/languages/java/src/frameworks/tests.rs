@@ -282,3 +282,81 @@ fn paths_and_placeholders() {
     assert_eq!(join_path("", ""), "/");
     assert_eq!(placeholders("${a.b:1} and ${c}"), ["a.b", "c"]);
 }
+
+#[test]
+fn beans_say_their_types_scope_name_and_condition() {
+    use ide_language_api::injection::{Lifetime, Wiring};
+    let src = r#"
+@Service("orders") @Primary @Profile("prod")
+class JpaOrders extends Base<Order> implements Orders, java.util.function.Supplier<Order> {
+    @Autowired(required = false) Mailer mailer;
+    @Resource(name = "fast") Cache cache;
+    JpaOrders(List<Rule> rules, Optional<Clock> clock, ObjectProvider<Report> reports,
+              @Qualifier("slow") Cache other, Map<String, Plugin> plugins, int size) {}
+}
+@Component @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE) class URLReader {}
+@Component @RequestScope class Basket {}
+@Configuration
+class Config {
+    @Bean @ConditionalOnMissingBean Repo<Order> repo(DataSource source) { return null; }
+}
+"#;
+    let found = facts(&Spring, "Shop.java", src);
+    let mut provided = Vec::new();
+    let mut asked = Vec::new();
+    for f in &found {
+        match f.wiring.as_deref() {
+            Some(Wiring::Provides(p)) => provided.push(p.clone()),
+            Some(Wiring::Asks(a)) => asked.push(format!(
+                "{} {}:{}{}{}{}{}",
+                a.consumer,
+                a.name,
+                a.service,
+                a.key
+                    .as_ref()
+                    .map(|k| format!(" key {k}"))
+                    .unwrap_or_default(),
+                if a.many { " many" } else { "" },
+                if a.optional { " optional" } else { "" },
+                if a.later { " later" } else { "" },
+            )),
+            _ => {}
+        }
+    }
+    let orders = &provided[0];
+    assert_eq!(
+        orders.services,
+        ["JpaOrders", "Base<Order>", "Orders", "Supplier<Order>"]
+    );
+    assert_eq!(orders.key.as_deref(), Some("orders"));
+    assert_eq!(orders.condition.as_deref(), Some("@Profile(\"prod\")"));
+    assert!(orders.primary && !orders.only_if_none);
+    let rest: Vec<(&str, Option<Lifetime>)> = (provided[1..].iter())
+        .map(|p| (p.key.as_deref().unwrap_or(""), p.lifetime))
+        .collect();
+    assert_eq!(
+        rest,
+        [
+            ("URLReader", Some(Lifetime::Each)),
+            ("basket", Some(Lifetime::Scope)),
+            ("config", Some(Lifetime::Application)),
+            ("repo", Some(Lifetime::Application)),
+        ]
+    );
+    let repo = &provided[4];
+    assert_eq!(repo.services, ["Repo<Order>"]);
+    assert!(repo.only_if_none);
+    assert_eq!(
+        asked,
+        [
+            "JpaOrders mailer:Mailer optional",
+            "JpaOrders cache:Cache key fast",
+            "JpaOrders rules:Rule many",
+            "JpaOrders clock:Clock optional",
+            "JpaOrders reports:Report later",
+            "JpaOrders other:Cache key slow",
+            "JpaOrders plugins:Plugin many",
+            "Repo source:DataSource",
+        ]
+    );
+}

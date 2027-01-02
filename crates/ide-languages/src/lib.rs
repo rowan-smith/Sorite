@@ -30,6 +30,7 @@ pub use ide_language_api::concurrency;
 pub use ide_language_api::dependencies;
 pub use ide_language_api::embedded;
 pub use ide_language_api::frameworks;
+pub use ide_language_api::injection;
 pub use ide_language_api::inspections;
 pub use ide_language_api::packages;
 /// The provider contract and its models live in `ide-language-api`
