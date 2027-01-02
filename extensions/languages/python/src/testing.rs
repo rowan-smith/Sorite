@@ -326,7 +326,12 @@ fn args(
             "-q".to_owned(),
         ]);
     };
-    if let TestRequest::Coverage { selection, folder } = request {
+    if let TestRequest::Coverage {
+        selection,
+        folder,
+        by_test,
+    } = request
+    {
         // coverage.py runs the same runner module, measuring branches; its
         // data goes to the host's folder, and the report step writes LCOV.
         let run = args(
@@ -343,6 +348,9 @@ fn args(
             "--branch".to_owned(),
         ];
         out.extend(run);
+        if *by_test && runner == Runner::Pytest {
+            out.extend(["-p".to_owned(), LINE_TESTS_PLUGIN.to_owned()]);
+        }
         return Ok(out);
     }
     if let TestRequest::CoverageReport { folder } = request {
@@ -422,16 +430,35 @@ fn args(
 /// coverage.py's data file and the LCOV report, in the host's run folder.
 const COVERAGE_DATA: &str = "coverage.data";
 const COVERAGE_REPORT: &str = "lcov.info";
+/// The pytest plugin that notes which test ran each line, and its file.
+const LINE_TESTS_PLUGIN: &str = "sorite_line_tests";
+const LINE_TESTS: &str = "line-tests.json";
+
+/// The variables that let pytest find the plugin in `folder`.
+fn by_test_env(env: &mut BTreeMap<String, String>, folder: &Path) {
+    let before = (env.get("PYTHONPATH").map(Into::into)).or_else(|| std::env::var_os("PYTHONPATH"));
+    let before = before.iter().flat_map(std::env::split_paths);
+    let all = std::iter::once(folder.to_path_buf()).chain(before);
+    if let Ok(all) = std::env::join_paths(all) {
+        env.insert("PYTHONPATH".into(), all.to_string_lossy().into_owned());
+    }
+    // Its newer way of measuring sees only the first test on each line.
+    env.insert("COVERAGE_CORE".into(), "ctrace".into());
+}
 
 /// A coverage run: coverage.py around the project's runner, then
 /// `coverage lcov`.
 pub(crate) fn coverage(folder: &Path) -> CoverageSetup {
     CoverageSetup {
+        files: vec![(
+            format!("{LINE_TESTS_PLUGIN}.py"),
+            include_str!("line_tests.py").to_owned(),
+        )],
+        line_tests: Some(LINE_TESTS.into()),
         reports: vec![folder.join(COVERAGE_REPORT)],
         report_step: true,
         requires: "coverage.py in the project's interpreter (`python -m pip install coverage`)"
             .into(),
-        ..Default::default()
     }
 }
 
@@ -454,13 +481,23 @@ pub(crate) fn plan(
     }
     let report = results_file();
     let args = args(project, runner, request, &report)?;
+    let mut env = python_env(project);
+    if let TestRequest::Coverage {
+        folder,
+        by_test: true,
+        ..
+    } = request
+        && runner == Runner::Pytest
+    {
+        by_test_env(&mut env, folder);
+    }
     Ok(TaskPlan {
         prepare: Vec::new(),
         invocation: Invocation {
             program: interpreter(project),
             args,
             cwd: project.root.clone(),
-            env: python_env(project),
+            env,
         },
         parser: Box::new(TestsParser {
             root: project.root.clone(),

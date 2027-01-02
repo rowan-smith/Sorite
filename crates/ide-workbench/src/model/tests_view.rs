@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use ide_core::Ide;
-use ide_core::coverage::{CoverageRun, CoverageRunState, FileSummary};
+use ide_core::coverage::{CoverageRun, CoverageRunId, CoverageRunState, FileSummary};
 use ide_core::languages::testing::{TestKind, TestRef, TestSelection};
 use ide_core::test_explorer::{
     ContinuousState, ContinuousStatus, TestNode, TestProject, TestRun, TestRunKind, TestRunState,
@@ -83,6 +83,12 @@ pub struct TestsView {
     /// Newest first, at most [`MAX_RUNS_SHOWN`].
     pub runs: Vec<TestRun>,
     pub coverage: Option<CoverageSummary>,
+    /// The ready results, newest first: what the editor can show and lines
+    /// can be compared with.
+    pub results: Vec<CoverageRun>,
+    /// The result chosen for the editor, or none for the newest.
+    pub chosen: Option<CoverageRunId>,
+    pub baseline: Option<CoverageRunId>,
     /// The last coverage comparison asked for (Compare Coverage…), until
     /// coverage is cleared.
     pub comparison: Option<ide_core::coverage::CoverageComparison>,
@@ -143,10 +149,13 @@ impl TestsView {
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         runs.truncate(MAX_RUNS_SHOWN);
         self.runs = runs;
+        self.results = comparable_runs(ide);
+        self.chosen = ide.chosen_coverage();
+        self.baseline = ide.coverage_baseline();
         self.coverage = ide
             .coverage_runs()
             .into_iter()
-            .max_by_key(|r| r.id)
+            .max_by_key(|r| (Some(r.id) == self.chosen, r.id))
             .map(|run| {
                 let mut files = ide.coverage_files(run.id);
                 files.sort_by(|a, b| {
@@ -810,6 +819,13 @@ pub fn comparable_runs(ide: &Ide) -> Vec<CoverageRun> {
         .collect();
     runs.sort_by_key(|r| std::cmp::Reverse(r.id.0));
     runs
+}
+
+/// A result by its name and age.
+pub fn result_name(r: &CoverageRun, now_secs: u64) -> String {
+    let now = i64::try_from(now_secs).unwrap_or(0);
+    let at = i64::try_from(r.at).unwrap_or(0);
+    format!("{}, {}", r.label, super::vcs_history::format_time(at, now))
 }
 
 /// A comparison in lines: the totals, then each changed file with the

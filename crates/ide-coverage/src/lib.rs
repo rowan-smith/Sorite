@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 mod lcov;
+pub mod line_tests;
 mod xml;
 
 /// Largest report read, in bytes.

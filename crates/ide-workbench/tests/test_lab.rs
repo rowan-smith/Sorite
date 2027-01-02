@@ -126,6 +126,9 @@ fn a_test_that_fails_in_company_is_found_and_explained() {
     f.write("app/shop/main.rs", "fn main() {}\n");
     results(&f, &["PASS cart.spect::adds"]);
     run_all(&mut f);
+    // The code is looked at once more after a run. An edit before that
+    // leaves the results without a mark of their code, rightly.
+    stamped(&mut f, "adds");
     f.write("app/shop/main.rs", "fn main() { panic!() }\n");
     results(&f, &["FAIL cart.spect::adds boom"]);
     run_all(&mut f);

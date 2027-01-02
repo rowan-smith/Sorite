@@ -305,6 +305,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/code-quality/architecture/extension.toml"),
     include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
+    include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
@@ -3240,7 +3241,12 @@ impl Ide {
             Vec::new()
         };
         let requirements: Vec<_> = known.iter().map(|k| k.fact()).collect();
-        if problems.is_empty() && caret_change.is_none() && requirements.is_empty() {
+        let coverage = self.coverage_on(id, &lines);
+        if problems.is_empty()
+            && caret_change.is_none()
+            && requirements.is_empty()
+            && coverage.is_empty()
+        {
             return Vec::new();
         }
         let language = doc.language.as_str();
@@ -3250,6 +3256,7 @@ impl Ide {
             caret_line: input.caret_line,
             caret_change,
             requirements: &requirements,
+            coverage,
             now: package_ops::unix_now(),
         };
         self.decorations.of_lines(

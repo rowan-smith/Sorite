@@ -364,6 +364,8 @@ pub enum Tone {
     Warning,
     Information,
     Hint,
+    /// Nothing is wrong: what did as it should.
+    Success,
 }
 
 /// Who changed a line last, as version control says for the text that is
@@ -426,6 +428,8 @@ pub enum About {
     /// A requirement on a package at this char offset: what is known of it
     /// opens.
     Requirement(usize),
+    /// What the tests ran of this line: what is known of it opens.
+    Coverage,
 }
 
 /// A problem that a language server, compiler or analyser reported for the
@@ -446,6 +450,35 @@ pub struct Problem<'a> {
     pub code: Option<&'a str>,
 }
 
+/// Whether a line ran in the tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ran {
+    Whole,
+    /// It ran, and some of its branches did not.
+    InPart,
+    Never,
+}
+
+/// What a coverage run says of a line that can run. Lines without one say
+/// nothing: they cannot run, were not measured, or changed since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Covered {
+    /// 0-based, in the text as it is now.
+    pub line: usize,
+    pub ran: Ran,
+    /// How often, where the tool counts.
+    pub hits: Option<u64>,
+    /// Branches that ran, and all, where they were measured.
+    pub branches: Option<(u32, u32)>,
+    /// How it was in the run that it is compared with.
+    pub before: Option<Ran>,
+    /// How many tests ran it, when the run noted that.
+    pub tests: Option<u32>,
+    /// The file had changed before the report was read, so this may belong
+    /// to another line.
+    pub uncertain: bool,
+}
+
 /// What the host knows about the lines asked for.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Facts<'a> {
@@ -459,6 +492,9 @@ pub struct Facts<'a> {
     /// Requirements on packages that are written on these lines, for
     /// providers that [read them](LineProvider::reads_requirements).
     pub requirements: &'a [Requirement<'a>],
+    /// What the tests ran, by line, for providers that
+    /// [read it](LineProvider::reads_coverage).
+    pub coverage: &'a [Covered],
     /// The time now, in seconds since the Unix epoch.
     pub now: i64,
 }
@@ -503,6 +539,13 @@ pub trait LineProvider: Send + Sync + std::fmt::Debug {
     /// Whether it needs [`Facts::requirements`]. Only then does the host
     /// read the dependencies of the project whose manifest is shown.
     fn reads_requirements(&self) -> bool {
+        false
+    }
+
+    /// Whether it needs [`Facts::coverage`]. Only then does the host work
+    /// out where the marks of the document shown are now, and ask coverage
+    /// runs to note which test ran each line.
+    fn reads_coverage(&self) -> bool {
         false
     }
 

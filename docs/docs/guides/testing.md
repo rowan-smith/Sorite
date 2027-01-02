@@ -87,6 +87,8 @@ Names are matched as words, not resolved, so a test reached through configuratio
 
 Lines are marked covered, partly covered (a branch missed) or not covered in the gutter, with per-file totals in the Tests view. A file changed after the run is marked stale. **Import Coverage Report…** reads an LCOV, Cobertura or JaCoCo report made elsewhere; **Compare Coverage…** shows what changed between two runs.
 
+[Coverage Lens](./coverage-lens.md) says at each line what ran, which tests ran it, and what an earlier run still covered.
+
 ## Continuous testing (experimental)
 
 Turn on **Toggle Continuous Testing (Experimental)** (or `continuous = true` under `[tests]` in `settings.toml`): after you save, and 1.5 s of quiet, Sorite reruns the suites of a changed test file. For other changes it runs the [affected tests](#affected-tests), or all of the project's tests with `continuous_selection = "all"`. The Tests view says what the last run ran. Nothing runs when no affected test is found.

@@ -455,7 +455,9 @@ pub(crate) fn plan(
 ) -> Result<TaskPlan, ProviderError> {
     let (selection, coverage) = match request {
         TestRequest::Run(selection) => (selection, None),
-        TestRequest::Coverage { selection, folder } => (selection, Some(folder.as_path())),
+        TestRequest::Coverage {
+            selection, folder, ..
+        } => (selection, Some(folder.as_path())),
         TestRequest::CoverageReport { .. } => {
             return Err(ProviderError::Invalid(
                 "Java coverage is one step: JaCoCo reports after the tests".into(),

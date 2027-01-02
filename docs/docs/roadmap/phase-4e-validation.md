@@ -1994,6 +1994,7 @@ Session 74. Which languages have several framework modules that parse the same f
 - **A large history could have been lost whole.** Sorite does not read a history file over 32 MiB, and the revisions make the file larger. Now a revision is written once for results in a row, and a file that would be too large keeps the newest results of every test. `a_large_history_keeps_its_newest_results` shows it. Before, such a file was written and then not read again.
 
 - **Its window test was wrong**, and failed in the first full check: it waited until the tests were read, and not until the file was open. It now waits for both.
+- **A test of its model failed in two of three runs** on a busy machine. It changed the code right after a run, before Sorite had looked at the code for the second time. Such results get no mark of their code, which is right. The test now waits for the mark first, and passed 20 times in a row.
 - **One failure is not explained.** In the same check, `suggestions_leave_nothing_behind_in_the_window` found two more controls in the window from the sixth file on. It passed 252 times afterwards, alone, under load and on one processor. The disk was close to full at that time, and Sorite shows a button while it holds back its index for that reason. That would fit, but was not seen. The test now names what is new in the window.
 
 ### Cost {#p4e-014-cost}
@@ -2025,8 +2026,8 @@ Session 75. Who else reads the recorded results, and who else says "flaky"? 5 ca
 ### Left {#p4e-014-left}
 
 - Mutation tools.
-- Coverage of each test, and with it the view of what a test depends on. No provider records it yet.
-- Coverage between branches or revisions, together with P4E-049.
+- The view of what a test depends on. Since [P4E-049](#p4e-049) pytest notes which tests ran each line; the other languages do not yet.
+- Coverage between branches or revisions. P4E-049 compares two results of this session, line by line.
 - How exact the suggestion of affected tests is over time. Change impact is an experiment and off.
 - Running one case alone, and other orders of tests.
 - Two whole runs side by side, and trends of whole suites.
@@ -2046,3 +2047,81 @@ Session 75. Who else reads the recorded results, and who else says "flaky"? 5 ca
 - JUnit under Maven often reports only the number of a case.
 - Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView has no such window.
+
+## P4E-049: Coverage Lens {#p4e-049}
+
+2027-01-02. New bundled extension `sorite.coverage-lens`, off until switched on.
+
+### In short {#p4e-049-summary}
+
+- **At each line**: what ran, its branches, and what an earlier run still covered. [Guide](../guides/coverage-lens.md).
+- **Which tests ran a line**, from the run itself and never estimated. Today with pytest.
+- **No second collector.** The results are those of the test explorer. The extension is a line provider with a manifest.
+- **Two defects of coverage itself are corrected**, for everybody: see below.
+
+### What was asked and what shows it {#p4e-049-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Ran, in part, missed and unknown are distinct; branches only where measured | tests of `coverage_lens.rs` and `coverage_line.rs`; the pictures in the guide are a real pytest run |
+| Run, revision and age are shown | `coverage_line.rs` |
+| Marks that may be wrong are uncertain or not there | `lines.rs`, with 2 tests of which one makes up edits of a file with many equal lines; `coverage.rs` of the core |
+| Choice of the result and of one to compare with | `coverage.rs`; `coverage_lens_says_what_ran_at_the_line_of_the_caret` |
+| Tests only from evidence of each test | `line_tests.rs` of `ide-coverage`; `python_coverage_by_test` with real pytest 9.2.0 and coverage.py 7.18.1, also with a project that has contexts of its own |
+| Nothing runs by itself; off leaves the results | `the_lens_shows_what_ran_and_by_which_tests_only_while_it_is_on` |
+| No data is not zero coverage | The popup says that no coverage is known; results are never merged |
+
+### Found on the way {#p4e-049-found}
+
+- **Marks stayed on old line numbers.** After an edit above them, they stood at the wrong lines, labelled stale. Now they follow their lines, and a changed line has none.
+- **Comparing two results compared line numbers.** Code that only moved was listed as newly run or no longer run. Lines are now matched by their text.
+- **A count that is none.** coverage.py writes 1 for every line that ran. The popup would have said "once". When no line of a result has a higher count, no count is shown.
+- **The names of results were internal ids**, such as `sorite.python/project#.`. They are now the folder and the language.
+- **coverage.py's newer way of measuring sees only the first test on each line.** Runs that note tests ask for the older one.
+
+### Cost {#p4e-049-cost}
+
+Linux virtual machine.
+
+| | |
+|---|---|
+| pytest under coverage.py, 2,000 tests that each call 50 functions, three times | 1.97 s |
+| The same, noting the tests | 5.4 s (5.9 s in the first version) |
+| After each edit of a file with 20,000 measured lines, build without optimisation | 14 to 20 ms |
+| Its notes for the lines on the screen, same build | 0.1 ms |
+
+This project is a hard case, because nearly all of its time is in very small functions. The extra time is coverage.py's own, for writing what each test ran and reading it back. It has a setting of its own, and is asked for only while Coverage Lens is on.
+
+Off, no file is followed, and runs are as they were. There is no process, timer or index. Each result keeps 4 bytes for each line of its files, also when the extension is off. Start-up and memory were not measured apart.
+
+### Sorite's own CLI {#p4e-049-cli}
+
+Session 76. Who reads the marks and the comparison, now that their lines mean something else? 3 calls, none refused, 0.5 s, 2 KiB, no language server.
+
+- **It helped.** Only the editor and the commands of Coverage Lens read the marks, and no crate outside the core depends on line numbers of a comparison staying as they were. Nothing else had to change.
+- **No AI tool reads coverage**, so none can name the tests of a line yet. Nothing was added.
+
+### Decided on the way {#p4e-049-decided}
+
+- **A new result is shown when it arrives**, also when an older one was chosen, and the comparison ends with it. Otherwise the editor would show old marks after a run.
+- **Lines that are next to each other are one place** for the two commands that go to missed lines.
+- **Agents' runs do not note tests.** They would take longer, and no tool reads it.
+- **The notes of a run are not trusted.** At most one million pairs and 100,000 tests are read. A file that does not fit is left out, and the coverage counts.
+- **Provider contract 3.62** has a coverage run name such a file. Providers that do not stay as they were.
+
+### Left {#p4e-049-left}
+
+- Which tests ran a line, for the other languages. Coverlet, JaCoCo and cargo-llvm-cov would need one run for each test, or an agent of their own. Jest and Vitest need a look.
+- Results that outlast a restart, and with them a comparison between branches.
+- Results of several targets side by side. Each run is a result of its own, and none are merged.
+
+### Questions for the owner {#p4e-049-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. Without a coverage result it does nothing.
+
+### Limits {#p4e-049-limits}
+
+- Two lines with the same 32-bit hash count as the same line.
+- Very large differences between two versions of a file are not followed; the changed part then has no marks.
+- Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView shows none of it.

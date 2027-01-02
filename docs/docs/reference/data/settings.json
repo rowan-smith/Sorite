@@ -602,6 +602,75 @@
   },
   {
     "default": true,
+    "description": "When an earlier run is chosen to compare with, say at each line that ran there and does not now.",
+    "extension": "sorite.coverage-lens",
+    "extensionEnabledByDefault": false,
+    "group": "At the line",
+    "key": "extensions.\"sorite.coverage-lens\".lost",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Name lines that ran before",
+    "type": "boolean"
+  },
+  {
+    "default": "caret",
+    "description": "At the end of the line of the caret, of every measured line, or not at all.",
+    "extension": "sorite.coverage-lens",
+    "extensionEnabledByDefault": false,
+    "group": "At the line",
+    "key": "extensions.\"sorite.coverage-lens\".notes",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Say it in words",
+    "type": "enum",
+    "values": [
+      "caret",
+      "all",
+      "none"
+    ]
+  },
+  {
+    "default": true,
+    "description": "In coverage runs with pytest. They take longer: two to three times as long where many quick tests share much code.",
+    "extension": "sorite.coverage-lens",
+    "extensionEnabledByDefault": false,
+    "group": "At the line",
+    "key": "extensions.\"sorite.coverage-lens\".tests",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Note which tests ran each line",
+    "type": "boolean"
+  },
+  {
+    "default": "missed",
+    "description": "Those that the tests missed or ran in part, every measured line, or none. The signs beside the line numbers stay.",
+    "extension": "sorite.coverage-lens",
+    "extensionEnabledByDefault": false,
+    "group": "At the line",
+    "key": "extensions.\"sorite.coverage-lens\".tint",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Colour lines",
+    "type": "enum",
+    "values": [
+      "missed",
+      "all",
+      "none"
+    ]
+  },
+  {
+    "default": true,
     "description": "Says at the end of its line when a schedule runs, or what is wrong with it.",
     "extension": "sorite.cron",
     "extensionEnabledByDefault": false,

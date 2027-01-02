@@ -13,6 +13,7 @@ use std::fs;
 use ide_core::coverage::{
     CoverageRunId, CoverageRunState, CoverageSource, LineState, MAX_COVERAGE_RUNS,
 };
+use ide_core::extensions::{SettingData, SettingLayer};
 use ide_core::languages::testing::TestSelection;
 use ide_core::test_explorer::TestStatus;
 use ide_core::text::EditCommand;
@@ -295,4 +296,174 @@ fn only_the_newest_results_are_kept() {
     assert_eq!(kept, ids[2..]);
     f.ide.clear_coverage();
     assert!(f.ide.coverage_runs().is_empty());
+}
+
+// ---- P4E-049: the marks follow their lines, and what is known of a line -----
+
+const LENS: &str = "sorite.coverage-lens";
+const LINE_TESTS: &str = r#"{"version":1,"whole":true,"tests":["cart.spect::adds","cart.spect::wrong"],"files":{"CART":{"1":[0,1],"4":[1]}}}"#;
+
+fn states(f: &Fixture, doc: ide_core::documents::DocumentId) -> Vec<(u32, LineState)> {
+    let marks = f.ide.coverage_marks(doc).unwrap();
+    marks.lines.iter().map(|l| (l.line, l.state)).collect()
+}
+
+/// After an edit, marks once stayed on their old line numbers, beside other
+/// code.
+#[test]
+fn marks_follow_their_lines_and_changed_lines_have_none() {
+    use LineState::{Covered, Partial, Uncovered};
+    let mut f = fixture(true);
+    let report = lcov(&f, 0);
+    coverage_of(&mut f, &report);
+    let cart = f.root.join("app/shop/cart.spect");
+    let doc = f.ide.open_file(&cart).unwrap();
+    f.ide.go_to_line(doc, 2, None);
+    f.ide.edit(doc, EditCommand::Insert("one\ntwo\n".into()));
+    assert_eq!(
+        states(&f, doc),
+        [(0, Covered), (5, Partial), (6, Uncovered)]
+    );
+    f.ide.go_to_line(doc, 6, None);
+    f.ide.edit(doc, EditCommand::Insert("x".into()));
+    assert_eq!(states(&f, doc), [(0, Covered), (6, Uncovered)]);
+    assert!(f.ide.coverage_line(doc, 5).is_none());
+    let line = f.ide.coverage_line(doc, 6).unwrap();
+    assert!(line.stale && !line.uncertain);
+    assert_eq!(f.ide.next_uncovered(doc, 0, true), Some(6));
+    assert_eq!(f.ide.next_uncovered(doc, 6, true), Some(6), "round the end");
+
+    // Written by someone else while the file is closed: the same.
+    f.ide.close_document(doc, true).unwrap();
+    f.write("app/shop/cart.spect", &format!("new\n{CART}"));
+    wait(&mut f.ide, "stale coverage", |ide| {
+        let run = ide.coverage_runs().pop().unwrap();
+        ide.coverage_files(run.id)[0].stale
+    });
+    let doc = f.ide.open_file(&cart).unwrap();
+    assert_eq!(
+        states(&f, doc),
+        [(1, Covered), (4, Partial), (5, Uncovered)]
+    );
+}
+
+#[test]
+fn a_report_older_than_its_file_is_uncertain() {
+    let mut f = fixture(false);
+    let outside = tempfile::tempdir().unwrap();
+    let report = outside.path().join("lcov.info");
+    fs::write(&report, lcov(&f, 0)).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+    let file = fs::File::options().write(true).open(&report).unwrap();
+    file.set_modified(old).unwrap();
+    let run = f.ide.import_coverage(&report).unwrap();
+    let run = finish_coverage(&mut f, run);
+    assert!(run.at > 0 && !run.by_test);
+    let doc = f.ide.open_file(&f.root.join("app/shop/cart.spect"));
+    let marks = f.ide.coverage_marks(doc.unwrap()).unwrap();
+    assert!(marks.stale && marks.uncertain && marks.lines.len() == 3);
+}
+
+/// Comparing by line number alone once took moved lines for lost ones.
+#[test]
+fn two_results_compare_the_lines_that_both_have() {
+    let mut f = fixture(true);
+    let first = lcov(&f, 0);
+    let before = coverage_of(&mut f, &first);
+    f.write("app/shop/cart.spect", &format!("new\n{CART}"));
+    let cart = f.root.join("app/shop/cart.spect");
+    // The same lines, one further down; the last one runs now.
+    let second = format!(
+        "SF:{}\nDA:1,0\nDA:2,3\nDA:5,2\nDA:6,2\nend_of_record\n",
+        cart.display()
+    );
+    let after = coverage_of(&mut f, &second);
+    let cmp = f.ide.compare_coverage(before.id, after.id).unwrap();
+    assert_eq!(cmp.files[0].newly_covered, [6]);
+    assert!(cmp.files[0].newly_uncovered.is_empty());
+
+    // At the line, in the editor.
+    let doc = f.ide.open_file(&cart).unwrap();
+    f.ide.set_coverage_baseline(Some(before.id));
+    let then =
+        |ide: &ide_core::Ide, line| ide.coverage_line(doc, line).unwrap().baseline.unwrap().1;
+    assert_eq!(then(&f.ide, 5), Some(LineState::Uncovered));
+    assert_eq!(then(&f.ide, 0), None);
+    // The older result can be shown, until a new one arrives.
+    f.ide.choose_coverage(Some(before.id));
+    assert_eq!(f.ide.coverage_marks(doc).unwrap().run, before.id);
+    assert!(
+        f.ide.coverage_line(doc, 5).unwrap().baseline.is_none(),
+        "itself"
+    );
+    let third = coverage_of(&mut f, &second);
+    assert_eq!(f.ide.coverage_marks(doc).unwrap().run, third.id);
+    f.ide.clear_coverage();
+    assert!(f.ide.coverage_baseline().is_none());
+}
+
+#[test]
+fn the_lens_shows_what_ran_and_by_which_tests_only_while_it_is_on() {
+    use ide_core::contracts::decorations::LineForm;
+    let mut f = fixture(true);
+    results(&f, &["PASS cart.spect::adds", "PASS cart.spect::wrong"]);
+    let cart = f.root.join("app/shop/cart.spect");
+    let tests = LINE_TESTS.replace("CART", &cart.display().to_string().replace('\\', "\\\\"));
+    f.write("app/shop/.line-tests.src", &tests);
+    let report = lcov(&f, 0);
+    let run = coverage_of(&mut f, &report);
+    assert!(!run.by_test, "nobody asked for it");
+    let doc = f.ide.open_file(&cart).unwrap();
+    let shown = |ide: &mut ide_core::Ide| {
+        ide.follow_coverage(doc);
+        let all = ide.line_decorations(doc, 0..100).into_iter();
+        all.map(|d| match d.form {
+            LineForm::Note { text, .. } => (d.line, text),
+            other => (d.line, format!("{other:?}")),
+        })
+        .collect::<Vec<_>>()
+    };
+    assert!(shown(&mut f.ide).is_empty());
+
+    f.ide.set_extension_enabled(LENS, true).unwrap();
+    let run = coverage_of(&mut f, &report);
+    assert!(run.by_test, "{run:?}");
+    let say = |l: usize, t: &str| (l, t.to_owned());
+    assert_eq!(
+        shown(&mut f.ide),
+        [
+            say(0, "ran 3 times \u{b7} 2 tests"),
+            say(3, "Tint(Warning)"),
+            say(4, "Tint(Error)")
+        ]
+    );
+    let of = |ide: &ide_core::Ide, line| ide.coverage_line(doc, line).unwrap().tests.unwrap();
+    assert_eq!(of(&f.ide, 0), ["cart.spect::adds", "cart.spect::wrong"]);
+    assert_eq!(of(&f.ide, 3), ["cart.spect::wrong"]);
+    assert!(of(&f.ide, 4).is_empty());
+    // They move with their line.
+    f.ide.edit(doc, EditCommand::Insert("new\n".into()));
+    assert_eq!(of(&f.ide, 4), ["cart.spect::wrong"]);
+    assert_eq!(shown(&mut f.ide)[0].0, 1, "the caret is on that line now");
+
+    f.ide.set_extension_enabled(LENS, false).unwrap();
+    assert!(shown(&mut f.ide).is_empty());
+    assert!(f.ide.coverage_marks(doc).is_some(), "the results stay");
+
+    // Without the names of the tests, where they take too long.
+    f.ide.set_extension_enabled(LENS, true).unwrap();
+    let name_tests = |f: &mut Fixture, on: bool| {
+        let (layer, value) = (SettingLayer::User, SettingData::Bool(on));
+        f.ide.set_extension_setting(LENS, "tests", layer, value)
+    };
+    name_tests(&mut f, false).unwrap();
+    assert!(!coverage_of(&mut f, &report).by_test);
+    name_tests(&mut f, true).unwrap();
+    assert!(coverage_of(&mut f, &report).by_test);
+
+    // A file that does not fit is left alone; the coverage counts.
+    f.write("app/shop/.line-tests.src", "{}");
+    let run = coverage_of(&mut f, &report);
+    assert_eq!(run.state, CoverageRunState::Ready);
+    assert!(!run.by_test);
 }

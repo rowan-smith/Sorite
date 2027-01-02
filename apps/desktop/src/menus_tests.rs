@@ -309,3 +309,96 @@ fn coverage_marks_import_compare_and_clear() {
     let scene = super::kit::editor_scene(&h);
     assert!(!scene.contains("cols 3..4"), "the column is gone: {scene}");
 }
+
+#[test]
+fn coverage_lens_says_what_ran_at_the_line_of_the_caret() {
+    use ide_workbench::model::coverage_line::EXTENSION;
+    let ws = Workspace::new().file("src/lib.rs", "fn a() {}\nfn b() {}\nfn c() {}\n");
+    let source = ws.path("src/lib.rs");
+    let report = |name: &str, hits: [u32; 3]| {
+        let path = ws.path(name);
+        let body = format!(
+            "SF:{}\nDA:1,{}\nDA:2,{}\nDA:3,{}\nend_of_record\n",
+            source.display(),
+            hits[0],
+            hits[1],
+            hits[2]
+        );
+        std::fs::write(&path, body).unwrap();
+        path
+    };
+    let (first, second) = (
+        report("first.info", [1, 1, 0]),
+        report("second.info", [0, 5, 0]),
+    );
+    let mut h = ws.open_file("src/lib.rs");
+    let notes = |h: &egui_kittest::Harness<'static, super::super::SoriteApp>| {
+        let app = h.state();
+        let doc = app.active().unwrap();
+        let all = app.ide.line_decorations(doc, 0..10).into_iter();
+        all.filter_map(|d| match d.form {
+            ide_core::contracts::decorations::LineForm::Note { text, .. } => Some((d.line, text)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    for (n, file) in [(1, &first), (2, &second)] {
+        h.state_mut().ide.import_coverage(file).unwrap();
+        wait_until(&mut h, "coverage to be read", |app| {
+            let runs = app.ide.coverage_runs();
+            let ready = ide_core::coverage::CoverageRunState::Ready;
+            runs.iter().filter(|r| r.state == ready).count() == n
+        });
+    }
+    // Off, it only says how to turn it on.
+    run(&mut h, "coverage.atCaret");
+    assert!(h.state().coverage_line.is_none());
+    assert_eq!(notes(&h), []);
+
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 2, None);
+    frames(&mut h, 3);
+    assert_eq!(notes(&h), [(1, "ran 5 times".to_owned())]);
+    run(&mut h, "coverage.atCaret");
+    frames(&mut h, 3);
+    h.get_by_label("Coverage of line 2");
+    h.get_by_label("The tests ran this line 5 times.");
+    h.get_by_label("This run did not note which tests ran each line.");
+    assert_every_control_named(h.root().accesskit_node());
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().coverage_line.is_none());
+
+    // The next missed line, and round to the first again.
+    let line = |h: &egui_kittest::Harness<'static, super::super::SoriteApp>| {
+        h.state().line_of_caret().unwrap().1
+    };
+    for (command, to) in [
+        ("coverage.next", 2),
+        ("coverage.next", 0),
+        ("coverage.next", 2),
+        ("coverage.previous", 0),
+        ("coverage.previous", 2),
+    ] {
+        run(&mut h, command);
+        frames(&mut h, 2);
+        assert_eq!(line(&h), to, "{command}");
+    }
+
+    // Compared with the first report, line 1 ran before.
+    h.state_mut().show_view("tests");
+    frames(&mut h, 3);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "In the editor");
+    let runs = h.state().ide.coverage_runs();
+    let older = runs.iter().map(|r| r.id).min();
+    h.state_mut().ide.set_coverage_baseline(older);
+    frames(&mut h, 3);
+    assert!(
+        notes(&h)
+            .iter()
+            .any(|(l, t)| *l == 0 && t == "no longer runs"),
+        "{:?}",
+        notes(&h)
+    );
+}

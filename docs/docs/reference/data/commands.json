@@ -394,6 +394,36 @@
     ]
   },
   {
+    "category": "Test",
+    "id": "coverage.atCaret",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Coverage at Caret",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Test",
+    "id": "coverage.next",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Go to Next Line the Tests Missed",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Test",
+    "id": "coverage.previous",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Go to Previous Line the Tests Missed",
+    "when": [
+      "editor"
+    ]
+  },
+  {
     "category": "Debug",
     "id": "debug.pause",
     "shortcut": {

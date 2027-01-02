@@ -1,0 +1,72 @@
+# Bundled, disabled by default until the owner decides (P4E-049). Shows what
+# the tests ran at each line, from the compiled-in provider in
+# ide-editor-decorations. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.coverage-lens"
+name = "Coverage Lens"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shows at each line what the tests ran: missed lines and branches, which tests ran it, and what an earlier run still covered."
+categories = ["testing"]
+tags = ["testing", "coverage", "editor"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Coverage comes from every language; binding the provider is all start-up
+# does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 3
+provider = "sorite.coverage-lens/lines"
+
+[[contributes.setting_groups]]
+id = "line"
+title = "At the line"
+order = 1
+
+[[contributes.settings]]
+id = "tint"
+title = "Colour lines"
+description = "Those that the tests missed or ran in part, every measured line, or none. The signs beside the line numbers stay."
+group = "line"
+order = 1
+scopes = ["workspace", "language"]
+value = { enum = { default = "missed", values = ["missed", "all", "none"] } }
+
+[[contributes.settings]]
+id = "notes"
+title = "Say it in words"
+description = "At the end of the line of the caret, of every measured line, or not at all."
+group = "line"
+order = 2
+scopes = ["workspace", "language"]
+value = { enum = { default = "caret", values = ["caret", "all", "none"] } }
+
+[[contributes.settings]]
+id = "lost"
+title = "Name lines that ran before"
+description = "When an earlier run is chosen to compare with, say at each line that ran there and does not now."
+group = "line"
+order = 3
+scopes = ["workspace", "language"]
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "tests"
+title = "Note which tests ran each line"
+description = "In coverage runs with pytest. They take longer: two to three times as long where many quick tests share much code."
+group = "line"
+order = 4
+scopes = ["workspace"]
+value = { bool = { default = true } }

@@ -256,6 +256,25 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Workspace",
             &[Editor],
         ),
+        // P4E-049: what the tests ran at the caret's line.
+        (
+            "coverage.atCaret",
+            "Show Coverage at Caret",
+            "Test",
+            &[Editor],
+        ),
+        (
+            "coverage.next",
+            "Go to Next Line the Tests Missed",
+            "Test",
+            &[Editor],
+        ),
+        (
+            "coverage.previous",
+            "Go to Previous Line the Tests Missed",
+            "Test",
+            &[Editor],
+        ),
         // P4E-032: the SVG that the caret's line names or writes.
         (
             "editor.pictureAtCaret",
@@ -415,6 +434,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "vcs.annotate",
     "vcs.lineChange",
     "dependencies.atCaret",
+    "coverage.atCaret",
     "editor.pictureAtCaret",
     "vcs.fileHistory",
     "vcs.symbolHistory",

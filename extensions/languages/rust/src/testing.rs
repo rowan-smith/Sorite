@@ -327,7 +327,10 @@ pub(crate) fn args(
     request: &TestRequest,
 ) -> Result<Vec<String>, ProviderError> {
     let invalid = || ProviderError::Invalid("not a test of this project".into());
-    if let TestRequest::Coverage { selection, folder } = request {
+    if let TestRequest::Coverage {
+        selection, folder, ..
+    } = request
+    {
         // `cargo llvm-cov` takes `cargo test`'s arguments; it has no JSON
         // messages, and the test output is the same.
         let run = args(project, &TestRequest::Run(selection.clone()))?;

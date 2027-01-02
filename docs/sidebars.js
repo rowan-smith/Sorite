@@ -32,6 +32,7 @@ module.exports = {
         'guides/debugging',
         'guides/testing',
         'guides/test-lab',
+        'guides/coverage-lens',
         'guides/version-control',
         'guides/local-history',
         'guides/terminal',

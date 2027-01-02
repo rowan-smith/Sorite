@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # Cobertura and JaCoCo reports are XML; already used for JUnit reports.
 roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

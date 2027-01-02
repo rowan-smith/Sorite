@@ -274,6 +274,77 @@ fn python_coverage_through_coverage_py() {
     check(&f, "shop", "src/shop/__init__.py", 2, 6, 300);
 }
 
+/// P4E-049: with Coverage Lens on, pytest notes which test ran each line,
+/// under the names that the test explorer uses. Where the project has
+/// contexts of its own, those stay and the coverage counts without it.
+#[test]
+#[ignore = "needs Python with pytest and coverage.py"]
+fn python_coverage_by_test() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    if !have(python, &["-m", "coverage", "--version"])
+        || !have(python, &["-m", "pytest", "--version"])
+    {
+        return;
+    }
+    let project_file = "[project]\nname = \"shop\"\nversion = \"0.1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\"src\"]\n";
+    let f = Fixture::new("shop");
+    f.write("pyproject.toml", project_file);
+    f.write(
+        "src/shop/__init__.py",
+        "def price(n):\n    if n > 3:\n        return n - 1\n    return n\n\n\nSTART = price(1)\n",
+    );
+    f.write(
+        "tests/test_cart.py",
+        "import pytest\n\nfrom shop import price\n\n\ndef test_few():\n    assert price(2) == 2\n\n\nclass TestMany:\n    @pytest.mark.parametrize(\"n\", [4, 5])\n    def test_less(self, n):\n        assert price(n) < n\n",
+    );
+    let mut ide = f.open();
+    ide.set_extension_enabled("sorite.coverage-lens", true)
+        .unwrap();
+    let id = project(&mut ide, "shop");
+    let cover = |ide: &mut Ide| {
+        let run = ide
+            .run_tests_with_coverage(&id, TestSelection::All)
+            .unwrap();
+        wait(ide, "the coverage run", 300, |ide| {
+            let state = ide.coverage_run(run).unwrap().state;
+            !matches!(state, CoverageRunState::Running | CoverageRunState::Reading)
+        });
+        ide.coverage_run(run).unwrap()
+    };
+    let run = cover(&mut ide);
+    assert_eq!(run.state, CoverageRunState::Ready, "{run:?}");
+    assert!(run.by_test && !run.exact_counts, "{run:?}");
+    assert_eq!(
+        (run.files, run.unresolved),
+        (2, 0),
+        "its own file is not counted"
+    );
+    let doc = ide.open_file(&f.root.join("src/shop/__init__.py")).unwrap();
+    let ran = |ide: &Ide, line: u32| ide.coverage_line(doc, line - 1).unwrap().tests;
+    let (few, many) = (
+        "tests/test_cart.py::test_few",
+        "tests/test_cart.py::TestMany::test_less",
+    );
+    assert_eq!(ran(&ide, 3).unwrap(), [many]);
+    assert_eq!(ran(&ide, 4).unwrap(), [few]);
+    let both = ran(&ide, 2).unwrap();
+    assert!(both.len() == 2 && both.iter().all(|t| [few, many].contains(&t.as_str())));
+    assert!(
+        ran(&ide, 7).unwrap().is_empty(),
+        "it ran while it was loaded"
+    );
+    for id_of in [few, many] {
+        assert!(ide.test_node(&id, id_of).is_some(), "{id_of}");
+    }
+
+    let own = "\n[tool.coverage.run]\ndynamic_context = \"test_function\"\n";
+    f.write("pyproject.toml", &format!("{project_file}{own}"));
+    let run = cover(&mut ide);
+    assert_eq!(run.state, CoverageRunState::Ready, "{run:?}");
+    let tests = ran(&ide, 3).unwrap_or_default();
+    assert!(tests.iter().all(|t| t == many), "{tests:?}");
+}
+
 // ---- Java: JaCoCo through Maven ------------------------------------------------------
 
 #[test]

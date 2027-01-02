@@ -425,7 +425,9 @@ pub(crate) fn plan(
 ) -> Result<TaskPlan, ProviderError> {
     let (selection, coverage) = match request {
         TestRequest::Run(selection) => (selection, None),
-        TestRequest::Coverage { selection, folder } => (selection, Some(folder)),
+        TestRequest::Coverage {
+            selection, folder, ..
+        } => (selection, Some(folder)),
         TestRequest::CoverageReport { .. } => {
             return Err(ProviderError::Invalid(
                 "JavaScript coverage is one step: the runner reports it".into(),

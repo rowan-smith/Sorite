@@ -286,6 +286,11 @@ impl Decorations {
         self.bound_lines.iter().any(|p| p.reads_changes())
     }
 
+    /// Whether an extension that is on shows what the tests ran.
+    pub(crate) fn reads_coverage(&self) -> bool {
+        self.bound_lines.iter().any(|p| p.reads_coverage())
+    }
+
     /// Whether an extension that is on shows what is known of packages.
     pub(crate) fn reads_pictures(&self) -> bool {
         self.bound.iter().any(|p| p.reads_pictures())

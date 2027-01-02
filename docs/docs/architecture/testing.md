@@ -107,8 +107,11 @@ sequenceDiagram
 - **Reports.** The `ide-coverage` crate reads LCOV, Cobertura and JaCoCo into lines (hits, branches) and functions. A report is bounded (64 MiB, 20,000 files) and malformed reports say why. Any report can also be imported (`test.importCoverage`).
 - **Files.** Report paths are matched to files in the open folders, exactly or by a unique path suffix. Ambiguous paths are dropped, not guessed.
 - **Marks.** `Ide::coverage_marks(doc)` gives each line covered, partial (some branches missed) or uncovered, plus the file's totals. `Ide::coverage_files(run)` gives the per-file summary.
-- **Stale.** A file edited, unsaved, or changed on disk after the run started is marked stale; its marks stay, labelled.
-- **Comparison.** `Ide::compare_coverage(a, b)` lists per-file changes and up to 1,000 lines that changed state.
+- **Stale.** A file edited, unsaved, or changed on disk after the run started is marked stale; its marks stay, labelled. Each result keeps a 32-bit hash of every line as it was read, and marks follow their lines through a bounded line diff (`coverage/lines.rs`); a changed line has no mark. When the file had already changed between the run and the reading, its marks are `uncertain`.
+- **Comparison.** `Ide::compare_coverage(a, b)` lists per-file changes and up to 1,000 lines that changed state. Lines are matched by their text, so code that moved is not a change.
+- **Shown result.** `Ide::choose_coverage` picks the result that the editor shows and `Ide::set_coverage_baseline` one to compare each line with. Both are forgotten when a new result arrives or theirs goes.
+- **Tests of a line** (provider contract 3.62). A provider can name a file that its run writes with the tests that ran each line (`CoverageSetup::line_tests`, read by `ide_coverage::line_tests`). The host asks for it only for a run that a person started, while an enabled extension reads coverage and its setting `tests` is on. For pytest a plugin in the run's private folder switches coverage.py's context for each test. Tests are never guessed from coverage without this file.
+- **At each line.** `Ide::follow_coverage(doc)` works out `Facts.coverage` of an open document for the decoration provider of [Coverage Lens](../guides/coverage-lens.md); while no provider reads coverage it does nothing.
 - **Bounds.** Four results are kept; each run reads at most 32 reports.
 
 :::note

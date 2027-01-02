@@ -164,6 +164,18 @@ impl LanguageProvider for Spec {
             let copy = steps.remove(0);
             steps.push(copy);
         }
+        if let TestRequest::Coverage {
+            folder,
+            by_test: true,
+            ..
+        } = request
+        {
+            steps.push(format!(
+                "copy:{}=>{}",
+                project.root.join(".line-tests.src").display(),
+                folder.join("line-tests.json").display()
+            ));
+        }
         let mut args = vec!["script".to_owned()];
         args.extend(steps);
         Ok(TaskPlan {
@@ -215,6 +227,7 @@ impl Spec {
         Ok(match self.lang {
             "spec" => CoverageSetup {
                 reports: vec![folder.join("lcov.info")],
+                line_tests: Some("line-tests.json".into()),
                 requires: "the spec coverage tool".into(),
                 ..Default::default()
             },
@@ -223,6 +236,7 @@ impl Spec {
                 reports: vec![folder.to_path_buf()],
                 report_step: true,
                 requires: "the spek coverage tool".into(),
+                ..Default::default()
             },
         })
     }

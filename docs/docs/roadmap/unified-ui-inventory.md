@@ -12,7 +12,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 The states are declared by hand in the data file. The test that generates this page checks that every registered entry has a line, not that it works; the ledger names the tests that exercise each area.
 
-Totals: 393 working, 0 partial, 0 missing.
+Totals: 396 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -289,6 +289,14 @@ Totals: 393 working, 0 partial, 0 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | New Terminal | `terminal.new` | palette, application menu, key | palette, main menu, key | working | Bottom dock: Terminal toolbar | NF-016 |
+
+### Test
+
+| Command | Id | Native today | WebView today | State | Unified place | Package |
+|---|---|---|---|---|---|---|
+| Show Coverage at Caret | `coverage.atCaret` | Palette, menu of the editor, note at the line | none (native shell only) | working | Editor | P4E-049 |
+| Go to Next Line the Tests Missed | `coverage.next` | Palette | none (native shell only) | working | Editor | P4E-049 |
+| Go to Previous Line the Tests Missed | `coverage.previous` | Palette | none (native shell only) | working | Editor | P4E-049 |
 
 ### Version Control
 

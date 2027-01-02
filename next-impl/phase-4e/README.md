@@ -131,7 +131,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 046: Sorite Accessibility Lens, `sorite.accessibility-lens` (`046-accessibility-lens.md`; P2; depends: P4E-001; P4-016/021/023; optional P4E-027/031/045; existing test/preview services)
 - 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 049: Sorite Coverage Lens, `sorite.coverage-lens` (`049-coverage-lens.md`; P1; depends: P4E-001; P4-024/023; ADR 0073; P4E-014 shared coverage comparison)
 - 052: Sorite Rainbow CSV, `sorite.rainbow-csv` (`052-rainbow-csv.md`; P2; depends: P4E-001; P4-023; ADR 0073; P4E-007 CSV parsing contract)
 - 053: Sorite Network Detective, `sorite.network-detective` (`053-network-detective.md`; P1; depends: P4E-001; DS Stage A; P4E-042; ADR 0091; existing HTTP client and process supervision)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
@@ -174,7 +173,7 @@ Numbers record the order ideas arrived. **The execution order is the one of P4E-
 1. Foundations: 072
 2. Small editor tools, after one shared addition to decorations: done
 3. Small local tools: 007, 052, 036, 009, 062, 051, 044, 043, 029, 037
-4. Common contracts and the tools for building and testing: 017, 016, 003, 002, 061, 014, 049, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
+4. Common contracts and the tools for building and testing: 017, 016, 003, 002, 061, 014, 012, 058, 059, 065, 054, 057, 056, 055, 004, 013, 008
 5. Frameworks: 015, 031, 045, 046, 068, 067, 066, 060, 022, 025, 069, 070, 010
 6. Services, investigation and effects outside the computer: 006, 042, 005, 011, 071, 026, 021, 018, 028, 063, 064, 053, 020, 024, 030, 047, 023
 

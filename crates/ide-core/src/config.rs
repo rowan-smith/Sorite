@@ -1407,6 +1407,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.openapi",
     "sorite.injection",
     "sorite.test-lab",
+    "sorite.coverage-lens",
     "sorite.data-tools",
     "sorite.dependency-version-lens",
     "sorite.clipboard-history",

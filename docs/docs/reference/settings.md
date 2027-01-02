@@ -804,6 +804,50 @@ Beside the text of the colour, beside the line number (the first colour of a lin
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.colour-preview`, which is off by default
 
+### Name lines that ran before
+
+`extensions."sorite.coverage-lens".lost`
+
+When an earlier run is chosen to compare with, say at each line that ran there and does not now.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.coverage-lens`, which is off by default
+
+### Say it in words
+
+`extensions."sorite.coverage-lens".notes`
+
+At the end of the line of the caret, of every measured line, or not at all.
+
+- **Type:** enum: `caret`, `all`, `none`
+- **Default:** `caret`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.coverage-lens`, which is off by default
+
+### Note which tests ran each line
+
+`extensions."sorite.coverage-lens".tests`
+
+In coverage runs with pytest. They take longer: two to three times as long where many quick tests share much code.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.coverage-lens`, which is off by default
+
+### Colour lines
+
+`extensions."sorite.coverage-lens".tint`
+
+Those that the tests missed or ran in part, every measured line, or none. The signs beside the line numbers stay.
+
+- **Type:** enum: `missed`, `all`, `none`
+- **Default:** `missed`
+- **Scopes:** user, workspace, language
+- **Note:** from the extension `sorite.coverage-lens`, which is off by default
+
 ### Explain in the editor
 
 `extensions."sorite.cron".notes`

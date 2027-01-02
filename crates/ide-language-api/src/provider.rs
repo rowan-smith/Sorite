@@ -151,7 +151,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// say what is registered and who asks for it, and a module by which rules
 /// its framework matches the two ([`crate::injection`]), P4E-061. 3.61 has a
 /// test result say its case of a parametrised test
-/// ([`crate::task::TestResult::case`]), P4E-014.
+/// ([`crate::task::TestResult::case`]), P4E-014. 3.62 has a coverage run note
+/// which tests ran each line ([`crate::testing::CoverageSetup::line_tests`]),
+/// P4E-049.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -160,7 +162,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 61);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 62);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]

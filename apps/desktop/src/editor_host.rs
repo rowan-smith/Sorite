@@ -415,6 +415,9 @@ pub struct EditorOutput {
     pub change_at: Option<Pos2>,
     /// The note of a dependency was pressed: where it is written.
     pub requirement_at: Option<(usize, Pos2)>,
+    /// The note about what the tests ran of the caret's line was pressed,
+    /// or that of another: its line.
+    pub coverage_at: Option<(usize, Pos2)>,
     /// The picture at this char was clicked there.
     pub picture_at: Option<(usize, Pos2)>,
     pub notice: Option<Notice>,
@@ -633,15 +636,14 @@ impl AppSource<'_> {
     fn note(&self, line: usize) -> Option<(String, Tone, Option<About>)> {
         let mut whole: Option<(String, Tone, Option<About>)> = None;
         let mut forms = self.on_line(line);
-        // A problem comes before who wrote the line.
-        forms.sort_by_key(|f| {
-            matches!(
-                f,
-                LineForm::Note {
-                    about: Some(About::Change),
-                    ..
-                }
-            )
+        // A problem comes before what ran, and that before who wrote it.
+        forms.sort_by_key(|f| match f {
+            LineForm::Note { about, .. } => match about {
+                Some(About::Change) => 2,
+                Some(About::Coverage) => 1,
+                _ => 0,
+            },
+            _ => 0,
         });
         for form in forms {
             if let LineForm::Note { text, tone, about } = form {
@@ -1325,7 +1327,8 @@ impl Source for AppSource<'_> {
         for form in self.on_line(line) {
             match form {
                 LineForm::Tint(tone) if out.background.is_none() => {
-                    out.background = Some(tint(tone_colour(theme, tone), 0.1)); // not a size: a tint
+                    out.background =
+                        Some(tint(tone_colour(theme, e.coverage_colors[0], tone), 0.1)); // not a size: a tint
                 }
                 LineForm::Mark(tone) if out.gutter.iter().all(|m| m.column != 1) => {
                     // A shape each, not only a colour.
@@ -1333,10 +1336,11 @@ impl Source for AppSource<'_> {
                         Tone::Error => '×',
                         Tone::Warning => '!',
                         Tone::Information | Tone::Hint => 'i',
+                        Tone::Success => '✓',
                     };
                     out.gutter.push(Mark {
                         shape: MarkShape::Glyph(glyph),
-                        color: tone_colour(theme, tone),
+                        color: tone_colour(theme, e.coverage_colors[0], tone),
                         column: 1,
                     });
                 }
@@ -1360,7 +1364,7 @@ impl Source for AppSource<'_> {
         }
         out.note = self.note(line).map(|(text, tone, _)| LineNote {
             text,
-            color: tone_colour(theme, tone),
+            color: tone_colour(theme, e.coverage_colors[0], tone),
         });
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
@@ -1598,6 +1602,7 @@ pub fn show(
             ide.follow_last_change(id);
             ide.follow_requirements(id);
         }
+        ide.follow_coverage(id);
         // Ask the server for folding ranges at the end of a typing pause.
         if let Some(at) = state.folding.next_update() {
             ctx.request_repaint_after(at.saturating_duration_since(now));
@@ -1905,12 +1910,15 @@ pub fn show(
                 output.picture_at = Some((at, p));
             } else if let Some(at) = sample.and_then(|pos| at_char(ide, id, pos)) {
                 output.colour_at = Some((at, p));
-            } else if let Some(about) = note.and_then(|line| src!().note(line)).and_then(|n| n.2) {
+            } else if let Some((line, about)) =
+                note.and_then(|line| Some((line, src!().note(line)?.2?)))
+            {
                 match about {
                     // The caret goes there and its fixes open.
                     About::Problem(at) => output.fix_at = Some(at),
                     About::Change => output.change_at = Some(p),
                     About::Requirement(at) => output.requirement_at = Some((at, p)),
+                    About::Coverage => output.coverage_at = Some((line, p)),
                 }
             } else {
                 let pv = &mut state.panes[pane];
@@ -2578,12 +2586,13 @@ pub fn show(
 }
 
 /// The theme's colour for how serious something is.
-fn tone_colour(theme: &EditorTheme, tone: Tone) -> Rgba {
+fn tone_colour(theme: &EditorTheme, green: Rgba, tone: Tone) -> Rgba {
     rgba(match tone {
         Tone::Error => theme.error,
         Tone::Warning => theme.warning,
         Tone::Information => theme.info,
         Tone::Hint => theme.gutter_foreground,
+        Tone::Success => return green,
     })
 }
 

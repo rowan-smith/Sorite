@@ -413,6 +413,7 @@ fn the_coverage_tool_is_one_of_the_programs_of_a_test_run() {
         Some(TestRequest::Coverage {
             selection: TestSelection::All,
             folder: m.base().join("report"),
+            by_test: false,
         }),
     ] {
         let run = test_run(&m.project(), request.as_ref(), &BuildVariables(&get)).unwrap();

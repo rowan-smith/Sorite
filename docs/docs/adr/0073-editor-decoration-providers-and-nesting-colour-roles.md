@@ -212,3 +212,11 @@ P4E-032 adds Icon Preview, `sorite.icon-preview/pictures`, a scan provider.
 - **One cache of drawings**, shared with icon packs, and bounds for what is known: 256 pictures, 4 MiB, 32 watched folders. Only what the window draws is asked for.
 - **Colour.** A drawing that is all black, or takes `currentColor`, is drawn in the colour of the text, which is readable in every theme.
 - **Drawn by the host over room left in the line.** The editor view has no new kind of picture; the room is an inlay of three columns.
+
+## Coverage at each line (2027-01-02) {#coverage}
+
+P4E-049 adds Coverage Lens, `sorite.coverage-lens/lines`, a line provider of contract 3.
+
+- **`Facts.coverage`** has, for each measured line asked for, whether it ran, in part or not, its count and branches where the tool gave them, how many tests are known to have run it, what the result chosen for comparison says, and whether the line may be another one. `LineProvider::reads_coverage` says that a provider needs them; only then does the host follow the lines of open files.
+- **The host works them out once for each edit**, not once for each drawing.
+- **`Tone::Success`** is new, for what is as it should be. `About::Coverage` has a press on the note open the details.

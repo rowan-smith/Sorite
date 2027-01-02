@@ -151,6 +151,9 @@ pub enum TestRequest {
     Coverage {
         selection: TestSelection,
         folder: PathBuf,
+        /// Note which test ran each line, in [`CoverageSetup::line_tests`]
+        /// (contract 3.62). Providers that name no such file never see it.
+        by_test: bool,
     },
     /// Turn the data a coverage run left in `folder` into a report, when
     /// [`CoverageSetup::report_step`] asks for it. Runs after the tests,
@@ -183,6 +186,10 @@ pub struct CoverageSetup {
     pub reports: Vec<PathBuf>,
     /// The host runs [`TestRequest::CoverageReport`] after the tests.
     pub report_step: bool,
+    /// The plain name of the file in the run folder that says which tests
+    /// ran each line, as `ide_coverage::line_tests` describes it, when the run
+    /// was asked for it (contract 3.62).
+    pub line_tests: Option<String>,
     /// What must be installed for coverage to work, shown when no report
     /// appears (`cargo-llvm-cov and the llvm-tools component`).
     pub requires: String,

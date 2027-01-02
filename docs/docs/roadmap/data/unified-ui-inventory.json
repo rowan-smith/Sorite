@@ -274,6 +274,27 @@
    "package": "Native artifacts (Phase 3 021-025)",
    "note": "Chooser of the file's listing kinds, with debug and release where they differ; opens as an artifact tab; refused without trust"
   },
+  "coverage.atCaret": {
+   "native": "working",
+   "native_entry": "Palette, menu of the editor, note at the line",
+   "place": "Editor",
+   "package": "P4E-049",
+   "note": "coverage_ui.rs on model::coverage_line"
+  },
+  "coverage.next": {
+   "native": "working",
+   "native_entry": "Palette",
+   "place": "Editor",
+   "package": "P4E-049",
+   "note": "coverage_ui.rs on model::coverage_line"
+  },
+  "coverage.previous": {
+   "native": "working",
+   "native_entry": "Palette",
+   "place": "Editor",
+   "package": "P4E-049",
+   "note": "coverage_ui.rs on model::coverage_line"
+  },
   "debug.pause": {
    "native": "working",
    "native_entry": "palette, application menu, key",

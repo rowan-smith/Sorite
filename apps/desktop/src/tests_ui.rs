@@ -4,6 +4,7 @@
 //! the editor view's text engine.
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::coverage::{CoverageRun, CoverageRunId};
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::tests_view::{self as model, Row, TestsView, Tone};
 
@@ -26,6 +27,10 @@ enum Act {
     Run((String, String)),
     Debug((String, String)),
     Coverage((String, String)),
+    /// Show this coverage result in the editor, or the newest.
+    ShowCoverage(Option<CoverageRunId>),
+    /// Compare its lines with this one.
+    CompareWith(Option<CoverageRunId>),
     /// Show it in Test Lab, while that is on.
     Investigate((String, String)),
     /// A command of the test menu (a subject command, AW-003).
@@ -113,6 +118,8 @@ impl SoriteApp {
                 Act::Run(k) => t.run(&mut self.ide, &k),
                 Act::Debug(k) => t.debug(&mut self.ide, &k),
                 Act::Coverage(k) => t.run_with_coverage(&mut self.ide, &k),
+                Act::ShowCoverage(run) => self.ide.choose_coverage(run),
+                Act::CompareWith(run) => self.ide.set_coverage_baseline(run),
                 Act::Investigate(k) => self.investigate_test(k),
                 Act::Command(k, command) => t.run_command(&mut self.ide, &k, &command),
                 Act::Open(path, line) => self.open_at(&path, line.map(|l| l as usize)),
@@ -312,12 +319,58 @@ fn show(
     }
 }
 
+/// A choice among coverage results: what it is for, what none of them
+/// means, and the one in force. The result `without` is not offered.
+fn result_choice(
+    ui: &mut egui::Ui,
+    results: &[CoverageRun],
+    (label, none, chosen): (&str, &str, Option<CoverageRunId>),
+    without: Option<CoverageRunId>,
+) -> Option<Option<CoverageRunId>> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let name = |id: Option<CoverageRunId>| {
+        let run = results.iter().find(|r| Some(r.id) == id);
+        run.map_or(none.to_owned(), |r| model::result_name(r, now))
+    };
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(label);
+        egui::ComboBox::from_id_salt(label)
+            .selected_text(name(chosen))
+            .show_ui(ui, |ui| {
+                let offered = results.iter().map(|r| Some(r.id));
+                let offered = offered.filter(|id| without.is_none() || *id != without);
+                for id in std::iter::once(None).chain(offered) {
+                    if ui.selectable_label(id == chosen, name(id)).clicked() {
+                        picked = Some(id);
+                    }
+                }
+            })
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label));
+    });
+    picked
+}
+
 /// The latest coverage result and the last comparison: shown also when
 /// no project has a tests provider (an imported report).
 fn coverage_section(ui: &mut egui::Ui, m: &TestsView, acts: &mut Vec<Act>) {
     if let Some(cov) = &m.coverage {
         ui.label(egui::RichText::new("Coverage").strong());
         ui.weak(model::coverage_text(&cov.run));
+        if m.results.len() > 1 {
+            let shown = ("In the editor", "The newest", m.chosen);
+            if let Some(run) = result_choice(ui, &m.results, shown, None) {
+                acts.push(Act::ShowCoverage(run));
+            }
+            let current = m.chosen.or(m.results.first().map(|r| r.id));
+            let with = ("Compare lines with", "Nothing", m.baseline);
+            if let Some(run) = result_choice(ui, &m.results, with, current) {
+                acts.push(Act::CompareWith(run));
+            }
+        }
         egui::CollapsingHeader::new(format!("Files ({})", cov.files.len()))
             .id_salt("tests-coverage-files")
             .show(ui, |ui| {

@@ -5316,6 +5316,107 @@ def test_report():
     assert "items" in report(Basket())
 "#;
 
+const LENS_ORDERS: &str = r#""""What an order costs."""
+
+FREE_FROM = 50
+
+
+def delivery(total, country):
+    if total >= FREE_FROM:
+        return 0
+    if country == "AU":
+        return 8
+    return 15
+
+
+def discount(total, code):
+    if code == "WELCOME":
+        return total * 0.1
+    if code == "STAFF":
+        return total * 0.3
+    return 0
+
+
+def to_pay(total, country, code=None):
+    reduced = total - discount(total, code)
+    return reduced + delivery(reduced, country)
+"#;
+
+const LENS_TESTS: &str = r#"from shop.orders import discount, to_pay
+
+
+def test_small_orders_pay_for_delivery():
+    assert to_pay(20, "AU") == 28
+
+
+def test_large_orders_do_not():
+    assert to_pay(80, "AU") == 80
+
+
+def test_welcome_code():
+    assert to_pay(100, "AU", "WELCOME") == 90
+
+
+def test_staff_code():
+    assert discount(100, "STAFF") == 30
+"#;
+
+/// Coverage Lens (P4E-049): the line at the caret with the tests that ran
+/// it, from a real pytest run under coverage.py, and a second run without
+/// one of the tests, compared with the first.
+fn coverage_lens(theme: &str) {
+    use ide_core::coverage::CoverageRunState;
+    use ide_workbench::model::coverage_line::EXTENSION;
+    let ws = themed(theme)
+        .file(
+            "pyproject.toml",
+            "[project]\nname = \"shop\"\nversion = \"1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\".\"]\n\n[tool.coverage.run]\nsource = [\"shop\"]\n",
+        )
+        .file("shop/__init__.py", "")
+        .file("shop/orders.py", LENS_ORDERS)
+        .file("tests/test_orders.py", LENS_TESTS);
+    let mut h = launch_trusted_sized(&ws, TALL);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    open_file(&mut h, &ws.path("shop/orders.py"));
+    wait_long(&mut h, "the discovered tests", |app| {
+        let mut projects = app.ide.test_projects().into_iter();
+        projects.any(|p| p.scanned && p.tests == 4)
+    });
+    let project = h.state().ide.test_projects()[0].id.clone();
+    let cover = |h: &mut Harness<'static, SoriteApp>| {
+        let all = ide_core::languages::testing::TestSelection::All;
+        let run = h.state_mut().ide.run_tests_with_coverage(&project, all);
+        let run = run.unwrap();
+        wait_long(h, "the coverage", |app| {
+            let run = app.ide.coverage_run(run);
+            run.is_some_and(|r| r.state == CoverageRunState::Ready)
+        });
+        run
+    };
+    let first = cover(&mut h);
+    h.state_mut().show_view("tests");
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 9, None);
+    settle(&mut h);
+    command(&mut h, "coverage.atCaret");
+    settle(&mut h);
+    h.get_by_label("Coverage of line 9");
+    h.get_by_label("tests/test_orders.py::test_small_orders_pay_for_delivery");
+    shoot(&mut h, "guides/coverage-lens/line", theme);
+
+    h.key_press(egui::Key::Escape);
+    let fewer = LENS_TESTS
+        .split("\n\n\ndef test_staff_code")
+        .next()
+        .unwrap();
+    std::fs::write(ws.path("tests/test_orders.py"), format!("{fewer}\n")).unwrap();
+    cover(&mut h);
+    h.state_mut().ide.set_coverage_baseline(Some(first));
+    h.state_mut().ide.go_to_line(doc, 17, None);
+    settle(&mut h);
+    shoot(&mut h, "guides/coverage-lens/lost", theme);
+}
+
 /// Test Lab over real pytest runs: a test that fails only when another ran
 /// before it, one that got slower with a commit, and one with cases.
 fn test_lab(theme: &str) {
@@ -6740,6 +6841,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
+    ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/test-lab/flaky", test_lab, BOTH),
     (
         "guides/editor/refactoring-preview",
