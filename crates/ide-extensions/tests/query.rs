@@ -98,6 +98,7 @@ const LANGUAGES: &[&str] = &[
     "sorite.csharp",
     "sorite.java",
     "sorite.javascript",
+    "sorite.json-schema",
     "sorite.python",
     "sorite.regex",
     "sorite.rust",
@@ -130,12 +131,13 @@ fn golden_queries() {
     assert_eq!(sorted(ids(&r, "@bundled @tag:languages")), LANGUAGES);
     assert_eq!(sorted(ids(&r, "@bundled @category:languages")), LANGUAGES);
     let sorite = ids(&r, "@author:Sorite");
-    assert_eq!(sorite.len(), 47, "{sorite:?}");
+    assert_eq!(sorite.len(), 48, "{sorite:?}");
     assert!(sorite.iter().all(|id| id.starts_with("sorite.")));
     assert_eq!(ids(&r, "@author:\"acme ltd\""), ["acme.midnight"]);
     let themes = ids(&r, "@category:languages @category:themes");
-    // The ten languages, two themes, and the format 3 language extension.
-    assert_eq!(themes.len(), 13, "{themes:?}");
+    // The ten languages, JSON Schema Studio, two themes, and the format 3
+    // language extension.
+    assert_eq!(themes.len(), 14, "{themes:?}");
     assert!(themes.contains(&"example.tools".to_owned()));
     assert!(themes.contains(&"sorite.solarized".to_owned()));
     assert!(themes.contains(&"acme.midnight".to_owned()));
@@ -150,7 +152,7 @@ fn golden_queries() {
             "example.tools"
         ]
     );
-    assert_eq!(ids(&r, "@official").len(), 47);
+    assert_eq!(ids(&r, "@official").len(), 48);
     // Sorite AI and the four model provider kinds (EM-011).
     assert_eq!(
         sorted(ids(&r, "@category:ai")),

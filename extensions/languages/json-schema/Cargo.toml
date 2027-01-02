@@ -1,0 +1,15 @@
+[package]
+name = "ide-json-schema"
+description = "JSON Schema (P4E-059): what differs between two versions of a schema and whether it accepts more or less, and what each keyword means. Functions over data that is given; nothing is read, sent or checked."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

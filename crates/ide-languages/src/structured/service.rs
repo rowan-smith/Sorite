@@ -79,7 +79,7 @@ impl StructuredService {
             .name("structured".into())
             // Schema validation recurses through data and references
             // (bounded): give it room.
-            .stack_size(16 * 1024 * 1024)
+            .stack_size(super::schema::STACK)
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || worker_loop(&shared)

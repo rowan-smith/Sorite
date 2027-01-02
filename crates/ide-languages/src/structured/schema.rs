@@ -1,21 +1,19 @@
 //! JSON Schema over the structured model: validation, completion and
 //! hover for JSON, YAML and TOML alike.
 //!
-//! Supported keywords (drafts 4 to 2020-12, the parts real configuration
-//! schemas use): `type`, `enum`, `const`, `properties`,
-//! `patternProperties`, `additionalProperties`, `required`,
-//! `propertyNames`, `minProperties`/`maxProperties`, `items` (schema or
-//! tuple), `prefixItems`, `additionalItems`, `minItems`/`maxItems`,
-//! `uniqueItems`, `contains`, numeric bounds (`minimum`, `maximum`,
-//! exclusive forms, `multipleOf`), `minLength`/`maxLength`, `pattern`,
-//! `allOf`/`anyOf`/`oneOf`/`not`, `if`/`then`/`else`, `dependencies`/
-//! `dependentRequired`/`dependentSchemas`, `unevaluatedProperties`,
-//! `unevaluatedItems`, `deprecated`, `$ref` (local pointers, `$defs`
-//! and `definitions`, `$id`-relative references to other loaded schemas)
-//! and `$dynamicRef` with `$dynamicAnchor`.
-//! Keywords not listed (`format`, …) are accepted without checks, never
-//! guessed. A reference to a schema that
-//! is not loaded accepts anything.
+//! Drafts 4, 6, 7, 2019-09 and 2020-12, each with its own keywords and
+//! meanings (see [`Dialect`]); a schema that names no draft, or one that
+//! Sorite does not have, is read with the keywords of all of them. Of each
+//! draft everything that decides whether a value is accepted, but for:
+//!
+//! - `format`, which is a note and no check;
+//! - patterns that are only possible in JavaScript (look around, back
+//!   references): these are not checked;
+//! - `$vocabulary`: a meta-schema of one's own cannot switch keywords off;
+//! - numbers beyond the 64 bits of a floating point number.
+//!
+//! A reference to a schema that is not loaded accepts anything.
+//! [`unchecked`] says which of these a schema has.
 //!
 //! Bounds: reference chains, steps (each keyword check), problems and
 //! wall time are limited; when a bound is hit, validation stops and says so.
@@ -28,6 +26,15 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{Analysis, Kind, Segment, Severity};
+
+mod index;
+mod outline;
+mod report;
+
+pub use index::{Dialect, is_schema_at, life};
+use index::{Index, REFERENCES};
+pub use outline::{Link, MAX_PARTS, Part, Remark, RemarkKind, parts, remarks};
+pub use report::{Missing, Place, missing, places, pointer, unchecked};
 
 /// One loaded schema document.
 #[derive(Debug, Clone)]
@@ -55,20 +62,6 @@ impl SchemaSet {
             others: Vec::new(),
         }
     }
-
-    fn doc(&self, id: &str) -> Option<&SchemaDoc> {
-        let id = id.trim_end_matches('#');
-        std::iter::once(&self.main)
-            .chain(&self.others)
-            .find(|d| d.id.trim_end_matches('#') == id || doc_id(&d.root).is_some_and(|i| i == id))
-    }
-}
-
-fn doc_id(root: &Value) -> Option<&str> {
-    root.get("$id")
-        .or_else(|| root.get("id"))
-        .and_then(Value::as_str)
-        .map(|s| s.trim_end_matches('#'))
 }
 
 /// Bounds of one validation.
@@ -100,25 +93,32 @@ pub struct SchemaProblem {
     /// `schema` or `deprecated`; `schema-incomplete` when a bound stopped
     /// validation.
     pub code: &'static str,
+    /// The word of the schema that is not followed; empty for a schema
+    /// that is `false`, and for `schema-incomplete`.
+    pub keyword: &'static str,
+    /// The value, in [`Analysis::nodes`].
+    pub node: usize,
+    /// Where the schema is in memory; see [`places`].
+    schema: usize,
 }
 
 /// Deepest recursion of one validation (data nesting plus schema steps);
 /// the analysis worker runs with a stack sized for it.
 const MAX_RECURSION: usize = 1024;
 
-/// A schema location: the document it belongs to and the value.
-#[derive(Clone, Copy)]
+/// A schema location: the resource it belongs to and the value.
+#[derive(Debug, Clone, Copy)]
 struct At<'a> {
-    doc: &'a SchemaDoc,
+    resource: usize,
     schema: &'a Value,
 }
 
 /// The members or items of one value that a schema looked at, by node.
 type Looked = Vec<usize>;
 
-struct Validator<'a> {
-    set: &'a SchemaSet,
-    analysis: &'a Analysis,
+struct Validator<'a, 'n> {
+    index: &'n Index<'a>,
+    analysis: &'n Analysis,
     limits: SchemaLimits,
     steps: usize,
     deadline: Instant,
@@ -126,20 +126,16 @@ struct Validator<'a> {
     /// Current recursion depth (data and references together).
     active: usize,
     regexes: HashMap<String, Option<regex::Regex>>,
-    /// The documents whose schemas led here, outermost first: where a
+    /// The resources whose schemas led here, outermost first: where a
     /// `$dynamicRef` looks.
-    scope: Vec<&'a SchemaDoc>,
-    /// Dynamic anchors found, by document and name.
-    anchors: HashMap<(*const SchemaDoc, String), Option<&'a Value>>,
-    /// Some schema has an `unevaluated…` keyword, so every branch that
-    /// matches counts, not only the first.
-    collects: bool,
+    scope: Vec<usize>,
 }
 
 /// Validate every document of `analysis` against the set's main schema.
 pub fn validate(analysis: &Analysis, set: &SchemaSet, limits: SchemaLimits) -> Vec<SchemaProblem> {
+    let index = Index::new(set);
     let mut v = Validator {
-        set,
+        index: &index,
         analysis,
         limits,
         steps: 0,
@@ -148,14 +144,10 @@ pub fn validate(analysis: &Analysis, set: &SchemaSet, limits: SchemaLimits) -> V
         active: 0,
         regexes: HashMap::new(),
         scope: Vec::new(),
-        anchors: HashMap::new(),
-        collects: std::iter::once(&set.main)
-            .chain(&set.others)
-            .any(|d| has_unevaluated(&d.root)),
     };
     let mut out = Vec::new();
     let root = At {
-        doc: &set.main,
+        resource: 0,
         schema: &set.main.root,
     };
     for &doc in &analysis.documents {
@@ -171,13 +163,45 @@ pub fn validate(analysis: &Analysis, set: &SchemaSet, limits: SchemaLimits) -> V
             severity: Severity::Info,
             message: "Schema checks stopped early (the file or schema is too large)".into(),
             code: "schema-incomplete",
+            keyword: "",
+            node: analysis.documents.first().copied().unwrap_or(0),
+            schema: 0,
         });
     }
     out.truncate(limits.max_problems + 1);
     out
 }
 
-impl<'a> Validator<'a> {
+/// Stack for a check that goes as deep as it may.
+pub const STACK: usize = 16 * 1024 * 1024;
+
+/// [`validate`] from a thread whose stack may be small.
+pub fn validate_with_room(
+    analysis: &Analysis,
+    set: &SchemaSet,
+    limits: SchemaLimits,
+) -> Vec<SchemaProblem> {
+    std::thread::scope(|scope| {
+        let check = std::thread::Builder::new()
+            .name("schema-check".into())
+            .stack_size(STACK)
+            .spawn_scoped(scope, || validate(analysis, set, limits));
+        match check.map(std::thread::ScopedJoinHandle::join) {
+            Ok(Ok(problems)) => problems,
+            _ => vec![SchemaProblem {
+                range: 0..0,
+                severity: Severity::Info,
+                message: "The schema check could not run".into(),
+                code: "schema-incomplete",
+                keyword: "",
+                node: 0,
+                schema: 0,
+            }],
+        }
+    })
+}
+
+impl<'a> Validator<'a, '_> {
     fn tick(&mut self) -> bool {
         self.steps += 1;
         if self.steps > self.limits.max_steps
@@ -188,15 +212,41 @@ impl<'a> Validator<'a> {
         !self.stopped
     }
 
-    fn problem(&self, out: &mut Vec<SchemaProblem>, range: Range<usize>, message: String) {
+    fn problem(
+        &self,
+        out: &mut Vec<SchemaProblem>,
+        node: usize,
+        at: At<'a>,
+        keyword: &'static str,
+        message: String,
+    ) {
+        self.problem_at(out, self.place(node), node, at, keyword, message);
+    }
+
+    fn problem_at(
+        &self,
+        out: &mut Vec<SchemaProblem>,
+        range: Range<usize>,
+        node: usize,
+        at: At<'a>,
+        keyword: &'static str,
+        message: String,
+    ) {
         if out.len() < self.limits.max_problems {
             out.push(SchemaProblem {
                 range,
                 severity: Severity::Warning,
                 message,
                 code: "schema",
+                keyword,
+                node,
+                schema: std::ptr::from_ref(at.schema) as usize,
             });
         }
+    }
+
+    fn get(&self, at: At<'a>, keyword: &str) -> Option<&'a Value> {
+        self.index.get(at, keyword)
     }
 
     /// The range to underline for a node: its key when it has one.
@@ -235,9 +285,10 @@ impl<'a> Validator<'a> {
             return Looked::new();
         }
         self.active += 1;
-        let enters = !self.scope.last().is_some_and(|d| std::ptr::eq(*d, at.doc));
+        let at = self.index.sub(at, at.schema);
+        let enters = self.scope.last() != Some(&at.resource);
         if enters {
-            self.scope.push(at.doc);
+            self.scope.push(at.resource);
         }
         let looked = self.node_inner(node, at, depth, out);
         if enters {
@@ -259,43 +310,61 @@ impl<'a> Validator<'a> {
         let schema = at.schema;
         match schema {
             Value::Bool(false) => {
-                self.problem(out, self.place(node), "No value is allowed here".into());
+                self.problem(out, node, at, "", "No value is allowed here".into());
                 return looked;
             }
             Value::Object(_) => {}
             _ => return looked,
         }
-        for key in ["$ref", "$dynamicRef"] {
-            let Some(r) = schema.get(key).and_then(Value::as_str) else {
+        if schema.get("deprecated") == Some(&Value::Bool(true))
+            && out.len() < self.limits.max_problems
+        {
+            let message = schema
+                .get("deprecationMessage")
+                .and_then(Value::as_str)
+                .map_or_else(|| "This is deprecated".to_owned(), str::to_owned);
+            out.push(SchemaProblem {
+                range: self.place_key(node),
+                severity: Severity::Info,
+                message,
+                code: "deprecated",
+                keyword: "deprecated",
+                node,
+                schema: std::ptr::from_ref(schema) as usize,
+            });
+        }
+        for key in REFERENCES {
+            let Some((_, target)) = self.index.target(at, key, &self.scope) else {
                 continue;
             };
             if depth >= self.limits.max_ref_depth {
                 self.stopped = true;
                 return looked;
             }
-            let target = match key {
-                "$ref" => self.reference(at.doc, r),
-                _ => self.dynamic_reference(at.doc, r),
-            };
             if let Some(target) = target {
                 looked.extend(self.node(node, target, depth + 1, out));
             }
-            // Draft 2019+ allows siblings of $ref; older drafts ignore
-            // them, and real schemas rarely depend on either.
+            if key == "$ref" && (self.index.dialect(at)).is_some_and(Dialect::lone_references) {
+                return looked;
+            }
         }
         let n = &self.analysis.nodes[node];
         let kind = n.kind;
         if kind == Kind::Alias {
             return looked; // unresolved alias: nothing to check
         }
+        // From draft 6 on, 1.0 is a whole number.
+        let whole = kind == Kind::Integer
+            || kind == Kind::Float
+                && self.index.dialect(at) != Some(Dialect::Draft4)
+                && (n.value.as_deref().and_then(parse_number))
+                    .is_some_and(|x| x.is_finite() && x.fract() == 0.0);
+        let is = |wanted: &str| type_matches(kind, wanted) || whole && wanted == "integer";
         // type
         if let Some(t) = schema.get("type") {
             let ok = match t {
-                Value::String(s) => type_matches(kind, s),
-                Value::Array(list) => list
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|s| type_matches(kind, s)),
+                Value::String(s) => is(s),
+                Value::Array(list) => list.iter().filter_map(Value::as_str).any(is),
                 _ => true,
             };
             if !ok {
@@ -310,7 +379,9 @@ impl<'a> Validator<'a> {
                 };
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    "type",
                     format!(
                         "Expected {}, found {}",
                         article(&wanted),
@@ -327,51 +398,37 @@ impl<'a> Validator<'a> {
             let more = if values.len() > 8 { ", …" } else { "" };
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "enum",
                 format!(
                     "Value is not accepted. Valid values: {}{more}",
                     shown.join(", ")
                 ),
             );
         }
-        if let Some(c) = schema.get("const")
+        if let Some(c) = self.get(at, "const")
             && !self.equals(node, c)
         {
-            self.problem(out, self.place(node), format!("Value must be {}", short(c)));
-        }
-        if schema.get("deprecated") == Some(&Value::Bool(true))
-            && out.len() < self.limits.max_problems
-        {
-            let message = schema
-                .get("deprecationMessage")
-                .and_then(Value::as_str)
-                .map_or_else(|| "This is deprecated".to_owned(), str::to_owned);
-            out.push(SchemaProblem {
-                range: self.place_key(node),
-                severity: Severity::Info,
-                message,
-                code: "deprecated",
-            });
+            self.problem(
+                out,
+                node,
+                at,
+                "const",
+                format!("Value must be {}", short(c)),
+            );
         }
         match kind {
             Kind::Object => looked.extend(self.object(node, at, depth, out)),
             Kind::Array => looked.extend(self.array(node, at, depth, out)),
-            Kind::String | Kind::DateTime => self.string(node, schema, out),
-            Kind::Integer | Kind::Float => self.number(node, schema, out),
+            Kind::String | Kind::DateTime => self.string(node, at, out),
+            Kind::Integer | Kind::Float => self.number(node, at, out),
             _ => {}
         }
         // Combinators.
         if let Some(Value::Array(all)) = schema.get("allOf") {
             for s in all {
-                let more = self.node(
-                    node,
-                    At {
-                        doc: at.doc,
-                        schema: s,
-                    },
-                    depth + 1,
-                    out,
-                );
+                let more = self.node(node, self.index.sub(at, s), depth + 1, out);
                 looked.extend(more);
             }
         }
@@ -382,54 +439,32 @@ impl<'a> Validator<'a> {
         }
         if let Some(not) = schema.get("not") {
             let mut sub = Vec::new();
-            self.node(
-                node,
-                At {
-                    doc: at.doc,
-                    schema: not,
-                },
-                depth + 1,
-                &mut sub,
-            );
+            self.node(node, self.index.sub(at, not), depth + 1, &mut sub);
             if sub.iter().all(|p| p.code != "schema") && !self.stopped {
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    "not",
                     "Value matches a schema it must not match".into(),
                 );
             }
         }
-        if let Some(cond) = schema.get("if") {
+        if let Some(cond) = self.get(at, "if") {
             let mut sub = Vec::new();
-            let more = self.node(
-                node,
-                At {
-                    doc: at.doc,
-                    schema: cond,
-                },
-                depth + 1,
-                &mut sub,
-            );
+            let more = self.node(node, self.index.sub(at, cond), depth + 1, &mut sub);
             let branch = if sub.iter().any(|p| p.code == "schema") {
                 "else"
             } else {
                 looked.extend(more);
                 "then"
             };
-            if let Some(s) = schema.get(branch) {
-                let more = self.node(
-                    node,
-                    At {
-                        doc: at.doc,
-                        schema: s,
-                    },
-                    depth + 1,
-                    out,
-                );
+            if let Some(s) = self.get(at, branch) {
+                let more = self.node(node, self.index.sub(at, s), depth + 1, out);
                 looked.extend(more);
             }
         }
-        if self.collects {
+        if self.index.collects {
             self.unevaluated(node, at, &mut looked, out);
         }
         looked
@@ -451,7 +486,7 @@ impl<'a> Validator<'a> {
             Kind::Array => "unevaluatedItems",
             _ => return,
         };
-        let Some(rest) = at.schema.get(key) else {
+        let Some(rest) = self.get(at, key) else {
             return;
         };
         let known: std::collections::HashSet<usize> = looked.iter().copied().collect();
@@ -471,27 +506,19 @@ impl<'a> Validator<'a> {
             match (rest, name) {
                 (_, Some(k)) if k.name == "<<" => {}
                 (Value::Bool(false), Some(k)) => {
-                    let all = expand(self.set, vec![Scoped::new(at, &self.scope)]);
+                    let all = expand(self.index, vec![Scoped::new(at, &self.scope)]);
                     let names: Vec<&str> = (all.iter())
                         .filter_map(|s| s.at.schema.get("properties")?.as_object())
                         .flat_map(|p| p.keys().map(String::as_str))
                         .collect();
                     let message = not_allowed(&k.name, &names);
-                    self.problem(out, k.range.clone(), message);
+                    self.problem_at(out, k.range.clone(), child, at, key, message);
                 }
                 (Value::Bool(false), None) => {
-                    self.problem(out, self.place(child), "No more items are allowed".into());
+                    self.problem(out, child, at, key, "No more items are allowed".into());
                 }
                 _ => {
-                    self.node(
-                        child,
-                        At {
-                            doc: at.doc,
-                            schema: rest,
-                        },
-                        0,
-                        out,
-                    );
+                    self.node(child, self.index.sub(at, rest), 0, out);
                 }
             }
         }
@@ -511,15 +538,7 @@ impl<'a> Validator<'a> {
         let mut matched = 0;
         for b in branches {
             let mut sub = Vec::new();
-            let seen = self.node(
-                node,
-                At {
-                    doc: at.doc,
-                    schema: b,
-                },
-                depth + 1,
-                &mut sub,
-            );
+            let seen = self.node(node, self.index.sub(at, b), depth + 1, &mut sub);
             if self.stopped {
                 return looked;
             }
@@ -531,7 +550,7 @@ impl<'a> Validator<'a> {
                     out.extend(sub.into_iter().filter(|p| p.code == "deprecated"));
                 }
                 looked.extend(seen);
-                if !exactly_one && !self.collects {
+                if !exactly_one && !self.index.collects {
                     return looked;
                 }
             } else if best
@@ -554,7 +573,9 @@ impl<'a> Validator<'a> {
         } else if exactly_one && matched > 1 {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "oneOf",
                 "Value matches more than one of the allowed shapes".into(),
             );
         }
@@ -584,41 +605,22 @@ impl<'a> Validator<'a> {
             if key.name == "<<" {
                 continue; // YAML merge key: not a member
             }
-            if let Some(names) = schema.get("propertyNames") {
-                let names = At {
-                    doc: at.doc,
-                    schema: names,
-                };
-                if let Some(why) = self.name_refused(&key.name, names, 0) {
-                    self.problem(out, key.range.clone(), why);
+            if let Some(names) = self.get(at, "propertyNames") {
+                let names = self.index.sub(at, names);
+                if let Some(why) = self.name_refused(&key.name, names) {
+                    self.problem_at(out, key.range.clone(), child, names, "propertyNames", why);
                 }
             }
             let mut matched = false;
             if let Some(s) = props.and_then(|p| p.get(&key.name)) {
                 matched = true;
-                self.node(
-                    child,
-                    At {
-                        doc: at.doc,
-                        schema: s,
-                    },
-                    0,
-                    out,
-                );
+                self.node(child, self.index.sub(at, s), 0, out);
             }
             if let Some(patterns) = patterns {
                 for (pattern, s) in patterns {
                     if self.regex(pattern).is_some_and(|r| r.is_match(&key.name)) {
                         matched = true;
-                        self.node(
-                            child,
-                            At {
-                                doc: at.doc,
-                                schema: s,
-                            },
-                            0,
-                            out,
-                        );
+                        self.node(child, self.index.sub(at, s), 0, out);
                     }
                 }
             }
@@ -633,18 +635,17 @@ impl<'a> Validator<'a> {
                             .flat_map(|p| p.keys().map(String::as_str))
                             .collect();
                         let message = not_allowed(&key.name, &names);
-                        self.problem(out, key.range.clone(), message);
+                        self.problem_at(
+                            out,
+                            key.range.clone(),
+                            child,
+                            at,
+                            "additionalProperties",
+                            message,
+                        );
                     }
                     Some(s @ Value::Object(_)) => {
-                        self.node(
-                            child,
-                            At {
-                                doc: at.doc,
-                                schema: s,
-                            },
-                            0,
-                            out,
-                        );
+                        self.node(child, self.index.sub(at, s), 0, out);
                     }
                     _ => {}
                 }
@@ -677,15 +678,17 @@ impl<'a> Validator<'a> {
                 };
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    "required",
                     format!("Missing required {noun}: {list}"),
                 );
             }
         }
-        let deps = schema
-            .get("dependentRequired")
-            .or_else(|| schema.get("dependencies"));
-        if let Some(Value::Object(deps)) = deps {
+        for word in ["dependentRequired", "dependencies"] {
+            let Some(Value::Object(deps)) = self.get(at, word) else {
+                continue;
+            };
             for (name, needs) in deps {
                 if !has(name) {
                     continue;
@@ -696,126 +699,90 @@ impl<'a> Validator<'a> {
                             if !has(need) {
                                 self.problem(
                                     out,
-                                    self.place(node),
+                                    node,
+                                    at,
+                                    word,
                                     format!("`{name}` requires `{need}`"),
                                 );
                             }
                         }
                     }
-                    s @ Value::Object(_) => {
-                        let more = self.node(
-                            node,
-                            At {
-                                doc: at.doc,
-                                schema: s,
-                            },
-                            depth + 1,
-                            out,
-                        );
+                    s @ (Value::Object(_) | Value::Bool(_)) => {
+                        let more = self.node(node, self.index.sub(at, s), depth + 1, out);
                         looked.extend(more);
                     }
                     _ => {}
                 }
             }
         }
-        if let Some(Value::Object(deps)) = schema.get("dependentSchemas") {
+        if let Some(Value::Object(deps)) = self.get(at, "dependentSchemas") {
             for (name, s) in deps {
                 if has(name) {
-                    let more = self.node(
-                        node,
-                        At {
-                            doc: at.doc,
-                            schema: s,
-                        },
-                        depth + 1,
-                        out,
-                    );
+                    let more = self.node(node, self.index.sub(at, s), depth + 1, out);
                     looked.extend(more);
                 }
             }
         }
         let count = children.len() as u64;
-        if let Some(min) = schema.get("minProperties").and_then(Value::as_u64)
+        if let Some(min) = schema.get("minProperties").and_then(whole_number)
             && count < min
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "minProperties",
                 format!("Expected at least {min} properties"),
             );
         }
-        if let Some(max) = schema.get("maxProperties").and_then(Value::as_u64)
+        if let Some(max) = schema.get("maxProperties").and_then(whole_number)
             && count > max
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "maxProperties",
                 format!("Expected at most {max} properties"),
             );
         }
         looked
     }
 
-    /// Why a schema of `propertyNames` refuses a name: a name is text, so
-    /// only what can be said of text counts.
-    fn name_refused(&mut self, name: &str, at: At<'a>, depth: usize) -> Option<String> {
-        let s = at.schema;
-        let no = || Some(format!("Property name `{name}` is not allowed"));
-        if s == &Value::Bool(false) {
-            return no();
-        }
-        if depth > 16 || !self.tick() {
-            return None;
-        }
-        if let Some(p) = s.get("pattern").and_then(Value::as_str)
-            && self.regex(p).is_some_and(|r| !r.is_match(name))
-        {
-            return Some(format!("Property name `{name}` does not match `{p}`"));
-        }
-        let length = name.chars().count() as u64;
-        let limit = |key: &str| s.get(key).and_then(Value::as_u64);
-        let is = |v: &Value| v.as_str() == Some(name);
-        if s.get("enum")
-            .and_then(Value::as_array)
-            .is_some_and(|values| !values.iter().any(is))
-            || s.get("const").is_some_and(|v| !is(v))
-            || limit("minLength").is_some_and(|l| length < l)
-            || limit("maxLength").is_some_and(|l| length > l)
-        {
-            return no();
-        }
-        let sub = |schema| At {
-            doc: at.doc,
-            schema,
+    /// Why a schema of `propertyNames` refuses a name: a name is a text, and
+    /// checked as one.
+    fn name_refused(&mut self, name: &str, at: At<'a>) -> Option<String> {
+        let mut node = super::Node::new(Kind::String, 0..0);
+        node.value = Some(name.to_owned());
+        let alone = Analysis {
+            nodes: vec![node],
+            documents: vec![0],
+            ..Analysis::default()
         };
-        if let Some(not) = s.get("not")
-            && self.name_refused(name, sub(not), depth + 1).is_none()
-        {
-            return no();
-        }
-        if let Some(target) =
-            (s.get("$ref").and_then(Value::as_str)).and_then(|r| self.reference(at.doc, r))
-            && let Some(why) = self.name_refused(name, target, depth + 1)
-        {
-            return Some(why);
-        }
-        if let Some(Value::Array(all)) = s.get("allOf") {
-            let why = (all.iter()).find_map(|s| self.name_refused(name, sub(s), depth + 1));
-            if why.is_some() {
-                return why;
+        let mut inner = Validator {
+            index: self.index,
+            analysis: &alone,
+            limits: self.limits,
+            steps: self.steps,
+            deadline: self.deadline,
+            stopped: self.stopped,
+            active: self.active,
+            regexes: std::mem::take(&mut self.regexes),
+            scope: std::mem::take(&mut self.scope),
+        };
+        let mut found = Vec::new();
+        inner.node(0, at, 0, &mut found);
+        self.steps = inner.steps;
+        self.stopped = inner.stopped;
+        self.regexes = inner.regexes;
+        self.scope = inner.scope;
+        let first = found.iter().find(|p| p.code == "schema")?;
+        Some(match at.schema.get("pattern").and_then(Value::as_str) {
+            Some(p) if first.keyword == "pattern" => {
+                format!("Property name `{name}` does not match `{p}`")
             }
-        }
-        if let Some(Value::Array(any)) = s.get("anyOf") {
-            let mut why = None;
-            for s in any {
-                why = self.name_refused(name, sub(s), depth + 1);
-                if why.is_none() {
-                    break;
-                }
-            }
-            return why;
-        }
-        None
+            _ => format!("Property name `{name}` is not allowed"),
+        })
     }
 
     fn array(
@@ -828,16 +795,15 @@ impl<'a> Validator<'a> {
         let mut looked = Looked::new();
         let schema = at.schema;
         let children = self.analysis.nodes[node].children.clone();
-        let tuple = schema
-            .get("prefixItems")
-            .and_then(Value::as_array)
-            .or_else(|| schema.get("items").and_then(Value::as_array));
-        let rest = if schema.get("prefixItems").is_some() {
-            schema.get("items")
-        } else if tuple.is_some() {
-            schema.get("additionalItems")
-        } else {
-            schema.get("items")
+        let prefix = self.get(at, "prefixItems").and_then(Value::as_array);
+        let items = schema.get("items");
+        // A list of schemas was the earlier way to say `prefixItems`.
+        let listed = (items.and_then(Value::as_array))
+            .filter(|_| self.index.dialect(at) != Some(Dialect::Draft2020));
+        let tuple = prefix.or(listed);
+        let (rest, word) = match (prefix, listed) {
+            (None, Some(_)) => (self.get(at, "additionalItems"), "additionalItems"),
+            _ => (items.filter(|i| !i.is_array()), "items"),
         };
         for (i, &child) in children.iter().enumerate() {
             if self.stopped {
@@ -849,72 +815,65 @@ impl<'a> Validator<'a> {
             }
             match item {
                 Some(Value::Bool(false)) => {
-                    self.problem(out, self.place(child), "No more items are allowed".into());
+                    self.problem(out, child, at, word, "No more items are allowed".into());
                 }
                 Some(s) => {
-                    self.node(
-                        child,
-                        At {
-                            doc: at.doc,
-                            schema: s,
-                        },
-                        0,
-                        out,
-                    );
+                    self.node(child, self.index.sub(at, s), 0, out);
                 }
                 None => {}
             }
         }
         let len = children.len() as u64;
-        if let Some(min) = schema.get("minItems").and_then(Value::as_u64)
+        if let Some(min) = schema.get("minItems").and_then(whole_number)
             && len < min
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "minItems",
                 format!("Expected at least {min} items"),
             );
         }
-        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+        if let Some(max) = schema.get("maxItems").and_then(whole_number)
             && len > max
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "maxItems",
                 format!("Expected at most {max} items"),
             );
         }
         if schema.get("uniqueItems") == Some(&Value::Bool(true)) {
             let mut seen = std::collections::HashSet::new();
             for &child in &children {
-                let n = &self.analysis.nodes[child];
-                if n.kind.is_container() {
-                    continue;
+                if !self.tick() {
+                    return looked;
                 }
-                if !seen.insert((n.kind.schema_type(), n.value.clone())) {
-                    self.problem(out, self.place(child), "Items must be unique".into());
+                let mut one = String::new();
+                self.written(child, 0, &mut one);
+                if !seen.insert(one) {
+                    self.problem(out, child, at, "uniqueItems", "Items must be unique".into());
                 }
             }
         }
-        if let Some(contains) = schema.get("contains") {
-            let least = schema.get("minContains").and_then(Value::as_u64);
-            let most = schema.get("maxContains").and_then(Value::as_u64);
+        if let Some(contains) = self.get(at, "contains") {
+            let least = self.get(at, "minContains").and_then(whole_number);
+            let most = self.get(at, "maxContains").and_then(whole_number);
             let mut matches = 0;
             for &child in &children {
                 let mut sub = Vec::new();
-                self.node(
-                    child,
-                    At {
-                        doc: at.doc,
-                        schema: contains,
-                    },
-                    0,
-                    &mut sub,
-                );
+                self.node(child, self.index.sub(at, contains), 0, &mut sub);
                 if sub.iter().all(|p| p.code != "schema") {
-                    looked.push(child);
+                    // In 2019-09 these still count as not looked at.
+                    if self.index.dialect(at) != Some(Dialect::Draft2019) {
+                        looked.push(child);
+                    }
                     matches += 1;
-                    if !self.collects && most.is_none() && least.is_none_or(|l| matches >= l) {
+                    if !self.index.collects && most.is_none() && least.is_none_or(|l| matches >= l)
+                    {
                         break;
                     }
                 }
@@ -924,12 +883,18 @@ impl<'a> Validator<'a> {
                 && !self.stopped
             {
                 let message = format!("Expected at most {most} items of one kind, found {matches}");
-                self.problem(out, self.place(node), message);
+                self.problem(out, node, at, "maxContains", message);
             }
             if matches < least.unwrap_or(1) && !self.stopped {
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    if matches == 0 {
+                        "contains"
+                    } else {
+                        "minContains"
+                    },
                     "No item matches what the array must contain".into(),
                 );
             }
@@ -937,26 +902,31 @@ impl<'a> Validator<'a> {
         looked
     }
 
-    fn string(&mut self, node: usize, schema: &Value, out: &mut Vec<SchemaProblem>) {
+    fn string(&mut self, node: usize, at: At<'a>, out: &mut Vec<SchemaProblem>) {
         let Some(text) = self.analysis.nodes[node].value.clone() else {
             return;
         };
+        let schema = at.schema;
         let len = text.chars().count() as u64;
-        if let Some(min) = schema.get("minLength").and_then(Value::as_u64)
+        if let Some(min) = schema.get("minLength").and_then(whole_number)
             && len < min
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "minLength",
                 format!("Expected at least {min} characters"),
             );
         }
-        if let Some(max) = schema.get("maxLength").and_then(Value::as_u64)
+        if let Some(max) = schema.get("maxLength").and_then(whole_number)
             && len > max
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "maxLength",
                 format!("Expected at most {max} characters"),
             );
         }
@@ -970,11 +940,11 @@ impl<'a> Validator<'a> {
                     || format!("Value does not match the pattern `{p}`"),
                     str::to_owned,
                 );
-            self.problem(out, self.place(node), message);
+            self.problem(out, node, at, "pattern", message);
         }
     }
 
-    fn number(&mut self, node: usize, schema: &Value, out: &mut Vec<SchemaProblem>) {
+    fn number(&mut self, node: usize, at: At<'a>, out: &mut Vec<SchemaProblem>) {
         let Some(x) = self.analysis.nodes[node]
             .value
             .as_deref()
@@ -982,6 +952,7 @@ impl<'a> Validator<'a> {
         else {
             return;
         };
+        let schema = at.schema;
         let get = |k: &str| schema.get(k).and_then(Value::as_f64);
         let draft4_exclusive = |k: &str| schema.get(k) == Some(&Value::Bool(true));
         if let Some(min) = get("minimum") {
@@ -993,7 +964,9 @@ impl<'a> Validator<'a> {
             if bad {
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    "minimum",
                     format!("Value is below the minimum of {min}"),
                 );
             }
@@ -1007,7 +980,9 @@ impl<'a> Validator<'a> {
             if bad {
                 self.problem(
                     out,
-                    self.place(node),
+                    node,
+                    at,
+                    "maximum",
                     format!("Value is above the maximum of {max}"),
                 );
             }
@@ -1017,7 +992,9 @@ impl<'a> Validator<'a> {
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "exclusiveMinimum",
                 format!("Value must be greater than {min}"),
             );
         }
@@ -1026,17 +1003,25 @@ impl<'a> Validator<'a> {
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "exclusiveMaximum",
                 format!("Value must be less than {max}"),
             );
         }
         if let Some(m) = get("multipleOf")
             && m > 0.0
-            && ((x / m) - (x / m).round()).abs() > 1e-9
+            && !is_multiple(
+                self.analysis.nodes[node].value.as_deref().unwrap_or(""),
+                &schema["multipleOf"].to_string(),
+            )
+            .unwrap_or_else(|| ((x / m) - (x / m).round()).abs() <= 1e-9)
         {
             self.problem(
                 out,
-                self.place(node),
+                node,
+                at,
+                "multipleOf",
                 format!("Value must be a multiple of {m}"),
             );
         }
@@ -1074,32 +1059,64 @@ impl<'a> Validator<'a> {
     fn regex(&mut self, pattern: &str) -> Option<&regex::Regex> {
         self.regexes
             .entry(pattern.to_owned())
-            .or_insert_with(|| {
-                regex::RegexBuilder::new(&as_written_for_json(pattern))
-                    .size_limit(1 << 20)
-                    .dfa_size_limit(1 << 20)
-                    .build()
-                    .ok()
-            })
+            .or_insert_with(|| compiled(pattern))
             .as_ref()
     }
 
-    /// Resolve `$ref` relative to the document `doc`.
-    fn reference(&self, doc: &'a SchemaDoc, r: &str) -> Option<At<'a>> {
-        resolve_ref(self.set, doc, r)
+    /// A value written so that two that are equal are written alike.
+    fn written(&self, node: usize, depth: usize, out: &mut String) {
+        use std::fmt::Write as _;
+        let n = &self.analysis.nodes[self.analysis.resolve(node)];
+        let text = n.value.as_deref().unwrap_or("");
+        match n.kind {
+            _ if depth > MAX_RECURSION / 8 => out.push('…'),
+            Kind::Array => {
+                out.push('[');
+                for &c in &n.children {
+                    self.written(c, depth + 1, out);
+                    out.push(',');
+                }
+                out.push(']');
+            }
+            Kind::Object => {
+                let mut members: Vec<(&str, usize)> = (n.children.iter())
+                    .map(|&c| {
+                        let key = self.analysis.nodes[c].key.as_ref();
+                        (key.map_or("", |k| &*k.name), c)
+                    })
+                    .collect();
+                members.sort_unstable();
+                out.push('{');
+                for (name, c) in members {
+                    let _ = write!(out, "{name:?}:");
+                    self.written(c, depth + 1, out);
+                    out.push(',');
+                }
+                out.push('}');
+            }
+            Kind::String | Kind::DateTime => {
+                let _ = write!(out, "{text:?}");
+            }
+            Kind::Integer | Kind::Float => match parse_number(text) {
+                // Beyond this, what differs would be written alike.
+                Some(x) if x.abs() < 9e15 => {
+                    let _ = write!(out, "{}", x + 0.0);
+                }
+                _ => out.push_str(text),
+            },
+            Kind::Bool => out.push_str(&text.to_ascii_lowercase()),
+            Kind::Null | Kind::Alias => out.push_str("null"),
+        }
     }
+}
 
-    /// Resolve `$dynamicRef`: the anchor of the outermost document on the
-    /// way here that has it.
-    fn dynamic_reference(&mut self, doc: &'a SchemaDoc, r: &str) -> Option<At<'a>> {
-        let scope = std::mem::take(&mut self.scope);
-        let found = resolve_dynamic(self.set, doc, r, &scope, |d, name| {
-            *(self.anchors.entry((std::ptr::from_ref(d), name.to_owned())))
-                .or_insert_with(|| find_anchor(&d.root, name, &["$dynamicAnchor"]))
-        });
-        self.scope = scope;
-        found
-    }
+/// A pattern of a schema; none where it is one that only JavaScript has.
+fn compiled(pattern: &str) -> Option<regex::Regex> {
+    regex::RegexBuilder::new(&as_written_for_json(pattern))
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 20)
+        .build()
+        .ok()
 }
 
 /// In the patterns of JSON Schema, which are those of JavaScript, `\d` and
@@ -1136,122 +1153,66 @@ fn not_allowed(name: &str, names: &[&str]) -> String {
     }
 }
 
-/// Whether a schema has a keyword about what no other keyword looked at.
-fn has_unevaluated(root: &Value) -> bool {
-    let mut stack = vec![root];
-    while let Some(v) = stack.pop() {
-        match v {
-            Value::Object(map) => {
-                if map.contains_key("unevaluatedProperties") || map.contains_key("unevaluatedItems")
-                {
-                    return true;
-                }
-                stack.extend(map.values());
-            }
-            Value::Array(list) => stack.extend(list),
-            _ => {}
-        }
-    }
-    false
-}
-
-/// A `$dynamicRef` of `doc`, reached through the documents of `scope`.
-/// Where its anchor is an ordinary one, it is an ordinary reference.
-fn resolve_dynamic<'a>(
-    set: &'a SchemaSet,
-    doc: &'a SchemaDoc,
-    r: &str,
-    scope: &[&'a SchemaDoc],
-    mut anchor: impl FnMut(&'a SchemaDoc, &str) -> Option<&'a Value>,
-) -> Option<At<'a>> {
-    let first = resolve_ref(set, doc, r)?;
-    let name = r.split_once('#').map_or("", |(_, f)| f);
-    if first.schema.get("$dynamicAnchor").and_then(Value::as_str) != Some(name) {
-        return Some(first);
-    }
-    let outermost = (scope.iter()).find_map(|&doc| {
-        Some(At {
-            doc,
-            schema: anchor(doc, name)?,
-        })
-    });
-    Some(outermost.unwrap_or(first))
-}
-
-fn resolve_ref<'a>(set: &'a SchemaSet, doc: &'a SchemaDoc, r: &str) -> Option<At<'a>> {
-    let (base, fragment) = match r.split_once('#') {
-        Some((b, f)) => (b, f),
-        None => (r, ""),
-    };
-    let target = if base.is_empty() {
-        doc
-    } else {
-        let absolute = join_url(doc_id(&doc.root).unwrap_or(&doc.id), base);
-        set.doc(&absolute).or_else(|| set.doc(base))?
-    };
-    let schema = if fragment.is_empty() {
-        &*target.root
-    } else if fragment.starts_with('/') {
-        target.root.pointer(&decode_pointer(fragment))?
-    } else {
-        find_anchor(&target.root, fragment, &["$anchor", "$dynamicAnchor"])?
-    };
-    Some(At {
-        doc: target,
-        schema,
-    })
-}
-
-/// `#name` anchors (one of `keys`, or an `$id` of `#name` in draft 7).
-fn find_anchor<'v>(root: &'v Value, name: &str, keys: &[&str]) -> Option<&'v Value> {
-    let mut stack = vec![root];
-    let mut steps = 0;
-    while let Some(v) = stack.pop() {
-        steps += 1;
-        if steps > 100_000 {
-            return None;
-        }
-        match v {
-            Value::Object(map) => {
-                if (keys.iter()).any(|k| map.get(*k).and_then(Value::as_str) == Some(name))
-                    || map.get("$id").and_then(Value::as_str) == Some(&format!("#{name}"))
-                {
-                    return Some(v);
-                }
-                stack.extend(map.values());
-            }
-            Value::Array(list) => stack.extend(list),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn decode_pointer(fragment: &str) -> String {
-    // Percent-decoding of the few characters schemas use in pointers.
-    fragment
-        .replace("%25", "%")
-        .replace("%22", "\"")
-        .replace("%5E", "^")
-        .replace("%7C", "|")
-}
-
-/// Resolve a relative reference against a base URL or id.
+/// Resolve a relative reference against a base URL or id (RFC 3986, 5.2).
 pub fn join_url(base: &str, relative: &str) -> String {
-    if relative.contains("://") || base.is_empty() {
+    let scheme = |u: &str| {
+        let end = u.find([':', '/', '?', '#'])?;
+        let name = &u[..end];
+        let good = u[end..].starts_with(':')
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+        good.then_some(end)
+    };
+    if base.is_empty() || scheme(relative).is_some() {
         return relative.to_owned();
     }
     let base = base.split('#').next().unwrap_or(base);
-    if let Some(rest) = relative.strip_prefix('/')
-        && let Some((scheme, after)) = base.split_once("://")
-    {
-        let host = after.split('/').next().unwrap_or("");
-        return format!("{scheme}://{host}/{rest}");
+    if relative.is_empty() {
+        return base.to_owned();
     }
-    match base.rfind('/') {
-        Some(i) => format!("{}/{}", &base[..i], relative.trim_start_matches("./")),
-        None => relative.to_owned(),
+    let base = base.split('?').next().unwrap_or(base);
+    if relative.starts_with('?') {
+        return format!("{base}{relative}");
     }
+    // `scheme://host`, or `scheme:` of an address without a host.
+    let start = scheme(base).map_or(0, |s| s + 1);
+    if let Some(rest) = relative.strip_prefix("//") {
+        return format!("{}//{rest}", &base[..start]);
+    }
+    let root = match base[start..].strip_prefix("//") {
+        Some(rest) => start + 2 + rest.find('/').unwrap_or(rest.len()),
+        None => start,
+    };
+    let (head, path) = base.split_at(root);
+    let (relative, rest) = relative.split_at(relative.find(['?', '#']).unwrap_or(relative.len()));
+    let joined = match (relative.starts_with('/'), path.rfind('/')) {
+        (true, _) => relative.to_owned(),
+        (false, Some(i)) => format!("{}/{relative}", &path[..i]),
+        (false, None) if head.ends_with(':') || head.is_empty() => relative.to_owned(),
+        (false, None) => format!("/{relative}"),
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    let all: Vec<&str> = joined.split('/').collect();
+    for (i, part) in all.iter().enumerate() {
+        let last = i + 1 == all.len();
+        match *part {
+            "." | ".." => {
+                // Never above the root.
+                if *part == ".."
+                    && (parts.len() > 1 || parts.first().is_some_and(|p| !p.is_empty()))
+                {
+                    parts.pop();
+                }
+                if last {
+                    parts.push("");
+                }
+            }
+            part => parts.push(part),
+        }
+    }
+    format!("{head}{}{rest}", parts.join("/"))
 }
 
 fn type_matches(kind: Kind, wanted: &str) -> bool {
@@ -1276,6 +1237,49 @@ fn parse_number(text: &str) -> Option<f64> {
         return i64::from_str_radix(b, 2).ok().map(|v| v as f64);
     }
     t.trim_start_matches('+').parse().ok()
+}
+
+/// A limit such as `3`, which can be written `3.0`.
+fn whole_number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| {
+        let x = v.as_f64()?;
+        (x >= 0.0 && x.fract() == 0.0 && x < 9e15).then_some(x as u64)
+    })
+}
+
+/// A decimal number as digits and a power of ten.
+fn decimal(text: &str) -> Option<(i128, i32)> {
+    let text = text.replace('_', "");
+    let (digits, power) = match text.split_once(['e', 'E']) {
+        Some((d, e)) => (d, e.parse::<i32>().ok()?),
+        None => (&*text, 0),
+    };
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, ""));
+    let all: i128 = format!("{whole}{part}").parse().ok()?;
+    Some((all, power.checked_sub(i32::try_from(part.len()).ok()?)?))
+}
+
+/// Whether `x` is a multiple of `of`, exactly; none where the numbers are
+/// too long to say.
+fn is_multiple(x: &str, of: &str) -> Option<bool> {
+    let ((x, a), (of, b)) = (decimal(x)?, decimal(of)?);
+    let of = of.checked_abs().filter(|n| (1..1 << 62).contains(n))?;
+    if a < b {
+        let by = (10_i128.checked_pow(u32::try_from(b.checked_sub(a)?).ok()?))
+            .and_then(|p| p.checked_mul(of));
+        // Smaller than one step, where the step is too large to write.
+        return Some(by.map_or(x == 0, |by| x % by == 0));
+    }
+    // The rest of x · 10^(a - b), without writing that number.
+    let (mut rest, mut base, mut left) = (x % of, 10 % of, a.checked_sub(b)?);
+    while left > 0 {
+        if left % 2 == 1 {
+            rest = rest * base % of;
+        }
+        base = base * base % of;
+        left /= 2;
+    }
+    Some(rest == 0)
 }
 
 fn article(t: &str) -> String {
@@ -1351,29 +1355,25 @@ pub struct SchemaCompletion {
     pub deprecated: bool,
 }
 
-/// A schema with the documents that led to it, outermost first.
+/// A schema with the resources that led to it, outermost first.
 #[derive(Clone)]
 struct Scoped<'a> {
     at: At<'a>,
-    scope: Vec<&'a SchemaDoc>,
+    scope: Vec<usize>,
 }
 
 impl<'a> Scoped<'a> {
-    fn new(at: At<'a>, scope: &[&'a SchemaDoc]) -> Self {
+    fn new(at: At<'a>, scope: &[usize]) -> Self {
         let mut scope = scope.to_vec();
-        if !scope.iter().any(|d| std::ptr::eq(*d, at.doc)) {
-            scope.push(at.doc);
+        if !scope.contains(&at.resource) {
+            scope.push(at.resource);
         }
         Self { at, scope }
     }
 
     /// A schema inside this one.
-    fn sub(&self, schema: &'a Value) -> Self {
-        let at = At {
-            doc: self.at.doc,
-            schema,
-        };
-        Self::new(at, &self.scope)
+    fn sub(&self, index: &Index<'a>, schema: &'a Value) -> Self {
+        Self::new(index.sub(self.at, schema), &self.scope)
     }
 }
 
@@ -1384,12 +1384,12 @@ pub const MAX_COMPLETIONS: usize = 500;
 
 /// The subschemas that apply at `path` (through references and
 /// combinators), bounded.
-fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
+fn schemas_at<'a>(index: &Index<'a>, path: &[Segment]) -> Vec<Scoped<'a>> {
     let root = At {
-        doc: &set.main,
-        schema: &set.main.root,
+        resource: 0,
+        schema: index.resources[0].root,
     };
-    let mut current = expand(set, vec![Scoped::new(root, &[])]);
+    let mut current = expand(index, vec![Scoped::new(root, &[])]);
     for segment in path {
         let mut next = Vec::new();
         for scoped in &current {
@@ -1398,7 +1398,7 @@ fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
                 Segment::Key(name) => {
                     let mut found = false;
                     if let Some(p) = s.get("properties").and_then(|p| p.get(name)) {
-                        next.push(scoped.sub(p));
+                        next.push(scoped.sub(index, p));
                         found = true;
                     }
                     if let Some(Value::Object(patterns)) = s.get("patternProperties") {
@@ -1406,13 +1406,13 @@ fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
                             if regex::Regex::new(&as_written_for_json(pattern))
                                 .is_ok_and(|r| r.is_match(name))
                             {
-                                next.push(scoped.sub(p));
+                                next.push(scoped.sub(index, p));
                                 found = true;
                             }
                         }
                     }
                     if !found && let Some(a @ Value::Object(_)) = s.get("additionalProperties") {
-                        next.push(scoped.sub(a));
+                        next.push(scoped.sub(index, a));
                     }
                 }
                 Segment::Index(i) => {
@@ -1421,11 +1421,11 @@ fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
                         .or_else(|| s.get("items"))
                         .and_then(Value::as_array);
                     if let Some(item) = tuple.and_then(|t| t.get(*i)) {
-                        next.push(scoped.sub(item));
+                        next.push(scoped.sub(index, item));
                     } else if let Some(item @ Value::Object(_)) = s.get("items") {
-                        next.push(scoped.sub(item));
+                        next.push(scoped.sub(index, item));
                     } else if let Some(item @ Value::Object(_)) = s.get("additionalItems") {
-                        next.push(scoped.sub(item));
+                        next.push(scoped.sub(index, item));
                     }
                 }
             }
@@ -1433,7 +1433,7 @@ fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
                 break;
             }
         }
-        current = expand(set, next);
+        current = expand(index, next);
         if current.is_empty() {
             break;
         }
@@ -1443,7 +1443,7 @@ fn schemas_at<'a>(set: &'a SchemaSet, path: &[Segment]) -> Vec<Scoped<'a>> {
 
 /// Follow `$ref`, `allOf`, `anyOf`, `oneOf` and `then`/`else` so that each
 /// returned schema can be read directly. Bounded.
-fn expand<'a>(set: &'a SchemaSet, start: Vec<Scoped<'a>>) -> Vec<Scoped<'a>> {
+fn expand<'a>(index: &Index<'a>, start: Vec<Scoped<'a>>) -> Vec<Scoped<'a>> {
     let mut out: Vec<Scoped<'a>> = Vec::new();
     let mut stack: Vec<(Scoped<'a>, usize)> = start.into_iter().map(|a| (a, 0)).collect();
     let mut steps = 0;
@@ -1452,32 +1452,28 @@ fn expand<'a>(set: &'a SchemaSet, start: Vec<Scoped<'a>>) -> Vec<Scoped<'a>> {
         if steps > 4096 || out.len() >= MAX_CANDIDATES || depth > 32 {
             break;
         }
-        let At { doc, schema } = scoped.at;
+        let schema = scoped.at.schema;
         if !schema.is_object() {
             continue;
         }
-        let refer = |key: &str| schema.get(key).and_then(Value::as_str);
-        let dynamic = refer("$dynamicRef").and_then(|r| {
-            resolve_dynamic(set, doc, r, &scoped.scope, |d, name| {
-                find_anchor(&d.root, name, &["$dynamicAnchor"])
-            })
-        });
-        let plain = refer("$ref").and_then(|r| resolve_ref(set, doc, r));
-        for target in dynamic.into_iter().chain(plain) {
-            stack.push((Scoped::new(target, &scoped.scope), depth + 1));
+        // The plain reference first: what is pushed last is taken first.
+        for key in ["$recursiveRef", "$dynamicRef", "$ref"] {
+            if let Some((_, Some(target))) = index.target(scoped.at, key, &scoped.scope) {
+                stack.push((Scoped::new(target, &scoped.scope), depth + 1));
+            }
         }
         for key in ["allOf", "anyOf", "oneOf"] {
             if let Some(Value::Array(list)) = schema.get(key) {
-                stack.extend(list.iter().map(|s| (scoped.sub(s), depth + 1)));
+                stack.extend(list.iter().map(|s| (scoped.sub(index, s), depth + 1)));
             }
         }
         for key in ["then", "else"] {
             if let Some(s) = schema.get(key) {
-                stack.push((scoped.sub(s), depth + 1));
+                stack.push((scoped.sub(index, s), depth + 1));
             }
         }
         if let Some(Value::Object(deps)) = schema.get("dependentSchemas") {
-            stack.extend(deps.values().map(|s| (scoped.sub(s), depth + 1)));
+            stack.extend(deps.values().map(|s| (scoped.sub(index, s), depth + 1)));
         }
         out.push(scoped);
     }
@@ -1490,7 +1486,7 @@ fn text_of(s: &Value, key: &str) -> Option<String> {
 
 /// Hover information for a path.
 pub fn info_at(set: &SchemaSet, path: &[Segment]) -> Option<SchemaInfo> {
-    let schemas = schemas_at(set, path);
+    let schemas = schemas_at(&Index::new(set), path);
     if schemas.is_empty() {
         return None;
     }
@@ -1530,8 +1526,9 @@ pub fn property_completions(
     path: &[Segment],
     existing: &[&str],
 ) -> Vec<SchemaCompletion> {
+    let index = &Index::new(set);
     let mut out: Vec<SchemaCompletion> = Vec::new();
-    for scoped in schemas_at(set, path) {
+    for scoped in schemas_at(index, path) {
         let at = scoped.at;
         let required: Vec<&str> = at
             .schema
@@ -1546,7 +1543,7 @@ pub fn property_completions(
             if existing.contains(&name.as_str()) || out.iter().any(|c| &c.label == name) {
                 continue;
             }
-            let resolved = expand(set, vec![scoped.sub(s)]);
+            let resolved = expand(index, vec![scoped.sub(index, s)]);
             let pick = |key: &str| resolved.iter().find_map(|a| text_of(a.at.schema, key));
             out.push(SchemaCompletion {
                 label: name.clone(),
@@ -1587,7 +1584,7 @@ pub fn value_completions(set: &SchemaSet, path: &[Segment]) -> Vec<SchemaComplet
             });
         }
     };
-    for scoped in schemas_at(set, path) {
+    for scoped in schemas_at(&Index::new(set), path) {
         let s = scoped.at.schema;
         if let Some(Value::Array(values)) = s.get("enum") {
             let docs = s
@@ -1869,7 +1866,7 @@ mod tests {
         assert_eq!(problems[0].message, "Expected an integer, found a string");
         assert_eq!(
             join_url("https://h.test/x/a.json", "../b.json"),
-            "https://h.test/x/../b.json"
+            "https://h.test/b.json"
         );
         assert_eq!(
             join_url("https://h.test/x/a.json", "/b.json"),

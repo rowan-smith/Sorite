@@ -66,6 +66,10 @@ history.rs disk
 # extension operation.
 http_client.rs disk
 inspection_registry.rs disk
+# json_schema.rs writes the line that binds files to a schema into the open
+# .sorite/schemas.toml, unsaved and as one undo step, when the person asks
+# for it (P4E-059).
+json_schema.rs text
 linefiles.rs text
 # package_ops.rs writes only into its own temporary copy of a project, to
 # preview a package manager's change; the project changes through a reviewed

@@ -793,7 +793,7 @@ impl Ide {
         }
     }
 
-    fn replace_all_text(&mut self, id: DocumentId, text: String) {
+    pub(super) fn replace_all_text(&mut self, id: DocumentId, text: String) {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };

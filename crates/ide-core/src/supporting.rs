@@ -92,13 +92,20 @@ type DownloadResult = Arc<std::sync::Mutex<Option<Result<Vec<String>, String>>>>
 /// Loaded schemas, by reference (bounded).
 #[derive(Debug, Default)]
 pub(crate) struct SchemaCache {
-    sets: HashMap<SchemaRef, (Option<std::time::SystemTime>, Loaded)>,
+    sets: HashMap<SchemaRef, (Stamps, Loaded)>,
+}
+
+/// The files a schema was read from, and when they were written.
+type Stamps = Vec<(std::path::PathBuf, Option<std::time::SystemTime>)>;
+
+fn written(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// Schemas kept loaded.
 const MAX_LOADED_SCHEMAS: usize = 32;
 /// Largest local or cached schema file read.
-const MAX_SCHEMA_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_SCHEMA_BYTES: usize = 4 * 1024 * 1024;
 
 /// A schema download running in the background.
 #[derive(Debug)]
@@ -293,35 +300,97 @@ impl Ide {
     pub(crate) fn rebuild_schema_associations(&mut self) {
         let mut associations = ide_schemas::Associations::new(&self.settings.schemas.associations);
         associations.set_contributed(&self.supporting.contributed_schemas);
+        associations.check_schemas(self.json_schemas_on());
         self.supporting.schema_associations = associations;
         self.supporting.project_schemas_edited = true;
     }
 
-    fn load_schema(&mut self, reference: &SchemaRef) -> Result<Arc<SchemaSet>, String> {
-        let stamp = match reference {
-            SchemaRef::File(path) => std::fs::metadata(path).and_then(|m| m.modified()).ok(),
-            // Changes only in a folder being developed.
-            SchemaRef::Packaged { folder, path, .. } => std::fs::metadata(folder.join(path))
-                .and_then(|m| m.modified())
-                .ok(),
-            _ => None,
+    /// The project's own associations of files and schemas, as written.
+    pub(super) fn project_associations(
+        &self,
+        root: &Path,
+    ) -> std::collections::BTreeMap<String, String> {
+        let file = root.join(ide_schemas::PROJECT_FILE);
+        let open = self.documents.values().find(|d| d.path == file);
+        let text = match open {
+            Some(doc) => doc.text.text(),
+            None => {
+                let small = std::fs::metadata(&file)
+                    .is_ok_and(|m| m.len() <= ide_schemas::MAX_PROJECT_FILE_BYTES);
+                (small.then(|| std::fs::read_to_string(&file).ok()).flatten()).unwrap_or_default()
+            }
         };
+        toml::from_str::<ProjectFile>(&text)
+            .map(|f| f.associations)
+            .unwrap_or_default()
+    }
+
+    fn load_schema(&mut self, reference: &SchemaRef) -> Result<Arc<SchemaSet>, String> {
         if let Some((seen, loaded)) = self.supporting.schema_cache.sets.get(reference)
-            && *seen == stamp
+            && seen.iter().all(|(path, when)| written(path) == *when)
         {
             return loaded.clone();
         }
-        let loaded = self.read_schema(reference).map(Arc::new);
+        let mut files = match reference {
+            SchemaRef::File(path) => vec![path.clone()],
+            // Changes only in a folder being developed.
+            SchemaRef::Packaged { folder, path, .. } => vec![folder.join(path)],
+            _ => Vec::new(),
+        };
+        let loaded = self.read_schema(reference, &mut files).map(Arc::new);
+        let stamps = files
+            .into_iter()
+            .map(|f| {
+                let when = written(&f);
+                (f, when)
+            })
+            .collect();
         crate::bounded::insert(
             &mut self.supporting.schema_cache.sets,
             MAX_LOADED_SCHEMAS,
             reference.clone(),
-            (stamp, loaded.clone()),
+            (stamps, loaded.clone()),
         );
         loaded
     }
 
-    fn read_schema(&self, reference: &SchemaRef) -> Result<SchemaSet, String> {
+    /// A schema file of the workspace: JSON, or YAML by its name.
+    fn read_schema_file(&self, path: &Path) -> Result<Arc<serde_json::Value>, String> {
+        let real = crate::workspace::canonicalize(path);
+        if !(real.as_ref()).is_ok_and(|p| self.roots.iter().any(|w| p.starts_with(w.root()))) {
+            return Err(format!(
+                "{} is outside the workspace folders",
+                path.display()
+            ));
+        }
+        let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if meta.len() > MAX_SCHEMA_BYTES as u64 {
+            return Err(format!(
+                "{} is larger than {} MiB",
+                path.display(),
+                MAX_SCHEMA_BYTES >> 20
+            ));
+        }
+        let text = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let yaml = (path.extension()).is_some_and(|e| e == "yaml" || e == "yml");
+        if !yaml {
+            return serde_json::from_slice(&text)
+                .map(Arc::new)
+                .map_err(|e| format!("{} is not JSON: {e}", path.display()));
+        }
+        let text = String::from_utf8_lossy(&text);
+        let analysis = analyze(Format::Yaml, &text, Limits::default());
+        super::data_tools::first_document(&analysis)
+            .map(|data| Arc::new(super::json_schema::json_of(&data)))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// `files` are those it is read from; what else is read is added.
+    fn read_schema(
+        &self,
+        reference: &SchemaRef,
+        files: &mut Vec<std::path::PathBuf>,
+    ) -> Result<SchemaSet, String> {
         match reference {
             SchemaRef::Bundled(id) => {
                 let b = ide_schemas::bundled::find(id)
@@ -337,34 +406,24 @@ impl Ide {
                 })
             }
             SchemaRef::File(path) => {
-                let inside = self.roots.iter().any(|w| {
-                    crate::workspace::canonicalize(path).is_ok_and(|p| p.starts_with(w.root()))
-                });
-                if !inside {
-                    return Err(format!(
-                        "{} is outside the workspace folders",
-                        path.display()
-                    ));
-                }
-                let meta =
-                    std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                if meta.len() > MAX_SCHEMA_BYTES as u64 {
-                    return Err(format!(
-                        "{} is larger than {} MiB",
-                        path.display(),
-                        MAX_SCHEMA_BYTES >> 20
-                    ));
-                }
-                let text = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let root: serde_json::Value = serde_json::from_slice(&text)
-                    .map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
-                Ok(SchemaSet {
-                    main: SchemaDoc {
-                        id: format!("file://{}", path.display()),
-                        root: Arc::new(root),
-                    },
-                    others: Vec::new(),
-                })
+                let main = SchemaDoc {
+                    id: super::json_schema::address(path),
+                    root: self.read_schema_file(path)?,
+                };
+                // Those that it names, of the same folder or kept already.
+                let cache = self.paths.schema_cache();
+                Ok(super::json_schema::with_others(main, |missing| {
+                    let address = &missing.address;
+                    let Some(other) = super::json_schema::path_at(address) else {
+                        return super::json_schema::kept_schema(address, &cache, MAX_SCHEMA_BYTES);
+                    };
+                    let root = self.read_schema_file(&other).ok();
+                    files.push(other);
+                    Some(SchemaDoc {
+                        id: address.clone(),
+                        root: root?,
+                    })
+                }))
             }
             SchemaRef::Packaged { folder, path, .. } => {
                 let root = Arc::new(crate::extension_data::read_schema(folder, path)?);
@@ -529,6 +588,7 @@ impl Ide {
             }
             changed |= self.structured_diagnostics(id, result.format, &result.analysis);
             self.api_analysed(id, &result.analysis);
+            self.json_schema_analysed(id);
             if self.supporting.wanted.outline == Some(id) {
                 self.supporting.wanted.outline = None;
                 self.fill_structured_outline(id);
@@ -629,6 +689,23 @@ impl Ide {
                 source: Some(api::SOURCE.to_owned()),
                 code: Some(m.code.to_owned()),
                 unnecessary: m.code == "unused",
+            })
+        }));
+        // What in a JSON Schema does nothing, or leads nowhere (P4E-059).
+        let remarks = self.json_schema_remarks(id, self.documents[&id].revision().0);
+        converted.extend(remarks.iter().filter_map(|(remark, range)| {
+            use crate::session::json_schema::SOURCE;
+            let code = remark.kind.code();
+            let severity =
+                inspections.severity(Severity::Warning, Some(SOURCE), Some(code), &relative)?;
+            let start = range.start.min(len);
+            Some(DocumentDiagnostic {
+                range: start..range.end.clamp(start, len),
+                severity,
+                message: remark.message.clone(),
+                source: Some(SOURCE.to_owned()),
+                code: Some(code.to_owned()),
+                unnecessary: false,
             })
         }));
         // Boundary rule violations this manifest declares (P4-031).
@@ -842,6 +919,7 @@ impl Ide {
         let after_quote = ctx.in_quotes && doc.text.char_at(caret) == Some('"');
         let mut names = self.reference_completions(id, format, &analysis, &ctx, &before);
         names.extend(self.api_completions(format, &analysis, &ctx, &before));
+        names.extend(self.json_schema_names(id, format, &analysis, &ctx, &before));
         let of_schema = self
             .loaded_schema(id)
             .map(|set| structured::context::proposals(format, &set, &ctx, Some(&analysis)));
@@ -1127,6 +1205,9 @@ impl Ide {
             .map(|s| s.format)
         {
             return self.line_hover(id, offset);
+        }
+        if let Some(text) = self.json_schema_hover(id, offset) {
+            return Some(text);
         }
         let set = self.loaded_schema(id)?;
         let (_, analysis) = self.current_analysis(id)?;

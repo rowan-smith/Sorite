@@ -43,6 +43,7 @@ module.exports = {
         'guides/artifacts',
         'guides/http-client',
         'guides/openapi',
+        'guides/json-schema',
         'guides/docker',
         'guides/ai',
         'guides/notifications',

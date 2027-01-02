@@ -65,6 +65,7 @@ pub mod icons;
 pub mod ignore_files;
 pub mod images;
 pub mod injection;
+pub mod json_schema;
 pub mod keymap;
 pub mod layouts;
 pub mod line_change;

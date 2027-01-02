@@ -2216,6 +2216,23 @@ The full check before this package failed once in a test of P4E-002, which asked
 - C++ was tried with a small program only.
 - The frozen WebView shows none of it.
 
+### CI, also for P4E-002, 061, 014 and 049 {#p4e-012-ci}
+
+| Run | On | Result |
+|---|---|---|
+| [53228827557](https://github.com/rowan-smith/Sorite/actions/runs/53228827557), push | `c87b9575`, P4E-002 | passed |
+| [53234695013](https://github.com/rowan-smith/Sorite/actions/runs/53234695013), push | `ca83601d`, P4E-061 | **not verified**: Linux reached the 45 minutes of the job, the macOS job was cancelled |
+| [53234740764](https://github.com/rowan-smith/Sorite/actions/runs/53234740764), extended | `ca83601d`, P4E-002 and 061 | two jobs failed: Linux filled its disk while linking, and on Windows the agent's build in a window |
+| [53250678014](https://github.com/rowan-smith/Sorite/actions/runs/53250678014), push | `22b4bbab`, P4E-014 and 049 | **not verified** on Linux: 45 minutes again |
+| [53250731306](https://github.com/rowan-smith/Sorite/actions/runs/53250731306), extended | `22b4bbab`, P4E-014 and 049 | one job failed, Windows, with the two tests below; 30 passed |
+| [53254713886](https://github.com/rowan-smith/Sorite/actions/runs/53254713886), push | `56a0cf0e`, P4E-012 | passed |
+
+Causes, each corrected without a longer limit:
+
+- **The Linux job ran out of time while it still compiled.** A cancelled job saves no cache, so the next push was no faster. A push that tests both the core and the window now does so in two jobs ([CI time](../testing/ci-strategy.md#ci-time)).
+- **`an_agents_build_is_approved_from_the_agents_window`, Windows.** It waits for a real build, and was made to run by itself. That was done for Linux only; on Windows it still ran beside 360 others. Windows and macOS now use the same list, and a test holds the workflow to it. Whether 15 s are then enough on Windows is open until that has run.
+- **`the_carets_line_says_who_changed_it_and_edits_do_not_ask_again`, Windows: the harness raced.** It counts how often a provider is asked. Windows told of the files that the test had written itself only after the count began, and a change on disk is a good reason to ask again. Nothing changes on disk in this test, so nothing is watched in it any more. What it asserts is the same.
+
 ## P4E-058: Hex Editor {#p4e-058}
 
 2027-01-02. New bundled extension `sorite.hex-editor`, off until switched on. The part that reads is built. Changing bytes waits for the owner's review of [ADR 0124](../adr/0124-byte-documents.md), as the package asks. Nothing of that is built.
@@ -2299,3 +2316,98 @@ Session 78, about a new kind of tab: what else acts on tabs, and would it act ri
 - Windows and macOS were not looked at by eye, and no screen reader was used. Each row has its bytes as words for one.
 - The test with 5 GB does not run on Windows, where the file would take that much of the disk.
 - The frozen WebView shows none of it.
+
+## P4E-059: JSON Schema Studio {#p4e-059}
+
+2027-01-02. New bundled extension `sorite.json-schema`, off until switched on. The checker itself is part of Sorite and was corrected for everyone.
+
+### In short {#p4e-059-summary}
+
+- **The schema engine tells the drafts apart**: 4, 6, 7, 2019-09 and 2020-12. Before, every schema was read with the keywords of all of them. This needs no extension.
+- **Schemas in several files.** A schema in a file brings the files that it refers to. Before, such a reference was not followed. This needs no extension either.
+- **Writing a schema**: checked by its draft's own schema, with remarks, help, completion, Go to Definition and Find Usages across files.
+- **The window**: the schema as a tree, checking a file, example data, comparing versions, and which files a schema is for. [Guide](../guides/json-schema.md).
+- **No second engine.** Checks are those of the shared engine, example data is made by Data Tools, files are read the way the API Explorer reads them. No new dependency, no process, no network, no unsafe code.
+
+### Drafts that are supported {#p4e-059-drafts}
+
+The required cases of the [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite), downloaded by hand, with the schemas it refers to. The test `json_schema_cases` fails when a case outside of the two groups below is judged wrong.
+
+| Draft | Judged right | Of |
+|---|---|---|
+| Draft 4 | 804 | 969 |
+| Draft 6 | 1,081 | 1,305 |
+| Draft 7 | 1,277 | 1,677 |
+| 2019-09 | 1,641 | 2,083 |
+| 2020-12 | 1,671 | 2,125 |
+
+**Every miss is about `format` or `$vocabulary`**, which are not followed, and the window says which formats it did not look at. Recursive and dynamic references have no gap in these cases. The suite's optional cases were not run. The OpenAPI 3.1 and 3.2 documents of the OpenAPI Initiative are judged as before.
+
+### What was asked and what shows it {#p4e-059-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Official cases for each draft, recursive and dynamic references | the table above |
+| Wrong draft, invalid schema | `a_schema_is_checked_as_one_and_what_does_nothing_is_said` |
+| References across files, definitions and uses | `references_are_followed_and_found_across_files` |
+| Help and completion of the draft | `keywords_are_explained_and_names_offered` |
+| Checking a file, with the place of the value and of the rule | `a_schema_is_shown_and_a_file_checked_with_it`, in YAML and TOML, with text that is not saved |
+| Example data is the same again, is checked, and a failure is shown | `samples_are_the_same_again_and_say_what_they_do_not_follow` |
+| Comparing with a file and a revision | `versions_are_compared_with_a_file_and_with_what_was_committed`, and seven tests of the comparison in `ide-json-schema` |
+| Binding files, and a file that changed on disk | `files_are_bound_to_a_schema_in_the_projects_own_file` |
+| Nothing from the web, nothing outside the folder, endless references end | `a_hostile_schema_opens_no_connection_and_no_file_outside_and_ends`, with a listening port that must stay silent |
+| The window, and off leaves nothing | `json_schema_studio_shows_checks_and_compares` |
+
+### Cost {#p4e-059-cost}
+
+Linux virtual machine, optimised build. The Stripe description of 8.1 MB is checked with the OpenAPI schema in 112 ms.
+
+| | `tsconfig.json`'s schema, 406 KiB | 15,000 definitions that refer to each other, 2.2 MiB |
+|---|---|---|
+| Opened and known as a schema | 25 ms | 528 ms |
+| Read for the window | 12 ms | 375 ms |
+| A small file checked | 4 ms | 134 ms |
+| Ten values made and checked | 8 ms | 171 ms |
+
+A schema with more than 250,000 values is refused, and the window says so.
+
+All of it runs on the background lanes. Off, there is a manifest and nothing else. On, an open JSON or YAML file is looked at for a `$schema` after it was parsed, and nothing more until it is a schema. Start-up and memory of an inactive Sorite were not measured apart.
+
+### Found on the way {#p4e-059-found}
+
+- **The engine was wrong in ways that the official cases show**: words beside a `$ref` counted in Draft 7, `1.0` was no whole number, equal lists were not seen as equal in `uniqueItems`, an `$id` inside a schema was not followed, and `multipleOf` was off for some fractions. Corrected.
+- **A deep schema could end the program.** An API answer was checked on a small stack. Checks now run with the room that their limits need.
+- **Some schemas that come with Sorite have words beside `$ref`** in Draft 7, which do nothing by the specification and are now ignored: those for GitHub workflows, `tsconfig.json`, `appsettings.json`, `launchSettings.json` and clangd. They are the unchanged files of their authors.
+
+### Sorite's own CLI {#p4e-059-cli}
+
+Session 79, about what else asks the schema engine, and where the editor asks the core instead of a language server. 13 calls, none refused, 1.6 s, 21 KiB, no language server.
+
+- **It helped.** All places that ask the engine were in one answer, and none was forgotten when its limits changed. Of the places that serve structured files, renaming is the only one where a description of an API has an answer and a schema does not; that is now under what is left.
+- **Limits.** Two files over 256 KiB are left out of searches, as before.
+
+### Decided on the way {#p4e-059-decided}
+
+- **A schema that names no draft is read with every keyword**, as all were before.
+- **Example data follows references into other files**, by putting the files together before it is made. Data Tools itself still knows one file. The members of such data come in alphabetical order.
+- **A comparison never says that two versions fit.** It says what each keyword does, and "unclear" where that does not follow from it.
+- **The line that binds files is written into the project's file and not saved**: the person sees it and can undo it.
+- **Off at first**, like each new window.
+
+### Left {#p4e-059-left}
+
+- Renaming a definition with its references, as API descriptions have it.
+- Checking `format`; following a `$vocabulary`; patterns that only JavaScript has.
+- Example data that follows patterns, `not`, `if` and the like.
+- Downloading a schema on the web from a reference in the window. The question in the status bar is the only way.
+- The comparison of API descriptions has its own comparison of schemas. Bringing both together waits for the acceptance of P4E-017.
+
+### Questions for the owner {#p4e-059-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until a schema is open.
+2. Are the five drafts above, and `format` as a note, right for the first version?
+
+### Limits {#p4e-059-limits}
+
+- Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView shows none of the window. Checks and remarks appear there as problems.

@@ -4162,6 +4162,143 @@ fn api_code(theme: &str) {
     shoot(&mut h, "guides/openapi/code", theme);
 }
 
+/// The schema of a shop's orders in JSON Schema Studio.
+fn schema_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let order = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "An order",
+  "type": "object",
+  "required": ["id", "day", "lines"],
+  "properties": {
+    "id": { "$ref": "common.json#/$defs/id" },
+    "day": { "type": "string", "format": "date" },
+    "customer": {
+      "type": "object",
+      "title": "Who ordered",
+      "properties": {
+        "name": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string" }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/line" }
+    },
+    "paid": { "type": "boolean", "default": false }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "line": {
+      "title": "So many of one thing",
+      "type": "object",
+      "required": ["item", "count"],
+      "properties": {
+        "item": { "enum": ["green tea", "black tea", "teapot"] },
+        "count": { "type": "integer", "minimum": 1, "maximum": 12 }
+      }
+    }
+  }
+}
+"##;
+    let common = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "id": { "type": "string", "pattern": "^LP-[0-9]{4}$", "title": "The number of an order" }
+  }
+}
+"##;
+    let older = order
+        .replace("\"maximum\": 12", "\"maximum\": 99")
+        .replace(", \"maxLength\": 40", "")
+        .replace(", \"teapot\"]", "]");
+    let ws = Workspace::new().settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.json-schema\"]\n"
+    ));
+    for (name, text) in [
+        ("schemas/order.schema.json", order),
+        ("schemas/common.json", common),
+        ("schemas/order-1.3.json", &older),
+        (
+            "orders/1041.yaml",
+            "id: LP-1041\nday: 2026-11-28\ncustomer:\n  name: Ines\n  city: Porto\nlines:\n  - item: green tea\n    count: 2\n  - item: tea pot\n    count: 1\n  - item: black tea\n    count: 0\npayed: true\n",
+        ),
+    ] {
+        let path = ws.path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("schemas/order.schema.json"));
+    command(&mut h, ide_core::json_schema::SHOW);
+    settle(&mut h);
+    wait_until(&mut h, "the schema", |app| {
+        (app.ide.shown_json_schema()).is_some_and(|s| s.schema.is_some() && !s.reading)
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+/// The tree of a schema, with a part chosen.
+fn schema_structure(theme: &str) {
+    let (_ws, mut h) = schema_shop(theme);
+    h.get_by_label("$defs line, object").click();
+    settle(&mut h);
+    h.get_by_label("$defs line, object").click();
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/json-schema/structure", theme);
+}
+
+/// A file that does not follow it.
+fn schema_check(theme: &str) {
+    let (ws, mut h) = schema_shop(theme);
+    open_file(&mut h, &ws.path("orders/1041.yaml"));
+    h.state_mut().json_schema.page = ide_workbench::model::json_schema::Page::Check;
+    let file = ws.path("orders/1041.yaml");
+    h.state_mut().ide.check_with_json_schema(&file);
+    wait_until(&mut h, "the check", |app| {
+        let check = app.ide.shown_json_schema().and_then(|s| s.check.as_ref());
+        check.is_some_and(|c| c.answer.is_some())
+    });
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/json-schema/check", theme);
+}
+
+/// Samples that the schema's pattern refuses: said, and not hidden.
+fn schema_samples(theme: &str) {
+    let (_ws, mut h) = schema_shop(theme);
+    h.state_mut().json_schema.page = ide_workbench::model::json_schema::Page::Samples;
+    h.state_mut().ide.sample_json_schema(2, 1);
+    h.state_mut().json_schema.count = 2;
+    wait_until(&mut h, "the samples", |app| {
+        let sample = app.ide.shown_json_schema().and_then(|s| s.sample.as_ref());
+        sample.is_some_and(|c| c.answer.is_some())
+    });
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/json-schema/samples", theme);
+}
+
+/// What an older version accepted.
+fn schema_changes(theme: &str) {
+    let (ws, mut h) = schema_shop(theme);
+    h.state_mut().json_schema.page = ide_workbench::model::json_schema::Page::Compare;
+    let older = ide_core::api_contracts::Against::File(ws.path("schemas/order-1.3.json"));
+    h.state_mut().ide.compare_json_schema(older);
+    wait_until(&mut h, "the comparison", |app| {
+        let compared = app
+            .ide
+            .shown_json_schema()
+            .and_then(|s| s.compared.as_ref());
+        compared.is_some_and(|c| c.answer.is_some())
+    });
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/json-schema/changes", theme);
+}
+
 /// A shop's orders and its settings, with the Data Tools beside them.
 fn data_shop(theme: &str, file: &str) -> (Workspace, Harness<'static, SoriteApp>) {
     let ws = Workspace::new().settings(&format!(
@@ -7175,6 +7312,10 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         |t| regex_play(t, ide_workbench::model::regex_play::Page::Explain),
         BOTH,
     ),
+    ("guides/json-schema/structure", schema_structure, BOTH),
+    ("guides/json-schema/check", schema_check, BOTH),
+    ("guides/json-schema/samples", schema_samples, BOTH),
+    ("guides/json-schema/changes", schema_changes, BOTH),
     ("guides/openapi/explorer", api_explorer, BOTH),
     ("guides/openapi/request", api_request, BOTH),
     ("guides/openapi/changes", api_changes, BOTH),

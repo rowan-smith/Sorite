@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use globset::{GlobBuilder, GlobMatcher};
 use ide_languages::structured::Format;
+use ide_languages::structured::schema::Dialect;
 use regex::Regex;
 
 use crate::bundled::{self, BUNDLED, Bundled};
@@ -196,6 +197,8 @@ pub struct Associations {
     contributed: Vec<(Pattern, ContributedSchema)>,
     user: Vec<(Pattern, String)>,
     bundled: Vec<(Pattern, &'static Bundled)>,
+    /// A schema is checked as one, by the schema of its draft.
+    schemas_too: bool,
 }
 
 impl std::fmt::Debug for Associations {
@@ -225,7 +228,14 @@ impl Associations {
             contributed: Vec::new(),
             user,
             bundled,
+            schemas_too: false,
         }
+    }
+
+    /// Whether a document that is a schema is checked by the schema of its
+    /// draft (`sorite.json-schema`).
+    pub fn check_schemas(&mut self, on: bool) {
+        self.schemas_too = on;
     }
 
     /// Replace what extensions offer. They rank after the user's, the
@@ -272,6 +282,15 @@ impl Associations {
                 schema: resolve(&reference, dir),
                 provenance: Provenance::Document,
                 reference,
+            });
+        }
+        if self.schemas_too
+            && let Some(draft) = draft_of(format, head).and_then(|uri| bundled::find(&uri))
+        {
+            return Some(Association {
+                schema: SchemaRef::Bundled(draft.id),
+                provenance: Provenance::Content("its `$schema`".to_owned()),
+                reference: draft.id.to_owned(),
             });
         }
         let longest =
@@ -395,6 +414,26 @@ pub fn document_reference(format: Format, text: &str) -> Option<String> {
     }?;
     let reference = found.get(1)?.as_str().to_owned();
     (!reference.contains("json-schema.org/")).then_some(reference)
+}
+
+/// What the `$schema` of a schema says: the address of its draft.
+pub fn draft_of(format: Format, text: &str) -> Option<String> {
+    static YAML: OnceLock<Regex> = OnceLock::new();
+    let text = head(text);
+    let found = match format {
+        Format::Json | Format::Jsonc => top_level_text(text, &["$schema"])?,
+        Format::Yaml => YAML
+            .get_or_init(|| {
+                Regex::new(r#"(?m)^["']?\$schema["']?[ \t]*:[ \t]+["']?([^\s"']{1,2048})"#)
+                    .expect("valid")
+            })
+            .captures(text)?
+            .get(1)?
+            .as_str()
+            .to_owned(),
+        _ => return None,
+    };
+    Dialect::named(&found).map(|d| d.uri().to_owned())
 }
 
 /// The version of an OpenAPI document, by its own `openapi` field

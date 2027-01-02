@@ -18,6 +18,7 @@ members = [
     "crates/ide-remote",
     "crates/ide-extension-channel",
     "crates/ide-extension-worker",
+    "extensions/languages/json-schema",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -154,6 +155,7 @@ ide-fonts = { path = "extensions/productivity/font-inspector" }
 ide-images = { path = "extensions/productivity/image-inspector" }
 ide-ignore-files = { path = "extensions/version-control/gitignore" }
 ide-architecture = { path = "extensions/code-quality/architecture" }
+ide-json-schema = { path = "extensions/languages/json-schema" }
 ide-hex = { path = "extensions/editor/hex-editor" }
 ide-injection = { path = "extensions/frameworks/dependency-injection" }
 ide-test-lab = { path = "extensions/testing/test-lab" }

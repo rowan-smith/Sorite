@@ -2339,6 +2339,125 @@ fn the_api_explorer_shows_a_description_and_what_changed() {
     assert_eq!(fs::read_to_string(f.root.join("api.yaml")).unwrap(), api);
 }
 
+/// P4E-059: JSON Schema Studio shows a schema as a tree, checks the file
+/// that is written with it, makes samples, compares and binds files.
+#[test]
+fn json_schema_studio_shows_checks_and_compares() {
+    use ide_core::api_contracts::Against;
+    use ide_core::json_schema::{EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    let schema = "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"type\": \"object\",\n  \"required\": [\"size\"],\n  \"properties\": {\n    \"size\": {\"$ref\": \"#/$defs/size\"},\n    \"name\": {\"type\": \"string\"}\n  },\n  \"$defs\": {\n    \"size\": {\"type\": \"integer\", \"minimum\": 3}\n  }\n}\n";
+    fs::write(f.root.join("tea.schema.json"), schema).unwrap();
+    fs::write(f.root.join("old.json"), schema.replace("3}", "1}")).unwrap();
+    fs::write(f.root.join("tea.yaml"), "name: Sencha\nsize: 2\n").unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let open = |h: &mut Harness<'static, SoriteApp>, name: &str| {
+        h.state_mut().open_file(&f.root.join(name));
+        wait_until(h, "the file", |app| {
+            let doc = app.active().and_then(|d| app.ide.document(d));
+            doc.is_some_and(|d| d.path.ends_with(name))
+        });
+    };
+    open(&mut h, "tea.schema.json");
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the schema", |app| {
+        (app.ide.shown_json_schema()).is_some_and(|s| s.schema.is_some() && !s.reading)
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Draft 2020-12, 4 schemas");
+
+    // A part, its text, and what it refers to.
+    h.get_by_label("size, required, refers to #/$defs/size")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("Go to Source").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()).0, 5);
+    h.get_by_label("Go to Definition").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()).0, 9);
+
+    // The file beside it is checked, and again once it is corrected.
+    open(&mut h, "tea.yaml");
+    frames(&mut h, 2);
+    h.get_by_label("Check").click();
+    frames(&mut h, 2);
+    h.get_by_label("Check tea.yaml").click();
+    let places = |app: &SoriteApp| {
+        let check = app.ide.shown_json_schema()?.check.as_ref()?;
+        Some(check.answer.as_ref()?.as_ref().ok()?.found.len())
+    };
+    wait_until(&mut h, "the check", |app| places(app) == Some(1));
+    frames(&mut h, 2);
+    h.get_by_label("Does not follow the schema in 1 place.");
+    h.get_by_label("/size, line 2").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()).0, 1);
+    let doc = h.state().active().unwrap();
+    let edit = ide_core::text::EditCommand::Insert("1".into());
+    h.state_mut().ide.edit(doc, edit);
+    wait_until(&mut h, "the next check", |app| places(app) == Some(0));
+    frames(&mut h, 2);
+    h.get_by_label("Follows the schema.");
+
+    // Made-up data goes into a document of its own.
+    h.get_by_label("Samples").click();
+    frames(&mut h, 2);
+    h.get_by_label("Make Samples").click();
+    wait_until(&mut h, "the samples", |app| {
+        let sample = app.ide.shown_json_schema().and_then(|s| s.sample.as_ref());
+        sample.is_some_and(|s| s.answer.is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Made 3 values. No mistake was found.");
+    h.get_by_label("Open as Document").click();
+    frames(&mut h, 2);
+    assert!(active_text(h.state()).contains("\"size\": "));
+
+    // What an older version accepted.
+    h.get_by_label("Compare").click();
+    frames(&mut h, 2);
+    let old = f.root.join("old.json");
+    h.state_mut().ide.compare_json_schema(Against::File(old));
+    wait_until(&mut h, "the comparison", |app| {
+        let compared = app
+            .ide
+            .shown_json_schema()
+            .and_then(|s| s.compared.as_ref());
+        compared.is_some_and(|c| c.answer.is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("1 change: 1 accept less");
+    h.get_by_label("#/$defs/size/minimum").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(h.state()).0, 9);
+
+    // The line that binds files is written and not saved.
+    h.get_by_label("Files").click();
+    frames(&mut h, 2);
+    h.state_mut().json_schema.files = "*.yaml".into();
+    frames(&mut h, 2);
+    h.get_by_label("Use for These Files").click();
+    frames(&mut h, 3);
+    assert!(active_text(h.state()).contains("\"*.yaml\" = \"tea.schema.json\""));
+    assert!(!f.root.join(".sorite/schemas.toml").exists());
+    h.get_by_label("*.yaml, from .sorite/schemas.toml");
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.shown_json_schema().is_none());
+}
+
 /// P4E-007: a tool asks about the active file or a part of it, follows
 /// changes, goes to a value, and puts its text where the other stood.
 #[test]

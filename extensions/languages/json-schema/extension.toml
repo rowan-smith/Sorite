@@ -1,0 +1,23 @@
+# Bundled and off until it is switched on. Values are checked by the schema
+# engine that the editor has; comparing versions is ide-json-schema. The core
+# reads the files, inside the workspace folder, on its background lanes.
+# Data only: no code runs from this file, and nothing is sent or fetched.
+manifest_version = 5
+id = "sorite.json-schema"
+name = "JSON Schema Studio"
+version = "0.1.0"
+publisher = "sorite"
+description = "Write JSON Schemas with help for each draft, see them as a tree, follow their references, check files against them, make examples and compare versions."
+categories = ["languages"]
+tags = ["json", "schema", "yaml", "validation", "draft"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

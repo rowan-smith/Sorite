@@ -141,7 +141,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 057: Sorite Generated Code Explorer, `sorite.generated-code` (`057-generated-code.md`; P1; depends: P4E-001; P4-012/022/026; AG-014; existing compiler listing and generated source providers)
 - 058: Sorite Hex Editor, `sorite.hex-editor` (`058-hex-editor.md`; P2; depends: P4E-001; P4-013/023; existing ide-artifacts; P4E-012; document and diff services) **The part that reads is done; see its state.**
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 059: Sorite JSON Schema Studio, `sorite.json-schema` (`059-json-schema.md`; P1; depends: P4E-001; P4-023 schema engine; P4E-007; P4E-017; P4-013)
 - 060: Sorite Cucumber / Gherkin, `sorite.gherkin` (`060-gherkin.md`; P1; depends: P4E-001; P4-011/013/016/024; existing test runners; P4E-039 optional)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 062: Sorite Cron Studio, `sorite.cron` (`062-cron-studio.md`; P2; depends: P4E-001; P4-023/016; P4E-040 optional; existing schema providers) **Done in UTC; time zones wait for the owner's answer on a library.**

@@ -137,6 +137,7 @@ pub(crate) enum Job {
     Data(std::sync::Arc<crate::data_tools::Request>),
     /// A question about an API description (P4E-017).
     Api(Box<crate::api_contracts::Work>),
+    JsonSchema(Box<crate::json_schema::Work>),
     Graph(Box<crate::architecture_graphs::Work>),
     /// Find the records of a CSV file (P4E-052).
     Table(crate::tables::TableJob),
@@ -227,6 +228,7 @@ pub(crate) enum Outcome {
     Picture(crate::pictures::PictureOutcome),
     Data(crate::data_tools::Answer),
     Api(Box<crate::api_contracts::Done>),
+    JsonSchema(Box<crate::json_schema::Done>),
     Graph(Box<crate::architecture_graphs::Done>),
     Regex(Box<crate::regex_play::Done>),
     Binary(Box<crate::binary_explorer::Done>),
@@ -565,6 +567,7 @@ fn run(job: Job) -> Outcome {
         Job::Picture(job) => Outcome::Picture(job.run()),
         Job::Data(request) => Outcome::Data(request.run()),
         Job::Api(work) => Outcome::Api(Box::new(work.run())),
+        Job::JsonSchema(work) => Outcome::JsonSchema(Box::new(work.run())),
         Job::Graph(work) => Outcome::Graph(Box::new(work.run())),
         Job::Paste(work) => Outcome::Paste(Box::new(work.run())),
         Job::IgnoreRules(work) => Outcome::IgnoreRules(Box::new(work.run())),

@@ -19,7 +19,7 @@ mod associate;
 
 pub use associate::{
     Association, Associations, ContributedSchema, FilePatterns, MAX_PROJECT_FILE_BYTES,
-    PROJECT_FILE, ProjectAssociations, Provenance, SchemaRef, document_reference,
+    PROJECT_FILE, ProjectAssociations, Provenance, SchemaRef, document_reference, resolve,
 };
 
 /// Characters of a document read for in-document references and content

@@ -19,7 +19,7 @@ use ide_contracts::Origin;
 use ide_contracts::api::{Api, ApiProvider, Files, Operation, Place, Unknown};
 use ide_contracts::tree::{Node, Value};
 use ide_languages::frameworks::FactKind;
-use ide_languages::structured::schema::{SchemaLimits, SchemaSet, validate};
+use ide_languages::structured::schema::{SchemaLimits, SchemaSet, validate_with_room};
 use ide_languages::structured::{self, Analysis, Format, Kind, Limits, Segment, Severity};
 use ide_openapi::compare::{Comparison, compare};
 use ide_openapi::document::{self, Mistake, Weight};
@@ -62,18 +62,19 @@ const MAX_WAITING: usize = 32;
 /// Mistakes of an answer that are shown.
 const MAX_ANSWER: usize = 50;
 
-fn format_of(file: &str) -> Option<Format> {
+pub(super) fn format_of(file: &str) -> Option<Format> {
     let extension = file.rsplit_once('.')?.1.to_ascii_lowercase();
     match extension.as_str() {
         "json" => Some(Format::Json),
         "jsonc" => Some(Format::Jsonc),
         "yaml" | "yml" => Some(Format::Yaml),
+        "toml" => Some(Format::Toml),
         _ => None,
     }
 }
 
 /// An open text, as the background gets it.
-struct Open {
+pub(super) struct Open {
     format: Format,
     analysis: Option<Arc<Analysis>>,
     document: DocumentId,
@@ -83,18 +84,18 @@ struct Open {
 }
 
 /// A text that was read for a question.
-struct Kept {
-    text: Arc<str>,
+pub(super) struct Kept {
+    pub(super) text: Arc<str>,
     target: ChangeTarget,
 }
 
 /// What a question may read: one workspace folder.
-struct Reach {
-    root: PathBuf,
-    open: BTreeMap<String, Open>,
+pub(super) struct Reach {
+    pub(super) root: PathBuf,
+    pub(super) open: BTreeMap<String, Open>,
     /// Instead of the files on disk, those of a revision.
-    revision: Option<(crate::vcs::diff::RevisionReader, String)>,
-    kept: RefCell<BTreeMap<String, Kept>>,
+    pub(super) revision: Option<(crate::vcs::diff::RevisionReader, String)>,
+    pub(super) kept: RefCell<BTreeMap<String, Kept>>,
     left: RefCell<usize>,
 }
 
@@ -107,7 +108,7 @@ impl fmt::Debug for Reach {
 }
 
 /// The text of a file, its form, and what was worked out of it already.
-type Text = (Arc<str>, Format, Option<Arc<Analysis>>);
+pub(super) type Text = (Arc<str>, Format, Option<Arc<Analysis>>);
 
 impl Reach {
     fn keep(&self, file: &str, text: Arc<str>, target: ChangeTarget) -> Result<(), String> {
@@ -122,7 +123,7 @@ impl Reach {
     }
 
     /// The text of a file and, of an open one, what was read of it.
-    fn text(&self, file: &str) -> Result<Text, String> {
+    pub(super) fn text(&self, file: &str) -> Result<Text, String> {
         let path = self.root.join(file);
         if let Some((reader, revision)) = &self.revision {
             let format = format_of(file).ok_or("it is no JSON or YAML file")?;
@@ -168,7 +169,13 @@ impl Reach {
         Ok((text, format, None))
     }
 
-    fn lines(&self) -> Lines {
+    /// A file that was read and is not needed after all.
+    pub(super) fn forget(&self, file: &str) {
+        let gone = self.kept.borrow_mut().remove(file);
+        *self.left.borrow_mut() += gone.map_or(0, |k| k.text.len());
+    }
+
+    pub(super) fn lines(&self) -> Lines {
         let kept = self.kept.borrow();
         let of = |text: &str| -> Vec<usize> {
             let ends = text.chars().enumerate().filter(|(_, c)| *c == '\n');
@@ -178,7 +185,7 @@ impl Reach {
     }
 
     /// Places for a list, in the order given.
-    fn items(&self, places: &[(String, Range<usize>)]) -> Vec<LocationItem> {
+    pub(super) fn items(&self, places: &[(String, Range<usize>)]) -> Vec<LocationItem> {
         let (lines, kept) = (self.lines(), self.kept.borrow());
         let item = |(file, range): &(String, Range<usize>)| {
             let position = lines.position(file, range.start);
@@ -206,6 +213,9 @@ impl Reach {
 impl Files for Reach {
     fn read(&self, file: &str) -> Result<Arc<Node>, String> {
         let (text, format, analysis) = self.text(file)?;
+        if format == Format::Toml {
+            return Err("it is no JSON or YAML file".into());
+        }
         let analysis = analysis
             .unwrap_or_else(|| Arc::new(structured::analyze(format, &text, Limits::default())));
         super::data_tools::first_document(&analysis).map(Arc::new)
@@ -219,7 +229,7 @@ pub(crate) struct Lines(BTreeMap<String, Vec<usize>>);
 impl Lines {
     /// Line and character. A character outside the first plane before it
     /// in the line counts as one here; names have none.
-    fn position(&self, file: &str, at: usize) -> Utf16Position {
+    pub(super) fn position(&self, file: &str, at: usize) -> Utf16Position {
         let Some(starts) = self.0.get(file) else {
             return Utf16Position::default();
         };
@@ -324,7 +334,7 @@ fn users(
                 continue;
             };
             let file = relative.to_string_lossy().replace('\\', "/");
-            if format_of(&file).is_none() || out.contains_key(&file) {
+            if matches!(format_of(&file), None | Some(Format::Toml)) || out.contains_key(&file) {
                 continue;
             }
             match reach.text(&file) {
@@ -336,10 +346,7 @@ fn users(
                     }
                     Err(why) => left_out.push(format!("Not looked at: {why}")),
                 },
-                Ok(_) => {
-                    let gone = reach.kept.borrow_mut().remove(&file);
-                    *reach.left.borrow_mut() += gone.map_or(0, |k| k.text.len());
-                }
+                Ok(_) => reach.forget(&file),
                 Err(why) => left_out.push(format!("Not looked at: {file}: {why}")),
             }
         }
@@ -574,7 +581,7 @@ fn check_answer(api: &Api, got: &Got) -> AnswerCheck {
     let analysis = structured::analyze(Format::Json, body, Limits::default());
     let schema = ide_openapi::schema::json_schema(api, schema, Way::Got);
     let set = SchemaSet::single("sorite:answer", schema);
-    let schema_problems = validate(&analysis, &set, SchemaLimits::default());
+    let schema_problems = validate_with_room(&analysis, &set, SchemaLimits::default());
     let line = |at: usize| body.chars().take(at).filter(|c| *c == '\n').count() + 1;
     let syntax = (analysis.problems.iter())
         .filter(|p| p.severity == Severity::Error)
@@ -771,12 +778,12 @@ impl Ide {
     }
 
     /// The workspace folder of a document and its place there.
-    fn api_place(&self, id: DocumentId) -> Option<(PathBuf, String)> {
+    pub(super) fn api_place(&self, id: DocumentId) -> Option<(PathBuf, String)> {
         let doc = self.documents.get(&id)?;
         self.api_place_of(&doc.path)
     }
 
-    fn api_place_of(&self, path: &Path) -> Option<(PathBuf, String)> {
+    pub(super) fn api_place_of(&self, path: &Path) -> Option<(PathBuf, String)> {
         let root = self.owner_root(path)?.root().to_path_buf();
         let file = path
             .strip_prefix(&root)
@@ -786,10 +793,13 @@ impl Ide {
         Some((root, file))
     }
 
-    fn api_reach(&self, root: &Path) -> Reach {
+    pub(super) fn api_reach(&self, root: &Path) -> Reach {
         let open = self.documents.iter().filter_map(|(id, doc)| {
             let format = doc.structured.as_ref()?.format;
-            let fits = matches!(format, Format::Json | Format::Jsonc | Format::Yaml);
+            let fits = matches!(
+                format,
+                Format::Json | Format::Jsonc | Format::Yaml | Format::Toml
+            );
             let file = doc
                 .path
                 .strip_prefix(root)
@@ -1326,17 +1336,6 @@ impl Ide {
         if !self.api.on || last != "$ref" {
             return Vec::new();
         }
-        let line = before.rsplit('\n').next().unwrap_or(before);
-        let Some((_, written)) = line.rsplit_once("$ref") else {
-            return Vec::new();
-        };
-        let written = written.split_once(':').map_or("", |(_, w)| w.trim_start());
-        let quoted = written.starts_with(['"', '\'']);
-        let written = written.trim_start_matches(['"', '\'']);
-        let kept: String = {
-            let n = written.chars().count().saturating_sub(ctx.typed);
-            written.chars().take(n).collect()
-        };
         let within: Vec<String> = (within.iter())
             .map(|s| match s {
                 Segment::Key(k) => k.clone(),
@@ -1346,30 +1345,52 @@ impl Ide {
         let names = components(analysis);
         let names = names.iter().map(|(k, n)| (k.as_str(), n.as_str()));
         let all = document::fitting(names, &within);
-        let insert = |reference: &str| {
-            let rest = reference.strip_prefix(&kept)?;
-            // `#` begins a comment in YAML.
-            Some(match (format, quoted) {
-                (Format::Yaml, false) if kept.is_empty() => format!("'{rest}'"),
-                (Format::Json | Format::Jsonc, false) => format!("\"{rest}\""),
-                // The quote behind the caret is replaced with it.
-                (Format::Json | Format::Jsonc, true) => format!("{rest}\""),
-                _ => rest.to_owned(),
-            })
-        };
-        (all.into_iter())
-            .filter_map(|r| {
-                Some(StructuredCompletion {
-                    insert: insert(&r)?,
-                    label: r,
-                    kind: ide_languages::lsp::lsp_types::CompletionItemKind::REFERENCE,
-                    detail: None,
-                    documentation: None,
-                    deprecated: false,
-                })
-            })
-            .collect()
+        reference_names(format, ctx, before, all)
     }
+}
+
+/// Names that a `$ref` at the caret can say, as they are put in: after
+/// what is written of it already, and with the quotes it needs.
+pub(super) fn reference_names(
+    format: Format,
+    ctx: &structured::context::Context,
+    before: &str,
+    all: Vec<String>,
+) -> Vec<StructuredCompletion> {
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    let Some((_, written)) = line.rsplit_once("$ref") else {
+        return Vec::new();
+    };
+    let written = written.split_once(':').map_or("", |(_, w)| w.trim_start());
+    let quoted = written.starts_with(['"', '\'']);
+    let written = written.trim_start_matches(['"', '\'']);
+    let kept: String = {
+        let n = written.chars().count().saturating_sub(ctx.typed);
+        written.chars().take(n).collect()
+    };
+    let insert = |reference: &str| {
+        let rest = reference.strip_prefix(&kept)?;
+        // `#` begins a comment in YAML.
+        Some(match (format, quoted) {
+            (Format::Yaml, false) if kept.is_empty() => format!("'{rest}'"),
+            (Format::Json | Format::Jsonc, false) => format!("\"{rest}\""),
+            // The quote behind the caret is replaced with it.
+            (Format::Json | Format::Jsonc, true) => format!("{rest}\""),
+            _ => rest.to_owned(),
+        })
+    };
+    (all.into_iter())
+        .filter_map(|r| {
+            Some(StructuredCompletion {
+                insert: insert(&r)?,
+                label: r,
+                kind: ide_languages::lsp::lsp_types::CompletionItemKind::REFERENCE,
+                detail: None,
+                documentation: None,
+                deprecated: false,
+            })
+        })
+        .collect()
 }
 
 /// Kind and name of every part under `components`.

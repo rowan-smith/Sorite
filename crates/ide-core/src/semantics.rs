@@ -2627,7 +2627,10 @@ impl Ide {
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
         self.semantic.touched = true;
         let head = self.documents.get(&id).ok_or("no document")?.selection.head;
-        if self.serves_structure(id) && (self.api_definition(id) || self.structured_definition(id))
+        if self.serves_structure(id)
+            && (self.api_definition(id)
+                || self.json_schema_definition(id)
+                || self.structured_definition(id))
         {
             return Ok(());
         }
@@ -2748,7 +2751,7 @@ impl Ide {
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
         self.semantic.touched = true;
         if self.serves_structure(id) {
-            if self.api_uses(id) {
+            if self.api_uses(id) || self.json_schema_uses(id) {
                 return Ok(());
             }
             if let Some(list) = self.structured_references(id) {

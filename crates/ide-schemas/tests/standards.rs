@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ide_languages::structured::schema::{SchemaDoc, SchemaLimits, SchemaSet, validate};
+use ide_languages::structured::schema::{Dialect, SchemaDoc, SchemaLimits, SchemaSet, validate};
 use ide_languages::structured::{Format, Limits, analyze};
 use ide_schemas::bundled::{companions, find};
 use serde_json::Value;
@@ -83,55 +83,97 @@ fn openapi_documents_are_judged_as_their_authors_do() {
 }
 
 /// `3`: from draft 3 on, `<=7`: up to draft 7, `=2019`: only that one.
-fn is_for_2020(drafts: &str) -> bool {
+fn is_for(year: u32, drafts: &str) -> bool {
     drafts.split(',').all(|part| {
-        let number = part.trim_start_matches(['<', '=']).parse().unwrap_or(0);
+        let number: u32 = part.trim_start_matches(['<', '=']).parse().unwrap_or(0);
         match part {
-            _ if part.starts_with("<=") => 2020 <= number,
-            _ if part.starts_with('=') => 2020 == number,
-            _ => 2020 >= number,
+            _ if part.starts_with("<=") => year <= number,
+            _ if part.starts_with('=') => year == number,
+            _ => year >= number,
         }
     })
 }
 
+/// Files of the suite whose cases Sorite does not follow, and why. Each
+/// other case of each draft must be judged as the suite does.
+const NOT_FOLLOWED: [(&str, &str); 1] = [(
+    "vocabulary",
+    "a meta-schema of one's own cannot switch keywords off",
+)];
+
 #[test]
 #[ignore = "needs the JSON Schema Test Suite"]
 fn json_schema_cases() {
-    let (mut all, mut wrong) = (0, 0);
-    for file in files(&cases().join("suite/validation/tests")) {
-        let (mut here, mut bad) = (0, Vec::new());
-        let groups: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        for group in groups["tests"].as_array().unwrap() {
-            if !group["compatibility"].as_str().is_none_or(is_for_2020) {
-                continue;
-            }
-            let root = Arc::new(group["schema"].clone());
-            let set = SchemaSet {
-                others: companions("", &root),
-                main: SchemaDoc {
-                    id: String::new(),
-                    root,
-                },
-            };
-            for test in group["tests"].as_array().unwrap() {
-                here += 1;
-                let text = test["data"].to_string();
-                let found = problems(Format::Json, &text, &set);
-                let valid = found.iter().all(|(code, _)| *code == "deprecated");
-                if Some(valid) != test["valid"].as_bool() {
-                    bad.push(format!(
-                        "  {}: {}",
-                        group["description"], test["description"]
-                    ));
+    let mut wrong_at_all = Vec::new();
+    for dialect in Dialect::ALL {
+        let year = match dialect {
+            Dialect::Draft4 => 4,
+            Dialect::Draft6 => 6,
+            Dialect::Draft7 => 7,
+            Dialect::Draft2019 => 2019,
+            Dialect::Draft2020 => 2020,
+        };
+        let (mut all, mut wrong) = (0, 0);
+        for file in files(&cases().join("suite/validation/tests")) {
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let mut bad = Vec::new();
+            let groups: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            for group in groups["tests"].as_array().unwrap() {
+                if !(group["compatibility"].as_str()).is_none_or(|c| is_for(year, c)) {
+                    continue;
+                }
+                // The suite says the draft beside the schema, Sorite reads
+                // it in the schema.
+                let mut schema = group["schema"].clone();
+                if let Some(map) = schema.as_object_mut()
+                    && !map.contains_key("$schema")
+                {
+                    map.insert("$schema".into(), dialect.uri().into());
+                }
+                let root = Arc::new(schema);
+                let mut set = SchemaSet {
+                    others: companions("", &root),
+                    main: SchemaDoc {
+                        id: String::new(),
+                        root,
+                    },
+                };
+                for (uri, schema) in group["externalSchemas"].as_object().into_iter().flatten() {
+                    let mut schema = schema.clone();
+                    if let Some(map) = schema.as_object_mut()
+                        && !map.contains_key("$schema")
+                    {
+                        map.insert("$schema".into(), dialect.uri().into());
+                    }
+                    set.others.push(SchemaDoc {
+                        id: uri.clone(),
+                        root: Arc::new(schema),
+                    });
+                }
+                for test in group["tests"].as_array().unwrap() {
+                    if !(test["compatibility"].as_str()).is_none_or(|c| is_for(year, c)) {
+                        continue;
+                    }
+                    all += 1;
+                    let text = test["data"].to_string();
+                    let found = problems(Format::Json, &text, &set);
+                    let valid = found.iter().all(|(code, _)| *code == "deprecated");
+                    if Some(valid) != test["valid"].as_bool() {
+                        bad.push(format!(
+                            "  {name}: {}: {}",
+                            group["description"], test["description"]
+                        ));
+                    }
                 }
             }
+            wrong += bad.len();
+            if !name.starts_with("format-") && NOT_FOLLOWED.iter().all(|(f, _)| *f != name) {
+                wrong_at_all.extend(bad.into_iter().map(|b| format!("{}{b}", dialect.called())));
+            }
         }
-        all += here;
-        wrong += bad.len();
-        let name = file.file_stem().unwrap().to_string_lossy();
-        println!("{name}: {} of {here}\n{}", here - bad.len(), bad.join("\n"));
+        println!("{}: {} of {all}", dialect.called(), all - wrong);
     }
-    println!("all: {} of {all}", all - wrong);
+    assert!(wrong_at_all.is_empty(), "{}", wrong_at_all.join("\n"));
 }
 
 #[test]

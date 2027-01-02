@@ -2261,6 +2261,7 @@ dependencies = [
  "ide-images",
  "ide-index-store",
  "ide-injection",
+ "ide-json-schema",
  "ide-languages",
  "ide-openapi",
  "ide-process",
@@ -2478,6 +2479,13 @@ version = "0.1.0"
 dependencies = [
  "ide-contracts",
  "ide-language-api",
+]
+
+[[package]]
+name = "ide-json-schema"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

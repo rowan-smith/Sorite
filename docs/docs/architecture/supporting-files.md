@@ -111,9 +111,13 @@ The status bar shows the schema and why it applies.
 
 **Loading.** Bundled schemas are compiled in. Local files must be inside a workspace folder and at most 4 MiB. Remote schemas are only ever read from the download cache. Downloading needs a native confirmation: `schema_download` asks the user. Downloads are HTTPS only (or HTTP to loopback) and refuse private, link-local and unresolvable destinations. A download follows at most 3 redirects and 16 referenced documents, at most 4 MiB each, with a 20 s timeout. Document text is never sent anywhere.
 
-**Validation** is JSON Schema (draft 4 to 2020-12 keywords that matter for editing, `$dynamicRef` and `unevaluatedProperties` among them). It runs on the worker with bounds: 500,000 steps, `$ref` depth 64, 200 problems and 250 ms. Recursive references are cut off and reported as `schema-incomplete`. YAML and TOML values are validated with their own types.
+**Validation** is JSON Schema, by the draft that the schema names: 4, 6, 7, 2019-09 or 2020-12. The differences are in `schema/index.rs` of `ide-languages`: which keywords a draft has, that words beside a `$ref` do nothing up to Draft 7, and that `1.0` is a whole number from Draft 6 on. A schema that names no draft is read with every keyword. It runs on the worker with bounds: 500,000 steps, `$ref` depth 64, 200 problems and 250 ms. Recursive references are cut off and reported as `schema-incomplete`. YAML and TOML values are validated with their own types.
 
-`crates/ide-schemas/tests/standards.rs` runs the cases of the OpenAPI Initiative and of the JSON Schema Test Suite, which are downloaded by hand. All 117 OpenAPI documents are judged as their authors do, but for four whose rules are newer than the published schemas. What the JSON Schema cases show as missing: `format`, addresses (`$id`) inside a schema, equal lists and objects in `uniqueItems`, and numbers such as `1.0` where a whole number is asked for.
+**References.** A `$ref` is resolved by address (RFC 3986), with `$id`, `$anchor`, `$dynamicRef` and `$recursiveRef`. A local schema brings the local files that it refers to, inside the workspace, and schemas on the web that were downloaded before. When one of those files changes, the schema is read again.
+
+**Writing schemas** is the bundled extension [JSON Schema Studio](../guides/json-schema.md). While it is on, a schema is checked with the schema of its draft, and `schema/outline.rs` says which keywords do nothing and which references lead nowhere.
+
+`crates/ide-schemas/tests/standards.rs` runs the cases of the OpenAPI Initiative and of the JSON Schema Test Suite, which are downloaded by hand. All 117 OpenAPI documents are judged as their authors do, but for four whose rules are newer than the published schemas. Of the required JSON Schema cases, all of every draft are judged right but those of `format`, which the specification makes a note, and of `$vocabulary`. The optional cases were not run. Patterns that only JavaScript has are not checked, and a check says so.
 
 ### Bundled schemas and notices
 
@@ -129,7 +133,7 @@ Each third-party schema is the unmodified upstream file, only minified. `bundled
 | vcpkg | microsoft/vcpkg-tool | MIT |
 | Kubernetes Service, ConfigMap (v1.31) | yannh/kubernetes-json-schema, from the Kubernetes OpenAPI | Apache-2.0 |
 | OpenAPI 3.0 (2024-10-18), 3.1 and 3.2 (2025-11-23, each in four parts) | OpenAPI Initiative (spec.openapis.org) | Apache-2.0 |
-| JSON Schema 2020-12 (eight parts) | json-schema.org | BSD-3-Clause |
+| JSON Schema Draft 4, 6, 7, 2019-09 (seven parts) and 2020-12 (eight parts) | json-schema.org | BSD-3-Clause |
 | Sorite settings, Sorite extension manifest, OpenAPI selectors | written for Sorite | Sorite's licence |
 
 Grammars and parsers: tree-sitter-json 0.24, tree-sitter-yaml 0.7, tree-sitter-toml-ng 0.7 and tree-sitter-md 0.5 (all MIT); saphyr-parser 0.4 (MIT OR Apache-2.0); toml_edit 0.25 (MIT OR Apache-2.0); pulldown-cmark 0.13 (MIT). `cargo deny` checks every licence.

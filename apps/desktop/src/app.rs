@@ -491,9 +491,11 @@ pub struct SoriteApp {
     pub(crate) regex_play: ide_workbench::model::regex_play::RegexPlayModel,
     /// The box of its text.
     regex_text_id: Option<egui::Id>,
-    /// The Data Tools window (P4E-007).
+    /// The API Explorer (P4E-017).
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
-    /// The Dependency Injection window (P4E-061).
+    /// JSON Schema Studio (P4E-059).
+    pub(crate) json_schema: ide_workbench::model::json_schema::JsonSchemaModel,
+    /// Binary Explorer (P4E-012).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
     /// What each tab that shows a file as bytes shows (P4E-058).
     pub(crate) hex: hex_ui::HexTabs,
@@ -706,6 +708,7 @@ impl SoriteApp {
             regex_play: Default::default(),
             regex_text_id: None,
             api: Default::default(),
+            json_schema: Default::default(),
             binary_explorer: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
@@ -1557,6 +1560,7 @@ impl SoriteApp {
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
             || self.run_api_command(id)
+            || self.run_json_schema_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_hex_command(id)
@@ -2264,6 +2268,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_api_explorer();
+        self.rest_json_schema();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -5515,6 +5520,8 @@ mod ignore_files_ui;
 mod image_ui;
 #[path = "injection_ui.rs"]
 mod injection_ui;
+#[path = "json_schema_ui.rs"]
+mod json_schema_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
 #[path = "regex_play_ui.rs"]

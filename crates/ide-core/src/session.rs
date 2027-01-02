@@ -165,6 +165,8 @@ pub mod hex_view;
 pub mod ignore_files;
 #[path = "image_files.rs"]
 pub mod image_files;
+#[path = "json_schema.rs"]
+pub mod json_schema;
 #[path = "regex_play.rs"]
 pub mod regex_play;
 #[path = "schedules.rs"]
@@ -310,6 +312,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
     include_str!("../../../extensions/build-tools/binary-explorer/extension.toml"),
     include_str!("../../../extensions/editor/hex-editor/extension.toml"),
+    include_str!("../../../extensions/languages/json-schema/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -679,6 +682,7 @@ enum PendingJob {
     Data,
     /// A question about an API description (P4E-017).
     Api,
+    JsonSchema,
     /// A graph of what depends on what (P4E-002).
     Graph,
     /// A question of the Regex Playground (P4E-009): a try, or a look for
@@ -723,6 +727,7 @@ impl PendingJob {
             | PendingJob::Picture
             | PendingJob::Data
             | PendingJob::Api
+            | PendingJob::JsonSchema
             | PendingJob::Graph
             | PendingJob::Regex
             | PendingJob::Binary
@@ -883,6 +888,7 @@ pub struct Ide {
     binary_explorer: binary_explorer::Exploring,
     /// Files that are shown as bytes (P4E-058).
     hex_view: hex_view::HexView,
+    json_schemas: json_schema::JsonSchemas,
     /// Clipboard History (P4E-043).
     clipboard_history: clipboard_history::ClipboardHistory,
     /// Scratchpad (P4E-044).
@@ -1267,6 +1273,7 @@ impl Ide {
             regex_play: regex_play::RegexPlay::default(),
             binary_explorer: binary_explorer::Exploring::default(),
             hex_view: hex_view::HexView::default(),
+            json_schemas: json_schema::JsonSchemas::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
             scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
@@ -1387,6 +1394,7 @@ impl Ide {
         ide.regex_play_sync();
         ide.binary_explorer_sync();
         ide.hex_view_sync();
+        ide.json_schema_sync();
         ide.schedules_sync();
         ide.smart_paste_sync();
         ide.scratchpads_sync();
@@ -3843,6 +3851,7 @@ impl Ide {
         self.framework_tick();
         self.injection_tick(&mut events);
         self.api_vcs_tick();
+        self.json_schema_vcs_tick();
         self.query_tick();
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
@@ -4359,6 +4368,10 @@ impl Ide {
                 }
                 (PendingJob::Graph, outcome) => {
                     self.finish_graph(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::JsonSchema, outcome) => {
+                    self.finish_json_schema(outcome, events);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Api, outcome) => {
