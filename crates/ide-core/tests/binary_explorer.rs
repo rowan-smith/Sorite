@@ -23,7 +23,7 @@ struct Fixture {
 
 fn open(on: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("shop");
+    let root = ide_core::workspace::canonicalize(dir.path()).unwrap().join("shop");
     fs::create_dir_all(root.join("out")).unwrap();
     let app = root.join("out/app");
     fs::copy(fixture("shapes-x64-debug"), &app).unwrap();
@@ -102,7 +102,7 @@ fn what_cannot_be_read_says_why_and_keeps_what_was_shown() {
     assert!(f.ide.binary_failure().unwrap().ends_with('.'));
     assert_eq!(f.ide.binary().unwrap().path, f.app);
 
-    let outside = f._dir.path().canonicalize().unwrap().join("outside");
+    let outside = ide_core::workspace::canonicalize(f._dir.path()).unwrap().join("outside");
     let why = f.ide.explore_binary(&outside).unwrap_err();
     assert_eq!(why, "The file is outside the open folders.");
     let up = f.app.with_file_name("..").join("../../outside");
