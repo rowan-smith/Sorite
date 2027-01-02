@@ -70,6 +70,12 @@ fn folder() -> Fixture {
     // As projects do: new values are not for version control.
     f.write(".gitignore", "*.snap.new\n*.pending-snap\n*.received.*\n");
     fs::create_dir_all(f.root.join(".git")).unwrap();
+    // `fixture` opened the folder and listed its files before these were
+    // there. macOS tells of new files late, so the first look found none of
+    // them. What is asked here is how they are read: open the folder anew.
+    let config = f.root.parent().unwrap().join("anew");
+    fs::create_dir(&config).unwrap();
+    f.ide = open_ide(&config, &f.root, true);
     f.ide.set_extension_enabled(EXTENSION, true).unwrap();
     f
 }
