@@ -226,6 +226,9 @@ fn a_cycle_is_reported_when_the_rules_allow_none() {
         RULES_FILE,
         &format!("cycles = \"warning\"\n{RULES}"),
     );
+    // The first search may have read the manifest before this edit, and
+    // another request while it runs asks for nothing: search again.
+    f.ide.drop_project_discovery_for_test();
     f.ide.request_projects().unwrap();
     f.settle("the cycle", |ide| {
         let report = ide.boundary_report();
