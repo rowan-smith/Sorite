@@ -242,6 +242,20 @@ MySQL and SQLite plan formats, graphical plans and live plans from a connection 
 - **Bounds.** 400,000 types, 128 MiB of names, 4,096 fields of a type, 4,000 lines of a type with what is inside it, 64 levels. It opens files by the rules of [Sizes](#sizes), and needs the same permission.
 - **Not read**: compressed sections, object files, split DWARF, `.pdb` files. Each has its own answer.
 
+## Crashes {#crashes}
+
+`sorite.crash-lab` (module `crash` of `ide-artifacts-native`, and `ide_core::crash_lab`) says what a program was doing when it crashed. It is off until it is switched on. [Guide](../guides/crash-lab.md).
+
+- **One reader for three forms.** Core files of Linux and minidumps give the same things: threads with registers, parts of memory, and files that were loaded. So both are followed by the same code. The text of a Rust panic gives a stack as it stands.
+- **No debugger.** None is started, so no start-up script or command of a file can run. A debugger from outside needs a decision of the owner first.
+- **Stacks by tables.** From one call to the one before it by `.eh_frame`, which programs carry for exceptions. Where the tables, the program or the memory end, the stack ends and says why. No memory is searched for what looks like an address.
+- **The same build only.** The build id comes from the first page of each program in the crash file, or from a minidump's list of modules. A program with another id is never used.
+- **Which files are opened.** The crash file, a program that was chosen, and sources are opened inside the open folders by the rules of [Sizes](#sizes). The names in a crash file are not trusted: a program is opened only inside an open folder, or as a regular file in a library folder of Linux after links are followed, and used only when its id fits.
+- **Memory stays out.** What leaves the reader has no memory, no registers and no arguments of the program. The core stores and logs nothing of it. There is no access for agents or models.
+- **Source files** are found by their whole path in an open folder, by a path relative to it, or by the end of the path with at least two parts. The last is said to the person. A file newer than the program is marked.
+- **Bounds.** 8 GiB for a file, 1,024 threads, 256 frames of one thread and 20,000 of all, 4,096 files, 2 GiB of tables of one program, 8 files tried for one. Text: 4 MiB and 256 panics.
+- **Not read**: stacks through programs of Windows, `.ips` files of macOS, ARM64, 32-bit programs, separate debug files of Linux distributions. Each has its own answer.
+
 ## Commands, progress and AI
 
 - `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection. The native workbench cancels the active tab's artifact when one is shown.

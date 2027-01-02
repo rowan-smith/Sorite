@@ -1,0 +1,22 @@
+# Bundled. Crash files are read by ide-artifacts-native when somebody asks.
+# Data only: no code runs from this file, no debugger is started, and nothing
+# of a program that crashed is run or loaded.
+manifest_version = 5
+id = "sorite.crash-lab"
+name = "Crash Lab"
+version = "0.1.0"
+publisher = "sorite"
+description = "See what a program was doing when it crashed: the threads and their stacks with source lines, from a core file, a minidump or the text of a Rust panic."
+categories = ["debuggers"]
+tags = ["crash", "core", "minidump", "panic", "backtrace", "stack", "postmortem"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

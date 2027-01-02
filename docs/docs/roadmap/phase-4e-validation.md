@@ -2772,3 +2772,87 @@ Session 83, about how a program that is looked at is found and shown. 4 calls, n
 
 - Programs for Windows and macOS were read on Linux. The window was not looked at by eye there, and no screen reader was used.
 - The frozen WebView shows none of the window.
+
+## P4E-055: Crash Lab {#p4e-055}
+
+2027-01-02. New bundled extension `sorite.crash-lab`, off until switched on. It is a reader. Nothing external is started, so the review that the package asks for before external tools is not needed for this part, and stays open for them.
+
+### In short {#p4e-055-summary}
+
+- **It shows what ended a program, its threads and their calls**, each with its source line. A click goes there. [Guide](../guides/crash-lab.md).
+- **Three forms**: core files of Linux, minidumps, and the text of a Rust panic.
+- **Only the same build is used.** Another one is refused by its build id, and the window says which program is needed.
+- **Memory stays in the file.** The reader gives out no memory, registers or arguments, and nothing is copied, stored, sent or given to a model. A report can be copied without private paths and without what a panic said.
+- No new dependency, process, network use, store or unsafe code.
+
+### What was asked and what shows it {#p4e-055-evidence}
+
+`tests/fixtures/src/crash.sh` makes a small program without frame pointers crash, and keeps the core file that Linux wrote and the minidump that LLDB wrote of it.
+
+| Asked | Shown by |
+|---|---|
+| Core files and minidumps: threads, calls, cause, modules | `a_core_file_and_a_minidump_say_the_same`, with the calls that GDB and LLDB give |
+| Minidumps of Windows: cause, place, program | `of_a_windows_program_the_cause_and_the_place_are_known`, on a file made by the test |
+| Panic reports | `the_text_of_a_panic_has_its_stack`, `the_text_of_a_panic_finds_its_source` |
+| Valid, mismatched and missing programs | `only_the_same_build_is_used`, `a_person_chooses_the_program`, `what_is_missing_is_said_in_the_stack` |
+| Damaged files | `damage_is_an_answer`: about 200 cut ones, 800 with changed tables, 200 damaged programs |
+| Source that is newer or elsewhere | `a_crash_is_read_with_its_program_and_its_source` |
+| Secrets in memory | `nothing_of_the_memory_leaves`, `a_report_has_nothing_private` |
+| Names in a file that lead outside | `a_crash_file_opens_nothing_outside_by_a_link` |
+| Cancelling | `it_stops_when_it_is_told_to` |
+| Off leaves nothing | `off_means_gone`, and the window test `a_crash_is_shown_and_leads_to_its_source` |
+| Debugger scripts, fetching symbols | Cannot happen: there is no debugger and no network use |
+
+**Compared with GDB 15 by hand**, on larger programs. Every thread had the same calls in the same order:
+
+| Program | Threads | Calls |
+|---|---|---|
+| Sorite itself, unoptimised, 300 MB | 23 | 6 to 23 each |
+| A Rust program that panicked, with the standard library's own build | 2 | 35 and 18 |
+| A Rust program whose stack overflowed, through the signal handler | 2 | about 140 and 11 |
+
+### Cost {#p4e-055-cost}
+
+Linux virtual machine, on a background lane, unoptimised build: the core file of Sorite (513 MB, 23 threads, a program of 300 MB with all debug information) is read in 0.75 s, with 278 MB of memory at the highest. Most of that is the debug information, given back when it is read. The small one takes 1 ms. An optimised build was not measured. Off, there is a manifest and nothing else. On, nothing is read, watched or timed until a person asks.
+
+### Found on the way {#p4e-055-found}
+
+- **LLDB gives a loaded file the size of its first part only**, so nothing after it was found. Linux's own list of files is in the minidump too, and is used first.
+- **LLDB writes the place in the program where others write the address that was used.** It is left out then, so that a wrong address is not shown.
+- **The reason why a stack ends was cut off** in the list. It now also stands on top, in full. Looking at the picture showed it.
+- **The environment of a program is in its core file.** The test files are made with an empty one, so nothing of the computer that made them is in them.
+
+### Sorite's own CLI {#p4e-055-cli}
+
+Session 84, on whether something already finds the source of a stack, or reads panics. 6 calls, 1 refused, 2.1 s, no language server.
+
+- **It helped.** It found the reader of test results for Rust, which takes one line of a panic to mark a failed test. It is in the Rust extension, which another extension may not use, and it needs no stack. Both stay.
+- **Refused once**: the outline of a new file. Files that Git does not know are not in its copy, and it said so at the start.
+
+### Decided on the way {#p4e-055-decided}
+
+- **A reader of our own, and no GDB or LLDB.** They run scripts that programs and folders can bring, and are not on most computers. The libraries that read tables and lines were already here.
+- **Stacks are never guessed.** Debuggers can search the stack for numbers that look like calls. Here the stack ends and says what is missing.
+- **Libraries of the system are read** where a core file says they were, only in the library folders of Linux and only when the id fits. Without the C library, the stack of every program that ends itself would stop at the first call.
+- **"Changed since" goes by the time of the file.** Debug information can hold a checksum of each source file, which would be exact. That is left.
+
+### Left {#p4e-055-left}
+
+- Stacks through programs of Windows, and `.pdb` files for their names.
+- Crash reports of macOS (`.ips`), ARM64 and 32-bit programs.
+- Calls of .NET and Java programs, which their runtimes know.
+- Values of variables. They are memory, so what may be shown needs a decision first.
+- Separate debug files of Linux distributions, and packed crash files.
+- Comparing two crashes, and the checksum of source files.
+- A debugger from outside on a crash file, which needs the owner's review.
+
+### Questions for the owner {#p4e-055-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
+2. What next: stacks of Windows programs, or opening the crash file in an external debugger? Recommended: Windows, with a reader for `.pdb` files. That reader would be a new dependency, which needs your approval first, and Memory Layout would use it too.
+
+### Limits {#p4e-055-limits}
+
+- No minidump that Windows itself wrote was read. The test makes one by the published format.
+- The window was not looked at by eye on Windows or macOS, and no screen reader was used.
+- The frozen WebView shows none of the window.

@@ -99,6 +99,11 @@ enum Dialog {
         input: String,
         compare: bool,
     },
+    /// Crash Lab: the crash to read, or its program.
+    ShowCrash {
+        input: String,
+        ask: crash_lab_ui::CrashAsk,
+    },
     /// Memory Layout: the program to read, or the one to compare with.
     ShowLayouts {
         input: String,
@@ -511,6 +516,8 @@ pub struct SoriteApp {
     pub(crate) build_reports: ide_workbench::model::build_reports::BuildReportsModel,
     pub(crate) generated_code: ide_workbench::model::generated_code::GeneratedCodeModel,
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
+    /// Crash Lab (P4E-055).
+    pub(crate) crash_lab: ide_workbench::model::crash_lab::CrashLabModel,
     /// Memory Layout (P4E-056).
     pub(crate) memory_layout: ide_workbench::model::memory_layout::MemoryLayoutModel,
     /// Binary Explorer (P4E-012).
@@ -731,6 +738,7 @@ impl SoriteApp {
             build_reports: Default::default(),
             generated_code: Default::default(),
             binary_explorer: Default::default(),
+            crash_lab: Default::default(),
             memory_layout: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
@@ -1589,6 +1597,7 @@ impl SoriteApp {
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_memory_layout_command(id)
+            || self.run_crash_lab_command(id, ctx)
             || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
@@ -2302,6 +2311,7 @@ impl SoriteApp {
         }
         self.follow_generated_code();
         self.follow_memory_layout();
+        self.follow_crash_lab();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -3836,6 +3846,9 @@ impl SoriteApp {
                 } else if keep_open {
                     next = Some(Dialog::InspectArtifact { input });
                 }
+            }
+            Dialog::ShowCrash { input, ask } => {
+                next = self.show_crash_dialog(ctx, modal, input, ask);
             }
             Dialog::ShowLayouts { input, compare } => {
                 next = self.show_layouts_dialog(ctx, modal, input, compare);
@@ -5552,6 +5565,8 @@ mod bookmarks_ui;
 mod build_reports_ui;
 #[path = "clipboard_history_ui.rs"]
 mod clipboard_history_ui;
+#[path = "crash_lab_ui.rs"]
+mod crash_lab_ui;
 #[path = "cron_studio_ui.rs"]
 mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]

@@ -2034,6 +2034,67 @@ fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
     assert!(h.state().ide.binary().is_none());
 }
 
+/// P4E-055: a crash file is shown with its stacks, a call leads to its line,
+/// a report is copied without private paths, and nothing stays when the
+/// extension is off.
+#[test]
+fn a_crash_is_shown_and_leads_to_its_source() {
+    use ide_core::crash_lab::{COPY, EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = dir.join("../../crates/ide-artifacts-native/tests/fixtures");
+    fs::create_dir(f.root.join("shop")).unwrap();
+    let copy = |from: &str, to: &str| fs::copy(files.join(from), f.root.join(to)).unwrap();
+    copy("crash-linux.core", "core");
+    copy("src/crash.c", "shop/shop.c");
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Or paste what the panic wrote:");
+    let input = f.root.join("core").display().to_string();
+    let text = String::new();
+    let ask = super::crash_lab_ui::CrashAsk::Crash { text };
+    h.state_mut().dialog = Some(super::Dialog::ShowCrash { input, ask });
+    frames(&mut h, 1);
+    h.get_by_label("Open").click();
+    wait_until(&mut h, "the crash", |app| app.ide.crash().is_some());
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    // The program is not there: that is said, and nothing is guessed.
+    let why = "The stack goes on. shop is needed and not found.";
+    assert_eq!(
+        h.query_all_by_label(why).count(),
+        2,
+        "on top, and in the stack"
+    );
+    let program = f.root.join("kept");
+    fs::copy(files.join("crash-linux"), &program).unwrap();
+    h.state_mut().ide.choose_crash_program(&program).unwrap();
+    wait_until(&mut h, "the program", |app| {
+        (app.ide.crash()).is_some_and(|c| c.program.is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("SIGSEGV: used memory that it may not use, at address 0x10");
+    h.get_by_label_contains("pour, shop.c:7").click();
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    let doc = h.state().ide.document(doc).unwrap();
+    assert!(doc.path.ends_with("shop/shop.c"));
+    assert_eq!(doc.text.char_to_line(doc.selection.head), 6);
+    h.state_mut().run_command(COPY, &ctx);
+    frames(&mut h, 1);
+
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.crash().is_none() && h.state().crash_lab.is_empty());
+}
+
 /// P4E-056: the type at the caret is shown as its compiler laid it out, and
 /// as it was in the build before, and nothing stays when the extension is off.
 #[test]

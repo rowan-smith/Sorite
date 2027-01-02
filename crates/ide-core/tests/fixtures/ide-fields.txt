@@ -207,6 +207,10 @@ binary_explorer
 # it that is looked at, and what it is compared with. Emptied when it is
 # closed, when its folder is, and when the extension goes off.
 memory_layout
+# Own state of Crash Lab (P4E-055): the crash that is shown, without any
+# memory of the program. Emptied when it is closed, when its folder is, and
+# when the extension goes off.
+crash_lab
 # Own state of the Hex Editor (P4E-058): the files that are shown as bytes,
 # with the parts of them that were read. Emptied when a tab is closed, when
 # its folder is, and when the extension goes off.

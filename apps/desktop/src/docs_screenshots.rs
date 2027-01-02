@@ -5839,6 +5839,120 @@ fn build_report_failed(theme: &str) {
     shoot(&mut h, "guides/build-reports/failed", theme);
 }
 
+const CRASH_MAIN: &str = r#"//! A tea shop whose stock is counted on another thread.
+
+mod stock;
+
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let guests = thread::Builder::new()
+        .name("guests".into())
+        .spawn(|| thread::sleep(Duration::from_secs(60)))
+        .expect("a thread");
+    let shelf = stock::Shelf::new(&["Assam", "Sencha", "Rooibos"]);
+    for order in [0, 2, 3] {
+        println!("{}", serve(&shelf, order));
+    }
+    guests.join().expect("the guests leave");
+}
+
+fn serve(shelf: &stock::Shelf, order: usize) -> String {
+    let tea = shelf.take(order);
+    format!("A cup of {tea}")
+}
+"#;
+
+const CRASH_STOCK: &str = r#"//! The teas that are there.
+
+pub struct Shelf {
+    teas: Vec<String>,
+}
+
+impl Shelf {
+    pub fn new(teas: &[&str]) -> Self {
+        Self {
+            teas: teas.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    /// The tea with this number on the list.
+    pub fn take(&self, number: usize) -> &str {
+        &self.teas[number]
+    }
+}
+"#;
+
+/// A tea shop that is built and crashes for real (P4E-055). Its crash file is
+/// in `target`.
+fn crash_shop(theme: &str) -> Workspace {
+    let manifest = "[package]\nname = \"teashop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                    [workspace]\n\n[profile.dev]\npanic = \"abort\"\n";
+    let ws = themed(theme)
+        .file("Cargo.toml", manifest)
+        .file("src/main.rs", CRASH_MAIN)
+        .file("src/stock.rs", CRASH_STOCK);
+    layout_build(&ws, &[]);
+    let run = |before: &str, after: &str| {
+        let line = format!("{before} exec ./target/debug/teashop {after}");
+        std::process::Command::new("sh")
+            .args(["-c", &line])
+            .current_dir(&ws.root)
+            .env_clear()
+            .env("RUST_BACKTRACE", "1")
+            .status()
+            .unwrap();
+    };
+    run("ulimit -c unlimited;", "> /dev/null 2>&1");
+    run("ulimit -c 0;", "> teashop.log 2>&1");
+    assert!(
+        ws.path("core").exists(),
+        "this needs the core_pattern `core`"
+    );
+    ws
+}
+
+fn crash_window(ws: &Workspace, name: &str) -> Harness<'static, SoriteApp> {
+    use ide_core::crash_lab::EXTENSION;
+    let mut h = launch(ws, ws.root.clone(), TALL);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("src/stock.rs"));
+    h.state_mut().show_crash(&ws.path(name));
+    wait_long(&mut h, "the crash", |app| app.ide.crash().is_some());
+    settle(&mut h);
+    h
+}
+
+fn crash_stack(theme: &str) {
+    let ws = crash_shop(theme);
+    let mut h = crash_window(&ws, "core");
+    h.get_by_label_contains("take, stock.rs:16").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/crash-lab/stack", theme);
+}
+
+fn crash_panic(theme: &str) {
+    let ws = crash_shop(theme);
+    let mut h = crash_window(&ws, "teashop.log");
+    h.get_by_label_contains("take, stock.rs:16").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/crash-lab/panic", theme);
+}
+
+/// The program was built again after it crashed.
+fn crash_rebuilt(theme: &str) {
+    let ws = crash_shop(theme);
+    let text = CRASH_MAIN.replace("[0, 2, 3]", "[0, 2, 1]");
+    std::fs::write(ws.path("src/main.rs"), text).unwrap();
+    layout_build(&ws, &[]);
+    let mut h = crash_window(&ws, "core");
+    h.get_by_label_contains("programs and libraries").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/crash-lab/rebuilt", theme);
+}
+
 const LAYOUT_MAIN: &str = r#"//! Orders of a tea shop.
 
 /// What the label printer reads, byte for byte.
@@ -7834,6 +7948,9 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/build-reports/why", build_report_why, BOTH),
     ("guides/build-reports/compare", build_report_compare, BOTH),
     ("guides/build-reports/failed", build_report_failed, BOTH),
+    ("guides/crash-lab/stack", crash_stack, BOTH),
+    ("guides/crash-lab/panic", crash_panic, BOTH),
+    ("guides/crash-lab/rebuilt", crash_rebuilt, BOTH),
     ("guides/memory-layout/type", layout_type, BOTH),
     ("guides/memory-layout/variants", layout_variants, BOTH),
     ("guides/memory-layout/before", layout_before, BOTH),

@@ -32,6 +32,7 @@ pub mod components;
 pub mod contributed_tabs;
 pub mod conversation;
 pub mod coverage_line;
+pub mod crash_lab;
 pub mod cron_studio;
 pub mod data_tools;
 pub mod debug;

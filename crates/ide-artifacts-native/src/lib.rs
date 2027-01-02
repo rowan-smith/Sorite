@@ -11,6 +11,7 @@
 //! Parsing is by the `object` and `gimli` crates (pure Rust, bounds
 //! checked); disassembly by `iced-x86` and `yaxpeax-arm`.
 
+pub mod crash;
 mod disasm;
 pub mod layout;
 mod lines;

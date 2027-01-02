@@ -61,6 +61,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::binary_explorer::VIEW,
     // And this one while Memory Layout is on (P4E-056).
     ide_core::memory_layout::VIEW,
+    // And this one while Crash Lab is on (P4E-055).
+    ide_core::crash_lab::VIEW,
     // And this one while Test Lab is on (P4E-014).
     ide_core::test_lab::VIEW,
     // And this one while Data Tools is on (P4E-007).
@@ -708,6 +710,7 @@ impl SoriteApp {
             ide_core::injection::VIEW => self.injection_view(ui),
             ide_core::binary_explorer::VIEW => self.binary_explorer_view(ui),
             ide_core::memory_layout::VIEW => self.memory_layout_view(ui),
+            ide_core::crash_lab::VIEW => self.crash_lab_view(ui),
             ide_core::test_lab::VIEW => self.test_lab_view(ui),
             ide_core::data_tools::VIEW => self.data_tools_view(ui),
             ide_core::regex_play::VIEW => self.regex_play_view(ui),
@@ -1048,6 +1051,10 @@ impl SoriteApp {
                 ExplorerAction::ExploreBinary(key) => match key.to_local(&self.ide) {
                     Some(path) => self.explore_binary(&path),
                     None => self.notify(Notice::Info("Only local files can be explored.".into())),
+                },
+                ExplorerAction::ShowCrash(key) => match key.to_local(&self.ide) {
+                    Some(path) => self.show_crash(&path),
+                    None => self.notify(Notice::Info("Only local files can be read.".into())),
                 },
                 ExplorerAction::ShowLayouts(key) => match key.to_local(&self.ide) {
                     Some(path) => self.show_layouts(&path),

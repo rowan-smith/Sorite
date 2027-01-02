@@ -43,6 +43,7 @@ pub enum ExplorerAction {
     /// Show what makes a program or library large (P4E-012).
     ExploreBinary(Key),
     ShowLayouts(Key),
+    ShowCrash(Key),
     OpenBuildReport(Key),
     /// Show a file as bytes (P4E-058).
     OpenBytes(Key),
@@ -245,6 +246,15 @@ fn row_menu(
         && ui.button("Show Memory Layouts").clicked()
     {
         actions.push(ExplorerAction::ShowLayouts(row.key.clone()));
+        ui.close();
+    }
+    if row.kind == Kind::File
+        && !row.folder
+        && ide.crash_lab_on()
+        && ide_workbench::model::crash_lab::is_named_like_one(&row.name)
+        && ui.button("Show Crash").clicked()
+    {
+        actions.push(ExplorerAction::ShowCrash(row.key.clone()));
         ui.close();
     }
     if row.kind == Kind::File
