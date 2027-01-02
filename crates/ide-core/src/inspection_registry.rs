@@ -172,6 +172,9 @@ impl Ide {
                 }
             }
         }
+        if self.accessibility_on() {
+            out.extend(crate::accessibility::families());
+        }
         out
     }
 

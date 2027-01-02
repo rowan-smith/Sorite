@@ -157,7 +157,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LanguageProvider::migrations`], [`crate::migrations`]), P4E-015.
 /// 3.64 has components of user interfaces
 /// ([`crate::frameworks::FrameworkModule::components`], [`crate::components`]),
-/// P4E-031.
+/// P4E-031. 3.65 has the elements that a file writes
+/// ([`LanguageProvider::markup`], [`crate::markup`]), P4E-046.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -166,7 +167,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 63);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 65);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -943,6 +944,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// Provisional ([`crate::migrations`]). Contract 3.63.
     fn migrations(&self) -> Vec<std::sync::Arc<dyn crate::migrations::MigrationProvider>> {
         Vec::new()
+    }
+
+    /// Reads the elements that files of this language write. Provisional
+    /// ([`crate::markup`]). Contract 3.65.
+    fn markup(&self) -> Option<&'static dyn crate::markup::MarkupReader> {
+        None
     }
 
     /// The families of findings this language's tools report: source,

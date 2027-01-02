@@ -5598,6 +5598,64 @@ const STYLE_SHOP: &str = r#"@import "./tokens.css" layer(base);
 }
 "#;
 
+const TEA_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+  <title>Tea shop</title>
+  <meta name="viewport" content="width=device-width, maximum-scale=1">
+</head>
+<body>
+  <h1>Tea shop</h1>
+  <nav>
+    <a href="/"><img src="logo.svg"></a>
+    <a href="/basket">Basket</a>
+  </nav>
+  <h3>Sencha</h3>
+  <img src="sencha.jpg">
+  <p style="color: #b8c2a8; background: #fffbf2">9.00 for 100 g</p>
+  <form>
+    <input type="search" placeholder="Find a tea">
+    <button><svg viewBox="0 0 8 8"><path d="M0 4h8"/></svg></button>
+  </form>
+  <div onclick="more()">Show more teas</div>
+</body>
+</html>
+"##;
+
+/// Sorite Accessibility Lens (P4E-046): what an open page is told, and a
+/// whole folder with the finding that is chosen.
+fn accessibility(theme: &str) {
+    use ide_core::accessibility::{EXTENSION, SHOW, VIEW};
+    let ws = themed(theme)
+        .file("index.html", TEA_PAGE)
+        .file("src/Basket.tsx", "export function Basket({ items }: { items: string[] }) {\n  return (\n    <section aria-labelledby=\"basket\">\n      <h2 id=\"basket\">Basket</h2>\n      {items.map((item) => (\n        <li key={item}>\n          {item} <button aria-lable={`Remove ${item}`}><img src=\"bin.svg\" alt=\"\" /></button>\n        </li>\n      ))}\n      <div role=\"checkbox\">Gift wrap</div>\n    </section>\n  );\n}\n")
+        .file("src/Filter.vue", "<template>\n  <form>\n    <label>Kind <select v-model=\"kind\"></select></label>\n    <input type=\"range\" v-model=\"price\">\n    <!-- a11y-ignore image-alt: The figure's caption says it -->\n    <img src=\"scale.svg\">\n  </form>\n</template>\n");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("index.html"));
+    command(&mut h, SHOW);
+    wait_long(&mut h, "the look at the folder", |app| {
+        app.ide.accessibility_audit().is_some()
+    });
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    shoot(&mut h, "guides/accessibility-lens/folder", theme);
+
+    h.get_by_label("This image has no alt text., index.html:14")
+        .click();
+    settle(&mut h);
+    let doc = h.state().active().unwrap();
+    let at = TEA_PAGE.find("<img src=\"sencha").unwrap();
+    let caret = ide_core::text::Selection::caret(at + 2);
+    h.state_mut().ide.set_selection(doc, caret);
+    settle(&mut h);
+    shoot(&mut h, "guides/accessibility-lens/finding", theme);
+}
+
 /// Sorite CSS Explorer (P4E-045): the variables, one of them, and the
 /// classes that nobody was found to use.
 fn css_explorer(theme: &str) {
@@ -8382,6 +8440,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
     ("guides/react/tree", react, BOTH),
+    ("guides/accessibility-lens/folder", accessibility, BOTH),
     ("guides/css-explorer/variables", css_explorer, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),

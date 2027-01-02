@@ -5,6 +5,7 @@
 //! whether a workspace is trusted; callers (the core) make that decision
 //! before asking for a language server.
 
+pub mod accessibility;
 pub mod contracts;
 pub mod declarations;
 pub mod dev_container;
@@ -36,6 +37,7 @@ pub use ide_language_api::embedded;
 pub use ide_language_api::frameworks;
 pub use ide_language_api::injection;
 pub use ide_language_api::inspections;
+pub use ide_language_api::markup;
 pub use ide_language_api::migrations;
 pub use ide_language_api::packages;
 /// The provider contract and its models live in `ide-language-api`

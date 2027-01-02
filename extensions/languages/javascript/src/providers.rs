@@ -161,6 +161,10 @@ fn project_language(project: &Project) -> &'static str {
 }
 
 impl LanguageProvider for JsProjects {
+    fn markup(&self) -> Option<&'static dyn ide_language_api::markup::MarkupReader> {
+        Some(&crate::markup::Jsx)
+    }
+
     fn framework_modules(
         &self,
     ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {

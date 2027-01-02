@@ -2739,6 +2739,78 @@ fn the_components_window_shows_who_shows_whom() {
     assert!(!h.state().shell_view_shown(VIEW));
 }
 
+/// P4E-046: a page says in the editor what is wrong, the window lists the
+/// whole folder, a fix and a reason are changes that are reviewed.
+#[test]
+fn the_accessibility_window_lists_fixes_and_allows() {
+    use ide_core::accessibility::{ALLOW, EXTENSION, SHOW, SOURCE, VIEW};
+    let f = fixture();
+    let page = "<p>\n  <img src=\"a.png\">\n  <a href=\"/\"></a>\n</p>\n";
+    fs::write(f.root.join("index.html"), page).unwrap();
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the look at the folder", |app| {
+        app.ide.accessibility_audit().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label("1 file: 2 wrong, 0 to look at.");
+    h.get_by_label("This image has no alt text., index.html:2")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("Go to index.html:2").click();
+    wait_until(&mut h, "index.html", |app| {
+        let active = app.active().and_then(|d| app.ide.document(d));
+        active.is_some_and(|d| {
+            let ours =
+                |d: &&ide_core::documents::DocumentDiagnostic| d.source.as_deref() == Some(SOURCE);
+            d.path.ends_with("index.html") && d.diagnostics.iter().filter(ours).count() == 2
+        })
+    });
+    frames(&mut h, 2);
+    h.get_by_label("It Is Decoration: Write alt=\"\"…").click();
+    wait_until(&mut h, "the change", |app| app.ide.refactoring().is_some());
+    h.state_mut().ide.apply_refactoring(&[]).unwrap();
+    frames(&mut h, 2);
+
+    // Without a reason it does not stay.
+    let doc = h.state().active().unwrap();
+    let text = h.state().ide.document(doc).unwrap().text.text();
+    assert!(text.contains("<img alt=\"\" src"), "{text}");
+    let caret = ide_core::text::Selection::caret(text.find("<a").unwrap() + 2);
+    h.state_mut().ide.set_selection(doc, caret);
+    wait_until(&mut h, "the finding", |app| {
+        app.ide.accessibility_at_caret(doc).is_some()
+    });
+    h.state_mut().run_command(ALLOW, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Show Changes").click();
+    frames(&mut h, 2);
+    h.get_by_label("Say why it may stay.");
+    let Some(Dialog::AllowAccessibility(allowing)) = &mut h.state_mut().dialog else {
+        panic!("no dialog");
+    };
+    allowing.reason = "A program fills it".into();
+    frames(&mut h, 1);
+    h.get_by_label("Show Changes").click();
+    wait_until(&mut h, "the comment", |app| app.ide.refactoring().is_some());
+    assert!(h.state().dialog.is_none());
+    h.state_mut().ide.apply_refactoring(&[]).unwrap();
+    wait_until(&mut h, "nothing left", |app| {
+        app.ide.document(doc).unwrap().diagnostics.is_empty()
+    });
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
 /// P4E-045: the Style Sheets window lists variables and classes, leads to
 /// where they are written, answers for the caret, and shows the changes of
 /// a rename before they are made.

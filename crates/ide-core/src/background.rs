@@ -135,6 +135,7 @@ pub(crate) enum Job {
     /// (P4E-008).
     Documentation(Box<crate::documentation_checks::Work>),
     StyleSheets(Box<crate::stylesheets::Work>),
+    Accessibility(Box<crate::accessibility::Work>),
     Migrations(Box<crate::migrations::found::Work>),
     Snapshots(Box<crate::snapshots::Work>),
     BuildReport(Box<crate::build_reports::Work>),
@@ -251,6 +252,7 @@ pub(crate) enum Outcome {
     CodeHealth(Box<crate::code_health::Done>),
     Documentation(Box<crate::documentation_checks::Done>),
     StyleSheets(Box<crate::stylesheets::Done>),
+    Accessibility(Box<crate::accessibility::Done>),
     Migrations(Box<crate::migrations::found::Done>),
     Snapshots(Box<crate::snapshots::Done>),
     BuildReport(Box<crate::build_reports::Done>),
@@ -604,6 +606,7 @@ fn run(job: Job) -> Outcome {
         Job::CodeHealth(work) => Outcome::CodeHealth(Box::new(work.run())),
         Job::Migrations(work) => Outcome::Migrations(Box::new(work.run())),
         Job::Documentation(work) => Outcome::Documentation(Box::new(work.run())),
+        Job::Accessibility(work) => Outcome::Accessibility(Box::new(work.run())),
         Job::StyleSheets(work) => Outcome::StyleSheets(Box::new(work.run())),
         Job::BuildReport(work) => Outcome::BuildReport(Box::new(work.run())),
         Job::GeneratedCode(work) => Outcome::GeneratedCode(Box::new(work.run())),

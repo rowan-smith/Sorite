@@ -3228,7 +3228,12 @@ impl Ide {
         } else {
             self.analysis_code_actions(id, &range)
         };
-        if let Some(actions) = own {
+        // Nobody else answers for a file without a language server.
+        let alone = || {
+            let served = self.documents.get(&id).is_some_and(|d| d.service.is_some());
+            (!served && !self.accessibility_actions(id, &range).is_empty()).then(Vec::new)
+        };
+        if let Some(actions) = own.or_else(alone) {
             let key = ServiceKey {
                 root: PathBuf::new(),
                 server_id: "Sorite".into(),
@@ -3518,6 +3523,12 @@ impl Ide {
     ) {
         self.semantic.touched = true;
         actions.retain(|a| self.scope_admits(&key, scope, a));
+        if scope == ActionScope::All
+            && let Some(doc) = self.documents.get(&id)
+        {
+            let range = doc.selection.range();
+            actions.extend(self.accessibility_actions(id, &range));
+        }
         if scope == ActionScope::SafeFixes {
             self.propose_safe_fixes(&key, actions, events);
             return;
@@ -3689,12 +3700,17 @@ impl Ide {
                 ))));
             }
             Ok(mut proposal) => {
-                if key.root.as_os_str().is_empty() && key.server_id == "Sorite" {
+                let ours = action.kind.as_ref().map(|k| k.as_str())
+                    == Some(crate::accessibility::FIX_KIND);
+                if ours || key.root.as_os_str().is_empty() && key.server_id == "Sorite" {
                     // The core's own fixes for structured files do not
                     // depend on a project's configuration.
                     proposal.kind = crate::transaction::ChangeKind::General;
                 }
                 proposal.explanation = match &action.kind {
+                    Some(kind) if kind.as_str() == crate::accessibility::FIX_KIND => {
+                        "From Sorite Accessibility Lens".into()
+                    }
                     Some(kind) => format!("Code action ({}) from {}", kind.as_str(), key.server_id),
                     None => format!("Code action from {}", key.server_id),
                 };
@@ -3815,6 +3831,7 @@ impl Ide {
         for (key, uri, version, diagnostics) in again {
             self.apply_diagnostics(&key, &uri, version, diagnostics);
         }
+        self.accessibility_settings_changed();
     }
 
     /// The diagnostics of `path` that `hazards` name (P4-027): an open

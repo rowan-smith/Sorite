@@ -126,7 +126,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)
-- 046: Sorite Accessibility Lens, `sorite.accessibility-lens` (`046-accessibility-lens.md`; P2; depends: P4E-001; P4-016/021/023; optional P4E-027/031/045; existing test/preview services)
 - 047: Sorite Game Development Tools, `sorite.game-development` (`047-game-development.md`; P2; depends: P4E-001; P4-007–009/023/026/037; P4E-039; optional P4E-037/038; existing toolchain/run services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 052: Sorite Rainbow CSV, `sorite.rainbow-csv` (`052-rainbow-csv.md`; P2; depends: P4E-001; P4-023; ADR 0073; P4E-007 CSV parsing contract)

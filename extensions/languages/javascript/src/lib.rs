@@ -22,6 +22,7 @@ pub mod frameworks;
 pub mod generated;
 mod inspections;
 pub mod literals;
+mod markup;
 mod model;
 mod packages;
 mod predict;

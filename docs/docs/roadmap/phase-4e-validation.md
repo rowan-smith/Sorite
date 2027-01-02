@@ -3027,7 +3027,7 @@ It helped: it showed that the Markdown reader already finds broken links and mis
 
 | Run | On | Result |
 |---|---|---|
-| [53302638962](https://github.com/rowan-smith/Sorite/actions/runs/53302638962), push | `6e442cdc` | one window test failed on Linux. The preview host on macOS was still running when this was written and is **not verified** |
+| [53302638962](https://github.com/rowan-smith/Sorite/actions/runs/53302638962), push | `6e442cdc` | one window test failed on Linux. Everything else passed, the preview host on macOS too |
 
 **The failure** was in the window test of the Hex Editor, `a_file_is_looked_through_as_bytes`. It went to the end of a file and looked for the last byte after two frames. That part of the file is read on a worker, and until it is there the window shows the offset without a value, as it should. So it is a race in the test and no fault of the editor. The test now waits until the byte is there. No limit and no assertion changed.
 
@@ -3154,6 +3154,10 @@ Linux virtual machine with four cores, unoptimised build, the real project above
 
 Memory and an optimised build were not measured.
 
+### CI {#p4e-031-ci}
+
+Run [53314271868](https://github.com/rowan-smith/Sorite/actions/runs/53314271868), push, on `a71e321d`, for this package and [P4E-015](#p4e-015). The Rust jobs of Linux, macOS and Windows, the window tests, the WebView, the preview host on Linux and the extension host on Linux and Windows passed. **Not verified**: the extension host on macOS, because GitHub gave it no machine ("The job was not acquired by Runner"). The preview hosts on Windows and macOS were still running when this was written.
+
 ### Sorite's own CLI {#p4e-031-cli}
 
 Session 88, on what there is to build on. 9 calls, none refused, 0.9 s, 8 KiB, no language server. Eight searches took 94 ms at the median and 224 ms at most, one outline 47 ms. Ready after 1.2 s with 4,004 files.
@@ -3248,3 +3252,92 @@ It helped: it led to the way in which Sorite Documentation reads a folder in one
 
 1. On or off by default? The package says on. Recommended: on. It reads only when asked.
 2. Is Tailwind CSS 4 with its `@theme` enough at first? Recommended: yes. Reading a `tailwind.config.js` means running code of the project, and would be a decision of its own.
+
+## P4E-046: Sorite Accessibility Lens {#p4e-046}
+
+2027-01-02. New bundled extension `sorite.accessibility-lens`, off until switched on. Built for the source of HTML, Vue, Svelte and JSX. The optional audit of a running page is not built and waits for the owner.
+
+### In short {#p4e-046-summary}
+
+- **The editor says what is wrong while a file is written**: missing names, labels and texts, wrong ARIA, hidden places that the keyboard still reaches, weak contrast. 26 rules. [Guide](../guides/accessibility-lens.md).
+- **A whole folder is looked at when asked**, and compared with the last look: what is new, and what is gone. The result opens as a text with the version of the rules.
+- **Fixes and permissions are reviewed changes.** A finding may stay when a comment at the element says why. Without a reason the comment does not count.
+- **What is not known is not said.** An expression, a component or a template can give anything, and then there is no finding, or one that says to have a look. There is no score, and nothing is certified.
+- No dependency was added, and no tool is run. The rules are written here, after the rules that the W3C publishes.
+
+### What was asked and what shows it {#p4e-046-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Names, labels, alternative texts, headings, roles and attributes, keyboard | 11 tests of `ide-languages`, the cases of the W3C below |
+| Contrast only when both colours are known | `ide-languages` |
+| HTML and templates, Vue, Svelte, React | `ide-languages`, 4 tests of the JavaScript module |
+| Problems, marks in the editor, severity and hiding by settings | core suite (`accessibility.rs`), window test |
+| Sure findings apart from those to look at | core and workbench suites |
+| Reviewed fixes; a reason to let something stay | core suite, window test |
+| Two looks compared; a text with the version of the rules | core suite |
+| Each rule is explained, with its criterion and a link | a test that the guide has every rule |
+| Off means gone | core suite and window test |
+
+**The examples of the W3C.** The rules were tried with the 432 pages that the W3C publishes for the 28 of its rules that fit, as data and not as a part of Sorite. They are the only check here that was not written by who wrote the rules.
+
+| Of the 432 pages | Number |
+|---|---|
+| With a fault, and Sorite is sure of it | 130 |
+| With a fault, and Sorite asks to have a look | 7 |
+| With a fault, and nothing is said | 14 |
+| Without a fault, and nothing is said | 276 |
+| Without a fault, and Sorite asks to have a look | 5 |
+| Without a fault, and Sorite is sure of one | 0 |
+
+- **What is missed**: 6 pages whose colours are in a style sheet or a script, 4 with an area that only scrolls by the mouse, a frame that is taken out of the order of the keyboard, a video without captions, a label that is hidden by a style sheet or given by a script.
+- **The zero is no proof.** The first run missed 23 and had 4 false alarms. The rules were then corrected with the same pages, so the pages no longer are an independent check of them.
+
+**Published projects**, read and not run:
+
+| Project | Files | Found | Time |
+|---|---|---|---|
+| sveltestrap 7.2.0 | 256 Svelte | 4 clicks without the keyboard, to look at | 0.15 s |
+| create-next-app 16.5.3 | JSX | nothing | 0.4 s |
+| element-plus 2.14.10 | compiled JavaScript | nothing | 2.3 s, before files without elements were passed over |
+| flowbite-svelte 1.33.1 | 183 Svelte | nothing | 0.1 s |
+| govuk-frontend 6.6.0 | 293 HTML | nothing | 0.25 s |
+| html5-boilerplate 9.0.1 | HTML | no language, no title: both true, it is a page to be filled | below 0.1 s |
+| primevue 5.0.7 | 416 Vue | nothing | 1.0 s |
+| element-ui 2.15.14 | 102 Vue | 14 buttons and 3 fields without a name, 2 missing states, 45 clicks without the keyboard | 0.5 s |
+| gentelella 4.2.2 | 118 HTML | 6 weak contrasts, 4 headings out of order | 0.5 s |
+| startbootstrap-sb-admin-2 4.1.4 | 14 HTML | 58 buttons, 26 links and 11 images without a text, 57 ids that do not exist, 9 headings, 2 ids twice | 0.1 s |
+
+- The times are of a build without optimisation, for the whole folder on a worker.
+- **Two kinds of false alarm came out here and not in the cases of the W3C.** Closed dialogs of Bootstrap (`aria-hidden` and a class that takes them out of sight) gave 65 sure findings in the last two projects. And the outermost element of a Vue component can get its name where the component is used. The first is not reported any more, the second only asks to have a look. Both have a test.
+- Samples of each kind were read by hand, not all findings.
+
+### Costs {#p4e-046-costs}
+
+- **Off**: the manifest and nothing else. No thread, no window, no reading of files, as for the other extensions.
+- **On**: an open file is looked at after a pause, one file at a time, on the workers that are there.
+- **A whole folder** only when asked, on a worker, and it can be stopped. The thread of the window was kept for 16 ms at most in the projects above, which is to take the result over.
+- No process, index or cache was added. The reader of JSX is the parser that the JavaScript module has.
+- Memory was not measured for this package alone.
+
+### Sorite's own CLI {#p4e-046-cli}
+
+Session 90, for the next package, on what there is for tests that Cucumber runs. 12 calls, none refused, 2.8 s, 6 KiB, no language server. Eleven searches took 236 ms at the median and 673 ms at most, one outline 81 ms, while a full check ran beside it. Ready after 1.9 s with 4,055 files.
+
+It helped: nothing in Sorite knows Gherkin, tests are found by the task providers of the languages, and **four modules each read JUnit reports with code of their own** (C++, Java, JavaScript, Python, the last one twice). Cucumber writes such reports too, so a fifth reader would be wrong. It did not help that a search for a name which is only guessed finds nothing and does not say what is close: six of eleven searches were empty.
+
+### Left {#p4e-046-left}
+
+- **An audit of a running page.** Optional in the package. It needs the approved preview, and a tool for the page or rules of its own.
+- Contrast with the colours of style sheets. Which rule wins is decided by the page.
+- Templates of Angular, Razor, Astro and Blazor. They can use the same contract when their packages are built.
+- What a component of the project shows. React Explorer knows some of it, but the two do not ask each other.
+- Markdown and its images.
+- Nothing was tried with a screen reader by a person. This stays with the checks by hand of FINAL-000.
+
+### Questions for the owner {#p4e-046-owner}
+
+1. On or off by default? The package says on. Recommended: on. It says nothing about files without elements.
+2. Are rules that are written for Sorite, after those of the W3C, right? Recommended: yes. Nothing of axe-core (MPL-2.0) or another tool is included, so there is no licence to decide.
+3. Are HTML, Vue, Svelte and JSX enough at first? Recommended: yes.
+4. Shall an audit of a running page be planned? Recommended: later and as a package of its own, when the previews of ADR 0128 are decided.

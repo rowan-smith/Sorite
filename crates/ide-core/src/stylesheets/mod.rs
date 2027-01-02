@@ -164,14 +164,14 @@ pub(crate) struct Done {
     found: Found,
 }
 
-fn stopped(stop: &AtomicBool) -> Result<(), String> {
+pub(crate) fn stopped(stop: &AtomicBool) -> Result<(), String> {
     match stop.load(Ordering::Relaxed) {
         true => Err("Stopped.".into()),
         false => Ok(()),
     }
 }
 
-fn ending(path: &Path) -> String {
+pub(crate) fn ending(path: &Path) -> String {
     let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     ending.to_ascii_lowercase()
 }
@@ -197,7 +197,7 @@ impl Work {
 /// Where the lines of a text begin, and how far its bytes are ahead of its
 /// UTF-16 units. A sheet that was made small is one line, so a place in it
 /// must not be found by counting from the line's begin.
-struct Lines {
+pub(crate) struct Lines {
     begins: Vec<usize>,
     /// After each character that is not ASCII: the byte, and how many bytes
     /// more than units there are up to it.
@@ -205,7 +205,7 @@ struct Lines {
 }
 
 impl Lines {
-    fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let after = text.match_indices('\n').map(|(n, _)| n + 1);
         let mut more = 0;
         let wide = text.char_indices().filter(|(_, c)| !c.is_ascii());
@@ -217,6 +217,16 @@ impl Lines {
             ahead: ahead.collect(),
             begins: std::iter::once(0).chain(after).collect(),
         }
+    }
+
+    /// Line and UTF-16 character of a byte.
+    pub(crate) fn place(&self, byte: usize) -> (u32, u32) {
+        let line = self.begins.partition_point(|b| *b <= byte) - 1;
+        let character = self.units(byte) - self.units(self.begins[line]);
+        (
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(character).unwrap_or(u32::MAX),
+        )
     }
 
     /// UTF-16 units up to a byte.
@@ -233,12 +243,7 @@ fn spot(texts: &Texts, file: usize, at: &Range<usize>) -> (u32, u32) {
     let Some((_, lines)) = &texts[file] else {
         return (0, 0);
     };
-    let line = lines.begins.partition_point(|b| *b <= at.start) - 1;
-    let character = lines.units(at.start) - lines.units(lines.begins[line]);
-    (
-        u32::try_from(line).unwrap_or(u32::MAX),
-        u32::try_from(character).unwrap_or(u32::MAX),
-    )
+    lines.place(at.start)
 }
 
 fn moved(sheet: &mut Sheet, by: usize) {

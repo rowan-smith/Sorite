@@ -43,6 +43,7 @@ module.exports = {
         'guides/entity-framework',
         'guides/react',
         'guides/css-explorer',
+        'guides/accessibility-lens',
         'guides/crash-lab',
         'guides/hex-editor',
         'guides/version-control',

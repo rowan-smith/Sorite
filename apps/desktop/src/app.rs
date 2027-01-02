@@ -62,6 +62,8 @@ fn compare_summary(disk: &str, mine: &str) -> String {
 enum Dialog {
     /// Accept snapshots, or delete new values: the files that change.
     Snapshots(Box<ide_core::snapshots::Change>),
+    /// Let an accessibility finding stay, with a reason.
+    AllowAccessibility(accessibility_ui::Allowing),
     /// Another name for a variable of the style sheets.
     RenameStyle {
         name: String,
@@ -544,6 +546,7 @@ pub struct SoriteApp {
     pub(crate) hex: hex_ui::HexTabs,
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
     /// The Style Sheets window (P4E-045).
+    pub(crate) accessibility: ide_workbench::model::accessibility::AccessibilityModel,
     pub(crate) style_sheets: ide_workbench::model::style_sheets::StylesModel,
     pub(crate) component_tree: ide_workbench::model::component_tree::ComponentsModel,
     /// The Test Lab window (P4E-014).
@@ -767,6 +770,7 @@ impl SoriteApp {
             hex: Default::default(),
             injection: Default::default(),
             component_tree: Default::default(),
+            accessibility: Default::default(),
             style_sheets: Default::default(),
             test_lab: Default::default(),
             data_tools: Default::default(),
@@ -1626,6 +1630,7 @@ impl SoriteApp {
             || self.run_injection_command(id)
             || self.run_components_command(id)
             || self.run_style_sheets_command(id)
+            || self.run_accessibility_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_memory_layout_command(id)
             || self.run_crash_lab_command(id, ctx)
@@ -2352,6 +2357,7 @@ impl SoriteApp {
         self.follow_injection();
         self.follow_components();
         self.follow_style_sheets();
+        self.follow_accessibility();
         self.rest_architecture();
         self.rest_bytes();
         self.rest_data_tools();
@@ -3909,6 +3915,9 @@ impl SoriteApp {
             }
             Dialog::NewScratch { keep, picker } => {
                 next = self.new_scratch_dialog(ctx, modal, keep, picker);
+            }
+            Dialog::AllowAccessibility(allowing) => {
+                next = self.allow_accessibility_dialog(ctx, modal, allowing);
             }
             Dialog::RenameStyle {
                 name,
@@ -5593,6 +5602,8 @@ mod tests {
     }
 }
 
+#[path = "accessibility_ui.rs"]
+mod accessibility_ui;
 #[cfg(feature = "dev-agent-bridge")]
 #[path = "agent_bridge.rs"]
 pub(crate) mod agent_bridge;
