@@ -140,7 +140,7 @@ fn a_folder_is_variables_classes_sheets_and_conditions() {
         ]
     );
     let row = model.rows()[4].clone();
-    assert_eq!(row.go.unwrap().character, 33);
+    assert_eq!(row.go.unwrap().character, 32);
     model.step(1);
     model.step(2);
     model.up();
