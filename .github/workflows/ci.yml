@@ -194,9 +194,9 @@ jobs:
     name: Rust (${{ matrix.name }})
     needs: plan
     if: needs.plan.outputs.rust == 'true'
-    # One leg, or also "Linux, window" for a branch push that tests the core
-    # and the window (linux_parts in tools/ci/selection.py). What is not about the tests of
-    # one of them runs in the first.
+    # One leg, or also "Linux, window" when both the core and the window are
+    # tested (linux_parts in tools/ci/selection.py). What needs the app runs
+    # in the second, and the rest in the first.
     strategy:
       fail-fast: false
       matrix:
@@ -276,25 +276,25 @@ jobs:
           find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -size +10M -delete
           df -h /
       - name: The window of the WSL experiment (P4-039A, in no product build)
-        if: ${{ !cancelled() && needs.plan.outputs.tier == 'extended' && contains(format(' {0} ', env.PACKAGES), ' sorite-workspace-host ') }}
+        if: ${{ !cancelled() && matrix.part != 'core' && needs.plan.outputs.tier == 'extended' && contains(format(' {0} ', env.PACKAGES), ' sorite-workspace-host ') }}
         run: |
           cargo clippy --locked -p sorite-desktop --features remote-experiment --all-targets -- -D warnings
           cargo test --locked -p sorite-desktop --features remote-experiment --bin sorite elsewhere
       # The runner of extended 52447463161 was lost here with a full disk,
       # after every test had passed. The test programs were run already.
       - name: Make room for the window checks
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: |
           df -h /
           find target/debug/deps -maxdepth 1 -type f ! -name '*.*' -size +10M -delete
           df -h /
       - name: Install runtime libraries for a headless launch
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
       - name: Smoke test - launch the desktop app
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: |
           cargo build -p sorite-desktop --locked
           # Software rendering (Mesa llvmpipe): the automatic choice (glow),
@@ -303,32 +303,32 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --perf-startup README.md
           timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --renderer wgpu --perf-startup README.md
       - name: Accessibility tree the screen readers read (AT-SPI, NF-005)
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
           dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/sorite
       - name: Keyboard, input method and clipboard in a real window (X11, NF-006)
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils xclip
           xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/sorite
       - name: Measurement kit self-test (NF-009)
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: python3 tools/native-frontend/kit.py selftest
       - name: Owner-run results tool self-test (NF-027)
-        if: needs.plan.outputs.desktop_smoke == 'true'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true'
         run: python3 tools/native-frontend/owner_results.py selftest
       - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
         # Figures from a CI runner: never a hardware result, never a gate.
         # The step fails only if the kit cannot run or writes a result
         # file without its conditions.
-        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/kit.py run \
             --native target/debug/sorite --only self,workloads --workloads open50,split,multiselect,idle \
             --runs 1 --out "$RUNNER_TEMP/kit-linux.json"
       - uses: actions/upload-artifact@v4
-        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        if: matrix.part != 'core' && needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
         with:
           name: native-kit-linux
           path: ${{ runner.temp }}/kit-linux.json
@@ -343,12 +343,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows in two parts: together they reached the job's limit after
-        # every test had passed (runs 52415963596, 52432150348 and
-        # 52461041497). macOS machines are few, so it stays one job.
+        # Windows in three parts: together they reached the job's limit
+        # after every test had passed (runs 52415963596, 52432150348 and
+        # 52461041497), and the two that build did so again when there was
+        # more to build (53266904607). A job that is stopped stores no cache,
+        # so the next one is no faster. macOS machines are few, so it stays
+        # one job.
         include: >-
           ${{ fromJSON(needs.plan.outputs.other_os == 'true'
-          && '[{"name":"macos-latest","os":"macos-latest","part":"all"},{"name":"windows-latest, checks","os":"windows-latest","part":"checks"},{"name":"windows-latest","os":"windows-latest","part":"tests"}]'
+          && '[{"name":"macos-latest","os":"macos-latest","part":"all"},{"name":"windows-latest, checks","os":"windows-latest","part":"checks"},{"name":"windows-latest","os":"windows-latest","part":"core"},{"name":"windows-latest, window","os":"windows-latest","part":"window"}]'
           || '[{"name":"macos-latest","os":"macos-latest","part":"all"},{"name":"windows-latest, checks","os":"windows-latest","part":"checks"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -369,9 +372,9 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.part == 'checks' && 'checks' || '' }}
+          key: ${{ contains(fromJSON('["checks","window"]'), matrix.part) && matrix.part || '' }}
       - name: Clippy (affected packages, all targets, this platform)
-        if: matrix.part != 'tests'
+        if: contains(fromJSON('["all","checks"]'), matrix.part)
         run: |
           [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
           args=()
@@ -382,22 +385,22 @@ jobs:
         run: python tools/ci/unsafe_lint_cases.py
       - name: Build workspace and tests
         if: matrix.part != 'checks' && needs.plan.outputs.other_os == 'true'
-        run: cargo build --workspace --all-targets --locked
+        run: '"$(command -v python3 || command -v python)" tools/ci/selection.py build-workspace --part "${{ matrix.part }}"'
       # Full suites on these platforms run in the extended tier until they
       # have a passing history; ready PRs build only.
       - name: Test
         if: matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true'
-        run: '"$(command -v python3 || command -v python)" tools/ci/selection.py test-workspace'
+        run: '"$(command -v python3 || command -v python)" tools/ci/selection.py test-workspace --part "${{ matrix.part }}"'
       - name: Agentic debugging in a product build (Windows on, macOS refused)
         # Run on its own: in the workspace run Cargo unifies features.
         # Reports even when the suite above failed.
-        if: ${{ !cancelled() && matrix.part != 'tests' && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","checks"]'), matrix.part) && needs.plan.outputs.other_os_tests == 'true' }}
         run: python tools/ci/agent_product.py
       - name: Launch the desktop app and draw a first frame (NF-004)
         # The runner's own display, the automatic renderer (wgpu: Direct3D
         # 12 or Metal). The log line says what was chosen and why.
         # Only after "Build workspace and tests" built the app.
-        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","window"]'), matrix.part) && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         env:
           RUST_LOG: sorite=info
@@ -407,7 +410,7 @@ jobs:
             target/debug/sorite --perf-startup README.md
       - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
         # Only after "Build workspace and tests" built the app.
-        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","window"]'), matrix.part) && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"
@@ -424,14 +427,14 @@ jobs:
           fi
           exit "$status"
       - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
-        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","window"]'), matrix.part) && needs.plan.outputs.other_os_tests == 'true' }}
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"
           exe=target/debug/sorite; [ "$RUNNER_OS" = Windows ] && exe=target/debug/sorite.exe
           "$py" tools/native-frontend/kit.py run --native "$exe" --only self --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.os }}.json"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","window"]'), matrix.part) && needs.plan.outputs.other_os_tests == 'true' }}
         with:
           name: native-kit-${{ matrix.os }}
           path: ${{ runner.temp }}/kit-${{ matrix.os }}.json
@@ -440,7 +443,7 @@ jobs:
       # Advisory figures for the validation ledger (Phase 3 030): what one
       # process-metrics sample costs here. Never a gate.
       - name: Process metric costs (advisory, printed)
-        if: ${{ !cancelled() && matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","core"]'), matrix.part) && needs.plan.outputs.other_os_tests == 'true' }}
         shell: bash
         run: |
           # Tests run in parallel, so a figure can follow another test's

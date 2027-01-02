@@ -405,13 +405,15 @@ def plan(
 # branch push that tests these and the core does so in two jobs: in one, it
 # reached the 45 minutes of the job while its programs were still compiled,
 # so nothing was cached either and the next push was no faster (push
-# 53234695013 and 53250678014).
+# 53234695013 and 53250678014). The extended tier did the same later
+# (53266904607), and the tests on Windows with its 60 minutes, so every tier
+# and Windows divide them too.
 WINDOW = frozenset({"ide-editor-view", "ide-workbench", "sorite-desktop", "sorite-workspace-host", "sorite-perf"})
 
 
 def linux_parts(tier: str, selected: list[str]) -> list[dict]:
     """The legs of the Linux job: their names and which packages they test."""
-    if tier == "fast" and "ide-core" in selected and WINDOW & set(selected):
+    if "ide-core" in selected and WINDOW & set(selected):
         return [{"name": "Linux", "part": "core"}, {"name": "Linux, window", "part": "window"}]
     return [{"name": "Linux", "part": "all"}]
 
@@ -444,7 +446,7 @@ def required_jobs(flags: dict) -> list[str]:
     if flags["other_os"] or flags["platform_lint"]:
         jobs += ["Rust (macos-latest)", "Rust (windows-latest, checks)"]
     if flags["other_os"]:
-        jobs.append("Rust (windows-latest)")
+        jobs += ["Rust (windows-latest)", "Rust (windows-latest, window)"]
     if flags["real_toolchains"]:
         jobs += [f"Real toolchains ({leg})" for leg in REAL_TOOLCHAIN_SLICES]
         jobs += [f".NET SDK {sdk} (opt-in tests)" for sdk in DOTNET_SDKS]
@@ -566,14 +568,24 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
     return commands
 
 
-def workspace_commands() -> list[list[str]]:
+def workspace_flags(part: str) -> list[str]:
+    """What a job of Windows or macOS builds and tests: everything, or one of
+    the two halves that Windows is divided into."""
+    if part == "all":
+        return ["--workspace"]
+    flag, first = ("-p", []) if part == "window" else ("--exclude", ["--workspace"])
+    return [*first, *(arg for name in sorted(WINDOW) for arg in (flag, name))]
+
+
+def workspace_commands(part: str = "all") -> list[list[str]]:
     """Every test of the workspace, as Windows and macOS run them, and after
     them the tests that run on their own. They were only apart on Linux at
     first: extended 53250731306 ran one beside the others on Windows."""
-    everything = ["cargo", "test", "--workspace", "--locked"]
-    tests = [(binary, test) for binary, tests in ALONE.values() for test in tests]
+    everything = ["cargo", "test", *workspace_flags(part), "--locked"]
+    alone = [own for name, own in ALONE.items() if part == "all" or (name in WINDOW) == (part == "window")]
+    tests = [(binary, test) for binary, tests in alone for test in tests]
     rest = [arg for _, test in tests for arg in ("--skip", test)]
-    return [[*everything, "--no-fail-fast", "--", *rest],
+    return [[*everything, "--no-fail-fast", *(["--", *rest] if rest else [])],
             *([*everything, "--bin", binary, "--", "--exact", test] for binary, test in tests)]
 
 
@@ -635,13 +647,19 @@ def main(argv: list[str]) -> int:
     t.add_argument("--packages", required=True)
     t.add_argument("--part", choices=("all", "core", "window"), default="all")
     t.add_argument("--dry-run", action="store_true")
-    sub.add_parser("test-workspace")
+    for name in ("build-workspace", "test-workspace"):
+        w = sub.add_parser(name)
+        w.add_argument("--part", choices=("all", "core", "window"), default="all")
     sub.add_parser("check-tiers")
     args = parser.parse_args(argv)
     try:
+        if args.command == "build-workspace":
+            cmd = ["cargo", "build", *workspace_flags(args.part), "--all-targets", "--locked"]
+            print("+ " + " ".join(cmd), flush=True)
+            return subprocess.run(cmd, cwd=ROOT, check=False).returncode
         if args.command == "test-workspace":
             code = 0
-            for cmd in workspace_commands():
+            for cmd in workspace_commands(args.part):
                 print("+ " + " ".join(cmd), flush=True)
                 # All of them, as `--no-fail-fast` says.
                 code = subprocess.run(cmd, cwd=ROOT, check=False).returncode or code

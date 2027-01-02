@@ -455,14 +455,15 @@ class Tiers(unittest.TestCase):
         self.assertEqual(cmds[0][5:8], ["--bins", "--examples", "--"])
         self.assertFalse(any("--doc" in c for c in cmds))
 
-    def test_a_push_that_tests_core_and_window_does_so_in_two_jobs(self):
+    def test_core_and_window_are_tested_in_two_jobs(self):
         every = sorted(WS)
-        parts = ci.linux_parts("fast", every)
-        self.assertEqual([p["part"] for p in parts], ["core", "window"])
+        for tier in ("fast", "main", "deep", "extended"):
+            parts = ci.linux_parts(tier, every)
+            self.assertEqual([p["part"] for p in parts], ["core", "window"])
         tested = [name for p in parts for name in ci.part_of(p["part"], every)]
         self.assertEqual(sorted(tested), every, "each package is tested in one of them")
         self.assertTrue(ci.WINDOW <= set(WS), "a package is called otherwise")
-        for tier, selected in (("extended", every), ("fast", ["ide-core"]), ("fast", ["sorite-desktop"])):
+        for tier, selected in (("extended", ["ide-core"]), ("fast", ["ide-core"]), ("fast", ["sorite-desktop"])):
             self.assertEqual(ci.linux_parts(tier, selected), [{"name": "Linux", "part": "all"}])
         self.assertEqual(ci.part_of("all", every), every)
         p = plan("push", ["Cargo.toml"], ref="refs/heads/x")
@@ -477,6 +478,19 @@ class Tiers(unittest.TestCase):
         text = (ci.ROOT / ".github/workflows/ci.yml").read_text("utf-8")
         self.assertIn("selection.py test-workspace", text)
         self.assertNotIn("run: cargo test --workspace", text)
+
+    def test_the_two_halves_of_windows_are_the_whole_workspace(self):
+        core, window = ci.workspace_flags("core"), ci.workspace_flags("window")
+        left_out = {a for i, a in enumerate(core) if core[i - 1] == "--exclude"}
+        named = {a for i, a in enumerate(window) if window[i - 1] == "-p"}
+        self.assertEqual((core[0], left_out, named), ("--workspace", ci.WINDOW, ci.WINDOW))
+        halves = [c for part in ("core", "window") for c in ci.workspace_commands(part)]
+        alone = [test for _, tests in ci.ALONE.values() for test in tests]
+        self.assertEqual([c[-1] for c in halves if "--exact" in c], alone)
+        self.assertEqual([a for c in halves for i, a in enumerate(c) if c[i - 1] == "--skip"], alone)
+        text = (ci.ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+        for part in ("all", "checks", "core", "window"):
+            self.assertIn(f'"part":"{part}"', text)
 
     def test_a_real_build_in_a_window_runs_alone_and_is_never_lost(self):
         for name, (binary, tests) in ci.ALONE.items():
