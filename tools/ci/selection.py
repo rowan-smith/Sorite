@@ -482,6 +482,26 @@ def changed_files(base: str, head: str) -> list[str] | None:
 # --- test commands -----------------------------------------------------------
 
 
+# Tests that start a real build and wait for it in a window. Beside the other
+# window tests the build gets too little of a small machine (Windows: still
+# compiling after 15 s, in runs 53209757512 and 53234740764). They run right
+# after those, alone, with the same limits.
+ALONE = {"sorite-desktop": ("sorite", ["app::ui_tests::an_agents_build_is_approved_from_the_agents_window"])}
+
+
+def _apart(cmd: list[str], selected: list[str]) -> list[list[str]]:
+    """`cmd`, and after it the tests of `selected` that run on their own."""
+    if "--bins" not in cmd:
+        return [cmd]
+    alone = [ALONE[name] for name in selected if name in ALONE]
+    if not alone:
+        return [cmd]
+    rest = [arg for _, tests in alone for t in tests for arg in ("--skip", t)]
+    packages = cmd[: max(i for i, arg in enumerate(cmd) if arg == "-p") + 2]
+    own = [[*packages, "--bin", binary, "--", "--exact", *tests] for binary, tests in alone]
+    return [[*cmd, "--", *rest], *own]
+
+
 def test_commands(tier: str, selected: list[str], packages: dict | None = None) -> list[list[str]]:
     """The exact cargo commands for a tier and package selection."""
     packages = packages if packages is not None else load_workspace()
@@ -500,7 +520,7 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
                 cmd.remove("--lib")
             for target in tiers[name]["fast"]:
                 cmd += ["--test", target]
-            commands.append(cmd)
+            commands += _apart(cmd, [name])
         return commands
     # What one `cargo test` would do, in parts: linked all at once, the test
     # programs filled the disk (extended 53234740764). The packages stay the
@@ -513,7 +533,7 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
     commands = []
     for part in filter(None, parts):
         chosen = part if part[0].startswith("--") else [a for t in part for a in ("--test", t)]
-        commands.append(["cargo", "test", "--locked", *flags, *chosen])
+        commands += _apart(["cargo", "test", "--locked", *flags, *chosen], selected)
     if tier == "extended":
         # Repeat timing-sensitive suites to surface intermittent failures.
         for name in selected:

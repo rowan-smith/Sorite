@@ -103,6 +103,8 @@ A manual run can pick `fast`, `deep` or `extended`. It always covers every packa
 
 The deep and extended tiers build and run the test programs in parts: unit tests and programs, then each half of the integration tests, then the examples in the documentation. Linked all at once, they filled the disk of a Linux runner. The packages are the same in each part, so nothing is compiled twice.
 
+One window test starts a real build and waits for it. It runs by itself, right after the other window tests (`ALONE` in `tools/ci/selection.py`), with the same limits. Beside about 360 other tests it got too little of a Windows runner.
+
 The opt-in tests against real tools run as eleven independent legs of **Real toolchains**, one per area: `fuzz`, `core`, `python`, `java`, `javascript`, `cpp`, `tests-coverage`, `dependencies-packages`, `profiling`, `debug-acceptance` and `webview-acceptance`. Each leg installs only the tools its tests use, keeps its own Rust cache, frees unused runner disk first and reports the disk at the end. The legs share one Rust cache, which the `core` leg saves; `fuzz` has its own (see [CI time](#ci-time)). Every leg is a required job of **CI result** (`REAL_TOOLCHAIN_SLICES` in `tools/ci/selection.py`), so a missing leg fails the run.
 
 :::note Runner shutdowns are infrastructure failures

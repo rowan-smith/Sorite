@@ -451,8 +451,27 @@ class Tiers(unittest.TestCase):
 
     def test_deep_runs_programs_without_a_library(self):
         cmds = ci.test_commands("deep", ["sorite-desktop"], WS)
-        self.assertEqual(cmds[0][5:], ["--bins", "--examples"])
+        self.assertEqual(cmds[0][5:8], ["--bins", "--examples", "--"])
         self.assertFalse(any("--doc" in c for c in cmds))
+
+    def test_a_real_build_in_a_window_runs_alone_and_is_never_lost(self):
+        for name, (binary, tests) in ci.ALONE.items():
+            for tier, count in (("fast", 1), ("deep", 1), ("extended", 1)):
+                cmds = ci.test_commands(tier, [name, "ide-core"], WS)
+                for test in tests:
+                    runs = [c for c in cmds if c[-len(tests) - 1 :] == ["--exact", *tests]]
+                    self.assertEqual(len(runs), count, tier)
+                    self.assertEqual(runs[0][runs[0].index("--bin") + 1], binary)
+                    rest = [c for c in cmds if "--bins" in c and name in c]
+                    self.assertTrue(all(c[c.index("--skip") + 1] == test for c in rest))
+                    packages = [a for a in rest[0][: rest[0].index("--bins")] if a != "--lib"]
+                    self.assertEqual(packages, runs[0][: runs[0].index("--bin")])
+            # A test that is renamed would run nowhere, and nothing would say so.
+            source = "".join(p.read_text("utf-8") for p in (ci.ROOT / "apps/desktop/src").glob("ui_tests.rs"))
+            for test in tests:
+                self.assertIn(f"fn {test.rsplit('::', 1)[1]}()", source)
+        without = ci.test_commands("deep", ["ide-core"], WS)
+        self.assertFalse(any("--skip" in c for c in without))
 
     def test_extended_repeats_timing_sensitive_suites(self):
         cmds = ci.test_commands("extended", ["ide-languages"], WS)
