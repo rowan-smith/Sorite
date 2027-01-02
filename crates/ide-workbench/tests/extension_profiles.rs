@@ -66,13 +66,17 @@ fn wait(ide: &mut Ide) {
     }
 }
 
+fn suggested(page: &ProfilesPage) -> Vec<&str> {
+    page.view.suggested.iter().map(|s| s.id.as_str()).collect()
+}
+
 #[test]
 fn a_ticked_suggestion_becomes_a_workspace_preference() {
     let mut r = rig(true);
     wait(&mut r.ide);
     assert_eq!(
         banner(&r.ide).as_deref(),
-        Some("SQL suits this workspace and is not on.")
+        Some("2 extensions suit this workspace and are not on.")
     );
     let mut pane = Pane::default();
     pane.refresh(&r.ide);
@@ -83,8 +87,8 @@ fn a_ticked_suggestion_becomes_a_workspace_preference() {
     assert_eq!(crumbs, ["Extensions", "Profiles"]);
 
     let page = &pane.profiles;
-    assert_eq!(page.view.suggested.len(), 1);
-    let sql = &page.view.suggested[0];
+    assert_eq!(suggested(page), ["sorite.dotnet.efcore", "sorite.sql"]);
+    let sql = &page.view.suggested[1];
     assert_eq!(sql.id, "sorite.sql");
     assert_eq!(sql.summary, "Off \u{00b7} Recommended");
     assert!(sql.reasons[0].starts_with("Entity Framework Core: "));
@@ -110,8 +114,13 @@ fn a_ticked_suggestion_becomes_a_workspace_preference() {
         pane.profiles.message,
         Some(("Turned on in this workspace: SQL.".into(), false))
     );
-    assert!(pane.profiles.view.suggested.is_empty() && pane.profiles.chosen.is_empty());
-    assert_eq!(pane.banner, None);
+    // The other one stays a suggestion and was not turned on with it.
+    assert_eq!(suggested(&pane.profiles), ["sorite.dotnet.efcore"]);
+    assert!(pane.profiles.chosen.is_empty());
+    assert_eq!(
+        pane.banner.as_deref(),
+        Some("Sorite EF Core suits this workspace and is not on.")
+    );
     let e = r.ide.extension_enablement("sorite.sql").unwrap();
     assert_eq!((e.workspace, e.global), (Some(true), Some(false)));
 }
@@ -125,12 +134,16 @@ fn put_away_suggestions_are_listed_and_come_back() {
     page.choose("sorite.sql", true);
     page.put_away(&mut r.ide, "sorite.sql", true);
     page.refresh(&r.ide);
-    assert!(page.view.suggested.is_empty() && page.chosen.is_empty());
+    assert_eq!(suggested(&page), ["sorite.dotnet.efcore"]);
+    assert!(page.chosen.is_empty());
     assert_eq!(page.view.put_away[0].id, "sorite.sql");
+    page.put_away(&mut r.ide, "sorite.dotnet.efcore", true);
+    page.refresh(&r.ide);
+    assert!(page.view.suggested.is_empty());
     assert_eq!(banner(&r.ide), None);
     page.show_again(&mut r.ide);
     page.refresh(&r.ide);
-    assert_eq!(page.view.suggested[0].id, "sorite.sql");
+    assert_eq!(suggested(&page), ["sorite.dotnet.efcore", "sorite.sql"]);
 }
 
 /// Without a folder the profiles are still there to read and import; an
