@@ -228,6 +228,20 @@ MySQL and SQLite plan formats, graphical plans and live plans from a connection 
 - **Bounds.** 2 million symbols, 4,096 sections, 256 MiB of names. A result that reached one says so. A reader that panics on a damaged file is a file that cannot be read.
 - **Disassembly** is a document of the inspector, by the key that `Sizes::disassembly` gives.
 
+## Memory layouts {#layouts}
+
+`sorite.memory-layout` (module `layout` of `ide-artifacts-native`, and `ide_core::memory_layout`) says how the types of a program lie in memory. It is off until it is switched on. [Guide](../guides/memory-layout.md).
+
+- **The compiler's own record.** Sizes, places and alignments are those in the DWARF debug information. What is not recorded is said to be unknown. Nothing is worked out from source, and nothing is compiled or run.
+- **In bits**, so that bit fields need no second form. Both ways to record them are read: `DW_AT_data_bit_offset`, and `DW_AT_bit_offset` of DWARF 2 and 3.
+- **Two steps.** `index` lists the types with their size and unused bits. `details` reads the fields of one again, by its place. So a list of many types stays small.
+- **Unused** is what no field covers. In an enum of Rust it is what no variant covers, and each variant has its own. It is unknown where a part has no fixed place, as with virtual base classes.
+- **Same types of many source files** are listed once. Two that share only the name are both listed.
+- **macOS.** The `.dSYM` beside a program is read when its build id is the same, and refused otherwise.
+- **Comparing** is by name, language, size, alignment and parts. The build before is gone when a new one is there, so the core keeps the fields of at most 256 types that a person looked at.
+- **Bounds.** 400,000 types, 128 MiB of names, 4,096 fields of a type, 4,000 lines of a type with what is inside it, 64 levels. It opens files by the rules of [Sizes](#sizes), and needs the same permission.
+- **Not read**: compressed sections, object files, split DWARF, `.pdb` files. Each has its own answer.
+
 ## Commands, progress and AI
 
 - `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection. The native workbench cancels the active tab's artifact when one is shown.

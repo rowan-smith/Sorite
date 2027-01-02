@@ -136,7 +136,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 055: Sorite Crash Lab, `sorite.crash-lab` (`055-crash-lab.md`; P1; depends: P4E-001; P4-012/026; P4E-012; existing debugger/artifact/toolchain services; AG gates unchanged)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 056: Sorite Memory Layout Explorer, `sorite.memory-layout` (`056-memory-layout.md`; P2; depends: P4E-001; P4-002/012/022/025/026; P4E-012 optional; AG-014 evidence)
 - 058: Sorite Hex Editor, `sorite.hex-editor` (`058-hex-editor.md`; P2; depends: P4E-001; P4-013/023; existing ide-artifacts; P4E-012; document and diff services) **The part that reads is done; see its state.**
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 060: Sorite Cucumber / Gherkin, `sorite.gherkin` (`060-gherkin.md`; P1; depends: P4E-001; P4-011/013/016/024; existing test runners; P4E-039 optional)

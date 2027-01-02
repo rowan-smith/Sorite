@@ -173,6 +173,8 @@ pub mod ignore_files;
 pub mod image_files;
 #[path = "json_schema.rs"]
 pub mod json_schema;
+#[path = "memory_layout.rs"]
+pub mod memory_layout;
 #[path = "regex_play.rs"]
 pub mod regex_play;
 #[path = "schedules.rs"]
@@ -322,6 +324,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/testing/snapshot-testing/extension.toml"),
     include_str!("../../../extensions/build-tools/build-detective/extension.toml"),
     include_str!("../../../extensions/code-quality/generated-code/extension.toml"),
+    include_str!("../../../extensions/debuggers/memory-layout/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -699,6 +702,8 @@ enum PendingJob {
     Regex,
     /// A file that Binary Explorer reads (P4E-012).
     Binary,
+    /// The types of a program, or the fields of one (P4E-056).
+    Layout,
     /// A build report that is read (P4E-054).
     BuildReport,
     /// Generated files that are looked for (P4E-057).
@@ -746,6 +751,7 @@ impl PendingJob {
             | PendingJob::Graph
             | PendingJob::Regex
             | PendingJob::Binary
+            | PendingJob::Layout
             | PendingJob::Snapshots
             | PendingJob::BuildReport
             | PendingJob::GeneratedCode
@@ -904,6 +910,8 @@ pub struct Ide {
     regex_play: regex_play::RegexPlay,
     /// Binary Explorer (P4E-012).
     binary_explorer: binary_explorer::Exploring,
+    /// Memory Layout (P4E-056).
+    memory_layout: memory_layout::Laying,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
     /// Generated Code Explorer (P4E-057).
@@ -1296,6 +1304,7 @@ impl Ide {
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
             binary_explorer: binary_explorer::Exploring::default(),
+            memory_layout: memory_layout::Laying::default(),
             hex_view: hex_view::HexView::default(),
             json_schemas: json_schema::JsonSchemas::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
@@ -1423,6 +1432,7 @@ impl Ide {
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.binary_explorer_sync();
+        ide.memory_layout_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
         ide.schedules_sync();
@@ -4174,6 +4184,10 @@ impl Ide {
                     self.finish_bytes(job, outcome);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::Layout, outcome) => {
+                    self.finish_layout(outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Binary, outcome) => {
                     self.finish_binary(outcome);
                     events.push(IdeEvent::Changed);
@@ -6444,6 +6458,7 @@ impl Ide {
     pub(crate) fn subsystems_permission_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
         self.recheck_binary();
+        self.recheck_layouts();
         self.recheck_bytes();
         self.recheck_build_reports();
     }
@@ -6453,6 +6468,7 @@ impl Ide {
         self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
         self.bookmarks_roots_changed();
         self.recheck_binary();
+        self.recheck_layouts();
         self.recheck_bytes();
         self.recheck_build_reports();
         self.recheck_generated_code();

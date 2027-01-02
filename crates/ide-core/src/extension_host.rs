@@ -134,6 +134,7 @@ impl Ide {
         self.data_tools_sync();
         self.regex_play_sync();
         self.binary_explorer_sync();
+        self.memory_layout_sync();
         self.snapshots_sync();
         self.build_detective_sync();
         self.generated_code_sync();

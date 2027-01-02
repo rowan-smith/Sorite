@@ -2034,6 +2034,84 @@ fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
     assert!(h.state().ide.binary().is_none());
 }
 
+/// P4E-056: the type at the caret is shown as its compiler laid it out, and
+/// as it was in the build before, and nothing stays when the extension is off.
+#[test]
+fn the_type_at_the_caret_is_shown_as_it_lies_in_memory() {
+    use ide_core::memory_layout::{AT_CARET, EXTENSION, VIEW};
+    let f = fixture();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let builds = dir.join("../../crates/ide-artifacts-native/tests/fixtures");
+    let app = f.root.join("app");
+    fs::copy(builds.join("layout-cpp-x86.so"), &app).unwrap();
+    let source = f.root.join("layout.cpp");
+    fs::write(&source, "int pay(shop::Tea *t);\n").unwrap();
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    h.state_mut().open_at(&source, None);
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    let caret = |h: &mut Harness<'static, SoriteApp>, at: usize| {
+        let to = ide_core::text::Selection::caret(at);
+        h.state_mut().ide.set_selection(doc, to);
+    };
+    let ctx = h.ctx.clone();
+    caret(&mut h, 15);
+    // No program is known yet: it is asked for, and the type is not forgotten.
+    h.state_mut().run_command(AT_CARET, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("A program or library with debug information, in an open folder:");
+    let input = app.display().to_string();
+    h.state_mut().dialog = Some(super::Dialog::ShowLayouts {
+        input,
+        compare: false,
+    });
+    frames(&mut h, 1);
+    h.get_by_label("Show").click();
+    wait_until(&mut h, "the type", |app| {
+        (app.ide.picked_layout()).is_some_and(|p| p.new.is_some())
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label("10 types, ELF for x86, 32-bit");
+    h.get_by_label("class, 24 bytes, alignment not recorded, 3 bytes unused");
+    h.get_by_label_contains("Map of 24 bytes: ");
+    h.get_by_label("price, at 12, 8 bytes, double");
+
+    // Built again, for another system: both are shown.
+    fs::copy(builds.join("layout-cpp-x64.so"), &app).unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    while h.query_by_label("Read Again and Compare").is_none() {
+        assert!(Instant::now() < end, "the new build is not noticed");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label("Read Again and Compare").click();
+    wait_until(&mut h, "both", |app| {
+        (app.ide.picked_layout()).is_some_and(|p| p.new.is_some() && p.old.is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("5 types differ from the build before");
+    h.get_by_label("class, 32 bytes, alignment not recorded, 4 bytes unused");
+    h.get_by_label("class, 24 bytes, alignment not recorded, 3 bytes unused");
+    h.get_by_label("End Comparison").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Before").is_none());
+
+    // A name that the program does not have.
+    caret(&mut h, 5);
+    h.state_mut().run_command(AT_CARET, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label_contains("records no type with the name pay");
+
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.layouts().is_none() && h.state().memory_layout.is_empty());
+}
+
 /// P4E-058: a file is shown as bytes from the Project window, looked through
 /// with the keyboard, searched and compared, and nothing stays when the
 /// extension is off.

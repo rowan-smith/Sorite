@@ -2510,6 +2510,7 @@ Session 80, about who else relies on a deletion that cannot be undone, and which
 | [53266497725](https://github.com/rowan-smith/Sorite/actions/runs/53266497725), push | `2fd46874`, P4E-059 | the same import, and the WebView memory below |
 | [53266904607](https://github.com/rowan-smith/Sorite/actions/runs/53266904607), extended | `0e79eb6c`, P4E-059 | the Java test below failed. Two jobs, Linux and Windows, **were stopped at their time limit**, so what they had not reached is not verified. No test had failed until then. [What was done](#p4e-054-ci) |
 | [53266905471](https://github.com/rowan-smith/Sorite/actions/runs/53266905471), push | `0e79eb6c`, P4E-059 | passed |
+| [53270929576](https://github.com/rowan-smith/Sorite/actions/runs/53270929576), push | `aede1cbd`, P4E-065 | passed |
 
 **Lint for Windows now runs here before each push**, as the one for macOS does.
 
@@ -2689,3 +2690,85 @@ Session 82, about who relies on a file being read-only, now that listed files ar
 - Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView shows none of the window.
 - A time says only that a source is newer, not that the output would differ.
+
+## P4E-056: Memory Layout Explorer {#p4e-056}
+
+2027-01-02. New bundled extension `sorite.memory-layout`, off until switched on.
+
+### In short {#p4e-056-summary}
+
+- **It shows how a type lies in memory**: size, alignment, the place of each field, and the bytes that nothing uses, as a map and as a list. [Guide](../guides/memory-layout.md).
+- **The compiler is the source.** It is read from the debug information of a program of Rust, C or C++. Nothing is guessed from source, compiled or run.
+- **The type at the caret** is one command away, and after the next build it is shown as it is and as it was.
+- **Any target**: a program for another system is read and compared like one for this computer.
+- No new dependency, process, network use, store or unsafe code. The readers were there already.
+
+### What was asked and what shows it {#p4e-056-evidence}
+
+One C++ file is built for five targets, and one Rust file for one. **Each has assertions on `sizeof`, `alignof` and `offsetof`, so the compilers themselves checked the numbers that the tests expect.** `tests/fixtures/src/layout.sh` builds them: Clang 18.1.3, GCC 13.3.0, rustc 1.97.0.
+
+| Asked | Shown by |
+|---|---|
+| `repr(C)`, Rust's own order, packed, `align`, unions, generics, types without a size | `rust_types_lie_as_the_compiler_says` |
+| Enum tags and variants, and enums without a tag of their own | `rust_enums_have_a_tag_and_their_variants` |
+| Bit fields, base classes, virtual ones, unnamed parts, arrays without a length | `types_of_cpp_lie_as_each_target_has_them` |
+| Different targets: Linux x86-64 and x86, Windows, macOS on ARM64 | the same test |
+| No debug information, compressed, split, object files | `what_cannot_be_read_says_why` |
+| Debug information of another build | `a_dsym_is_read_only_when_it_is_of_the_same_build`, and the first part of the next one |
+| Comparing builds and targets | `a_type_is_looked_at_and_compared_with_the_build_before`, `two_programs_are_compared_and_both_are_read` |
+| Hostile files | `damaged_files_do_no_harm`, 900 damaged programs |
+| A map with a list that says the same | `a_type_is_a_list_of_fields_and_a_map_of_bytes`, `the_variant_that_is_chosen_is_on_the_map` |
+| Off leaves nothing | `what_is_cancelled_closed_or_off_leaves_nothing`, and the window test |
+
+### Cost {#p4e-056-cost}
+
+Linux virtual machine, on a background lane. The program is a test program of Sorite with all debug information: 300 MB, 59,041 types.
+
+| | |
+|---|---|
+| Listing all types, optimised build | 0.9 s |
+| The same, unoptimised build | 6.3 s |
+| Memory at the highest, optimised | 224 MB, most of it the debug information of the file, given back when it is read. About 20 MB stays for the list |
+| The fields of one type | 70 to 75 ms |
+| Comparing it with itself | 26 ms |
+
+Off, there is a manifest and nothing else. On, nothing is read, watched or timed until a person asks.
+
+### Found on the way {#p4e-056-found}
+
+- **Windows lays out bit fields in another way, also with MinGW.** The same struct has 4 bytes on Linux and macOS and 8 there. The assertion in the fixture failed when it was built for Windows, which is how it was noticed.
+- **Programs of Clang had no types at first.** Their debug information needs one more section to find where a unit begins.
+- **A struct that only a `typedef` names was missing with Clang**, which writes the `typedef` first.
+- **The tag of a Rust enum was called by its type**, `u32`. A test found it.
+
+### Sorite's own CLI {#p4e-056-cli}
+
+Session 83, about how a program that is looked at is found and shown. 4 calls, none refused, 1.0 s, 2 KiB, no language server.
+
+- **It helped.** It showed every place where the Binary Explorer is called, and that Sorite remembers no program that was built last. So this window asks which one to read.
+- **Limits.** The session ended at its 15 minutes before two more questions, because I left it open while writing. Both were answered by reading the code.
+
+### Decided on the way {#p4e-056-decided}
+
+- **No advice on a better order.** What another order would give is only known when it is compiled. Build it, and the comparison shows it.
+- **Pointers of two words, such as `&str`, and tables of functions are not listed.** rustc describes them as types, and nobody wrote them.
+- **The name at the caret is looked up by name**, without a language server. When a program has several types of one name, all are listed.
+- **Sizes of .NET and Java types are not shown.** Their runtimes decide them, and that needs a running program.
+
+### Left {#p4e-056-left}
+
+- `.pdb` files of Windows. Without them, programs of Visual C++ and of Rust's usual Windows target show nothing.
+- Compressed debug information, and `.dwo` files.
+- The program to read, proposed from the run configuration instead of asked for.
+- Runtime layouts of .NET, and memory of a program in the debugger.
+- Where several types have one name, choosing by the line of the source.
+
+### Questions for the owner {#p4e-056-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
+2. Next: `.pdb` files, or proposing the program of the run configuration? Recommended: `.pdb` files, because Windows shows little without them. A reader for them would be a new dependency, which needs your approval first.
+
+### Limits {#p4e-056-limits}
+
+- Programs for Windows and macOS were read on Linux. The window was not looked at by eye there, and no screen reader was used.
+- The frozen WebView shows none of the window.

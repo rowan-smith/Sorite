@@ -37,6 +37,7 @@ module.exports = {
         'guides/build-reports',
         'guides/generated-code',
         'guides/binary-explorer',
+        'guides/memory-layout',
         'guides/hex-editor',
         'guides/version-control',
         'guides/local-history',

@@ -1412,6 +1412,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.snapshot-testing",
     "sorite.build-detective",
     "sorite.generated-code",
+    "sorite.memory-layout",
     "sorite.test-lab",
     "sorite.coverage-lens",
     "sorite.data-tools",

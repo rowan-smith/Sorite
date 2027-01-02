@@ -316,6 +316,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.image-inspector",
             "sorite.json-schema",
             "sorite.literal-hints",
+            "sorite.memory-layout",
             "sorite.openapi",
             "sorite.scaffolding",
             "sorite.rainbow-brackets",

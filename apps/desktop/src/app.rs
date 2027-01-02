@@ -99,6 +99,11 @@ enum Dialog {
         input: String,
         compare: bool,
     },
+    /// Memory Layout: the program to read, or the one to compare with.
+    ShowLayouts {
+        input: String,
+        compare: bool,
+    },
     /// Build Detective: the report to read.
     OpenBuildReport {
         input: String,
@@ -506,6 +511,8 @@ pub struct SoriteApp {
     pub(crate) build_reports: ide_workbench::model::build_reports::BuildReportsModel,
     pub(crate) generated_code: ide_workbench::model::generated_code::GeneratedCodeModel,
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
+    /// Memory Layout (P4E-056).
+    pub(crate) memory_layout: ide_workbench::model::memory_layout::MemoryLayoutModel,
     /// Binary Explorer (P4E-012).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
     /// What each tab that shows a file as bytes shows (P4E-058).
@@ -724,6 +731,7 @@ impl SoriteApp {
             build_reports: Default::default(),
             generated_code: Default::default(),
             binary_explorer: Default::default(),
+            memory_layout: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
             test_lab: Default::default(),
@@ -1580,6 +1588,7 @@ impl SoriteApp {
             || self.run_generated_code_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
+            || self.run_memory_layout_command(id)
             || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
@@ -2292,6 +2301,7 @@ impl SoriteApp {
             self.build_reports.clear();
         }
         self.follow_generated_code();
+        self.follow_memory_layout();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -3826,6 +3836,9 @@ impl SoriteApp {
                 } else if keep_open {
                     next = Some(Dialog::InspectArtifact { input });
                 }
+            }
+            Dialog::ShowLayouts { input, compare } => {
+                next = self.show_layouts_dialog(ctx, modal, input, compare);
             }
             Dialog::ExploreBinary { input, compare } => {
                 next = self.explore_binary_dialog(ctx, modal, input, compare);
@@ -5563,6 +5576,8 @@ mod injection_ui;
 mod json_schema_ui;
 #[path = "markers_ui.rs"]
 mod markers_ui;
+#[path = "memory_layout_ui.rs"]
+mod memory_layout_ui;
 #[path = "regex_play_ui.rs"]
 mod regex_play_ui;
 #[path = "run_files_ui.rs"]

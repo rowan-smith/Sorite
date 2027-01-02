@@ -12,6 +12,7 @@
 //! checked); disassembly by `iced-x86` and `yaxpeax-arm`.
 
 mod disasm;
+pub mod layout;
 mod lines;
 pub mod listing;
 mod listings;

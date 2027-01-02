@@ -73,6 +73,7 @@ pub mod layouts;
 pub mod line_change;
 pub mod markdown_preview;
 pub mod markers;
+pub mod memory_layout;
 pub mod menus;
 pub mod merge;
 pub mod navigation;

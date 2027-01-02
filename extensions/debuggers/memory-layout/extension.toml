@@ -1,0 +1,22 @@
+# Bundled. The types are read by ide-artifacts-native from the debug
+# information of a program, when somebody asks. Data only: no code runs from
+# this file, and nothing of a program that is looked at is run or loaded.
+manifest_version = 5
+id = "sorite.memory-layout"
+name = "Memory Layout"
+version = "0.1.0"
+publisher = "sorite"
+description = "See how the types of a program lie in memory: size, alignment, the place of each field, bytes that nothing uses, and what changed since the build before."
+categories = ["debuggers"]
+tags = ["memory", "layout", "struct", "padding", "alignment", "abi", "dwarf"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

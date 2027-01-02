@@ -203,6 +203,10 @@ regex_play
 # compared with, and the one that is read. Emptied when it is closed, when
 # its folder is, and when the extension goes off.
 binary_explorer
+# Own state of Memory Layout (P4E-056): the program that is shown, the type of
+# it that is looked at, and what it is compared with. Emptied when it is
+# closed, when its folder is, and when the extension goes off.
+memory_layout
 # Own state of the Hex Editor (P4E-058): the files that are shown as bytes,
 # with the parts of them that were read. Emptied when a tab is closed, when
 # its folder is, and when the extension goes off.

@@ -5839,6 +5839,137 @@ fn build_report_failed(theme: &str) {
     shoot(&mut h, "guides/build-reports/failed", theme);
 }
 
+const LAYOUT_MAIN: &str = r#"//! Orders of a tea shop.
+
+/// What the label printer reads, byte for byte.
+#[repr(C)]
+struct Label {
+    priority: bool,
+    weight: u32,
+    zone: u8,
+    parcel: u64,
+}
+
+struct Order<'a> {
+    paid: bool,
+    total: u64,
+    cups: u16,
+    note: Option<&'a str>,
+}
+
+enum Payment {
+    Cash,
+    Card { number: [u8; 16], month: u8, year: u16 },
+    Invoice { due: u64, label: Label },
+}
+
+fn main() {
+    let order = Order { paid: true, total: 1250, cups: 3, note: Some("no sugar") };
+    let label = Label { priority: true, weight: 420, zone: 2, parcel: 77 };
+    let ways = [
+        Payment::Cash,
+        Payment::Card { number: *b"4111111111111111", month: 4, year: 2030 },
+        Payment::Invoice { due: 30, label },
+    ];
+    println!("{} {} {} {:?}", order.paid, order.total, order.cups, order.note);
+    for way in &ways {
+        match way {
+            Payment::Cash => println!("cash"),
+            Payment::Card { number, month, year } => println!("{number:?} {month}/{year}"),
+            Payment::Invoice { due, label } => {
+                println!("{due} {} {}", label.weight, label.parcel);
+                println!("{} {}", label.priority, label.zone);
+            }
+        }
+    }
+}
+"#;
+
+/// A tea shop that is built for real, with one of its types shown in Memory
+/// Layout (P4E-056).
+fn layout_shop(theme: &str, name: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    use ide_core::memory_layout::{AT_CARET, EXTENSION};
+    let manifest = "[package]\nname = \"teashop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                    [workspace]\n\n[profile.release]\nstrip = true\n";
+    let ws = themed(theme)
+        .file("Cargo.toml", manifest)
+        .file("src/main.rs", LAYOUT_MAIN);
+    layout_build(&ws, &[]);
+    let mut h = launch(&ws, ws.root.clone(), TALL);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut().show_layouts(&ws.path("target/debug/teashop"));
+    wait_long(&mut h, "the program", |app| app.ide.layouts().is_some());
+    let doc = h.state().active().unwrap();
+    let at = LAYOUT_MAIN
+        .find(&format!("{name}<"))
+        .or(LAYOUT_MAIN.find(&format!("{name} {{")));
+    let caret = ide_core::text::Selection::caret(LAYOUT_MAIN[..at.unwrap()].chars().count() + 1);
+    h.state_mut().ide.set_selection(doc, caret);
+    command(&mut h, AT_CARET);
+    wait_long(&mut h, "the type", |app| {
+        (app.ide.picked_layout()).is_some_and(|p| p.new.is_some())
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+fn layout_build(ws: &Workspace, more: &[&str]) {
+    let built = std::process::Command::new("cargo")
+        .args(["build", "--offline", "--quiet"])
+        .args(more)
+        .current_dir(&ws.root)
+        .env("CARGO_TARGET_DIR", ws.path("target"))
+        // The types are only there with all of the debug information.
+        .env("CARGO_PROFILE_DEV_DEBUG", "true")
+        .status();
+    assert!(built.unwrap().success());
+}
+
+fn layout_type(theme: &str) {
+    let (_ws, mut h) = layout_shop(theme, "Label");
+    shoot(&mut h, "guides/memory-layout/type", theme);
+}
+
+fn layout_variants(theme: &str) {
+    let (_ws, mut h) = layout_shop(theme, "Payment");
+    h.get_by_label_contains("Invoice, ").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/memory-layout/variants", theme);
+}
+
+/// The same type after its fields were put in another order.
+fn layout_before(theme: &str) {
+    let (ws, mut h) = layout_shop(theme, "Label");
+    let fields = "    priority: bool,\n    weight: u32,\n    zone: u8,\n    parcel: u64,\n";
+    let better = "    parcel: u64,\n    weight: u32,\n    zone: u8,\n    priority: bool,\n";
+    let text = LAYOUT_MAIN.replace(fields, better);
+    assert_ne!(text, LAYOUT_MAIN);
+    std::fs::write(ws.path("src/main.rs"), text).unwrap();
+    layout_build(&ws, &[]);
+    h.state_mut().ide.show_layouts_again().unwrap();
+    wait_long(&mut h, "both", |app| {
+        (app.ide.picked_layout()).is_some_and(|p| p.new.is_some() && p.old.is_some())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/memory-layout/before", theme);
+}
+
+/// A release build, whose debug information was removed.
+fn layout_nothing(theme: &str) {
+    let (ws, mut h) = layout_shop(theme, "Order");
+    h.state_mut().ide.close_layouts();
+    layout_build(&ws, &["--release"]);
+    h.state_mut()
+        .show_layouts(&ws.path("target/release/teashop"));
+    wait_long(&mut h, "the answer", |app| {
+        app.ide.layout_failure().is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/memory-layout/nothing", theme);
+}
+
 /// A tea shop with the output of four generators in its build folders, as
 /// they wrote it.
 fn generated_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
@@ -7703,6 +7834,10 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/build-reports/why", build_report_why, BOTH),
     ("guides/build-reports/compare", build_report_compare, BOTH),
     ("guides/build-reports/failed", build_report_failed, BOTH),
+    ("guides/memory-layout/type", layout_type, BOTH),
+    ("guides/memory-layout/variants", layout_variants, BOTH),
+    ("guides/memory-layout/before", layout_before, BOTH),
+    ("guides/memory-layout/nothing", layout_nothing, BOTH),
     ("guides/generated-code/files", generated_files, BOTH),
     ("guides/generated-code/origin", generated_origin, BOTH),
     ("guides/generated-code/expansion", generated_expansion, BOTH),

@@ -125,6 +125,8 @@ pub(crate) enum Job {
     Regex(Box<crate::regex_play::Work>),
     /// Read what a program spends its bytes on.
     Binary(Box<crate::binary_explorer::Work>),
+    /// The types of a program, or the fields of one (P4E-056).
+    Layout(Box<crate::memory_layout::Work>),
     Snapshots(Box<crate::snapshots::Work>),
     BuildReport(Box<crate::build_reports::Work>),
     GeneratedCode(Box<crate::generated_code::Work>),
@@ -235,6 +237,7 @@ pub(crate) enum Outcome {
     Graph(Box<crate::architecture_graphs::Done>),
     Regex(Box<crate::regex_play::Done>),
     Binary(Box<crate::binary_explorer::Done>),
+    Layout(Box<crate::memory_layout::Done>),
     Snapshots(Box<crate::snapshots::Done>),
     BuildReport(Box<crate::build_reports::Done>),
     GeneratedCode(Box<crate::generated_code::Done>),
@@ -582,6 +585,7 @@ fn run(job: Job) -> Outcome {
         }
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
         Job::Binary(work) => Outcome::Binary(Box::new(work.run())),
+        Job::Layout(work) => Outcome::Layout(Box::new(work.run())),
         Job::BuildReport(work) => Outcome::BuildReport(Box::new(work.run())),
         Job::GeneratedCode(work) => Outcome::GeneratedCode(Box::new(work.run())),
         Job::Snapshots(work) => Outcome::Snapshots(Box::new(work.run())),

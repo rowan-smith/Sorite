@@ -206,7 +206,7 @@ pub fn sizes<R: Read + Seek>(mut file: R, stop: &dyn Fn() -> bool) -> Result<Siz
     read(&parsed, len, stop)
 }
 
-fn format_name(format: object::BinaryFormat) -> String {
+pub(crate) fn format_name(format: object::BinaryFormat) -> String {
     use object::BinaryFormat as F;
     match format {
         F::Elf => "ELF".into(),
@@ -217,7 +217,7 @@ fn format_name(format: object::BinaryFormat) -> String {
     }
 }
 
-fn architecture_name(architecture: object::Architecture) -> String {
+pub(crate) fn architecture_name(architecture: object::Architecture) -> String {
     use object::Architecture as A;
     match architecture {
         A::X86_64 => "x86-64".into(),
@@ -494,7 +494,7 @@ where
 /// Reads through a few large blocks: the names of symbols are read one by
 /// one, and would otherwise cost a call to the system each.
 #[derive(Debug)]
-struct Blocks<R> {
+pub(crate) struct Blocks<R> {
     inner: R,
     at: u64,
     /// Newest last.
@@ -505,7 +505,7 @@ const BLOCK: u64 = 256 * 1024;
 const HELD: usize = 32;
 
 impl<R: Read + Seek> Blocks<R> {
-    fn new(inner: R) -> Self {
+    pub(crate) fn new(inner: R) -> Self {
         Self {
             inner,
             at: 0,

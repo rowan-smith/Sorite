@@ -42,6 +42,7 @@ pub enum ExplorerAction {
     Inspect(Key),
     /// Show what makes a program or library large (P4E-012).
     ExploreBinary(Key),
+    ShowLayouts(Key),
     OpenBuildReport(Key),
     /// Show a file as bytes (P4E-058).
     OpenBytes(Key),
@@ -236,6 +237,14 @@ fn row_menu(
         && ui.button("Explore Binary Size").clicked()
     {
         actions.push(ExplorerAction::ExploreBinary(row.key.clone()));
+        ui.close();
+    }
+    if row.kind == Kind::File
+        && !row.folder
+        && ide.memory_layout_on()
+        && ui.button("Show Memory Layouts").clicked()
+    {
+        actions.push(ExplorerAction::ShowLayouts(row.key.clone()));
         ui.close();
     }
     if row.kind == Kind::File
