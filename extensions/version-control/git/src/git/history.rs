@@ -326,6 +326,9 @@ pub(super) fn history(git: &Git<'_>, query: &HistoryQuery) -> Result<HistoryPage
     })
 }
 
+/// The first time that Git reads as seconds since 1970, in 1973.
+const FIRST_DATE: i64 = 100_000_000;
+
 /// How often files changed, newest revisions first, so that a file counts
 /// under the name that it has now.
 pub(super) fn change_counts(
@@ -338,7 +341,9 @@ pub(super) fn change_counts(
     let root = &git.repo.root;
     let max = query.max_revisions.clamp(1, MAX_COUNTED_REVISIONS);
     let count = format!("-n{}", max + 1);
-    let since = format!("--since=@{}", query.since.max(0));
+    // Git reads a small number as something else than seconds since 1970,
+    // `@0` as now. Nothing was under version control then.
+    let since = (query.since >= FIRST_DATE).then(|| format!("--since=@{}", query.since));
     let mut args = vec![
         "log",
         "--no-color",
@@ -348,11 +353,10 @@ pub(super) fn change_counts(
         "--name-status",
         "-M",
         "-l200",
-        &since,
         &count,
-        HEAD,
-        "--",
     ];
+    args.extend(since.as_deref());
+    args.extend([HEAD, "--"]);
     let folder = if query.folder == *root {
         None
     } else {

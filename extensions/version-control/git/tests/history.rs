@@ -435,8 +435,10 @@ fn files_are_counted_by_how_often_they_changed() {
         max_revisions,
         max_files: 3,
     };
-    let empty = p.change_counts(&probe(&ws), &ask(&ws, 0, 10), &ctx(&ws));
-    assert_eq!(empty.unwrap(), ide_vcs::ChangeCounts::default());
+    let first = p.change_counts(&probe(&ws), &ask(&ws, 0, 10), &ctx(&ws));
+    let first = first.unwrap();
+    assert_eq!(first.files, [(ws.join("README.md"), 1)]);
+    assert_eq!((first.revisions, first.large, first.more), (1, 0, false));
 
     let text = |n: u32| format!("one\ntwo\nthree\nfour\nfive\n{n}\n");
     commit(&ws, "src/old name.rs", &text(1), "first");
@@ -456,9 +458,14 @@ fn files_are_counted_by_how_often_they_changed() {
     };
     let all = ask(&ws, 0, 10);
     let at = |name: &str| name.split('/').fold(ws.clone(), |p, n| p.join(n));
-    let expected = [("docs/a.md", 1), ("src/new.rs", 3), ("src/old name.rs", 1)];
+    let expected = [
+        ("README.md", 1),
+        ("docs/a.md", 1),
+        ("src/new.rs", 3),
+        ("src/old name.rs", 1),
+    ];
     assert_eq!(all.files, expected.map(|(n, c)| (at(n), c)));
-    assert_eq!((all.revisions, all.large), (5, 1));
+    assert_eq!((all.revisions, all.large), (6, 1));
     assert!(!all.more && !all.cut && all.oldest.is_some());
 
     let docs = ask(&ws.join("docs"), 0, 10);
