@@ -909,7 +909,9 @@ fn a_check_still_running_at_the_bound_is_said_to_be_running() {
     f.ide.set_tool_wait_bound(Duration::from_millis(60));
     // Within the same bound the files are compared with disk first. On a
     // busy machine that alone can take it, and the tool says to ask again;
-    // the check outlasts every such answer.
+    // or the server has not taken up the text yet, and the tool says that
+    // it has not been checked. The check outlasts every such answer, and
+    // none of them may say that there are no problems.
     let deadline = Instant::now() + Duration::from_secs(20);
     let answer = loop {
         let asked = f.call(
@@ -920,6 +922,10 @@ fn a_check_still_running_at_the_bound_is_said_to_be_running() {
         match asked {
             Err(e) if e.message.contains("compared with disk in time") => {
                 assert!(Instant::now() < deadline, "{e:?}");
+            }
+            Ok(early) if early.contains("has not been checked yet") => {
+                assert!(!early.contains("No problems."), "{early}");
+                assert!(Instant::now() < deadline, "{early}");
             }
             other => break other.unwrap(),
         }
