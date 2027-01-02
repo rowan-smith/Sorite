@@ -293,6 +293,7 @@ mod tests {
         FrameworkReport {
             project: "Shop".into(),
             injection: None,
+            components: None,
             state: ReportState::Done,
             frameworks: vec![DetectedFramework {
                 module: "m",

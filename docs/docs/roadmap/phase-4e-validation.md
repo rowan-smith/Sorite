@@ -3098,3 +3098,70 @@ It helped: it led to the functions that copy a project, compare it and make a pr
 2. May applying and going back use the connection of the project itself, under the rules of ADR 0127, before Sorite has database services? Recommended: yes, as a package of its own with a human review of its safety.
 3. Is ADR 0127 accepted for what is built?
 4. The module id `sorite.efcore` of older plans becomes `sorite.dotnet.efcore`, and the category is the existing `frameworks` and not a new one. Is that right? Recommended: yes.
+
+## P4E-031: Sorite React Explorer {#p4e-031}
+
+2027-01-02. New bundled extension `sorite.react`, off until switched on. The static part is built. What runs code of the project is not built and waits for the owner.
+
+### In short {#p4e-031-summary}
+
+- **One window says how components belong together**: a tree from what is shown first, a list of all, and the contexts. For one component: props with types and defaults, hooks, what it uses, who uses it, routes and stories. [Guide](../guides/react.md).
+- **It reads the source.** No language server, no Storybook, no application and no installation is needed.
+- **What is not known is named**, with the reason: a component chosen when the program runs, a type of a package.
+- **The diagram is the one of Sorite Architecture**, as for migrations and dependency injection.
+- **The contract has no word of React**, so that Angular, Vue and Blazor can use it: [ADR 0128](../adr/0128-components-of-a-user-interface.md), proposed.
+
+### What was asked and what shows it {#p4e-031-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Ways to write a component, `memo`, `forwardRef`, `lazy`, `styled`, classes | 9 tests of the React module |
+| Props from types, patterns and defaults, also of types in other files | the same, and `components.rs` in the core |
+| Other names, files that give on, `tsconfig` paths, workspace packages, circles | `components.rs` in the core, 6 tests |
+| Conditional, repeated and handed on uses; hooks; contexts; routes; stories | both |
+| Going to a place, the component at the caret, a file that changed | core suite and window test |
+| Off means gone | core suite and window test |
+| A real project | see below |
+
+Not shown, of the tests that the package asks for: preview messages, the observed tree, profiling and stale builds, because none of it is built.
+
+**A real project.** The sources of `ra-ui-materialui` 5.15.9 from npm, 531 files, read and not run: 1,909 components with those of its tests and stories, and 11,198 uses. 8,043 lead to a component of the package, 3,133 to one of another package, 14 to a context, and 8 are unknown because the program chooses them while it runs. 375 components also take types that are named and not read, most of them those of `styled` and of other packages.
+
+### Faults that were found on the way {#p4e-031-found}
+
+- **Files beside `src` were left out without a word**, such as a `stories` folder or an entry file in the root. The project model gives a project its source folders, and the scan took only those. The window test found it. Components are now read from the whole folder of the project; what the other framework facts are read from did not change.
+- **Names got lost behind a file that gives on many others.** The limit counted all files that were tried, and not the length of the way. 485 uses of the real project were unknown because of this and of the next one. Now it is 8.
+- Components that show nothing (`() => null`) or only what they are given were not taken for components, and components that come in as a prop were called undeclared.
+
+### Costs {#p4e-031-costs}
+
+Linux virtual machine with four cores, unoptimised build, the real project above:
+
+| | |
+|---|---|
+| Framework facts alone, extension off | 1.8 s |
+| With the components, extension on | 4.7 s, and the same again |
+| Longest time that it held up the owner thread, on and off | 21 ms and 16 ms |
+| On and not asked | nothing is read, watched, run or kept |
+
+Memory and an optimised build were not measured.
+
+### Sorite's own CLI {#p4e-031-cli}
+
+Session 88, on what there is to build on. 9 calls, none refused, 0.9 s, 8 KiB, no language server. Eight searches took 94 ms at the median and 224 ms at most, one outline 47 ms. Ready after 1.2 s with 4,004 files.
+
+It helped: it showed that the React module knew components and routes but no uses and no props, that nothing read stories, and where the dependency injection joins its facts. The same place is used here.
+
+### Left {#p4e-031-left}
+
+- **Preview of a component and the view into a running application**, with the profiler. They run code of the project and wait for the owner.
+- Routes that a folder stands for (Next.js), contexts behind a hook of the project, types that the language computes.
+- One framework for a project. In one with React and Vue only one is shown.
+- Components that use each other in a circle, and nobody else uses, stand in **All** and not in **Tree**.
+- Reading again by itself when files change.
+
+### Questions for the owner {#p4e-031-owner}
+
+1. On or off by default? The package says on. Recommended: on. It reads only when asked.
+2. Is ADR 0128 accepted for what is built, so that Angular, Vue and Blazor may use the contract? Recommended: yes. Until then they come after other packages.
+3. May previews be built under decision 6 of ADR 0128, beginning with the project's own Storybook? Recommended: yes, as a package of its own with a human review of its safety.

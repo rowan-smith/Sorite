@@ -330,6 +330,7 @@ pub fn summary(drawn: &Drawn, report: &BoundaryReport) -> String {
         Scope::Project(_) => ("package", "relation"),
         Scope::Hierarchy | Scope::Injection => ("item", "relation"),
         Scope::Entities(_) => ("entity", "relation"),
+        Scope::Components => ("component", "relation"),
     };
     let mut parts = vec![
         plural(source.graph.nodes.len(), node),

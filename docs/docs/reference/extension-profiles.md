@@ -29,7 +29,7 @@ Sorite suggests extensions from these profiles. A suggestion turns nothing on. S
 | ASP.NET Core<br />`sorite.aspnetcore`<br />with C# and .NET | framework `sorite.dotnet.aspnetcore` | C#: lists endpoints, services and configuration |  |  |
 | Blazor and Razor<br />`sorite.blazor`<br />with C# and .NET | framework `sorite.dotnet.razor` | C#: reads Razor components and pages |  |  |
 | Spring Boot<br />`sorite.spring`<br />with Java | framework `sorite.java.spring` | Java: lists endpoints, beans and configuration |  |  |
-| React<br />`sorite.react`<br />with JavaScript and TypeScript | framework `sorite.javascript.react` | JavaScript and TypeScript: lists components and routes |  |  |
+| React<br />`sorite.react`<br />with JavaScript and TypeScript | framework `sorite.javascript.react` | JavaScript and TypeScript: lists components and routes | Sorite React Explorer: shows what each component can be given, what it uses and who uses it |  |
 | Angular<br />`sorite.angular`<br />with JavaScript and TypeScript | framework `sorite.javascript.angular` | JavaScript and TypeScript: lists components, services and routes |  |  |
 | Vue<br />`sorite.vue`<br />with JavaScript and TypeScript | framework `sorite.javascript.vue` | JavaScript and TypeScript: lists components and routes |  |  |
 | Django<br />`sorite.django`<br />with Python | framework `sorite.python.django` | Python: lists URLs, views and models |  |  |

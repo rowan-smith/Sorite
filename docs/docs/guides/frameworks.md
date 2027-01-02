@@ -144,7 +144,7 @@ The finding is **axum/duplicate-route**: two routes built in the same function a
 - Framework completion covers [configuration keys](./editor.md) only; routes, models and components are not offered as suggestions.
 - A scan reads at most 20,000 files of the project, 1 MiB each, and keeps at most 10,000 facts; when it stops early the window says so.
 - **Angular and Vue template intelligence** (completion, diagnostics and navigation inside templates) is not provided. Their language services were evaluated: Vue's language server 3 needs the editor to forward TypeScript requests to a separate TypeScript server, and Angular's needs an HTML language and a second server; Sorite has neither yet. Templates are read only for their file links.
-- **React props navigation** is not a framework fact: go to a component's definition, and its props type, with the TypeScript server's navigation.
+- **React props navigation** is not a framework fact: [Sorite React Explorer](./react.md) lists them, or go to a component's definition, and its props type, with the TypeScript server's navigation.
 - A framework found in several packages of a workspace shows the first stated version.
 - A Python folder with only `requirements.txt` (no `pyproject.toml`, `setup.py` or `setup.cfg`) is not a Python project, so its frameworks are not detected.
 - Django models deriving from another model class (an abstract base, a mixin) are not listed; Django's class-based views are linked, but their methods are not listed as separate endpoints.

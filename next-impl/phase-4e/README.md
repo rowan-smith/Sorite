@@ -122,7 +122,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 030: Sorite Minecraft Development, `sorite.java.minecraft` (`030-minecraft.md`; P2; depends: P4E-001; P4-009/021/037; P4E-039 scaffolding contract; ADR 0063; optional DS local services)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046)
+- 031: Sorite React Explorer, `sorite.react` (`031-react.md`; P1; depends: P4E-001; P4-021/023/025/026; P4E-039 scaffolding; optional P4E-002/044/046). **Static part built; previews and the runtime inspector wait for the owner**: ledger `#p4e-031`
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 042: Sorite Resource Monitor Plus, `sorite.resource-monitor` (`042-resource-monitor.md`; P2; depends: P4E-001; Phase 3 030; P4H-010; EM-015; P4-010; DS shared services)

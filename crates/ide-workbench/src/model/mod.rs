@@ -29,6 +29,7 @@ pub mod characters;
 pub mod code_health;
 pub mod colours;
 pub mod commands;
+pub mod component_tree;
 pub mod components;
 pub mod contributed_tabs;
 pub mod conversation;

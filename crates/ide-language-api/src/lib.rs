@@ -16,6 +16,7 @@ pub mod analysis_host;
 pub mod blueprints;
 pub mod build_definition;
 mod capability;
+pub mod components;
 pub mod concurrency;
 pub mod dependencies;
 pub mod embedded;

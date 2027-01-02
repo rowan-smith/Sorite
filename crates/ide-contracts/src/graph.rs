@@ -13,7 +13,8 @@
 /// The version of this contract.
 /// - 1.1: what is stored (P4E-015): [`NodeKind::Entity`],
 ///   [`Relation::ManyToOne`], [`Relation::OneToOne`], [`Relation::PartOf`].
-pub const VERSION: &str = "1.1";
+/// - 1.2: components of user interfaces (P4E-031): [`NodeKind::Component`].
+pub const VERSION: &str = "1.2";
 
 /// What a node stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -28,6 +29,8 @@ pub enum NodeKind {
     Function,
     /// Something that is stored, with its own identity or as a part.
     Entity,
+    /// A part of a user interface.
+    Component,
     /// Several nodes that are shown as one.
     Group,
 }
@@ -41,6 +44,7 @@ impl NodeKind {
             Self::Type => "type",
             Self::Function => "function",
             Self::Entity => "entity",
+            Self::Component => "component",
             Self::Group => "group",
         }
     }

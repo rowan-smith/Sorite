@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-031. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** Sorite project conversation, 2026-12-19: owner asked to spec and add all editor-enhancement, project-tooling and framework-productivity candidates following the colour gutter, debug timings, gitignore, Minecraft and React discussion. Detailed implementation choices below are *Proposed*, subject to owner review.
 
+> **State (2027-01-02):** the static part is done: components, props, hooks, contexts, routes, stories, references and the diagram, with the shared contract (ADR 0128). Left: the preview and the runtime inspector, which run code of the project and wait for the owner. See the ledger, `#p4e-031-left`.
+
 ## Objective
 
 Component explorer, isolated preview and runtime render inspector, integrated with the existing Sorite workbench and intelligence.

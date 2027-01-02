@@ -105,6 +105,8 @@ pub mod architecture_graphs;
 pub mod build_reports;
 #[path = "change_impact.rs"]
 pub mod change_impact;
+#[path = "components/mod.rs"]
+pub mod components;
 #[path = "frameworks.rs"]
 pub mod frameworks;
 #[path = "generated_code.rs"]
@@ -337,6 +339,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/code-quality/code-health/extension.toml"),
     include_str!("../../../extensions/code-quality/documentation/extension.toml"),
     include_str!("../../../extensions/frameworks/efcore/extension.toml"),
+    include_str!("../../../extensions/frameworks/react/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -965,6 +968,7 @@ pub struct Ide {
     graphs: architecture_graphs::Graphs,
     /// Dependency Injection Explorer (P4E-061).
     injection: injection::Injecting,
+    components: components::Exploring,
     /// Whether Test Lab is on (P4E-014).
     test_lab: bool,
     data_tools: data_tools::DataTools,
@@ -1352,6 +1356,7 @@ impl Ide {
             api: api_contracts::ApiContracts::default(),
             graphs: architecture_graphs::Graphs::default(),
             injection: injection::Injecting::default(),
+            components: components::Exploring::default(),
             test_lab: false,
             snapshots: snapshots::Snapshots::default(),
             build_reports: build_reports::Detective::default(),
@@ -1463,6 +1468,7 @@ impl Ide {
         ide.api_contracts_sync();
         ide.architecture_sync();
         ide.injection_sync();
+        ide.components_sync();
         ide.test_lab_sync();
         ide.snapshots_sync();
         ide.build_detective_sync();
@@ -3937,6 +3943,7 @@ impl Ide {
         self.markers_tick();
         self.framework_tick();
         self.injection_tick(&mut events);
+        self.components_tick(&mut events);
         self.api_vcs_tick();
         self.json_schema_vcs_tick();
         self.query_tick();

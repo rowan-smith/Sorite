@@ -267,6 +267,7 @@ graphs
 # waits for the scan, and what the documents were then; empty while it is off.
 # What was found is in the framework report.
 injection
+components
 # Whether Test Lab is on (P4E-014). The results belong to the test explorer.
 test_lab
 

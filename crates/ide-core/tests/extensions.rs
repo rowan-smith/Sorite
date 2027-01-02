@@ -330,6 +330,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.solarized",
             "sorite.documentation",
             "sorite.dotnet.efcore",
+            "sorite.react",
             "sorite.test-lab",
             "sorite.unicode-inspector"
         ]

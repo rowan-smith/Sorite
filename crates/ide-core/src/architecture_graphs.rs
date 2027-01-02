@@ -29,6 +29,7 @@ use ide_languages::provider::{LanguageProvider, ProjectDescriptor};
 use super::architecture::{ArchGraph, BoundaryReport, UnitKind};
 use super::{Ide, IdeEvent, Job, Notice, Outcome, PendingJob};
 use crate::commands::{CommandDescriptor, CommandSource};
+use crate::components::{By, Known, What};
 use crate::dependencies::{DependencyView, Facts, Origin, ReadState};
 use crate::documents::DocumentId;
 use crate::extensions::settings::SettingData;
@@ -64,6 +65,9 @@ pub enum Scope {
     /// What is stored: the entities of a context, counted as in
     /// [`crate::migrations::Found::sets`] (P4E-015).
     Entities(usize),
+    /// Which component uses which in the project that was read last
+    /// (P4E-031).
+    Components,
 }
 
 /// Only what is near one node.
@@ -130,6 +134,7 @@ pub(crate) enum Made {
     Wired(Arc<Wired>),
     /// A model and the file that says it.
     Entities(PathBuf, Arc<Model>),
+    Shown(Arc<Known>),
 }
 
 impl Made {
@@ -140,6 +145,7 @@ impl Made {
             (Self::Items(a), Self::Items(b)) => Arc::ptr_eq(a, b),
             (Self::Wired(a), Self::Wired(b)) => Arc::ptr_eq(a, b),
             (Self::Entities(_, a), Self::Entities(_, b)) => Arc::ptr_eq(a, b),
+            (Self::Shown(a), Self::Shown(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -557,6 +563,51 @@ fn of_entities(model: &Model) -> (Graph, Vec<Stands>, Vec<usize>) {
     (graph, from, lines)
 }
 
+/// Which component uses which. What is only there to try others out is left
+/// out.
+fn of_components(known: &Known) -> (Graph, Vec<Stands>, Vec<usize>) {
+    let all = &known.all;
+    let mut graph = Graph::default();
+    let (mut from, mut edges) = (Vec::new(), Vec::new());
+    let mut at: HashMap<usize, usize> = HashMap::new();
+    for (n, item) in all.items.iter().enumerate().filter(|(_, i)| !i.trial) {
+        let file = &all.files[item.file];
+        at.insert(n, graph.nodes.len());
+        from.push(Stands::Item(n));
+        graph.nodes.push(Node {
+            key: known.key_of(n).unwrap_or_default(),
+            name: item.name.clone(),
+            kind: NodeKind::Component,
+            group: file.rsplit_once('/').map(|(folder, _)| folder.to_owned()),
+            version: None,
+        });
+    }
+    let mut seen = HashSet::new();
+    for (n, used) in all.uses.iter().enumerate() {
+        let (By::Item(a), What::Item(b)) = (used.by, &used.what) else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (at.get(&a), at.get(b)) else {
+            continue;
+        };
+        if seen.insert((*a, *b)) {
+            graph.edges.push(Edge {
+                from: *a,
+                to: *b,
+                relation: Relation::Uses,
+                basis: Basis::Declared,
+                asked: None,
+            });
+            edges.push(n);
+        }
+    }
+    graph
+        .gaps
+        .push("This is what the source says. What the program shows depends on its data.".into());
+    graph.gaps.extend(all.gaps.iter().cloned());
+    (graph, from, edges)
+}
+
 fn source(made: Made) -> Source {
     let (graph, from, edges) = match &made {
         Made::Units(units, _) => of_units(units),
@@ -573,6 +624,7 @@ fn source(made: Made) -> Source {
             (graph, from, edges)
         }
         Made::Entities(_, model) => of_entities(model),
+        Made::Shown(known) => of_components(known),
     };
     Source::new(made, graph, from, edges)
 }
@@ -960,6 +1012,13 @@ impl Ide {
                     "No injection was read. Run Show Dependency Injection in a file of the project.",
                 )),
             },
+            Scope::Components => match self.components() {
+                Some(known) => Ok(Made::Shown(Arc::clone(known))),
+                None if self.components_are_read() => Err(Standing::Working),
+                None => Err(nothing(
+                    "No components were read. Run Show Components in a file of the project.",
+                )),
+            },
             Scope::Entities(set) => {
                 let found = self.migrations().map(|(found, _)| found);
                 match found.and_then(|f| f.sets.get(*set)?.model.as_ref()) {
@@ -1202,6 +1261,10 @@ impl Ide {
                 let place = wired.place_of(*i);
                 place.map(|p| (p.path.clone(), position_of(p)))
             }
+            (Made::Shown(known), Some(Stands::Item(i))) => {
+                let place = known.place_of(*i);
+                Some((place.path.clone(), position_of(&place)))
+            }
             (Made::Entities(path, model), Some(Stands::Item(i))) => {
                 Some((path.clone(), line_start(model.entities[*i].line)))
             }
@@ -1252,6 +1315,11 @@ impl Ide {
             (Made::Wired(wired), Some(ask)) => {
                 let place = &wired.asked[ask];
                 Some((place.path.clone(), position_of(place)))
+            }
+            (Made::Shown(known), Some(n)) => {
+                let used = &known.all.uses[n];
+                let place = known.place(used.file, used.at, &used.written);
+                Some((place.path.clone(), position_of(&place)))
             }
             (Made::Entities(path, _), Some(line)) => Some((path.clone(), line_start(line as u32))),
             (Made::Items(tree), Some(i)) => {

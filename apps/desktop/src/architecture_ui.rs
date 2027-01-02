@@ -131,6 +131,7 @@ impl SoriteApp {
                 Scope::Hierarchy => "Hierarchy".to_owned(),
                 Scope::Injection => "Dependency Injection".to_owned(),
                 Scope::Entities(_) => "Model of the Database".to_owned(),
+                Scope::Components => "Components".to_owned(),
                 Scope::Project(id) => projects
                     .iter()
                     .find(|p| p.id == *id)
@@ -158,6 +159,13 @@ impl SoriteApp {
                             .clicked()
                     {
                         chosen = Some(Scope::Injection);
+                    }
+                    if ide.components().is_some()
+                        && ui
+                            .selectable_label(*now == Scope::Components, "Components")
+                            .clicked()
+                    {
+                        chosen = Some(Scope::Components);
                     }
                     let stored = Scope::Entities(migrations.set);
                     if !migrations.lines().is_empty()

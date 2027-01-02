@@ -130,6 +130,7 @@ impl Ide {
         self.api_contracts_sync();
         self.architecture_sync();
         self.injection_sync();
+        self.components_sync();
         self.test_lab_sync();
         self.data_tools_sync();
         self.regex_play_sync();

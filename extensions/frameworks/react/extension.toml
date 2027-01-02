@@ -1,0 +1,23 @@
+# Bundled. Sorite React Explorer shows the components of React projects as
+# the source says them. The React module of the JavaScript support reads
+# them when somebody asks. Data only: no code runs from this file, and the
+# extension starts neither the application nor Storybook.
+manifest_version = 5
+id = "sorite.react"
+name = "Sorite React Explorer"
+version = "0.1.0"
+publisher = "sorite"
+description = "See the components of a React project: what each can be given, which hooks and contexts it uses, who uses it, and its routes and stories."
+categories = ["frameworks"]
+tags = ["react", "components", "jsx", "tsx", "hooks", "storybook"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

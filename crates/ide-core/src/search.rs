@@ -823,6 +823,29 @@ impl Ide {
     ) -> Result<SearchJob, String> {
         let mut query = SearchScope::default();
         let plan = self.search_plan(target, &mut query)?;
+        self.listing_of(plan, query, limits, cancel)
+    }
+
+    /// The same for the whole folder of a project, also what lies beside
+    /// its source folders (the stories beside `src`).
+    pub(crate) fn plan_whole_project_job(
+        &mut self,
+        id: &str,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<SearchJob, String> {
+        let mut query = SearchScope::default();
+        let plan = self.whole_project_plan(id, &mut query)?;
+        self.listing_of(plan, query, limits, cancel)
+    }
+
+    fn listing_of(
+        &mut self,
+        plan: crate::search_targets::WalkPlan,
+        query: SearchScope,
+        limits: SearchLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<SearchJob, String> {
         let scope = ScopeFilter::compile(&query)?;
         Ok(self.search_job(
             None,

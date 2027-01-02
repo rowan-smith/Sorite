@@ -31,7 +31,7 @@ static SPEC: FrameworkSpec = FrameworkSpec {
     rules: &[],
 };
 
-const JSX: &[&str] = &["jsx_element", "jsx_self_closing_element", "jsx_fragment"];
+pub(super) const JSX: &[&str] = &["jsx_element", "jsx_self_closing_element", "jsx_fragment"];
 
 #[derive(Debug)]
 pub struct React;
@@ -39,6 +39,10 @@ pub struct React;
 impl FrameworkModule for React {
     fn spec(&self) -> &FrameworkSpec {
         &SPEC
+    }
+
+    fn components(&self) -> Option<&dyn ide_language_api::components::ComponentReader> {
+        Some(&super::react_components::Reader)
     }
 
     fn detect(&self, project: &ProjectInput<'_>) -> Option<Detected> {
@@ -61,15 +65,7 @@ impl FrameworkModule for React {
             if out.len() >= MAX_FACTS_PER_FILE {
                 return;
             }
-            let target = pair(object, "element", src)
-                .and_then(|e| jsx_name(e, src))
-                .or_else(|| {
-                    pair(object, "Component", src)
-                        .filter(|c| c.kind() == "identifier")
-                        .map(|c| text(c, src).to_owned())
-                });
-            let lazy =
-                pair(object, "lazy", src).and_then(|l| super::syntax::dynamic_import(l, src));
+            let (target, lazy) = route_target(object, src);
             let (detail, link) = match (target, lazy) {
                 (Some(name), _) => (
                     format!("React Router route to {name}"),
@@ -92,6 +88,20 @@ impl FrameworkModule for React {
             ));
         }
     }
+}
+
+/// What a route object shows: a component's name, or a module that is
+/// loaded later.
+pub(super) fn route_target(object: Node<'_>, src: &str) -> (Option<String>, Option<String>) {
+    let target = pair(object, "element", src)
+        .and_then(|e| jsx_name(e, src))
+        .or_else(|| {
+            pair(object, "Component", src)
+                .filter(|c| c.kind() == "identifier")
+                .map(|c| text(c, src).to_owned())
+        });
+    let lazy = pair(object, "lazy", src).and_then(|l| super::syntax::dynamic_import(l, src));
+    (target, lazy)
 }
 
 fn components(root: Node<'_>, src: &str, out: &mut Vec<FrameworkFact>) {
@@ -179,25 +189,20 @@ fn jsx_name(node: Node<'_>, src: &str) -> Option<String> {
     Some(text(name, src).to_owned())
 }
 
-/// `<Route path="orders" element={<Orders />}>` with nested routes.
-fn jsx_routes(
-    root: Node<'_>,
-    rel: &str,
-    imported: &HashMap<String, String>,
+/// The `<Route path="orders" element={<Orders />}>` elements with the paths
+/// of those around them: path, element and the component's name.
+pub(super) fn route_elements<'t>(
+    root: Node<'t>,
     src: &str,
-    out: &mut Vec<FrameworkFact>,
-) {
-    for element in descendants(
+) -> Vec<(String, Node<'t>, Option<String>)> {
+    let named = |e: Node<'_>| e.child_by_field_name("name").map(|n| text(n, src)) == Some("Route");
+    let all = descendants(
         root,
         &["jsx_self_closing_element", "jsx_opening_element"],
         10_000,
-    ) {
-        if out.len() >= MAX_FACTS_PER_FILE {
-            return;
-        }
-        if element.child_by_field_name("name").map(|n| text(n, src)) != Some("Route") {
-            continue;
-        }
+    );
+    let mut out = Vec::new();
+    for element in all.into_iter().filter(|e| named(*e)) {
         let Some(path) = attribute(element, "path", src).and_then(|v| string_value(v, src)) else {
             continue;
         };
@@ -208,7 +213,7 @@ fn jsx_routes(
             if parent.kind() == "jsx_element"
                 && let Some(open) = parent.child_by_field_name("open_tag")
                 && open != element
-                && open.child_by_field_name("name").map(|n| text(n, src)) == Some("Route")
+                && named(open)
                 && let Some(p) = attribute(open, "path", src).and_then(|v| string_value(v, src))
             {
                 full = join_route(&p, &full);
@@ -222,6 +227,22 @@ fn jsx_routes(
                     .and_then(|c| descendants(c, &["identifier"], 1).into_iter().next())
                     .map(|i| text(i, src).to_owned())
             });
+        out.push((join_route("", &full), element, target));
+    }
+    out
+}
+
+fn jsx_routes(
+    root: Node<'_>,
+    rel: &str,
+    imported: &HashMap<String, String>,
+    src: &str,
+    out: &mut Vec<FrameworkFact>,
+) {
+    for (path, element, target) in route_elements(root, src) {
+        if out.len() >= MAX_FACTS_PER_FILE {
+            return;
+        }
         let (detail, link) = match target {
             Some(name) => (
                 format!("React Router route to {name}"),
@@ -232,7 +253,7 @@ fn jsx_routes(
         out.push(fact(
             ID,
             FactKind::Endpoint,
-            join_route("", &full),
+            path,
             detail,
             element,
             src,
@@ -242,7 +263,7 @@ fn jsx_routes(
 }
 
 /// The value node of a JSX attribute (`path="…"`, `element={…}`).
-fn attribute<'t>(element: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+pub(super) fn attribute<'t>(element: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
     let mut cursor = element.walk();
     let found = element
         .named_children(&mut cursor)

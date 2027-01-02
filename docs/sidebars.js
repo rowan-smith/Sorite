@@ -41,6 +41,7 @@ module.exports = {
         'guides/code-health',
         'guides/documentation-checks',
         'guides/entity-framework',
+        'guides/react',
         'guides/crash-lab',
         'guides/hex-editor',
         'guides/version-control',

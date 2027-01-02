@@ -2659,6 +2659,82 @@ fn the_injection_window_reads_lists_and_leads_to_places() {
     assert!(h.state().ide.injection().is_none());
 }
 
+/// P4E-031: the components of a React project as a tree and as a list, in
+/// the diagram, and at the caret.
+#[test]
+fn the_components_window_shows_who_shows_whom() {
+    use ide_core::components::{REACT, SHOW, SHOW_THIS, VIEW};
+    let f = fixture();
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"shop","dependencies":{"react":"^19.0.0"}}"#,
+        ),
+        ("main.jsx", "import App from './App';\nrender(<App/>);\n"),
+        (
+            "App.jsx",
+            "import { Row } from './Row';\nexport default function App({ rows }) {\n  return rows.map(r => <Row label={r}/>);\n}\n",
+        ),
+        (
+            "Row.jsx",
+            "export const Row = ({ label, tall = false }) => <p>{label}</p>;\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(f.root.join(name), text).unwrap();
+    }
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(REACT, true)
+        .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().open_file(&f.root.join("App.jsx"));
+    wait_until(&mut h, "the project model", |app| {
+        !app.ide.component_projects().is_empty()
+    });
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the components", |app| {
+        app.ide.components().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label("2 components, 0 contexts in 3 files. Read from the source; nothing was run.");
+    h.get_by_label("App, main.jsx");
+    h.get_by_label("Row, for each of several");
+    h.get_by_label("All").click();
+    frames(&mut h, 2);
+    h.get_by_label("Row, function, Row.jsx").click();
+    frames(&mut h, 2);
+    h.get_by_label("Used By, 1");
+    h.get_by_label("tall, optional, otherwise false").click();
+    wait_until(&mut h, "Row.jsx", |app| {
+        let active = app.active().and_then(|d| app.ide.document(d));
+        active.is_some_and(|d| d.path.ends_with("Row.jsx"))
+    });
+
+    h.get_by_label("Show Diagram").click();
+    wait_until(&mut h, "the diagram", |app| {
+        app.ide
+            .drawn_architecture()
+            .is_some_and(|d| d.source.graph.nodes.len() == 2)
+    });
+
+    h.state_mut().open_file(&f.root.join("App.jsx"));
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    let caret = ide_core::text::Selection::caret("import { Ro".len());
+    h.state_mut().ide.set_selection(doc, caret);
+    h.state_mut().run_command(SHOW_THIS, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Only Row");
+    h.get_by_label("App, for each of several, with label");
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(REACT, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
 /// P4E-017: the API Explorer shows an API description, leads to its
 /// places, writes a request without sending it, and compares versions.
 #[test]

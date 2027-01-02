@@ -10,13 +10,14 @@
 //! none is unresolved. Nothing runs until asked, nothing polls, and no
 //! workspace code runs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 use ide_languages::GrammarId;
+use ide_languages::components::ComponentReader;
 pub use ide_languages::frameworks::{Basis, FactKind};
 use ide_languages::frameworks::{
     Detected, FactLink, FileInput, FrameworkFact, FrameworkModule, FrameworkRun, FrameworkStart,
@@ -27,6 +28,8 @@ use ide_languages::provider::TaskAction;
 use ide_languages::relations::DeclaredName;
 
 use crate::Ide;
+use crate::components::Known;
+use crate::components::joined::{Read, Settings, join};
 use crate::injection::{Declared, Wire, Wired};
 use crate::invalidations::Invalidation;
 use crate::runconfig::{RunConfiguration, RunKind};
@@ -137,6 +140,9 @@ pub struct FrameworkReport {
     /// Who is registered and who asks, while the Dependency Injection
     /// Explorer is on and a framework of the project says it.
     pub injection: Option<Arc<Wired>>,
+    /// The components of its user interfaces, while an extension that shows
+    /// them is on and the project uses its framework.
+    pub components: Option<Arc<Known>>,
 }
 
 impl FrameworkReport {
@@ -159,6 +165,7 @@ struct Scan {
     files_read: usize,
     truncated: Option<String>,
     injection: Option<Arc<Wired>>,
+    components: Option<Arc<Known>>,
 }
 
 #[derive(Debug, Default)]
@@ -250,14 +257,24 @@ impl Ide {
         }
         self.cancel_framework_facts();
         let cancel = Arc::new(AtomicBool::new(false));
-        let listing = self.plan_listing_job(
-            &SearchTarget::Project { id: id.to_owned() },
-            crate::search::SearchLimits {
-                max_files: MAX_FRAMEWORK_FILES,
-                ..crate::search::SearchLimits::default()
-            },
-            Arc::clone(&cancel),
-        )?;
+        let components = self.component_modules();
+        let limits = crate::search::SearchLimits {
+            max_files: MAX_FRAMEWORK_FILES,
+            ..crate::search::SearchLimits::default()
+        };
+        // Components also live beside the source folders (`stories`).
+        let whole = modules.iter().any(|m| components.contains(&m.spec().id));
+        let listing = if whole {
+            self.plan_whole_project_job(id, limits, Arc::clone(&cancel))?
+        } else {
+            let target = SearchTarget::Project { id: id.to_owned() };
+            self.plan_listing_job(&target, limits, Arc::clone(&cancel))?
+        };
+        let sources: Option<Vec<PathBuf>> = whole.then(|| {
+            let sets = self.project_model.model().project(id);
+            let sets = sets.into_iter().flat_map(|p| &p.source_sets);
+            sets.map(|s| s.path.clone()).collect()
+        });
         let open: HashMap<PathBuf, String> = self
             .documents
             .values()
@@ -285,6 +302,7 @@ impl Ide {
                         files_read: 0,
                         truncated: None,
                         injection: None,
+                        components: None,
                     })
                 } else {
                     match listing.run() {
@@ -293,6 +311,8 @@ impl Ide {
                                 root: &project.root,
                                 units: &units,
                                 with_injection: injection,
+                                components_of: &components,
+                                sources: sources.as_deref(),
                             },
                             detected,
                             &files,
@@ -318,8 +338,10 @@ impl Ide {
             files_read: 0,
             truncated: None,
             injection: None,
+            components: None,
         });
         self.injection_scan_begins();
+        self.component_scan_begins();
         self.mark(Invalidation::Search);
         Ok(())
     }
@@ -414,6 +436,13 @@ impl Ide {
         }
     }
 
+    /// Forget what is known of components only.
+    pub(crate) fn clear_components(&mut self) {
+        if let Some(report) = &mut self.semantic.frameworks.report {
+            report.components = None;
+        }
+    }
+
     pub fn clear_framework_report(&mut self) {
         self.cancel_framework_facts();
         self.semantic.frameworks.report = None;
@@ -437,6 +466,7 @@ impl Ide {
                     report.files_read = scan.files_read;
                     report.truncated = scan.truncated;
                     report.injection = scan.injection;
+                    report.components = scan.components;
                     report.state = ReportState::Done;
                 }
                 Err(e) => report.state = ReportState::Failed(e),
@@ -729,6 +759,10 @@ struct Layout<'a> {
     units: &'a [PathBuf],
     /// Whether who is registered and who asks is brought together.
     with_injection: bool,
+    /// The modules whose components are read.
+    components_of: &'a [&'static str],
+    /// The folders whose files give facts, where the listing has more.
+    sources: Option<&'a [PathBuf]>,
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -753,7 +787,14 @@ fn scan(
         root,
         units,
         with_injection,
+        components_of,
+        sources,
     } = layout;
+    // One reader: what it knows of a project is one whole.
+    let reader = (active.iter().enumerate())
+        .filter(|(_, a)| components_of.contains(&a.module.spec().id))
+        .find_map(|(i, a)| Some((i, a.module.components()?)));
+    let mut read: Vec<Read> = Vec::new();
     let mut raw: Vec<(usize, PathBuf, FrameworkFact)> = Vec::new();
     let mut decls: Vec<Decl> = Vec::new();
     let mut truncated = listing_truncated;
@@ -772,10 +813,11 @@ fn scan(
         // Files any detected module reads give declarations for links
         // (a class library's types); only the modules detected in the
         // file's unit read its facts.
+        let source = sources.is_none_or(|all| all.iter().any(|s| path.starts_with(s)));
         let wanted: Vec<usize> = active
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.module.spec().reads(&rel))
+            .filter(|(_, a)| source && a.module.spec().reads(&rel))
             .map(|(i, _)| i)
             .collect();
         let own_unit = unit_of(units, path).map(|u| &units[u]);
@@ -787,7 +829,15 @@ fn scan(
                     || own_unit.is_none_or(|u| active[*i].units.contains(u))
             })
             .collect();
-        if wanted.is_empty() {
+        let ext = rel
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let shown = reader.filter(|(i, r)| {
+            r.extensions().contains(&ext.as_str())
+                && own_unit.is_none_or(|u| active[*i].units.contains(u))
+        });
+        if wanted.is_empty() && shown.is_none() {
             continue;
         }
         let text = match open.get(path) {
@@ -801,10 +851,21 @@ fn scan(
             },
         };
         files_read += 1;
-        let ext = rel
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
+        if let Some((_, reader)) = shown {
+            let declarations = &Vec::new;
+            let says = reader.read(&FileInput {
+                rel: &rel,
+                text: &text,
+                declarations,
+            });
+            read.push(Read {
+                rel: rel.clone(),
+                says,
+            });
+        }
+        if wanted.is_empty() {
+            continue;
+        }
         let found = grammars
             .get(&ext)
             .and_then(|g| ide_languages::declarations::declarations(*g, &text, &limits).ok())
@@ -1104,6 +1165,18 @@ fn scan(
         Wired::new(&facts, &declared, cut)
     });
     let injection = injection.flatten().map(Arc::new);
+    let components = reader.map(|(_, r)| {
+        read.sort_by(|a, b| a.rel.cmp(&b.rel));
+        let settings = settings_of(root, r, &read, open);
+        let mut all = join(&read, &settings, r.extensions(), r.hooks_title());
+        if let Some(why) = &truncated {
+            all.gaps.push(format!("Not all files were read: {why}."));
+        }
+        Arc::new(Known {
+            all,
+            root: root.to_path_buf(),
+        })
+    });
     let frameworks = active
         .iter()
         .enumerate()
@@ -1117,7 +1190,50 @@ fn scan(
         files_read,
         truncated,
         injection,
+        components,
     }
+}
+
+/// The files that say how modules are named, in the folders of what was read
+/// and those above them. They are no sources, so no listing has them.
+fn settings_of(
+    root: &Path,
+    reader: &dyn ComponentReader,
+    read: &[Read],
+    open: &HashMap<PathBuf, String>,
+) -> Vec<Settings> {
+    let mut folders = BTreeSet::from([""]);
+    for file in read {
+        let mut at = file.rel.as_str();
+        while let Some((folder, _)) = at.rsplit_once('/') {
+            if !folders.insert(folder) {
+                break;
+            }
+            at = folder;
+        }
+    }
+    let text = |path: &Path| match open.get(path) {
+        Some(text) => Some(text.clone()),
+        None => crate::fsio::read_bounded(path, MAX_PROJECT_FILE)
+            .ok()
+            .and_then(|(bytes, _)| String::from_utf8(bytes).ok()),
+    };
+    let mut out = Vec::new();
+    for folder in folders {
+        for name in reader.settings_files() {
+            let rel = match folder.is_empty() {
+                true => (*name).to_owned(),
+                false => format!("{folder}/{name}"),
+            };
+            if let Some(text) = text(&root.join(&rel)) {
+                out.push(Settings {
+                    names: reader.module_names(name, &text),
+                    rel,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Whether only the other files tell if the fact is one.

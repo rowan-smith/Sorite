@@ -15,6 +15,7 @@ pub mod angular;
 pub mod express;
 pub mod node;
 pub mod react;
+mod react_components;
 mod syntax;
 pub mod vue;
 

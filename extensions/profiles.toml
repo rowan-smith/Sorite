@@ -143,6 +143,7 @@ purpose = "React applications."
 includes = ["sorite.javascript"]
 when = { any = [{ framework = "sorite.javascript.react" }] }
 baseline = [{ id = "sorite.javascript", reason = "lists components and routes" }]
+recommended = [{ id = "sorite.react", reason = "shows what each component can be given, what it uses and who uses it" }]
 
 [[profile]]
 id = "sorite.angular"

@@ -316,6 +316,49 @@ impl Ide {
         Ok(())
     }
 
+    /// The project's whole folder with its source folders, without what it
+    /// excludes and without other projects in it.
+    pub(crate) fn whole_project_plan(
+        &self,
+        id: &str,
+        scope: &mut SearchScope,
+    ) -> Result<WalkPlan, String> {
+        let mut plan = WalkPlan::default();
+        self.project_plan(&[id], &mut plan, scope)?;
+        let model = self.project_model.model();
+        let Some(project) = model.project(id) else {
+            return Ok(plan);
+        };
+        let root = project.root();
+        if self.owner_root(root).is_none() {
+            return Ok(plan);
+        }
+        let others = project.nested.iter().map(|&n| model.projects[n].root());
+        // A member that this project speaks for has its sources here.
+        let own = |other: &Path| {
+            let mut sets = project.source_sets.iter();
+            other == root || sets.any(|s| s.path.starts_with(other))
+        };
+        for other in others.filter(|o| !own(o)) {
+            if let Some(pattern) = self.search_pattern(other).filter(|p| !p.is_empty())
+                && !scope.exclude.contains(&pattern)
+            {
+                scope.exclude.push(pattern);
+            }
+        }
+        // Too many to tell apart: the source folders are what is sure.
+        if scope.exclude.len() > MAX_SCOPE_PATTERNS {
+            scope.exclude.clear();
+            return Ok({
+                let mut plan = WalkPlan::default();
+                self.project_plan(&[id], &mut plan, scope)?;
+                plan
+            });
+        }
+        plan.starts.get_or_insert_default().push(root.to_path_buf());
+        Ok(plan)
+    }
+
     /// Files version control reports as changed; an untracked folder is
     /// walked. Refused (and status started) while status is unknown.
     fn changed_files_plan(&mut self, plan: &mut WalkPlan) -> Result<(), String> {

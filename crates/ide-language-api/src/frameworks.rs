@@ -285,6 +285,11 @@ pub trait FrameworkModule: Send + Sync + fmt::Debug {
     fn injection(&self) -> Option<&'static InjectionRules> {
         None
     }
+    /// Who reads the components of its user interfaces. Provisional
+    /// ([`crate::components`]). Contract 3.64.
+    fn components(&self) -> Option<&dyn crate::components::ComponentReader> {
+        None
+    }
     /// Whether it reads all parts of a project once one part uses the
     /// framework: the classes of a library are registered by the program
     /// that uses it. Contract 3.60.

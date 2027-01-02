@@ -5419,6 +5419,128 @@ fn injection(theme: &str) {
     shoot(&mut h, "guides/dependency-injection/diagram", theme);
 }
 
+const REACT_APP: &str = r#"import { lazy, Suspense } from "react";
+import { Route, Routes } from "react-router";
+import { ThemeContext, type Theme } from "./theme";
+import { Header } from "@/layout/Header";
+import { TeaList } from "@/teas/TeaList";
+
+const Checkout = lazy(() => import("@/checkout/Checkout"));
+
+interface AppProps {
+  theme: Theme;
+  /** Who is signed in. */
+  customer?: string;
+}
+
+export default function App({ theme, customer }: AppProps) {
+  return (
+    <ThemeContext.Provider value={theme}>
+      <Header title="Tea Shop" customer={customer} />
+      <Suspense fallback={<Spinner />}>
+        <Routes>
+          <Route path="/" element={<TeaList />} />
+          <Route path="/checkout" element={<Checkout />} />
+        </Routes>
+      </Suspense>
+    </ThemeContext.Provider>
+  );
+}
+
+function Spinner() {
+  return <p role="status">Loading…</p>;
+}
+"#;
+const REACT_CARD: &str = r#"import { memo, useContext, useState } from "react";
+import { ThemeContext } from "@/theme";
+import { Button } from "@/ui/Button";
+import { Price, type PriceProps } from "@/ui/Price";
+
+export interface TeaCardProps extends PriceProps {
+  name: string;
+  origin?: string;
+  onBuy(name: string): void;
+}
+
+export const TeaCard = memo(({ name, origin = "China", onBuy, ...price }: TeaCardProps) => {
+  const theme = useContext(ThemeContext);
+  const [open, setOpen] = useState(false);
+  return (
+    <article className={theme}>
+      <h2 onClick={() => setOpen(!open)}>{name}</h2>
+      {open && <p>{origin}</p>}
+      <Price {...price} />
+      <Button label="Buy" onPress={() => onBuy(name)} />
+    </article>
+  );
+});
+"#;
+
+/// The Components window on a small React application: the tree, one
+/// component with everything known of it, and the diagram.
+fn react(theme: &str) {
+    use ide_core::components::{REACT, SHOW, SHOW_THIS, VIEW};
+    let ws = themed(theme)
+        .file(
+            "package.json",
+            "{\n  \"name\": \"tea-shop\",\n  \"dependencies\": {\n    \"react\": \"^19.2.0\",\n    \"react-dom\": \"^19.2.0\",\n    \"react-router\": \"^7.9.0\"\n  }\n}\n",
+        )
+        .file(
+            "tsconfig.json",
+            "{\n  \"compilerOptions\": {\n    \"jsx\": \"react-jsx\",\n    \"paths\": { \"@/*\": [\"./src/*\"] }\n  }\n}\n",
+        )
+        .file("src/main.tsx", "import { createRoot } from \"react-dom/client\";\nimport App from \"./App\";\n\ncreateRoot(document.body).render(<App theme=\"light\" />);\n")
+        .file("src/App.tsx", REACT_APP)
+        .file("src/theme.ts", "import { createContext } from \"react\";\n\nexport type Theme = \"light\" | \"dark\";\nexport const ThemeContext = createContext<Theme>(\"light\");\n")
+        .file("src/layout/Header.tsx", "import { useContext } from \"react\";\nimport { ThemeContext } from \"@/theme\";\nimport { Button } from \"@/ui/Button\";\n\nexport function Header({ title, customer }: { title: string; customer?: string }) {\n  const theme = useContext(ThemeContext);\n  return <header className={theme}>{title}{customer ? <b>{customer}</b> : <Button label=\"Sign in\" />}</header>;\n}\n")
+        .file("src/teas/TeaCard.tsx", REACT_CARD)
+        .file("src/teas/TeaList.tsx", "import { useTeas } from \"./useTeas\";\nimport { TeaCard } from \"./TeaCard\";\n\nexport function TeaList() {\n  const teas = useTeas();\n  return <ul>{teas.map(t => <TeaCard key={t.name} {...t} />)}</ul>;\n}\n")
+        .file("src/teas/useTeas.ts", "export const useTeas = () => [];\n")
+        .file("src/teas/TeaCard.stories.tsx", "import type { Meta } from \"@storybook/react-vite\";\nimport { TeaCard } from \"./TeaCard\";\n\nexport default { component: TeaCard } satisfies Meta<typeof TeaCard>;\nexport const Plain = { args: { name: \"Sencha\", cents: 900 } };\nexport const Expensive = { args: { name: \"Gyokuro\", cents: 4900 } };\n")
+        .file("src/checkout/Checkout.tsx", "import { Button } from \"@/ui/Button\";\nimport { Price } from \"@/ui/Price\";\n\nexport default function Checkout() {\n  return <form><Price cents={1200} /><Button label=\"Pay\" /></form>;\n}\n")
+        .file("src/ui/Button.tsx", "export const Button = ({ label, onPress }: { label: string; onPress?(): void }) => (\n  <button onClick={onPress}>{label}</button>\n);\n")
+        .file("src/ui/Price.tsx", "export interface PriceProps {\n  cents: number;\n  currency?: \"EUR\" | \"GBP\";\n}\n\nexport function Price({ cents, currency = \"EUR\" }: PriceProps) {\n  return <span>{(cents / 100).toFixed(2)} {currency}</span>;\n}\n\nexport function OldPrice({ cents }: PriceProps) {\n  return <s>{cents}</s>;\n}\n");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(REACT, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("src/App.tsx"));
+    wait_long(&mut h, "the project model", |app| {
+        !app.ide.component_projects().is_empty()
+    });
+    command(&mut h, SHOW);
+    wait_long(&mut h, "the components", |app| {
+        app.ide.components().is_some()
+    });
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    for row in ["TeaList, handed on", "TeaCard, for each of several"] {
+        h.get_by_label(row).click();
+        settle(&mut h);
+    }
+    shoot(&mut h, "guides/react/tree", theme);
+
+    open_file(&mut h, &ws.path("src/teas/TeaCard.tsx"));
+    settle(&mut h);
+    let doc = h.state().active().unwrap();
+    let at = REACT_CARD.find("TeaCard = memo").unwrap();
+    let caret = ide_core::text::Selection::caret(at);
+    h.state_mut().ide.set_selection(doc, caret);
+    command(&mut h, SHOW_THIS);
+    settle(&mut h);
+    h.get_by_label("Only TeaCard");
+    shoot(&mut h, "guides/react/component", theme);
+
+    h.get_by_label("Show Diagram").click();
+    wait_long(&mut h, "the diagram", |app| {
+        app.ide.drawn_architecture().is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/react/diagram", theme);
+}
+
 const PARCEL_FORMAT: &str = r#"//! `parcels.dat`: a header and then one record after the other, all numbers
 //! with their smallest byte first.
 
@@ -8159,6 +8281,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
+    ("guides/react/tree", react, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),
     ("guides/hex-editor/bytes", hex_editor, BOTH),

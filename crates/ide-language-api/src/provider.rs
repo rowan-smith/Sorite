@@ -155,6 +155,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// which tests ran each line ([`crate::testing::CoverageSetup::line_tests`]),
 /// P4E-049. 3.63 has migrations of a data access framework
 /// ([`LanguageProvider::migrations`], [`crate::migrations`]), P4E-015.
+/// 3.64 has components of user interfaces
+/// ([`crate::frameworks::FrameworkModule::components`], [`crate::components`]),
+/// P4E-031.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its

@@ -140,6 +140,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0125](./0125-code-measures.md) | Two measures of code from its syntax: decisions of a function, approximate, and exact copies; no score | Proposed 2027-01-02; built with P4E-004 |
 | [0126](./0126-diagram-renderers.md) | How Mermaid, PlantUML and Graphviz are drawn: a Rust library after a trial, and the programs that the person has | Proposed 2027-01-02; nothing of it is built |
 | [0127](./0127-migration-providers.md) | How schema migrations of a framework are read and its tool is run, and what has to hold before a database may be changed | Proposed 2027-01-02, built with P4E-015 in an extension that is off; the operations on databases are not built |
+| [0128](./0128-components-of-a-user-interface.md) | How the components of React, and later of Angular, Vue and Blazor, are read, joined and shown, and what has to hold before one is run | Proposed 2027-01-02, built with P4E-031 in an extension that is off; previews are not built |
 
 ## Template
 
