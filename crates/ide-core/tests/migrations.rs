@@ -462,6 +462,7 @@ fn a_run_is_stopped_with_the_extension() {
 
 /// The real tool: a migration is added, kept, asked about and taken out,
 /// and a program with the migrations is built. No database is made.
+#[cfg(unix)]
 #[test]
 #[ignore = "requires the .NET SDK on PATH and nuget.org"]
 fn the_real_tool_does_all_of_it() {
@@ -595,10 +596,12 @@ fn the_real_tool_does_all_of_it() {
     }
 }
 
+#[cfg(unix)]
 const TOOLS: &str = r#"{ "version": 1, "isRoot": true, "tools": {
   "dotnet-ef": { "version": "10.0.0", "commands": ["dotnet-ef"] } } }
 "#;
 
+#[cfg(unix)]
 const REAL: &str = r#"using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 namespace Shop.Data;
