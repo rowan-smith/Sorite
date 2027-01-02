@@ -300,6 +300,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.bookmarks-plus",
             "sorite.build-detective",
             "sorite.clipboard-history",
+            "sorite.code-health",
             "sorite.colour-preview",
             "sorite.coverage-lens",
             "sorite.crash-lab",

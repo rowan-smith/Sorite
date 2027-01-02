@@ -516,6 +516,8 @@ pub struct SoriteApp {
     pub(crate) build_reports: ide_workbench::model::build_reports::BuildReportsModel,
     pub(crate) generated_code: ide_workbench::model::generated_code::GeneratedCodeModel,
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
+    /// Code Health (P4E-004).
+    pub(crate) code_health: ide_workbench::model::code_health::CodeHealthModel,
     /// Crash Lab (P4E-055).
     pub(crate) crash_lab: ide_workbench::model::crash_lab::CrashLabModel,
     /// Memory Layout (P4E-056).
@@ -738,6 +740,7 @@ impl SoriteApp {
             build_reports: Default::default(),
             generated_code: Default::default(),
             binary_explorer: Default::default(),
+            code_health: Default::default(),
             crash_lab: Default::default(),
             memory_layout: Default::default(),
             hex: Default::default(),
@@ -1598,6 +1601,7 @@ impl SoriteApp {
             || self.run_binary_explorer_command(id)
             || self.run_memory_layout_command(id)
             || self.run_crash_lab_command(id, ctx)
+            || self.run_code_health_command(id)
             || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
@@ -2312,6 +2316,7 @@ impl SoriteApp {
         self.follow_generated_code();
         self.follow_memory_layout();
         self.follow_crash_lab();
+        self.follow_code_health();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -5565,6 +5570,8 @@ mod bookmarks_ui;
 mod build_reports_ui;
 #[path = "clipboard_history_ui.rs"]
 mod clipboard_history_ui;
+#[path = "code_health_ui.rs"]
+mod code_health_ui;
 #[path = "crash_lab_ui.rs"]
 mod crash_lab_ui;
 #[path = "cron_studio_ui.rs"]

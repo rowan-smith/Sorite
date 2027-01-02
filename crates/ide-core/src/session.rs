@@ -159,6 +159,8 @@ pub mod binary_explorer;
 pub mod bookmarks;
 #[path = "clipboard_history.rs"]
 pub mod clipboard_history;
+#[path = "code_health.rs"]
+pub mod code_health;
 #[path = "crash_lab.rs"]
 pub mod crash_lab;
 #[path = "data_tools.rs"]
@@ -328,6 +330,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/code-quality/generated-code/extension.toml"),
     include_str!("../../../extensions/debuggers/memory-layout/extension.toml"),
     include_str!("../../../extensions/debuggers/crash-lab/extension.toml"),
+    include_str!("../../../extensions/code-quality/code-health/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -709,6 +712,8 @@ enum PendingJob {
     Layout,
     /// What a program was doing when it crashed (P4E-055).
     Crash,
+    /// Which files deserve attention (P4E-004).
+    CodeHealth,
     /// A build report that is read (P4E-054).
     BuildReport,
     /// Generated files that are looked for (P4E-057).
@@ -758,6 +763,7 @@ impl PendingJob {
             | PendingJob::Binary
             | PendingJob::Layout
             | PendingJob::Crash
+            | PendingJob::CodeHealth
             | PendingJob::Snapshots
             | PendingJob::BuildReport
             | PendingJob::GeneratedCode
@@ -920,6 +926,8 @@ pub struct Ide {
     memory_layout: memory_layout::Laying,
     /// Crash Lab (P4E-055).
     crash_lab: crash_lab::Lab,
+    /// Code Health (P4E-004).
+    code_health: code_health::Overview,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
     /// Generated Code Explorer (P4E-057).
@@ -1314,6 +1322,7 @@ impl Ide {
             binary_explorer: binary_explorer::Exploring::default(),
             memory_layout: memory_layout::Laying::default(),
             crash_lab: crash_lab::Lab::default(),
+            code_health: code_health::Overview::default(),
             hex_view: hex_view::HexView::default(),
             json_schemas: json_schema::JsonSchemas::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
@@ -1443,6 +1452,7 @@ impl Ide {
         ide.binary_explorer_sync();
         ide.memory_layout_sync();
         ide.crash_lab_sync();
+        ide.code_health_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
         ide.schedules_sync();
@@ -3884,6 +3894,7 @@ impl Ide {
         self.coverage_tick();
         self.build_reports_tick();
         self.generated_code_tick();
+        self.code_health_tick();
         self.profiling_tick();
         self.index_store_tick();
         self.indexing_tick();
@@ -4192,6 +4203,10 @@ impl Ide {
                 }
                 (PendingJob::Bytes, outcome) => {
                     self.finish_bytes(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::CodeHealth, outcome) => {
+                    self.finish_code_health(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Crash, outcome) => {
@@ -6488,6 +6503,7 @@ impl Ide {
         self.recheck_bytes();
         self.recheck_build_reports();
         self.recheck_generated_code();
+        self.recheck_code_health();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

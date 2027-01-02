@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::diff::Snapshot;
-use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
+use crate::history::{
+    AnnotateTarget, Annotation, ChangeCountQuery, ChangeCounts, HistoryPage, HistoryQuery,
+    RevisionDetail,
+};
 use crate::merge::ConflictInfo;
 use crate::model::{
     ChangeAction, ChangeRequest, Comparison, IgnoreExplanation, IgnoreProposal, IgnoreStatus,
@@ -147,6 +150,15 @@ pub trait VcsProvider: Send + Sync + Debug {
         _ctx: &StatusContext,
     ) -> Result<HistoryPage, VcsError> {
         Err(VcsError::Unsupported("history"))
+    }
+    /// How often files changed (capability `change-counts`). Read-only.
+    fn change_counts(
+        &self,
+        _repo: &Repository,
+        _query: &ChangeCountQuery,
+        _ctx: &StatusContext,
+    ) -> Result<ChangeCounts, VcsError> {
+        Err(VcsError::Unsupported("change counts"))
     }
     /// One revision with the files it changed (capability `history`).
     fn revision(

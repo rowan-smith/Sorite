@@ -114,8 +114,8 @@ pub use session::{ToolchainReach, ToolchainUse, tables};
 pub use session::{
     agent_ownership, agent_revisions, ai_models, ai_providers, analysis, analysis_leases,
     api_contracts, architecture, architecture_graphs, binary_explorer, bookmarks, build_reports,
-    change_impact, clipboard_history, coverage, crash_lab, credentials, data_tools, debug,
-    dependencies, documentation, extension_data, extension_diagnostics, extension_disable,
+    change_impact, clipboard_history, code_health, coverage, crash_lab, credentials, data_tools,
+    debug, dependencies, documentation, extension_data, extension_diagnostics, extension_disable,
     extension_packages, extension_scopes, extension_suggestions, extension_surfaces,
     feature_owners, file_templates, fileops, font_files, frameworks, generated_code, guidance,
     hex_view, history, history_context, hosting, http_client, ignore_files, image_files, injection,

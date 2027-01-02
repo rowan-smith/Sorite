@@ -14,9 +14,10 @@ use super::changes::{Git, HEAD, relative, valid_revision};
 use super::files::read_bounded;
 use crate::diff;
 use crate::history::{
-    AnnotateTarget, AnnotatedRevision, Annotation, EMPTY_REVISION, GraphRow, HistoryPage,
-    HistoryQuery, HistoryScope, Lanes, MAX_ANNOTATED_LINES, MAX_CHANGED_FILES, MAX_HISTORY_LINES,
-    MAX_MESSAGE_BYTES, MAX_PAGE, RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
+    AnnotateTarget, AnnotatedRevision, Annotation, ChangeCountQuery, ChangeCounts, EMPTY_REVISION,
+    GraphRow, HistoryPage, HistoryQuery, HistoryScope, Lanes, MAX_ANNOTATED_LINES,
+    MAX_CHANGED_FILES, MAX_COUNTED_REVISIONS, MAX_HISTORY_LINES, MAX_MESSAGE_BYTES, MAX_PAGE,
+    RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
 };
 use crate::model::{Change, Label, VcsError};
 
@@ -325,6 +326,87 @@ pub(super) fn history(git: &Git<'_>, query: &HistoryQuery) -> Result<HistoryPage
     })
 }
 
+/// How often files changed, newest revisions first, so that a file counts
+/// under the name that it has now.
+pub(super) fn change_counts(
+    git: &Git<'_>,
+    query: &ChangeCountQuery,
+) -> Result<ChangeCounts, VcsError> {
+    if !git.has_head()? {
+        return Ok(ChangeCounts::default());
+    }
+    let root = &git.repo.root;
+    let max = query.max_revisions.clamp(1, MAX_COUNTED_REVISIONS);
+    let count = format!("-n{}", max + 1);
+    let since = format!("--since=@{}", query.since.max(0));
+    let mut args = vec![
+        "log",
+        "--no-color",
+        "--no-merges",
+        "-z",
+        "--format=%x1e%at",
+        "--name-status",
+        "-M",
+        "-l200",
+        &since,
+        &count,
+        HEAD,
+        "--",
+    ];
+    let folder = if query.folder == *root {
+        None
+    } else {
+        Some(relative(git.repo, &query.folder)?)
+    };
+    args.extend(folder.as_deref());
+    let out = git.run(&args)?;
+
+    let mut found = ChangeCounts::default();
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    // Older names, with the name that the file has now.
+    let mut now: HashMap<String, String> = HashMap::new();
+    for record in out.split(|b| *b == RS).filter(|r| !r.is_empty()) {
+        if found.revisions + found.large == max {
+            found.more = true;
+            break;
+        }
+        let mut fields = record.split(|b| *b == 0);
+        let time = String::from_utf8_lossy(fields.next().unwrap_or_default());
+        found.oldest = time.trim().parse().ok().or(found.oldest);
+        let rest: Vec<&[u8]> = fields.map(|f| f.strip_prefix(b"\n").unwrap_or(f)).collect();
+        let changes = name_status(&rest);
+        let large = changes.len() > query.max_files;
+        if large {
+            found.large += 1;
+        } else {
+            found.revisions += 1;
+        }
+        for (status, old, new) in changes {
+            let name = now.get(&new).cloned().unwrap_or_else(|| new.clone());
+            if !large {
+                *counts.entry(name.clone()).or_default() += 1;
+            }
+            match old {
+                Some(old) if status.starts_with('R') => {
+                    now.insert(old, name);
+                }
+                // Before this, the name was another file's.
+                _ if status.starts_with('A') => {
+                    now.remove(&new);
+                }
+                _ => {}
+            }
+        }
+    }
+    found.cut = !shallow_commits(git).is_empty();
+    found.files = counts
+        .into_iter()
+        .map(|(name, n)| (join(root, &name), n))
+        .collect();
+    found.files.sort();
+    Ok(found)
+}
+
 fn commit_id(git: &Git<'_>, id: &str) -> Result<String, VcsError> {
     if !valid_revision(id) || id.starts_with(':') {
         return Err(VcsError::Refused(format!("`{id}` is not a revision")));
@@ -501,17 +583,21 @@ pub(super) fn annotate(
     // Blaming the working tree reads it through any filter it names.
     git.confirm_filters()?;
     let mut annotation = parse_blame(&git.repo.root, &out)?;
-    // A shallow copy names its oldest commits here. Git gives them every
-    // line that is older, in the same words as a first commit's own.
-    let shallow = git.repo.common_storage.join("shallow");
-    if let Some(oldest) = read_bounded(&shallow, MAX_SHALLOW_BYTES) {
-        let oldest = String::from_utf8_lossy(&oldest);
-        let oldest: HashSet<&str> = oldest.lines().map(str::trim).collect();
-        for r in &mut annotation.revisions {
-            r.cut_off = oldest.contains(r.id.as_str());
-        }
+    // Git gives the oldest commits of a shallow copy every line that is
+    // older, in the same words as a first commit's own.
+    let oldest = shallow_commits(git);
+    for r in &mut annotation.revisions {
+        r.cut_off = oldest.contains(&r.id);
     }
     Ok(annotation)
+}
+
+/// The oldest commits of a shallow copy; none when it is whole.
+fn shallow_commits(git: &Git<'_>) -> HashSet<String> {
+    let shallow = git.repo.common_storage.join("shallow");
+    let oldest = read_bounded(&shallow, MAX_SHALLOW_BYTES).unwrap_or_default();
+    let oldest = String::from_utf8_lossy(&oldest);
+    oldest.lines().map(|l| l.trim().to_owned()).collect()
 }
 
 fn line_count(text: &str) -> usize {

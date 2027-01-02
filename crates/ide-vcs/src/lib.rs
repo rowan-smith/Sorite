@@ -27,8 +27,9 @@ pub mod provider;
 pub mod registry;
 
 pub use history::{
-    AnnotateTarget, AnnotatedRevision, Annotation, GraphRow, HistoryFilter, HistoryPage,
-    HistoryQuery, HistoryScope, RevisionChange, RevisionDetail, RevisionInfo, RevisionRef,
+    AnnotateTarget, AnnotatedRevision, Annotation, ChangeCountQuery, ChangeCounts, GraphRow,
+    HistoryFilter, HistoryPage, HistoryQuery, HistoryScope, RevisionChange, RevisionDetail,
+    RevisionInfo, RevisionRef,
 };
 pub use merge::{ConflictInfo, ConflictSide, Role};
 pub use model::{

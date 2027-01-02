@@ -2038,6 +2038,54 @@ fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
 /// a report is copied without private paths, and nothing stays when the
 /// extension is off.
 #[test]
+fn code_health_lists_files_with_their_reasons() {
+    use ide_core::code_health::{EXTENSION, MARKDOWN, SHOW, VIEW};
+    let f = fixture();
+    let ifs: String = (0..20)
+        .map(|n| format!("    if n == {n} {{ return {n}; }}\n"))
+        .collect();
+    let text = format!("\nfn price(n: u32) -> u32 {{\n{ifs}    0\n}}\n");
+    fs::write(f.root.join("price.rs"), text).unwrap();
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the measures", |app| {
+        app.ide.code_health().is_some()
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label("Tests ran: Not recorded, Run tests with coverage");
+    h.get_by_label_contains("price.rs, many decisions").click();
+    frames(&mut h, 2);
+    h.get_by_label("price, 21 decisions, 23 lines").click();
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    let doc = h.state().ide.document(doc).unwrap();
+    assert!(doc.path.ends_with("price.rs"));
+    h.get_by_label_contains("Copied code: 0 pieces").click();
+    frames(&mut h, 2);
+    h.get_by_label("No code is there twice.");
+    // The list becomes a text that is not saved.
+    h.state_mut().run_command(MARKDOWN, &ctx);
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    let text = h.state().ide.document(doc).unwrap().text.text();
+    assert!(
+        text.contains("| `price.rs` | price takes 21 decisions |"),
+        "{text}"
+    );
+    // Off, and nothing of it stays.
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().code_health.lines().is_empty());
+}
+
+#[test]
 fn a_crash_is_shown_and_leads_to_its_source() {
     use ide_core::crash_lab::{COPY, EXTENSION, SHOW, VIEW};
     let f = fixture();

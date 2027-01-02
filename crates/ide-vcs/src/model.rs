@@ -11,8 +11,9 @@ use ide_contracts::ContractVersion;
 /// older ones are accepted. 1.1 added line-range history (P4-032); 1.2
 /// the status report's [`StatusReport::head`] (AW-012); 1.3 whether a
 /// line's history was cut off (P4E-034); 1.4 ignore rules as they would be
-/// with another text in a rule file (P4E-029).
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 4);
+/// with another text in a rule file (P4E-029); 1.5 how often files changed
+/// (P4E-004).
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 5);
 
 /// The provider contract's id.
 pub const CONTRACT_ID: &str = "sorite.vcs.provider";
@@ -46,6 +47,9 @@ pub enum Capability {
     /// History of a range of lines ([`crate::HistoryScope::Lines`];
     /// contract 1.1, `sorite.vcs.history`).
     LineHistory,
+    /// How often each file changed over a time ([`crate::ChangeCounts`];
+    /// contract 1.5, `sorite.vcs.history`).
+    ChangeCounts,
 }
 
 impl Capability {
@@ -60,6 +64,7 @@ impl Capability {
             Capability::Annotation => "annotation",
             Capability::Conflicts => "conflicts",
             Capability::LineHistory => "line-history",
+            Capability::ChangeCounts => "change-counts",
         }
     }
 
@@ -69,9 +74,10 @@ impl Capability {
             Capability::Status | Capability::IgnoreRules => "sorite.vcs.provider",
             Capability::Content => "sorite.vcs.diff",
             Capability::Operations => "sorite.vcs.operations",
-            Capability::History | Capability::Annotation | Capability::LineHistory => {
-                "sorite.vcs.history"
-            }
+            Capability::History
+            | Capability::Annotation
+            | Capability::LineHistory
+            | Capability::ChangeCounts => "sorite.vcs.history",
             Capability::Conflicts => "sorite.vcs.conflicts",
         }
     }

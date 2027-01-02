@@ -5839,6 +5839,128 @@ fn build_report_failed(theme: &str) {
     shoot(&mut h, "guides/build-reports/failed", theme);
 }
 
+const HEALTH_PRICES: &str = r#""""What a tea costs."""
+
+
+def price(tea, grams, guest, day):
+    if tea is None or grams <= 0:
+        return 0
+    base = tea.price * grams / 100
+    if guest.member and guest.years > 5:
+        base = base * 0.8
+    elif guest.member:
+        base = base * 0.9
+    if day.weekday == "monday" and not tea.rare:
+        base = base - 1
+    if tea.rare and grams > 250:
+        base = base + 2 if guest.member else base + 4
+    for voucher in guest.vouchers:
+        if voucher.tea == tea.name or voucher.any_tea:
+            if voucher.ends >= day.date:
+                base = base - voucher.worth
+    if base < 0:
+        return 0
+    return round(base, 2)
+"#;
+
+const HEALTH_COPY: &str = r#"
+    lines = []
+    total = 0
+    for item in basket.items:
+        cost = price(item.tea, item.grams, guest, day)
+        total = total + cost
+        lines.append(f"{item.tea.name:<20} {item.grams:>5} g {cost:>8.2f}")
+    lines.append("-" * 36)
+    lines.append(f"{'Together':<28}{total:>8.2f}")
+    tax = total - total / 1.1
+    lines.append(f"{'With tax of':<28}{tax:>8.2f}")
+    return "\n".join(lines)
+"#;
+
+const HEALTH_TESTS: &str = r#"from types import SimpleNamespace as Some
+
+from shop.prices import price
+
+GUEST = Some(member=False, years=0, vouchers=[])
+DAY = Some(weekday="friday", date=7)
+
+
+def test_nothing_costs_nothing():
+    assert price(None, 100, GUEST, DAY) == 0
+
+
+def test_a_bag_of_assam():
+    assam = Some(name="Assam", price=6, rare=False)
+    assert price(assam, 100, GUEST, DAY) == 6
+"#;
+
+/// Code Health (P4E-004): a tea shop with a history, and coverage from a
+/// real pytest run.
+fn code_health(theme: &str) {
+    use ide_core::code_health::{EXTENSION, SHOW};
+    use ide_core::coverage::CoverageRunState;
+    let module = |about: &str, name: &str| {
+        format!(
+            "\"\"\"{about}\"\"\"\n\nfrom shop.prices import price\n\n\ndef {name}(basket, guest, day):{HEALTH_COPY}"
+        )
+    };
+    let ws = themed(theme)
+        .file(
+            "pyproject.toml",
+            "[project]\nname = \"shop\"\nversion = \"1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\".\"]\n\n[tool.coverage.run]\nsource = [\"shop\"]\n",
+        )
+        .file(".gitignore", "__pycache__/\n.coverage\n.pytest_cache/\n")
+        .file("shop/__init__.py", "")
+        .file("shop/prices.py", HEALTH_PRICES)
+        .file("shop/receipt.py", &module("The receipt of a guest.", "receipt"))
+        .file("shop/offer.py", &module("An offer that is sent by mail.", "offer"))
+        .file("shop/teas.py", "\"\"\"The teas.\"\"\"\n\nTEAS = [\"Assam\", \"Sencha\", \"Rooibos\"]\n")
+        .file("tests/test_prices.py", HEALTH_TESTS);
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Open the shop"]);
+    for n in 0..13 {
+        let text = HEALTH_PRICES.replace("> 250", &format!("> {}", 120 + 10 * n));
+        std::fs::write(ws.path("shop/prices.py"), text).unwrap();
+        git(
+            &ws.root,
+            &["commit", "-q", "-am", "Another limit for rare teas"],
+        );
+    }
+    let mut h = launch_trusted_sized(&ws, TALL);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    open_file(&mut h, &ws.path("shop/prices.py"));
+    wait_long(&mut h, "the discovered tests", |app| {
+        let mut projects = app.ide.test_projects().into_iter();
+        projects.any(|p| p.scanned && p.tests == 2)
+    });
+    let project = h.state().ide.test_projects()[0].id.clone();
+    let all = ide_core::languages::testing::TestSelection::All;
+    let run = h.state_mut().ide.run_tests_with_coverage(&project, all);
+    let run = run.unwrap();
+    wait_long(&mut h, "the coverage", |app| {
+        let run = app.ide.coverage_run(run);
+        run.is_some_and(|r| r.state == CoverageRunState::Ready)
+    });
+    command(&mut h, SHOW);
+    wait_long(&mut h, "the measures", |app| {
+        app.ide.code_health().is_some()
+    });
+    settle(&mut h);
+    h.get_by_label_contains("shop/prices.py, many decisions")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/code-health/files", theme);
+
+    h.get_by_label_contains("Copied code: 1 piece").click();
+    settle(&mut h);
+    h.get_by_label_contains("2 places: ").click();
+    settle(&mut h);
+    h.get_by_label_contains("shop/offer.py, lines").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/code-health/copies", theme);
+}
+
 const CRASH_MAIN: &str = r#"//! A tea shop whose stock is counted on another thread.
 
 mod stock;
@@ -7948,6 +8070,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/build-reports/why", build_report_why, BOTH),
     ("guides/build-reports/compare", build_report_compare, BOTH),
     ("guides/build-reports/failed", build_report_failed, BOTH),
+    ("guides/code-health/files", code_health, BOTH),
     ("guides/crash-lab/stack", crash_stack, BOTH),
     ("guides/crash-lab/panic", crash_panic, BOTH),
     ("guides/crash-lab/rebuilt", crash_rebuilt, BOTH),

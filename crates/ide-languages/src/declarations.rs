@@ -325,7 +325,7 @@ pub fn declarations_with(
     Ok(read(compiled, grammar, &tree, source, limits, deadline))
 }
 
-fn parse(
+pub(crate) fn parse(
     grammar: GrammarId,
     source: &str,
     deadline: Instant,

@@ -26,6 +26,7 @@ pub mod change_impact;
 pub mod change_requests;
 pub mod changes;
 pub mod characters;
+pub mod code_health;
 pub mod colours;
 pub mod commands;
 pub mod components;

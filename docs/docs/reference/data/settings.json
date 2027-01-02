@@ -568,6 +568,90 @@
     "type": "list"
   },
   {
+    "default": 10,
+    "description": "When at least so many revisions changed the file.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "What counts as a reason",
+    "key": "extensions.\"sorite.code-health\".changes",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Changes often",
+    "type": "integer"
+  },
+  {
+    "default": 100,
+    "description": "Code that is there twice counts from so many words and signs on. 100 are about ten to twenty lines.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "What counts as a reason",
+    "key": "extensions.\"sorite.code-health\".copied",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Copied code",
+    "type": "integer"
+  },
+  {
+    "default": 50,
+    "description": "When the tests ran less than this part of a file's lines, in percent.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "What counts as a reason",
+    "key": "extensions.\"sorite.code-health\".coverage",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Little coverage",
+    "type": "integer"
+  },
+  {
+    "default": 365,
+    "description": "How far back changes are counted.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "What counts as a reason",
+    "key": "extensions.\"sorite.code-health\".days",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Days of history",
+    "type": "integer"
+  },
+  {
+    "default": 15,
+    "description": "A function with at least so many is complex. Each if, loop, condition, && and || is one.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "What counts as a reason",
+    "key": "extensions.\"sorite.code-health\".decisions",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Many decisions",
+    "type": "integer"
+  },
+  {
+    "default": false,
+    "description": "Test files and tests inside Rust files are left out otherwise.",
+    "extension": "sorite.code-health",
+    "extensionEnabledByDefault": false,
+    "group": "Files",
+    "key": "extensions.\"sorite.code-health\".tests",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Look at tests too",
+    "type": "boolean"
+  },
+  {
     "default": true,
     "description": "Such as red or rebeccapurple.",
     "extension": "sorite.colour-preview",

@@ -422,3 +422,76 @@ fn a_line_range_history_follows_the_lines() {
         assert!(matches!(err, VcsError::Refused(_)), "{err:?}");
     }
 }
+
+/// P4E-004: one question says how often every file changed, under the name
+/// that it has now.
+#[test]
+fn files_are_counted_by_how_often_they_changed() {
+    let (_t, ws, p) = setup();
+    assert!(p.offer().has(Capability::ChangeCounts));
+    let ask = |folder: &Path, since, max_revisions| ide_vcs::ChangeCountQuery {
+        folder: folder.to_path_buf(),
+        since,
+        max_revisions,
+        max_files: 3,
+    };
+    let empty = p.change_counts(&probe(&ws), &ask(&ws, 0, 10), &ctx(&ws));
+    assert_eq!(empty.unwrap(), ide_vcs::ChangeCounts::default());
+
+    let text = |n: u32| format!("one\ntwo\nthree\nfour\nfive\n{n}\n");
+    commit(&ws, "src/old name.rs", &text(1), "first");
+    commit(&ws, "src/old name.rs", &text(2), "second");
+    git(&ws, &["mv", "src/old name.rs", "src/new.rs"]);
+    commit(&ws, "src/new.rs", &text(3), "moved and changed");
+    commit(&ws, "src/old name.rs", "another file\n", "the name again");
+    commit(&ws, "docs/a.md", "a\n", "words");
+    for n in 0..4 {
+        write(&ws.join(format!("src/{n}.rs")), "x\n");
+    }
+    commit(&ws, "src/new.rs", &text(4), "five at once");
+    let repo = probe(&ws);
+    let ask = |folder: &Path, since, max| {
+        p.change_counts(&repo, &ask(folder, since, max), &ctx(&ws))
+            .unwrap()
+    };
+    let all = ask(&ws, 0, 10);
+    let at = |name: &str| name.split('/').fold(ws.clone(), |p, n| p.join(n));
+    let expected = [("docs/a.md", 1), ("src/new.rs", 3), ("src/old name.rs", 1)];
+    assert_eq!(all.files, expected.map(|(n, c)| (at(n), c)));
+    assert_eq!((all.revisions, all.large), (5, 1));
+    assert!(!all.more && !all.cut && all.oldest.is_some());
+
+    let docs = ask(&ws.join("docs"), 0, 10);
+    assert_eq!(docs.files, [(at("docs/a.md"), 1)]);
+    let newest = ask(&ws, 0, 2);
+    assert!(newest.more);
+    assert_eq!(newest.files, [(at("docs/a.md"), 1)]);
+    let later = ask(&ws, all.oldest.unwrap() + 1_000_000, 10);
+    assert_eq!((later.revisions, later.files.len()), (0, 0));
+
+    // A copy without the older history says so.
+    let url = format!("file://{}", ws.display());
+    let copy = ws.parent().unwrap().join("copy");
+    git(
+        &ws,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "2",
+            &url,
+            &copy.display().to_string(),
+        ],
+    );
+    let cut = p.change_counts(
+        &probe(&copy),
+        &ide_vcs::ChangeCountQuery {
+            folder: copy.clone(),
+            since: 0,
+            max_revisions: 10,
+            max_files: 3,
+        },
+        &ctx(&copy),
+    );
+    assert!(cut.unwrap().cut);
+}

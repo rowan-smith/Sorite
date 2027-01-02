@@ -38,6 +38,7 @@ module.exports = {
         'guides/generated-code',
         'guides/binary-explorer',
         'guides/memory-layout',
+        'guides/code-health',
         'guides/crash-lab',
         'guides/hex-editor',
         'guides/version-control',

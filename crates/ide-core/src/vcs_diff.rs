@@ -1144,6 +1144,16 @@ impl RevisionReader {
             .map_err(|e| e.to_string())
     }
 
+    /// How often files changed (P4E-004).
+    pub(crate) fn change_counts(
+        &self,
+        query: &ide_vcs::ChangeCountQuery,
+    ) -> Result<ide_vcs::ChangeCounts, String> {
+        self.provider
+            .change_counts(&self.repo, query, &self.ctx)
+            .map_err(|e| e.to_string())
+    }
+
     pub(crate) fn provider_id(&self) -> &str {
         &self.repo.provider
     }

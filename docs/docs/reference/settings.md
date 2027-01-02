@@ -782,6 +782,72 @@ Copies from these files are not listed, such as *.sqlite or docs/internal. Files
 - **Scopes:** user, workspace
 - **Note:** from the extension `sorite.clipboard-history`, which is off by default
 
+### Changes often
+
+`extensions."sorite.code-health".changes`
+
+When at least so many revisions changed the file.
+
+- **Type:** integer
+- **Default:** `10`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
+### Copied code
+
+`extensions."sorite.code-health".copied`
+
+Code that is there twice counts from so many words and signs on. 100 are about ten to twenty lines.
+
+- **Type:** integer
+- **Default:** `100`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
+### Little coverage
+
+`extensions."sorite.code-health".coverage`
+
+When the tests ran less than this part of a file's lines, in percent.
+
+- **Type:** integer
+- **Default:** `50`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
+### Days of history
+
+`extensions."sorite.code-health".days`
+
+How far back changes are counted.
+
+- **Type:** integer
+- **Default:** `365`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
+### Many decisions
+
+`extensions."sorite.code-health".decisions`
+
+A function with at least so many is complex. Each if, loop, condition, &amp;&amp; and \|\| is one.
+
+- **Type:** integer
+- **Default:** `15`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
+### Look at tests too
+
+`extensions."sorite.code-health".tests`
+
+Test files and tests inside Rust files are left out otherwise.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.code-health`, which is off by default
+
 ### Show colours written as a name
 
 `extensions."sorite.colour-preview".names`

@@ -1,0 +1,87 @@
+# Bundled. Code Health puts together what Sorite already knows of a file with
+# two measures of its own: the decisions that a function takes, and code that
+# is there more than once. Both are read from the syntax when a person asks.
+# Data only: no code runs from this file, and no test, tool or build is run.
+manifest_version = 5
+id = "sorite.code-health"
+name = "Code Health"
+version = "0.1.0"
+publisher = "sorite"
+description = "Find the files that deserve attention, with the reasons: functions with many decisions, copied code, little test coverage, and how often they change."
+categories = ["code-quality"]
+tags = ["complexity", "duplicates", "coverage", "hotspots", "maintenance", "history"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.setting_groups]]
+id = "reasons"
+title = "What counts as a reason"
+order = 1
+
+[[contributes.setting_groups]]
+id = "files"
+title = "Files"
+order = 2
+
+[[contributes.settings]]
+id = "decisions"
+title = "Many decisions"
+description = "A function with at least so many is complex. Each if, loop, condition, && and || is one."
+group = "reasons"
+order = 1
+scopes = ["workspace"]
+value = { integer = { default = 15, min = 5, max = 100 } }
+
+[[contributes.settings]]
+id = "copied"
+title = "Copied code"
+description = "Code that is there twice counts from so many words and signs on. 100 are about ten to twenty lines."
+group = "reasons"
+order = 2
+scopes = ["workspace"]
+value = { integer = { default = 100, min = 50, max = 1000, step = 10 } }
+
+[[contributes.settings]]
+id = "coverage"
+title = "Little coverage"
+description = "When the tests ran less than this part of a file's lines, in percent."
+group = "reasons"
+order = 3
+scopes = ["workspace"]
+value = { integer = { default = 50, min = 1, max = 100 } }
+
+[[contributes.settings]]
+id = "changes"
+title = "Changes often"
+description = "When at least so many revisions changed the file."
+group = "reasons"
+order = 4
+scopes = ["workspace"]
+value = { integer = { default = 10, min = 2, max = 500 } }
+
+[[contributes.settings]]
+id = "days"
+title = "Days of history"
+description = "How far back changes are counted."
+group = "reasons"
+order = 5
+scopes = ["workspace"]
+value = { integer = { default = 365, min = 7, max = 3650 } }
+
+[[contributes.settings]]
+id = "tests"
+title = "Look at tests too"
+description = "Test files and tests inside Rust files are left out otherwise."
+group = "files"
+order = 1
+scopes = ["workspace"]
+value = { bool = { default = false } }

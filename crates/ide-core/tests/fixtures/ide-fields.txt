@@ -207,6 +207,9 @@ binary_explorer
 # it that is looked at, and what it is compared with. Emptied when it is
 # closed, when its folder is, and when the extension goes off.
 memory_layout
+# Own state of Code Health (P4E-004): what was measured last. Emptied when
+# the folders change and when the extension goes off.
+code_health
 # Own state of Crash Lab (P4E-055): the crash that is shown, without any
 # memory of the program. Emptied when it is closed, when its folder is, and
 # when the extension goes off.

@@ -36,7 +36,10 @@ pub use files::canonicalize;
 pub use ignore::{GitIgnore, GlobalExcludes};
 
 use crate::diff::Snapshot;
-use crate::history::{AnnotateTarget, Annotation, HistoryPage, HistoryQuery, RevisionDetail};
+use crate::history::{
+    AnnotateTarget, Annotation, ChangeCountQuery, ChangeCounts, HistoryPage, HistoryQuery,
+    RevisionDetail,
+};
 use crate::model::{
     CONTRACT_VERSION, Capability, ChangeAction, ChangeRequest, Comparison, Label, Offer,
     Repository, StatusReport, VcsError, capabilities,
@@ -164,6 +167,7 @@ impl VcsProvider for GitProvider {
                 Capability::Annotation,
                 Capability::Conflicts,
                 Capability::LineHistory,
+                Capability::ChangeCounts,
             ]),
             provider_capabilities: vec![
                 Label::new("git.index", "Staging area"),
@@ -334,6 +338,15 @@ impl VcsProvider for GitProvider {
         ctx: &StatusContext,
     ) -> Result<RevisionDetail, VcsError> {
         history::revision(&self.session(repo, ctx)?, id)
+    }
+
+    fn change_counts(
+        &self,
+        repo: &Repository,
+        query: &ChangeCountQuery,
+        ctx: &StatusContext,
+    ) -> Result<ChangeCounts, VcsError> {
+        history::change_counts(&self.session(repo, ctx)?, query)
     }
 
     fn annotate(

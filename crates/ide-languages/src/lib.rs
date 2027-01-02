@@ -12,6 +12,7 @@ pub mod formats;
 mod language;
 mod lexical;
 pub mod lsp;
+pub mod measures;
 pub mod provider;
 pub mod structural;
 pub mod structured;

@@ -137,6 +137,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0122](./0122-api-contract.md) | One form for what an API offers, for OpenAPI documents and for endpoints found in code: a versioned contract that says what a source does not know; category `api` | Proposed 2027-01-01; built with P4E-017, off by default |
 | [0123](./0123-graph-contract.md) | One form for graphs of projects, packages and symbols that says where each relation comes from; facts and rules stay in the core, the extension computes, the host draws | Proposed 2027-01-02; built with P4E-002 |
 | [0124](./0124-byte-documents.md) | Editing the bytes of a file: a list of pieces with its own undo, a reviewed save that replaces the file at once, limits, and nothing for agents | Proposed 2027-01-02; nothing of it is built |
+| [0125](./0125-code-measures.md) | Two measures of code from its syntax: decisions of a function, approximate, and exact copies; no score | Proposed 2027-01-02; built with P4E-004 |
 
 ## Template
 

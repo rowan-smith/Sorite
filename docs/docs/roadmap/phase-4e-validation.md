@@ -2696,13 +2696,19 @@ Session 82, about who relies on a file being read-only, now that listed files ar
 | Run | On | Result |
 |---|---|---|
 | [53275675964](https://github.com/rowan-smith/Sorite/actions/runs/53275675964), push | `2e11b8ec`, P4E-054 | macOS **was stopped at its time limit** after 15 minutes and is not verified. All else passed. |
-| [53281738920](https://github.com/rowan-smith/Sorite/actions/runs/53281738920), extended, the first with the divided jobs | `21c7b3c6`, P4E-057 | four tests failed on Windows, below. All else that had ended when this was written passed, and no job reached its time limit. macOS was still running. |
+| [53281738920](https://github.com/rowan-smith/Sorite/actions/runs/53281738920), extended, the first with the divided jobs | `21c7b3c6`, P4E-057 | four tests failed on Windows and seven on macOS, below. All else passed, also the WebView candidate on macOS, and no job reached its time limit. |
+| [53281559057](https://github.com/rowan-smith/Sorite/actions/runs/53281559057), push | the same | passed on all three systems. It does not run the tests that failed above. |
 
-The four, all of new extensions, and what was done:
+The four on Windows, all of new extensions, and what was done:
 
 - **Two tests of Generated Code** called a file out of date. Git writes text with Windows line ends there, so the test's own source no longer had the checksum that its compiler had written down. The answer was right and the files were wrong. What real tools wrote is now checked out byte for byte (`.gitattributes`).
 - **The one of Snapshot Testing** looked for **Undo** while the change was still ending. The folder's watcher had already shown the new files. The test now waits for the change itself.
 - **The one of Build Detective** starts a real Cargo build, which was still running after 15 s beside hundreds of other tests. That is how [the agent's build](#p4e-038-ci) behaves there, so it now runs alone like that one, with the same limit. **That it was only slow is likely and not shown**: the next run on Windows decides.
+
+The seven on macOS are all core tests of Snapshot Testing. None of them had run there before. The first look at the folder found no snapshot at all.
+
+- **Likely cause:** the tests wrote their files into a folder that was already open. When the index of the folder is ready by then, the list of files comes from it, and it learns of new files only from the system, which on macOS tells of them late. With the system's messages held back and the index ready, one of the seven failed in the same way on Linux. They now open the folder after the files are there. No limit was changed.
+- **That this is the cause on macOS is not shown.** The next extended run decides. Until then Snapshot Testing counts as unverified on macOS.
 
 ## P4E-056: Memory Layout Explorer {#p4e-056}
 
@@ -2867,5 +2873,77 @@ Session 84, on whether something already finds the source of a stack, or reads p
 ### Limits {#p4e-055-limits}
 
 - No minidump that Windows itself wrote was read. The test makes one by the published format.
+- The window was not looked at by eye on Windows or macOS, and no screen reader was used.
+- The frozen WebView shows none of the window.
+
+## P4E-004: Code Health {#p4e-004}
+
+2027-01-02. New bundled extension `sorite.code-health`, off until switched on.
+
+### In short {#p4e-004-summary}
+
+- **It lists the files that deserve attention, with their reasons**: functions with many decisions, copied code, little coverage, and frequent changes. [Guide](../guides/code-health.md).
+- **No score.** The order is the number of reasons, then changes, then decisions, and each reason is shown with its figure. Frequent changes alone are no reason.
+- **Each figure says where it is from.** What is not known is said to be unknown, never shown as zero.
+- **Two measures are new** and read from the syntax: [ADR 0125](../adr/0125-code-measures.md), proposed. Coverage and unused declarations are what Sorite already had.
+- **It measures when asked.** No test, build or tool is run.
+
+### What was asked and what shows it {#p4e-004-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| The expected files with the expected reasons | `code_health.rs` in the core: a project with a made history of 12 revisions, coverage and copies; files, order, reasons, figures and lines are compared |
+| Unavailable is not zero | the same without a repository and without coverage; the figures in the window's model |
+| Generated, vendored and test code left out | the same; tests come in by a setting |
+| A file of limits that everybody shares | the same, also with three kinds of mistakes in it |
+| Decisions | `measures.rs` in `ide-languages`, for eight languages |
+| Copies are copies | `copies.rs`, compared with a search that tries every pair, on random texts |
+| How often files changed | the Git provider's `files_are_counted_by_how_often_they_changed`, with renames and merges |
+| Export, filter, lists | `code_health.rs` in the workbench |
+| Off means gone; nothing by itself; cancel | `code_health.rs` in the core, and the window test |
+
+### Cost {#p4e-004-cost}
+
+Linux virtual machine with four cores, Sorite's own source (1,417 files, 22,701 functions, 278 pieces of copied code), optimised build without the window:
+
+| | |
+|---|---|
+| One measure, in the background | 4.0 to 4.2 s, of which the history takes about 0.3 s |
+| Longest time that it held up the owner thread | 0.3 ms |
+| Memory | 61 MiB more at the highest, with one allocator arena; five measures after each other did not raise it further |
+| Nothing measured | a manifest; nothing is read, watched or timed |
+| Language servers and other processes | none, but for Git when the history is read |
+
+The C library kept that memory after the extension was switched off. How much the allocator of the product gives back was not measured. An unoptimised build takes 8.8 s.
+
+### Found on the way {#p4e-004-found}
+
+- **Copies within code that repeats itself overlapped.** One line written thirty times was a copy of itself moved by one line. Overlapping places are now one.
+- **Version control was asleep.** It starts when something needs it, so the first measure found no history. Measuring now wakes it and waits until it knows the repositories.
+
+### Sorite's own CLI {#p4e-004-cli}
+
+Session 85, on what the window can lead to. Its program was older than the change. 7 calls, none refused, 1.5 s, 5 KiB, no language server. Six searches took 227 ms at the median and 388 ms at most, one outline 50 ms. Ready after 1.0 s with 3,949 files.
+
+It helped: it showed that unused declarations are already a command whose results are in **Problems**, and that coverage is in the **Tests** window. So the figures lead there and no second list was made.
+
+### Left {#p4e-004-left}
+
+- A comparison with an earlier revision.
+- Filters by project. There is one by path.
+- Hot places from profiling as a reason.
+- Measures of a language's own tools, as a second source that names itself.
+- Copies with other names.
+- Asking systems other than Git how often files changed.
+
+### Questions for the owner {#p4e-004-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
+2. Accept the two measures of [ADR 0125](../adr/0125-code-measures.md): decisions counted from the syntax and called approximate, and exact copies? Recommended: yes. Both are only used in this list.
+3. Is the order right, with the number of reasons first? Recommended: yes.
+
+### Limits {#p4e-004-limits}
+
+- The list was not judged by people who know the projects. On Sorite itself 539 of 1,417 files had a reason, which is many; the order matters more than the length.
 - The window was not looked at by eye on Windows or macOS, and no screen reader was used.
 - The frozen WebView shows none of the window.

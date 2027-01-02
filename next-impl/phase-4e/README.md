@@ -88,7 +88,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 
 - 002: Sorite Architecture, `sorite.architecture`, built in part, see its state (`002-architecture.md`; depends: P4E-001; P4-007 to P4-009, P4-012, P4-016, P4-024, P4-025, P4-030 to P4-032; AW-001 to AW-003)
 - 003: Sorite API Studio, `sorite.api` (`003-api-studio.md`; depends: P4E-001; P4-015, P4-020 to P4-023; P4E-017 slice 1; OpenAPI and Generate API Request moved to P4E-017 and P4E-016)
-- 004: Sorite Code Health, `sorite.code-health` (`004-code-health.md`; depends: P4E-001; P4-016, P4-017, P4-024, P4-025, P4-032; shares metrics with P4E-002)
 - 005: Sorite Security, `sorite.security` (`005-security.md`; depends: P4E-001; Phase 3 029 audits (ADR 0086); P4-016)
 - 006: Sorite Dev Environments, `sorite.environments` (`006-dev-environments.md`; depends: P4E-001; run configurations (ADR 0063); DS queue for container services; P4E-003 for the shared environment model)
 - 007: Sorite Data Tools, `sorite.data-tools` (`007-data-tools.md`; depends: P4E-001)

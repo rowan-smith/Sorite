@@ -21,6 +21,8 @@ use std::path::PathBuf;
 use crate::model::{Change, Label};
 
 /// Revisions in one page at most.
+/// Revisions whose files are counted in one answer.
+pub const MAX_COUNTED_REVISIONS: usize = 5_000;
 pub const MAX_PAGE: usize = 200;
 /// Bytes of a revision's message kept.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -189,6 +191,38 @@ pub struct RevisionDetail {
     pub compared_with: String,
     pub changes: Vec<RevisionChange>,
     pub changes_truncated: bool,
+}
+
+/// How often the files of a folder changed (capability `change-counts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeCountQuery {
+    /// In the repository's working tree.
+    pub folder: PathBuf,
+    /// From this time on, in seconds since the Unix epoch.
+    pub since: i64,
+    /// The newest so many revisions (at most [`MAX_COUNTED_REVISIONS`]).
+    pub max_revisions: usize,
+    /// A revision that changed more files is left out: a new format or a
+    /// move of everything says nothing about one file.
+    pub max_files: usize,
+}
+
+/// The answer. Merges are not counted: their changes are in the revisions
+/// that they join.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangeCounts {
+    /// Revisions by file, under the name that it has now.
+    pub files: Vec<(PathBuf, u32)>,
+    /// Revisions counted.
+    pub revisions: usize,
+    /// Revisions left out because they changed too many files.
+    pub large: usize,
+    /// There are more in that time than were read.
+    pub more: bool,
+    /// The copy has no older history (Git: a shallow clone).
+    pub cut: bool,
+    /// When the oldest revision that was read was made.
+    pub oldest: Option<i64>,
 }
 
 /// A revision named by an annotation.

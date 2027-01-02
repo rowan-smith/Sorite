@@ -129,6 +129,8 @@ pub(crate) enum Job {
     Layout(Box<crate::memory_layout::Work>),
     /// What a program was doing when it crashed (P4E-055).
     Crash(Box<crate::crash_lab::Work>),
+    /// Which files deserve attention (P4E-004).
+    CodeHealth(Box<crate::code_health::Work>),
     Snapshots(Box<crate::snapshots::Work>),
     BuildReport(Box<crate::build_reports::Work>),
     GeneratedCode(Box<crate::generated_code::Work>),
@@ -241,6 +243,7 @@ pub(crate) enum Outcome {
     Binary(Box<crate::binary_explorer::Done>),
     Layout(Box<crate::memory_layout::Done>),
     Crash(Box<crate::crash_lab::Done>),
+    CodeHealth(Box<crate::code_health::Done>),
     Snapshots(Box<crate::snapshots::Done>),
     BuildReport(Box<crate::build_reports::Done>),
     GeneratedCode(Box<crate::generated_code::Done>),
@@ -590,6 +593,7 @@ fn run(job: Job) -> Outcome {
         Job::Binary(work) => Outcome::Binary(Box::new(work.run())),
         Job::Layout(work) => Outcome::Layout(Box::new(work.run())),
         Job::Crash(work) => Outcome::Crash(Box::new(work.run())),
+        Job::CodeHealth(work) => Outcome::CodeHealth(Box::new(work.run())),
         Job::BuildReport(work) => Outcome::BuildReport(Box::new(work.run())),
         Job::GeneratedCode(work) => Outcome::GeneratedCode(Box::new(work.run())),
         Job::Snapshots(work) => Outcome::Snapshots(Box::new(work.run())),
