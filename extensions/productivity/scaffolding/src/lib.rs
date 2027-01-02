@@ -85,7 +85,8 @@ impl TemplateProvider for Catalogue {
     }
 }
 
-/// Read a template file, and check it.
+/// Read a template file, and check it. Its files' lines end in `\n`, also
+/// when the template's own end in `\r\n`.
 ///
 /// # Errors
 ///
@@ -94,7 +95,7 @@ pub fn parse(text: &str) -> Result<Blueprint, String> {
     if text.len() > MAX_TEMPLATE_BYTES {
         return Err(format!("it is larger than {MAX_TEMPLATE_BYTES} bytes"));
     }
-    let read: Blueprint = toml::from_str(text).map_err(|e| {
+    let mut read: Blueprint = toml::from_str(text).map_err(|e| {
         let line = e
             .span()
             .and_then(|s| text.get(..s.start))
@@ -104,6 +105,13 @@ pub fn parse(text: &str) -> Result<Blueprint, String> {
             None => e.message().to_owned(),
         }
     })?;
+    // The template's own line ends say how it was saved or checked out, not
+    // how the new file should end its lines.
+    for file in &mut read.files {
+        if file.text.contains("\r\n") {
+            file.text = file.text.replace("\r\n", "\n");
+        }
+    }
     read.check()?;
     Ok(read)
 }

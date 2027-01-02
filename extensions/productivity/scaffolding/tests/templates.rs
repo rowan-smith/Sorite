@@ -366,3 +366,17 @@ fn the_template_of_the_guide_is_one() {
         assert_eq!(logs, answers["logged"] == "true");
     }
 }
+
+/// Git on Windows checks templates out with `\r\n`. The new files are the
+/// same as elsewhere.
+#[test]
+fn line_ends_of_the_template_do_not_reach_the_file() {
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/templates")).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let unix = text.replace("\r\n", "\n");
+        let windows = unix.replace('\n', "\r\n");
+        let (a, b) = (parse(&unix).unwrap(), parse(&windows).unwrap());
+        assert_eq!(a.files, b.files);
+        assert_eq!(a, b);
+    }
+}
