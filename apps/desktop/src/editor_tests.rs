@@ -1918,12 +1918,23 @@ fn remembered(h: &Harness<'static, SoriteApp>) -> (usize, usize, usize, usize) {
     )
 }
 
+/// What is in the window, in words: says what came when something is left.
+fn named(h: &Harness<'static, SoriteApp>) -> Vec<String> {
+    fn add(node: &egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<String>) {
+        out.extend(node.label().map(|l| format!("{:?} {l}", node.role())));
+        node.children().for_each(|c| add(&c, out));
+    }
+    let mut out = Vec::new();
+    add(&h.root().accesskit_node(), &mut out);
+    out
+}
+
 /// The popups at the caret once had an identity for each file.
 #[test]
 fn suggestions_leave_nothing_behind_in_the_window() {
     let (dir, mut h) = editor_with("one\ntwo\n", "");
     let root = dir.path().join("project");
-    let mut seen = Vec::new();
+    let (mut seen, mut words) = (Vec::new(), Vec::new());
     for i in 0..8 {
         let name = format!("f{i}.sql");
         fs::write(root.join(&name), "ord").unwrap();
@@ -1947,8 +1958,13 @@ fn suggestions_leave_nothing_behind_in_the_window() {
         h.state_mut().close_document(id, true);
         frames(&mut h, 3);
         seen.push(remembered(&h));
+        words.push(named(&h));
     }
-    assert!(seen[1..].iter().all(|r| *r == seen[1]), "{seen:?}");
+    for (at, now) in seen.iter().enumerate().skip(2) {
+        let new = words[at].iter().filter(|w| !words[1].contains(w));
+        let new: Vec<_> = new.collect();
+        assert_eq!(*now, seen[1], "at file {at}, new in the window: {new:?}");
+    }
 }
 
 #[test]

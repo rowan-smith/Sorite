@@ -1903,9 +1903,8 @@ fn the_architecture_window_and_diagram_follow_what_is_chosen() {
     );
 }
 
-/// P4E-061: the window reads the project that is asked for, lists what it
-/// registers, leads to its places and to the diagram, and answers at the
-/// caret; off, it is gone.
+/// P4E-014: the window opens, finds the test at the caret, and runs no test
+/// by itself.
 #[test]
 fn test_lab_shows_the_test_at_the_caret_and_runs_nothing_by_itself() {
     use ide_core::test_lab::{EXTENSION, INVESTIGATE, SHOW, VIEW};
@@ -1935,9 +1934,10 @@ fn test_lab_shows_the_test_at_the_caret_and_runs_nothing_by_itself() {
     h.get_by_label_contains("No results are kept yet");
 
     h.state_mut().open_file(&file);
-    wait_until(&mut h, "the tests in the source", |app| {
+    // The file opens and the tests are read each in its own time.
+    wait_until(&mut h, "the file and the tests in the source", |app| {
         let mut projects = app.ide.test_projects().into_iter();
-        projects.any(|p| p.scanned && p.tests == 2)
+        app.active().is_some() && projects.any(|p| p.scanned && p.tests == 2)
     });
     let doc = h.state().active().unwrap();
     h.state_mut().ide.go_to_line(doc, 6, None);

@@ -1993,6 +1993,9 @@ Session 74. Which languages have several framework modules that parse the same f
 - **Ten runs gave ten notifications.** Now there is one at the end.
 - **A large history could have been lost whole.** Sorite does not read a history file over 32 MiB, and the revisions make the file larger. Now a revision is written once for results in a row, and a file that would be too large keeps the newest results of every test. `a_large_history_keeps_its_newest_results` shows it. Before, such a file was written and then not read again.
 
+- **Its window test was wrong**, and failed in the first full check: it waited until the tests were read, and not until the file was open. It now waits for both.
+- **One failure is not explained.** In the same check, `suggestions_leave_nothing_behind_in_the_window` found two more controls in the window from the sixth file on. It passed 252 times afterwards, alone, under load and on one processor. The disk was close to full at that time, and Sorite shows a button while it holds back its index for that reason. That would fit, but was not seen. The test now names what is new in the window.
+
 ### Cost {#p4e-014-cost}
 
 Linux virtual machine, optimised build, 20,000 tests with 50 results each, three times.

@@ -502,7 +502,18 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
                 cmd += ["--test", target]
             commands.append(cmd)
         return commands
-    commands = [["cargo", "test", "--locked", *flags]]
+    # What one `cargo test` would do, in parts: linked all at once, the test
+    # programs filled the disk (extended 53234740764). The packages stay the
+    # same in each part, so their features do too.
+    targets = sorted({t for name in selected for t in packages[name]["tests"]})
+    half = (len(targets) + 1) // 2
+    parts = [["--lib", "--bins", "--examples"], targets[:half], targets[half:], ["--doc"]]
+    if not any(packages[name]["lib"] for name in selected):
+        parts = [["--bins", "--examples"], *parts[1:3]]
+    commands = []
+    for part in filter(None, parts):
+        chosen = part if part[0].startswith("--") else [a for t in part for a in ("--test", t)]
+        commands.append(["cargo", "test", "--locked", *flags, *chosen])
     if tier == "extended":
         # Repeat timing-sensitive suites to surface intermittent failures.
         for name in selected:
@@ -529,6 +540,8 @@ def write_outputs(result: dict, path: str) -> None:
 
 # Below this much free space the test programs that were run make way.
 ROOM = 15 * 1000**3
+# The same before half of all test programs is linked.
+ROOM_FOR_HALF = 55 * 1000**3
 
 
 def make_room(deps: Path, room: int = ROOM) -> int:
@@ -590,7 +603,8 @@ def main(argv: list[str]) -> int:
             print("+ " + " ".join(cmd), flush=True)
             if not args.dry_run:
                 if os.environ.get("CI"):
-                    make_room(ROOT / "target/debug/deps")
+                    many = cmd.count("--test") > 1 and args.tier in ("deep", "extended")
+                    make_room(ROOT / "target/debug/deps", ROOM_FOR_HALF if many else ROOM)
                 subprocess.run(cmd, cwd=ROOT, check=True)
         if not commands:
             print("no tests selected")

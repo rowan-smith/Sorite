@@ -440,11 +440,23 @@ class Tiers(unittest.TestCase):
 
     def test_deep_runs_every_target(self):
         cmds = ci.test_commands("deep", ["ide-core", "ide-text"], WS)
-        self.assertEqual(cmds, [["cargo", "test", "--locked", "-p", "ide-core", "-p", "ide-text"]])
+        same = ["cargo", "test", "--locked", "-p", "ide-core", "-p", "ide-text"]
+        self.assertTrue(all(c[:7] == same for c in cmds), "one set of packages, one set of features")
+        kinds = [c[7:] for c in cmds]
+        self.assertEqual(kinds[0], ["--lib", "--bins", "--examples"])
+        self.assertEqual(kinds[-1], ["--doc"])
+        ran = [a for k in kinds[1:-1] for a in k if a != "--test"]
+        self.assertEqual(sorted(ran), sorted({*WS["ide-core"]["tests"], *WS["ide-text"]["tests"]}))
+        self.assertEqual(len(kinds), 4)
+
+    def test_deep_runs_programs_without_a_library(self):
+        cmds = ci.test_commands("deep", ["sorite-desktop"], WS)
+        self.assertEqual(cmds[0][5:], ["--bins", "--examples"])
+        self.assertFalse(any("--doc" in c for c in cmds))
 
     def test_extended_repeats_timing_sensitive_suites(self):
         cmds = ci.test_commands("extended", ["ide-languages"], WS)
-        self.assertEqual(sum("lsp_lifecycle" in c for c in cmds), 4)
+        self.assertEqual(sum("lsp_lifecycle" in c for c in cmds), 5, "once with the rest, then four times")
 
     def test_nothing_selected_runs_nothing(self):
         self.assertEqual(ci.test_commands("fast", [], WS), [])
