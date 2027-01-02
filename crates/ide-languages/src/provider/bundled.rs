@@ -14,20 +14,6 @@ use ide_language_api::support::builtin_id;
 
 /// The providers compiled into this build: the generic workspace-root
 /// markers and each enabled ecosystem crate's providers.
-#[cfg_attr(
-    not(any(
-        feature = "rust",
-        feature = "dotnet",
-        feature = "python",
-        feature = "java",
-        feature = "javascript",
-        feature = "cpp",
-        feature = "sql",
-        feature = "regex",
-        feature = "container-files"
-    )),
-    allow(unused_mut)
-)]
 pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     let mut providers: Vec<Arc<dyn LanguageProvider>> = vec![Arc::new(MarkerOnly::new(
         "sorite.generic/workspace-root",
@@ -49,6 +35,7 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     providers.extend(ide_lang_sql::providers());
     #[cfg(feature = "regex")]
     providers.extend(ide_lang_regex::providers());
+    providers.extend(ide_lang_gherkin::providers());
     #[cfg(feature = "container-files")]
     providers.extend(ide_lang_container_files::providers());
     providers

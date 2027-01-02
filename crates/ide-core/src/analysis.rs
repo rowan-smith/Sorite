@@ -1378,6 +1378,11 @@ impl Ide {
                 || matches!(self.analysis_name_at(id), Ok(Some(_))))
     }
 
+    /// Whether the analyser of a file knows the name at the caret.
+    pub(crate) fn analysis_names(&self, id: DocumentId) -> bool {
+        matches!(self.analysis_name_at(id), Ok(Some(_)))
+    }
+
     /// The name at the caret: what it stands for first where a definition
     /// is itself a use. Chars.
     fn analysis_name_at(&self, id: DocumentId) -> Result<Option<Name>, String> {
@@ -1661,6 +1666,16 @@ impl Ide {
                     let Some(doc) = self.documents.get(&id) else {
                         continue;
                     };
+                    if items.is_empty()
+                        && doc.revision().0 == stamp.revision
+                        && doc.text.char_to_byte(doc.selection.head) == offset
+                        && let Some((typed, steps)) = self.gherkin_offers(id)
+                        && !steps.is_empty()
+                    {
+                        let steps = steps.into_iter().map(structured_completion).collect();
+                        self.start_structured_completion(id, typed, false, steps);
+                        continue;
+                    }
                     if doc.revision().0 != stamp.revision
                         || doc.text.char_to_byte(doc.selection.head) != offset
                         || items.is_empty()

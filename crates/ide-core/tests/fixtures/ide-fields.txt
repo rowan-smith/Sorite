@@ -296,3 +296,7 @@ css_explorer
 # in the folder when a person asked. Forgotten when they close and when it
 # goes off.
 accessibility
+# Sorite Cucumber / Gherkin (P4E-060): the feature files and step definitions
+# of the open folders, read while a feature file is open or its window is
+# shown. Forgotten when the folders close and when it goes off.
+gherkin

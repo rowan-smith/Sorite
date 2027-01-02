@@ -197,6 +197,7 @@ impl Work {
 /// Where the lines of a text begin, and how far its bytes are ahead of its
 /// UTF-16 units. A sheet that was made small is one line, so a place in it
 /// must not be found by counting from the line's begin.
+#[derive(Debug)]
 pub(crate) struct Lines {
     begins: Vec<usize>,
     /// After each character that is not ASCII: the byte, and how many bytes

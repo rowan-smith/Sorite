@@ -39,6 +39,7 @@ pub mod refactoring;
 pub mod relations;
 mod server;
 pub mod snapshot;
+pub mod steps;
 pub mod support;
 pub mod task;
 pub mod testing;

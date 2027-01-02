@@ -63,6 +63,7 @@ pub mod frameworks;
 pub mod frontend_commands;
 pub mod generated_code;
 pub mod geometry;
+pub mod gherkin;
 pub mod hex_view;
 pub mod hierarchy;
 pub mod history;

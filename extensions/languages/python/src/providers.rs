@@ -242,6 +242,10 @@ fn python_targets(root: &Path, dir: &str, files: &HashSet<&str>) -> Vec<ProjectT
 }
 
 impl LanguageProvider for PythonProjects {
+    fn steps(&self) -> Option<&'static dyn ide_language_api::steps::StepReader> {
+        Some(&crate::steps::Behave)
+    }
+
     fn id(&self) -> &ProviderId {
         &self.id
     }

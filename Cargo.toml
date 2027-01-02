@@ -28,6 +28,7 @@ members = [
     "extensions/languages/sql",
     "extensions/languages/regex",
     "extensions/languages/container-files",
+    "extensions/testing/gherkin",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -91,6 +92,7 @@ default-members = [
     "extensions/languages/sql",
     "extensions/languages/regex",
     "extensions/languages/container-files",
+    "extensions/testing/gherkin",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -153,6 +155,7 @@ ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-lang-sql = { path = "extensions/languages/sql" }
 ide-lang-regex = { path = "extensions/languages/regex" }
+ide-lang-gherkin = { path = "extensions/testing/gherkin" }
 ide-lang-container-files = { path = "extensions/languages/container-files" }
 ide-svc-docker = { path = "extensions/services/docker" }
 ide-cron = { path = "extensions/productivity/cron-studio" }

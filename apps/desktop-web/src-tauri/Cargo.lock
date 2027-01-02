@@ -2330,6 +2330,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-gherkin"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-language-api",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-lang-java"
 version = "0.1.0"
 dependencies = [
@@ -2430,6 +2440,7 @@ dependencies = [
  "ide-lang-container-files",
  "ide-lang-cpp",
  "ide-lang-dotnet",
+ "ide-lang-gherkin",
  "ide-lang-java",
  "ide-lang-javascript",
  "ide-lang-python",

@@ -563,6 +563,10 @@ fn build_facts(
 }
 
 impl LanguageProvider for JavaProjects {
+    fn steps(&self) -> Option<&'static dyn ide_language_api::steps::StepReader> {
+        Some(&crate::steps::CucumberJvm)
+    }
+
     fn framework_modules(
         &self,
     ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {

@@ -28,6 +28,9 @@ pub mod syntax_versions;
 #[cfg(feature = "regex")]
 pub use ide_lang_regex::play as regex_play;
 
+/// Feature files and their steps (P4E-060), for the host.
+pub use ide_lang_gherkin as gherkin;
+
 pub use ide_language_api::analysis;
 pub use ide_language_api::blueprints;
 pub use ide_language_api::components;
@@ -49,6 +52,7 @@ pub use ide_language_api::project_templates;
 pub use ide_language_api::queries;
 pub use ide_language_api::refactoring;
 pub use ide_language_api::relations;
+pub use ide_language_api::steps;
 pub use ide_language_api::support;
 pub use ide_language_api::testing;
 pub use ide_language_api::{

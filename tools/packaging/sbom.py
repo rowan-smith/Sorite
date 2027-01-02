@@ -97,9 +97,11 @@ def make(target: str, programs: list) -> dict:
             needs.setdefault(ref(p), set()).update(ref(packages[d]) for d in edges[pid])
     main = components.pop(f"pkg:cargo/{programs[0][1]}@{version()}")
     data = []
-    for name, licence, source, sha in devarchive.bundled_schemas():
+    included = [("schema", *row) for row in devarchive.bundled_schemas()]
+    included += [("table", *row[:4]) for row in devarchive.BUNDLED_TABLES]
+    for kind, name, licence, source, sha in included:
         spdx, _, holder = licence.partition(" (")
-        data.append({"type": "data", "bom-ref": f"schema:{name}", "name": name,
+        data.append({"type": "data", "bom-ref": f"{kind}:{name}", "name": name,
                      "licenses": [{"expression": spdx}],
                      "copyright": holder.rstrip(")") or None,
                      "hashes": [{"alg": "SHA-256", "content": sha}],

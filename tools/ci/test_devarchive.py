@@ -109,6 +109,17 @@ class DevArchiveTests(unittest.TestCase):
         self.assertNotIn("Sorite's licence", listed)
         self.assertTrue(all("Apache-2.0" in r or "MIT" in r or "BSD-3-Clause" in r for r in rows))
 
+    def test_other_bundled_data_is_in_the_notices_with_its_licence(self):
+        listed = devarchive.bundled_data_notices()
+        licences = {str(p.relative_to(devarchive.REPO)).replace("\\", "/")
+                    for p in (devarchive.REPO / "extensions").rglob("LICENSE-*")}
+        self.assertEqual(licences, {row[4] for row in devarchive.BUNDLED_TABLES})
+        for name, _, _, sha, text in devarchive.BUNDLED_TABLES:
+            said = (devarchive.REPO / text).read_text(encoding="utf-8").strip()
+            self.assertIn(name, listed)
+            self.assertIn(sha, listed)
+            self.assertIn(said, listed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,7 @@ mod refactorings;
 pub mod relations;
 mod requirements;
 pub mod roslyn;
+mod steps;
 pub mod templates;
 mod testing;
 

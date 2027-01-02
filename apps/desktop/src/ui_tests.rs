@@ -2739,6 +2739,66 @@ fn the_components_window_shows_who_shows_whom() {
     assert!(!h.state().shell_view_shown(VIEW));
 }
 
+/// P4E-060: the Steps window lists what has no definition, leads to what it
+/// means, and shows a new definition before it is written.
+#[test]
+fn the_steps_window_leads_to_definitions_and_writes_them() {
+    use ide_core::gherkin::{EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    let feature = "Feature: Tea\n  Scenario: Buy\n    Given a shop\n    Then I pay 9\n";
+    fs::write(f.root.join("tea.feature"), feature).unwrap();
+    let steps =
+        "const { Given } = require('@cucumber/cucumber');\nGiven('a shop', function () {});\n";
+    fs::write(f.root.join("steps.js"), steps).unwrap();
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the steps", |app| app.ide.gherkin_book().is_some());
+    frames(&mut h, 2);
+    h.get_by_label("1 feature file, 2 steps, 1 step definition, 1 without a definition.");
+    h.get_by_label("Then I pay 9, no definition, line 4")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("No step definition fits it.");
+    h.get_by_label("Write Step Definition…").click();
+    wait_until(&mut h, "the change", |app| app.ide.refactoring().is_some());
+    h.state_mut().apply_refactoring_now(&[]);
+    // The change was reviewed in the place of the Steps window.
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "nothing to do", |app| {
+        let book = app.ide.gherkin_book();
+        book.is_some_and(|b| b.counts() == (0, 0, 0))
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Every step that can be told has one definition.");
+
+    h.get_by_label("Features").click();
+    frames(&mut h, 2);
+    h.get_by_label("Tea, tea.feature, 1 scenario, 1 run")
+        .click();
+    frames(&mut h, 2);
+    // The notice about the change may lie over the row.
+    h.get_by_label("Given a shop, line 3").click_accesskit();
+    frames(&mut h, 2);
+    h.get_by_label("Definition in steps.js:2").click();
+    wait_until(&mut h, "steps.js", |app| {
+        let active = app.active().and_then(|d| app.ide.document(d));
+        active.is_some_and(|d| {
+            d.path.ends_with("steps.js") && d.text.char_to_line(d.selection.head) == 1
+        })
+    });
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
 /// P4E-046: a page says in the editor what is wrong, the window lists the
 /// whole folder, a fix and a reason are changes that are reviewed.
 #[test]

@@ -29,6 +29,7 @@ ide-lang-java = { workspace = true, optional = true }
 ide-lang-javascript = { workspace = true, optional = true }
 ide-lang-sql = { workspace = true, optional = true }
 ide-lang-regex = { workspace = true, optional = true }
+ide-lang-gherkin.workspace = true
 ide-lang-container-files = { workspace = true, optional = true }
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true

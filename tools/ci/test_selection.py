@@ -179,12 +179,12 @@ class Impact(unittest.TestCase):
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["ide-agent-product", "ide-ai", "ide-architecture", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-data-tools", "ide-debug",
-                          "ide-editor-decorations", "ide-extension-worker", "ide-extensions", "ide-fonts", "ide-generated-code", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-images", "ide-injection", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
+                          "ide-editor-decorations", "ide-extension-worker", "ide-extensions", "ide-fonts", "ide-generated-code", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-images", "ide-injection", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-gherkin", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-openapi", "ide-process", "ide-remote", "ide-scaffolding", "ide-schemas", "ide-services", "ide-svc-docker", "ide-terminal",
                           "ide-text", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
-                         ["ide-agent-product", "ide-core", "ide-injection", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet",
+                         ["ide-agent-product", "ide-core", "ide-injection", "ide-lang-container-files", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-gherkin",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-scaffolding", "ide-schemas", "ide-services", "ide-workbench", "sorite-desktop", "sorite-perf", "sorite-workspace-host"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and

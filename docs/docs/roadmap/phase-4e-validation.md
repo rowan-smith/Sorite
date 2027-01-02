@@ -3156,7 +3156,7 @@ Memory and an optimised build were not measured.
 
 ### CI {#p4e-031-ci}
 
-Run [53314271868](https://github.com/rowan-smith/Sorite/actions/runs/53314271868), push, on `a71e321d`, for this package and [P4E-015](#p4e-015). The Rust jobs of Linux, macOS and Windows, the window tests, the WebView, the preview host on Linux and the extension host on Linux and Windows passed. **Not verified**: the extension host on macOS, because GitHub gave it no machine ("The job was not acquired by Runner"). The preview hosts on Windows and macOS were still running when this was written.
+Run [53314271868](https://github.com/rowan-smith/Sorite/actions/runs/53314271868), push, on `a71e321d`, for this package and [P4E-015](#p4e-015). The Rust jobs of Linux, macOS and Windows, the window tests, the WebView, the preview host on Linux and the extension host on Linux and Windows passed. **Not verified**: the extension host on macOS, because GitHub gave it no machine ("The job was not acquired by Runner"). The preview hosts on Windows and macOS passed later in the same run.
 
 ### Sorite's own CLI {#p4e-031-cli}
 
@@ -3232,6 +3232,10 @@ Linux virtual machine with four cores, unoptimised build, other work beside it:
 | Limits | 5,000 sheets, 20,000 pages, 2 MiB for a file, 500 files for a rename |
 
 Memory and an optimised build were not measured.
+
+### CI {#p4e-045-ci}
+
+Run [53320482252](https://github.com/rowan-smith/Sorite/actions/runs/53320482252), push, on `bce17aeb`: every job passed on Linux, macOS and Windows, with the preview hosts and the extension hosts of all three.
 
 ### Sorite's own CLI {#p4e-045-cli}
 
@@ -3341,3 +3345,82 @@ It helped: nothing in Sorite knows Gherkin, tests are found by the task provider
 2. Are rules that are written for Sorite, after those of the W3C, right? Recommended: yes. Nothing of axe-core (MPL-2.0) or another tool is included, so there is no licence to decide.
 3. Are HTML, Vue, Svelte and JSX enough at first? Recommended: yes.
 4. Shall an audit of a running page be planned? Recommended: later and as a package of its own, when the previews of ADR 0128 are decided.
+
+## P4E-060: Sorite Cucumber / Gherkin {#p4e-060}
+
+2027-01-02. New bundled extension `sorite.gherkin`, off until switched on. It reads feature files and the step definitions behind them. Running single scenarios from Sorite is not built, see [what is left](#p4e-060-left).
+
+### In short {#p4e-060-summary}
+
+- **Feature files** have colours, folding, an outline, tables that are put in order, checks and help while writing, in all 80 languages of Cucumber. [Guide](../guides/gherkin.md).
+- **From a step to its definition and back**, for Cucumber.js, Cucumber-JVM, Reqnroll and SpecFlow, behave and pytest-bdd. The steps of a scenario with examples are tried with the values of each row.
+- **A missing step is written as a reviewed change**, beside the other steps of the project, in its language.
+- **The Steps window** lists what is to do, what is not known, features, definitions, unused ones and tags.
+- **Missing is said only when it is known**: the project has definitions, and each of them could be read. Otherwise the step is not marked, and the window says why.
+- It reads source only. Nothing runs, and it works in a folder that is not trusted.
+
+### What was asked and what shows it {#p4e-060-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Features, rules, backgrounds, scenarios, examples, tags, tables, texts, languages | 15 tests of `ide-lang-gherkin`, Cucumber's own examples below |
+| Examples worked out, with a limit | the same |
+| Cucumber expressions and regular expressions, per tool | `ide-lang-gherkin`, step tests of four language modules |
+| Missing, ambiguous and unused, only when enough is known | core suite (`gherkin.rs`, 7 tests), workbench suite |
+| From step to definition and back; new definitions as a reviewed change | core suite, window test |
+| Off means gone; nothing is read before it is needed | core suite, window test |
+| Run scenarios and bring results to the lines | **not built** |
+
+**Cucumber's own kit.** The Cucumber project publishes 52 feature files with the messages that a right tool has to give. They are read here as data.
+
+| Compared | Result |
+|---|---|
+| Files, examples worked out, steps, definitions | 52 files, 124 scenarios with their examples, 232 steps and 100 definitions, all as the kit says |
+| Steps that Cucumber ran (one definition) | 148 the same, 4 not read because they stand in a Markdown file |
+| Steps with several definitions | 10, all the same |
+| Steps without a definition | 17 called missing. 17 more: only another example of the kit defines them, and this is said. 1 found with a remark, because its kind of parameter is defined nowhere |
+| Steps that Cucumber did not reach | 2, found here |
+
+**A real project.** behave 1.3.3 has 231 feature files and 314 definitions, with its own examples in other folders. Nothing of it was run. 4,110 steps have a definition, 2 are called missing, and both are missing on purpose. The first try called 57 missing. That showed two gaps, now closed with tests:
+
+- behave also takes `'''` around a text, which Cucumber does not. Lines of such texts were taken for steps.
+- `environment.py` can choose how the patterns of the whole folder are written.
+
+The kit and behave were used while the rules were written, so they are no independent check any more.
+
+### Costs {#p4e-060-costs}
+
+- **Off**: the manifest and nothing else.
+- **On**: nothing is read until a feature file is open or the window is shown. Then one worker reads, and only changed files are read again.
+- Times of a build without optimisation, and how long the thread of the window was kept at most:
+
+| Folder | First | Again | Kept the window |
+|---|---|---|---|
+| Kit, 52 files | 25 ms | 13 ms | 2 ms |
+| behave, 231 files, 314 definitions | 0.44 s | 0.12 s | 1 ms |
+| Made up: 1,000 files, 20,000 steps, 2,000 definitions | 1.2 s | 1.1 s | 2 ms |
+
+- The made-up folder took more than 50 s at first, because each step was tried with each definition. Definitions are now found by the words they begin with.
+- There are limits on files, definitions, sizes and cases, and the window says when one is reached.
+- No process and no dependency was added. The index lives as long as the extension is on. Its memory was not measured.
+
+### Sorite's own CLI {#p4e-060-cli}
+
+Session 91, for the next package, on what there is for translation files. 13 calls, none refused, 2.5 s, 9 KiB, no language server. Twelve searches took 196 ms at the median and 412 ms at most, one outline 52 ms, while Clippy ran beside it. Ready after 1.3 s with 4,081 files.
+
+It helped: nothing in Sorite knows translation files yet, and XML is read by one library in the C++, .NET and Java modules, which also says where each part stands. So no dependency is needed to change one entry of a `.resx` file and leave the rest. It did not help with searches for a pattern (`\.properties`): the text is taken as it is, and seven of twelve searches were empty.
+
+### Left {#p4e-060-left}
+
+- **Running a scenario or a tag, and bringing results to the lines of the steps.** Reqnroll and pytest-bdd make ordinary tests, which the Tests window should show. This was not tried with the real tools. Cucumber.js, Cucumber-JVM and behave need their own runs and reports. Trying them means running tools of others, which is asked below. Four modules read JUnit reports already, and a fifth reader should not be written.
+- The first step file of a project. Sorite adds to a file that is there.
+- Definitions in Kotlin, Ruby, Go, Rust and PHP, and those that come from a package.
+- Which folders Cucumber takes its steps from, and the scopes of Reqnroll.
+- Feature files in Markdown (`.feature.md`).
+- Renaming a step together with its definition, or a column of the examples.
+
+### Questions for the owner {#p4e-060-owner}
+
+1. On or off by default? The package says on. Recommended: on. Nothing is read in a folder without feature files.
+2. The package asks for a maintained parser. The published ones stop at the first fault, which does not suit a file that is being written, and would be a new dependency. So the reader is written here and compared with Cucumber's kit. The words of the 80 languages are Cucumber's table (MIT, its licence is beside it). Is this right? Recommended: yes.
+3. May Cucumber.js, behave, pytest-bdd and Reqnroll be installed and run in the test environment, to build and prove the running of scenarios? Recommended: yes, as a second part.

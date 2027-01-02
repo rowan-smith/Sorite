@@ -5656,6 +5656,90 @@ fn accessibility(theme: &str) {
     shoot(&mut h, "guides/accessibility-lens/finding", theme);
 }
 
+const TEA_FEATURE: &str = r#"@shop
+Feature: Basket
+  What somebody takes home has to be what they pay for.
+
+  Background:
+    Given an empty basket
+
+  Scenario: One kind of tea
+    When I add 2 packets of "Sencha"
+    Then the basket costs 18.00
+    And it is packed as a gift
+
+  @slow
+  Scenario Outline: Less for many
+    When I add <count> packets of "<tea>"
+    Then the basket costs <price>
+
+    Examples:
+      | count | tea    | price |
+      | 10    | Sencha | 81.00 |
+      | 20    | Assam  | 99.00 |
+"#;
+
+const TEA_STEPS: &str = r#"import { Given, When, Then } from '@cucumber/cucumber';
+import assert from 'node:assert/strict';
+
+import { Basket } from '../src/basket';
+
+let basket: Basket;
+
+Given('an empty basket', function () {
+  basket = new Basket();
+});
+
+When('I add {int} packet(s) of {string}', function (count: number, tea: string) {
+  basket.add(tea, count);
+});
+
+Then('the basket costs {float}', function (price: number) {
+  assert.equal(basket.price(), price);
+});
+
+Then('the basket is empty', function () {
+  assert.equal(basket.count(), 0);
+});
+"#;
+
+/// Sorite Cucumber / Gherkin (P4E-060): a feature file with a step that has
+/// no definition, and what a step means.
+fn gherkin(theme: &str) {
+    use ide_core::gherkin::{EXTENSION, SHOW, VIEW};
+    let ws = themed(theme)
+        .file("package.json", "{\n  \"name\": \"tea\"\n}\n")
+        .file("features/basket.feature", TEA_FEATURE)
+        .file("features/basket.steps.ts", TEA_STEPS);
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("features/basket.feature"));
+    command(&mut h, SHOW);
+    wait_long(&mut h, "the steps", |app| {
+        let doc = app.active().and_then(|d| app.ide.document(d));
+        doc.is_some_and(|d| !d.diagnostics.is_empty())
+    });
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label("And it is packed as a gift, no definition, line 11")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/gherkin/missing", theme);
+
+    h.get_by_label("Definitions").click();
+    settle(&mut h);
+    h.get_by_label("features/basket.steps.ts, 4").click();
+    settle(&mut h);
+    h.get_by_label("When I add {int} packet(s) of {string}, 2 steps, line 12")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/gherkin/definitions", theme);
+}
+
 /// Sorite CSS Explorer (P4E-045): the variables, one of them, and the
 /// classes that nobody was found to use.
 fn css_explorer(theme: &str) {
@@ -8441,6 +8525,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/dependency-injection/window", injection, BOTH),
     ("guides/react/tree", react, BOTH),
     ("guides/accessibility-lens/folder", accessibility, BOTH),
+    ("guides/gherkin/missing", gherkin, BOTH),
     ("guides/css-explorer/variables", css_explorer, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),

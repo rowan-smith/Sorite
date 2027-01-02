@@ -2636,6 +2636,9 @@ impl Ide {
         {
             return Ok(());
         }
+        if self.gherkin_definition(id) {
+            return Ok(());
+        }
         if self.analysis_navigates(id) {
             return self.analysis_definition(id);
         }
@@ -2759,6 +2762,9 @@ impl Ide {
             if let Some(list) = self.structured_references(id) {
                 self.semantic.locations = Some(list);
             }
+            return Ok(());
+        }
+        if self.gherkin_references(id) {
             return Ok(());
         }
         if self.analysis_navigates(id) {
@@ -3231,7 +3237,11 @@ impl Ide {
         // Nobody else answers for a file without a language server.
         let alone = || {
             let served = self.documents.get(&id).is_some_and(|d| d.service.is_some());
-            (!served && !self.accessibility_actions(id, &range).is_empty()).then(Vec::new)
+            let some = || {
+                !self.accessibility_actions(id, &range).is_empty()
+                    || !self.gherkin_actions(id, &range).is_empty()
+            };
+            (!served && some()).then(Vec::new)
         };
         if let Some(actions) = own.or_else(alone) {
             let key = ServiceKey {
@@ -3477,6 +3487,11 @@ impl Ide {
             ));
         }
         self.semantic.code_actions = None;
+        if action.kind.as_ref().map(|k| k.as_str()) == Some(crate::gherkin::WRITE_KIND) {
+            let which = action.data.as_ref().and_then(|d| d.as_str());
+            self.run_gherkin_action(menu.doc, which.unwrap_or("one"))?;
+            return Ok(Vec::new());
+        }
         if action.edit.is_none()
             && action.data.is_none()
             && let Some(command) = action
@@ -3528,6 +3543,7 @@ impl Ide {
         {
             let range = doc.selection.range();
             actions.extend(self.accessibility_actions(id, &range));
+            actions.extend(self.gherkin_actions(id, &range));
         }
         if scope == ActionScope::SafeFixes {
             self.propose_safe_fixes(&key, actions, events);
@@ -3832,6 +3848,7 @@ impl Ide {
             self.apply_diagnostics(&key, &uri, version, diagnostics);
         }
         self.accessibility_settings_changed();
+        self.gherkin_settings_changed();
     }
 
     /// The diagnostics of `path` that `hazards` name (P4-027): an open

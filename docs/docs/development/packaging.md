@@ -95,6 +95,7 @@ python3 tools/packaging/sbom.py check sbom.json
 | npm packages (WebView) | `notices.py --check` and npm advisories |
 | Tree-sitter grammars and parsers | Compiled crates: covered above (all MIT) |
 | JSON schemas | Unmodified upstream files with source, licence and SHA-256 in `ide-schemas`; listed in the notices (Apache-2.0, MIT, BSD-3-Clause) |
+| Words of Gherkin | A table of Cucumber (MIT) in `ide-lang-gherkin`, with its licence beside it; listed in the notices and the list of parts |
 | Third-party tools | None bundled. Toolchains are discovered, never installed silently; managed downloads stay opt-in from a reviewed catalogue |
 
 ## Packaging plan (non-publishing)

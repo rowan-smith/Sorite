@@ -1420,6 +1420,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.react",
     "sorite.css-explorer",
     "sorite.accessibility-lens",
+    "sorite.gherkin",
     "sorite.test-lab",
     "sorite.coverage-lens",
     "sorite.data-tools",

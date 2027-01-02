@@ -330,6 +330,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.solarized",
             "sorite.accessibility-lens",
             "sorite.css-explorer",
+            "sorite.gherkin",
             "sorite.documentation",
             "sorite.dotnet.efcore",
             "sorite.react",
@@ -430,8 +431,11 @@ fn bundled_languages_use_only_public_contribution_points() {
     let dir = tempfile::tempdir().unwrap();
     let mut named = String::new();
     let mut checked = 0;
-    for entry in fs::read_dir(&languages).unwrap() {
-        let Ok(text) = fs::read_to_string(entry.unwrap().path().join("extension.toml")) else {
+    let folders = fs::read_dir(&languages).unwrap();
+    let folders = folders.map(|entry| entry.unwrap().path());
+    // A language that is not in the folder of the others.
+    for folder in folders.chain([languages.join("../testing/gherkin")]) {
+        let Ok(text) = fs::read_to_string(folder.join("extension.toml")) else {
             continue;
         };
         named.push_str(&text);
@@ -453,7 +457,7 @@ fn bundled_languages_use_only_public_contribution_points() {
             assert!(passed, "{id}: {report}");
         }
     }
-    assert_eq!(checked, 11, "every language folder has a manifest");
+    assert_eq!(checked, 12, "every language folder has a manifest");
     // The Roslyn server takes the place of the named C# server while its
     // experiment is on (ADR 0108); a manifest cannot offer two.
     named.push_str("\"sorite.csharp/roslyn\"");

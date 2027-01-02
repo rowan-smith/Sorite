@@ -134,8 +134,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 058: Sorite Hex Editor, `sorite.hex-editor` (`058-hex-editor.md`; P2; depends: P4E-001; P4-013/023; existing ide-artifacts; P4E-012; document and diff services) **The part that reads is done; see its state.**
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 060: Sorite Cucumber / Gherkin, `sorite.gherkin` (`060-gherkin.md`; P1; depends: P4E-001; P4-011/013/016/024; existing test runners; P4E-039 optional)
-  - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 062: Sorite Cron Studio, `sorite.cron` (`062-cron-studio.md`; P2; depends: P4E-001; P4-023/016; P4E-040 optional; existing schema providers) **Done in UTC; time zones wait for the owner's answer on a library.**
 - 063: Sorite Email Preview, `sorite.email-preview` (`063-email-preview.md`; P2; depends: P4E-001; NF-021; P4E-007/039; DS Stage A; optional P4E-046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).

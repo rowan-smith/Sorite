@@ -161,6 +161,10 @@ fn project_language(project: &Project) -> &'static str {
 }
 
 impl LanguageProvider for JsProjects {
+    fn steps(&self) -> Option<&'static dyn ide_language_api::steps::StepReader> {
+        Some(&crate::steps::CucumberJs)
+    }
+
     fn markup(&self) -> Option<&'static dyn ide_language_api::markup::MarkupReader> {
         Some(&crate::markup::Jsx)
     }

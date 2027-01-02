@@ -175,6 +175,8 @@ pub mod documentation_checks;
 pub mod file_templates;
 #[path = "font_files.rs"]
 pub mod font_files;
+#[path = "gherkin.rs"]
+pub mod gherkin;
 #[path = "hex_view.rs"]
 pub mod hex_view;
 #[path = "ignore_files.rs"]
@@ -346,6 +348,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/frameworks/react/extension.toml"),
     include_str!("../../../extensions/frameworks/css-explorer/extension.toml"),
     include_str!("../../../extensions/code-quality/accessibility-lens/extension.toml"),
+    include_str!("../../../extensions/testing/gherkin/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -733,6 +736,7 @@ enum PendingJob {
     Documentation,
     StyleSheets,
     Accessibility,
+    Gherkin,
     /// Migrations that are read from the source (P4E-015).
     Migrations,
     /// A build report that is read (P4E-054).
@@ -788,6 +792,7 @@ impl PendingJob {
             | PendingJob::Documentation
             | PendingJob::StyleSheets
             | PendingJob::Accessibility
+            | PendingJob::Gherkin
             | PendingJob::Migrations
             | PendingJob::Snapshots
             | PendingJob::BuildReport
@@ -957,6 +962,7 @@ pub struct Ide {
     documentation_checks: documentation_checks::Checking,
     css_explorer: stylesheets::Exploring,
     accessibility: accessibility::Lens,
+    gherkin: gherkin::Gherkin,
     migrations: migrations::Migrations,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
@@ -1357,6 +1363,7 @@ impl Ide {
             documentation_checks: documentation_checks::Checking::default(),
             css_explorer: stylesheets::Exploring::default(),
             accessibility: accessibility::Lens::default(),
+            gherkin: gherkin::Gherkin::default(),
             migrations: migrations::Migrations::at(
                 (options.toolchain_host.as_ref())
                     .map_or_else(dirs::home_dir, |host| host.home.clone()),
@@ -1496,6 +1503,7 @@ impl Ide {
         ide.documentation_checks_sync();
         ide.css_explorer_sync();
         ide.accessibility_sync();
+        ide.gherkin_sync();
         ide.migrations_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
@@ -3975,6 +3983,7 @@ impl Ide {
         self.flush_structured();
         self.analysis_tick(now);
         self.accessibility_tick();
+        self.gherkin_tick();
         self.schema_download_tick(&mut events);
         if self.apply_syntax_updates()
             | self.apply_structured_results()
@@ -4255,6 +4264,10 @@ impl Ide {
                 }
                 (PendingJob::Migrations, outcome) => {
                     self.finish_migration_reading(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Gherkin, outcome) => {
+                    self.finish_gherkin(job, outcome, events);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Accessibility, outcome) => {
@@ -5054,6 +5067,7 @@ impl Ide {
                 .and_then(|ai| ai.next_deadline(Instant::now())),
             self.agent_sessions_deadline(),
             self.analysis_deadline(),
+            self.gherkin_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -6571,6 +6585,7 @@ impl Ide {
         self.recheck_documentation_checks();
         self.recheck_style_sheets();
         self.recheck_accessibility();
+        self.recheck_gherkin();
         self.recheck_migrations();
     }
 

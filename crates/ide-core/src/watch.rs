@@ -817,6 +817,7 @@ impl Ide {
             self.coverage_file_changed(path);
             self.dependency_file_changed(path, true);
         }
+        self.gherkin_paths_changed(&changed, rescan);
         self.continuous_paths_changed(&changed);
         if rules {
             for root in &mut self.roots {

@@ -100,13 +100,28 @@ def bundled_schemas() -> list[tuple[str, str, str, str]]:
     return sorted(rows)
 
 
+# Other data of third parties that is compiled in, with its licence beside it:
+# name, licence, source, digest of the upstream file, licence text.
+BUNDLED_TABLES = [
+    ("Words of Gherkin in the languages of Cucumber (without the names of its keys)",
+     "MIT (Cucumber Ltd, Gaspar Nagy, Björn Rasmusson, Peter Sergeant, and contributors)",
+     "https://www.npmjs.com/package/@cucumber/gherkin/v/43.1.2",
+     "84c50533cce6f2fbb1c1e1eca14811000a69ef70b5b564075b50bdfa7333c329",
+     "extensions/testing/gherkin/src/LICENSE-languages"),
+]
+
+
 def bundled_data_notices() -> str:
-    """A notices section for [`bundled_schemas`]."""
+    """A notices section for [`bundled_schemas`] and [`BUNDLED_TABLES`]."""
     rows = bundled_schemas()
     lines = ["", "## Bundled data", "",
              f"Sorite includes these {len(rows)} third-party JSON schemas, unmodified apart from minification.",
              "", "| Schema | Licence | Source | SHA-256 of the upstream file |", "|---|---|---|---|"]
     lines += [f"| {n} | {lic} | {src} | `{sha}` |" for n, lic, src, sha in rows]
+    for name, licence, source, sha, text in BUNDLED_TABLES:
+        said = (REPO / text).read_text(encoding="utf-8").strip()
+        lines += ["", f"### {name}", "", f"{licence}. From {source}, SHA-256 `{sha}`.",
+                  "", "```", said, "```"]
     return "\n".join(lines) + "\n"
 
 

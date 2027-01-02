@@ -23,6 +23,7 @@ mod project_facts;
 mod providers;
 mod refactorings;
 mod requirements;
+mod steps;
 mod tasks_query;
 pub mod templates;
 mod testing;

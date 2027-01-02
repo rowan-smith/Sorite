@@ -1,0 +1,69 @@
+# Bundled. Gherkin: the `.feature` files of Cucumber, Reqnroll, behave and
+# pytest-bdd. Data only: the reader named here is compiled into the IDE and
+# reads the text of one file. Step definitions are read by the modules of
+# their languages. No step runs.
+manifest_version = 6
+id = "sorite.gherkin"
+name = "Sorite Cucumber / Gherkin"
+version = "0.1.0"
+publisher = "sorite"
+description = "Feature files in every language of Cucumber: colours, outline, tables and checks, and from a step to its definition in JavaScript, TypeScript, Java, C# and Python and back."
+categories = ["testing"]
+tags = ["cucumber", "gherkin", "bdd", "reqnroll", "behave", "feature"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Lazy (EM-007): opening one of its files activates it.
+activation = []
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "gherkin"
+name = "Gherkin"
+comments = { line = "#" }
+icon = { badge = "GH", tone = "green" }
+extensions = ["feature"]
+
+[contributes.languages.providers]
+analysis = "sorite.gherkin/analysis"
+
+[[contributes.settings]]
+id = "language"
+title = "Language of feature files"
+description = "The words of files without a # language: line, by the code that Cucumber has for them: en, de, fr, pt, zh-CN."
+order = 1
+scopes = ["workspace"]
+value = { string = { default = "en", max_length = 12 } }
+
+# Live templates: a prefix, then Tab.
+[[contributes.templates]]
+id = "scenario"
+prefix = "sc"
+description = "A scenario with its three steps"
+languages = ["gherkin"]
+body = """
+Scenario: ${1:name}
+  Given ${2:how it begins}
+  When ${3:what is done}
+  Then ${4:what comes of it}$0"""
+
+[[contributes.templates]]
+id = "outline"
+prefix = "sco"
+description = "A scenario that runs once for each row"
+languages = ["gherkin"]
+body = """
+Scenario Outline: ${1:name}
+  Given ${2:how it begins} <${3:value}>
+
+  Examples:
+    | ${3:value} |
+    | $0 |"""

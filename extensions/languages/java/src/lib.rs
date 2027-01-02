@@ -30,6 +30,7 @@ mod providers;
 mod refactorings;
 pub mod relations;
 mod requirements;
+mod steps;
 mod tasks;
 mod testing;
 mod unused_deps;

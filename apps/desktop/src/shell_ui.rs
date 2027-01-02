@@ -60,6 +60,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::components::VIEW,
     ide_core::stylesheets::VIEW,
     ide_core::accessibility::VIEW,
+    ide_core::gherkin::VIEW,
     // And this one while Binary Explorer is on (P4E-012).
     ide_core::binary_explorer::VIEW,
     // And this one while Memory Layout is on (P4E-056).
@@ -720,6 +721,7 @@ impl SoriteApp {
             ide_core::components::VIEW => self.components_view(ui),
             ide_core::stylesheets::VIEW => self.style_sheets_view(ui),
             ide_core::accessibility::VIEW => self.accessibility_view(ui),
+            ide_core::gherkin::VIEW => self.gherkin_view(ui),
             ide_core::binary_explorer::VIEW => self.binary_explorer_view(ui),
             ide_core::memory_layout::VIEW => self.memory_layout_view(ui),
             ide_core::crash_lab::VIEW => self.crash_lab_view(ui),

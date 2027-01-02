@@ -545,8 +545,11 @@ pub struct SoriteApp {
     /// What each tab that shows a file as bytes shows (P4E-058).
     pub(crate) hex: hex_ui::HexTabs,
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
-    /// The Style Sheets window (P4E-045).
+    /// The Accessibility window (P4E-046).
     pub(crate) accessibility: ide_workbench::model::accessibility::AccessibilityModel,
+    /// The Steps window (P4E-060).
+    pub(crate) steps: ide_workbench::model::gherkin::StepsModel,
+    /// The Style Sheets window (P4E-045).
     pub(crate) style_sheets: ide_workbench::model::style_sheets::StylesModel,
     pub(crate) component_tree: ide_workbench::model::component_tree::ComponentsModel,
     /// The Test Lab window (P4E-014).
@@ -771,6 +774,7 @@ impl SoriteApp {
             injection: Default::default(),
             component_tree: Default::default(),
             accessibility: Default::default(),
+            steps: Default::default(),
             style_sheets: Default::default(),
             test_lab: Default::default(),
             data_tools: Default::default(),
@@ -1631,6 +1635,7 @@ impl SoriteApp {
             || self.run_components_command(id)
             || self.run_style_sheets_command(id)
             || self.run_accessibility_command(id)
+            || self.run_gherkin_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_memory_layout_command(id)
             || self.run_crash_lab_command(id, ctx)
@@ -2358,6 +2363,7 @@ impl SoriteApp {
         self.follow_components();
         self.follow_style_sheets();
         self.follow_accessibility();
+        self.follow_gherkin();
         self.rest_architecture();
         self.rest_bytes();
         self.rest_data_tools();
@@ -5645,6 +5651,8 @@ mod font_ui;
 pub(crate) mod fonts_ui;
 #[path = "generated_code_ui.rs"]
 mod generated_code_ui;
+#[path = "gherkin_ui.rs"]
+mod gherkin_ui;
 #[path = "hex_ui.rs"]
 mod hex_ui;
 #[path = "ignore_files_ui.rs"]

@@ -33,6 +33,7 @@ mod refactorings;
 pub mod relations;
 mod requirements;
 pub mod sourcemap;
+mod steps;
 mod tasks;
 pub mod templates;
 mod testing;

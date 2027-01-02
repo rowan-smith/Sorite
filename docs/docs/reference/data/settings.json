@@ -948,6 +948,19 @@
     "type": "boolean"
   },
   {
+    "default": "en",
+    "description": "The words of files without a # language: line, by the code that Cucumber has for them: en, de, fr, pt, zh-CN.",
+    "extension": "sorite.gherkin",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.gherkin\".language",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Language of feature files",
+    "type": "string"
+  },
+  {
     "default": true,
     "description": "",
     "extension": "sorite.git-lens",

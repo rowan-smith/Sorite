@@ -175,6 +175,9 @@ impl Ide {
         if self.accessibility_on() {
             out.extend(crate::accessibility::families());
         }
+        if self.gherkin_on() {
+            out.extend(crate::gherkin::families());
+        }
         out
     }
 

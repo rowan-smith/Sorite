@@ -158,7 +158,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// 3.64 has components of user interfaces
 /// ([`crate::frameworks::FrameworkModule::components`], [`crate::components`]),
 /// P4E-031. 3.65 has the elements that a file writes
-/// ([`LanguageProvider::markup`], [`crate::markup`]), P4E-046.
+/// ([`LanguageProvider::markup`], [`crate::markup`]), P4E-046. 3.66 has step
+/// definitions ([`LanguageProvider::steps`], [`crate::steps`]), P4E-060.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -167,7 +168,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 65);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 66);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -949,6 +950,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// Reads the elements that files of this language write. Provisional
     /// ([`crate::markup`]). Contract 3.65.
     fn markup(&self) -> Option<&'static dyn crate::markup::MarkupReader> {
+        None
+    }
+
+    /// Reads the step definitions that files of this language write.
+    /// Provisional ([`crate::steps`]). Contract 3.66.
+    fn steps(&self) -> Option<&'static dyn crate::steps::StepReader> {
         None
     }
 

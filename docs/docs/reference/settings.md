@@ -1053,6 +1053,17 @@ Add who reported the problem and the name of the rule.
 - **Scopes:** user
 - **Note:** from the extension `sorite.error-lens`, which is off by default
 
+### Language of feature files
+
+`extensions."sorite.gherkin".language`
+
+The words of files without a # language: line, by the code that Cucumber has for them: en, de, fr, pt, zh-CN.
+
+- **Type:** string
+- **Default:** `en`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.gherkin`, which is off by default
+
 ### Name the author
 
 `extensions."sorite.git-lens".author`
