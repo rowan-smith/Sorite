@@ -565,6 +565,43 @@ fn a_build_with_a_report_says_why_it_was_built_again() {
     assert!(!logs.join("build.binlog").exists(), "none is left behind");
 }
 
+/// P4E-057: the compiler keeps what its generators make in memory. Asked
+/// to, a build writes it down, also when everything was up to date.
+#[test]
+#[ignore = "requires the .NET SDK on PATH and nuget.org"]
+fn what_source_generators_make_is_kept_when_asked() {
+    use ide_core::generated_code::EXTENSION;
+    let f = fixture(true);
+    let words = "using System.Text.RegularExpressions;\n\nnamespace Shop.Core;\n\n\
+                 public static partial class Words\n{\n    \
+                 [GeneratedRegex(\"^[a-z]+$\")]\n    public static partial Regex Lower();\n}\n";
+    f.write("src/Shop.Core/Words.cs", words);
+    let mut ide = ide(&f, true);
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    discover(&mut ide);
+    let build = task(&ide, "build");
+    let limit = Duration::from_secs(600);
+    let run = ide.run_task(&build).unwrap();
+    wait(&mut ide, "the first build", limit, |ide| {
+        ide.task_run(run).is_some_and(|r| r.state.is_finished())
+    });
+    let by_regex = |ide: &Ide| {
+        let found = ide.generated_files().unwrap().0;
+        let of = |f: &&ide_core::generated_code::File| f.generator == "RegexGenerator";
+        found.files.iter().filter(of).count()
+    };
+    ide.look_for_generated().unwrap();
+    wait(&mut ide, "the files", limit, |ide| {
+        !ide.looking_for_generated()
+    });
+    assert_eq!(by_regex(&ide), 0, "a usual build writes none");
+    ide.build_with_generated(&build).unwrap();
+    wait(&mut ide, "the files of the build", limit, |ide| {
+        ide.building_generated().is_none() && !ide.looking_for_generated()
+    });
+    assert_eq!(by_regex(&ide), 1);
+}
+
 #[test]
 #[ignore = "requires the .NET SDK on PATH"]
 fn sdk_mismatch_missing_sdk_and_untrusted_folders_never_run() {

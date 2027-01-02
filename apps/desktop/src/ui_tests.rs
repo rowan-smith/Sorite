@@ -2458,6 +2458,112 @@ fn json_schema_studio_shows_checks_and_compares() {
     assert!(h.state().ide.shown_json_schema().is_none());
 }
 
+/// P4E-057: generated files are listed when asked for, open without being
+/// editable, and a line leads to its source and back.
+#[test]
+fn generated_files_are_listed_and_their_lines_lead_to_the_source() {
+    use ide_core::generated_code::{EXTENSION, MADE, ORIGIN, PREPROCESS, SHOW, VIEW};
+    let f = fixture();
+    let at = |name: &str| name.split('/').fold(f.root.clone(), |p, n| p.join(n));
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(at(name).parent().unwrap()).unwrap();
+        fs::write(at(name), text).unwrap();
+    };
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/code-quality/generated-code/tests/real");
+    let real = |name: &str| fs::read_to_string(real.join(name)).unwrap();
+    let project = "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup>\
+                   <TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
+    write("web/Web.csproj", project);
+    let page = at("web/Pages/Index.cshtml");
+    write("web/Pages/Index.cshtml", &real("Index.cshtml"));
+    let made = "web/obj/Debug/net10.0/generated/Microsoft.CodeAnalysis.Razor.Compiler/\
+                Microsoft.NET.Sdk.Razor.SourceGenerators.RazorSourceGenerator/Pages/\
+                Index_cshtml.g.cs";
+    let text = real("Index_cshtml.g.cs").replace(
+        "/tmp/gen/net/Pages/Index.cshtml",
+        &page.display().to_string(),
+    );
+    write(made, &text);
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().show_view(VIEW);
+    frames(&mut h, 2);
+    h.get_by_label_contains("Nothing is run to find them");
+    wait_until(&mut h, "projects", |app| {
+        matches!(app.ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    assert!(h.state().ide.generated_files().is_none(), "nobody asked");
+
+    // A line of the page leads to the generated one: the files are looked
+    // for first.
+    h.state_mut().open_at(&page, Some(3));
+    frames(&mut h, 2);
+    h.state_mut().run_command(MADE, &ctx);
+    wait_until(&mut h, "the files", |app| app.generated_code.ask.is_none());
+    frames(&mut h, 2);
+    let caret = |h: &Harness<'static, SoriteApp>| {
+        let doc = h.state().ide.document(h.state().active().unwrap()).unwrap();
+        (
+            doc.path.clone(),
+            doc.text.char_to_line(doc.selection.head) + 1,
+        )
+    };
+    let written = text
+        .lines()
+        .position(|l| l.contains("Write(1 + 2"))
+        .unwrap()
+        + 1;
+    assert_eq!(caret(&h), (at(made), written));
+    let doc = h.state().active().unwrap();
+    assert!(h.state().ide.is_read_only(doc));
+    h.get_by_label_contains("read-only while the Generated Code window lists it");
+    h.state_mut().run_command(ORIGIN, &ctx);
+    frames(&mut h, 2);
+    assert_eq!(caret(&h), (page.clone(), 3));
+
+    // The window: the file with what is known of it, and Enter opens it.
+    h.get_by_label_contains("1 file.");
+    h.get_by_label_contains("Index_cshtml.g.cs, from Index.cshtml")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("State: Up to date with what it was made from.");
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    assert_eq!(caret(&h).0, at(made));
+    fs::write(&page, "@page\n").unwrap();
+    h.get_by_label("Look Again").click();
+    frames(&mut h, 1);
+    wait_until(&mut h, "the files", |app| !app.ide.looking_for_generated());
+    frames(&mut h, 2);
+    h.get_by_label_contains("1 out of date.");
+    // The test window is so small that the link is below the details' edge.
+    h.get_by_label("web/Pages/Index.cshtml").scroll_to_me();
+    frames(&mut h, 2);
+    h.get_by_label("web/Pages/Index.cshtml").click();
+    frames(&mut h, 2);
+    assert_eq!(caret(&h).0, page);
+
+    // No compiler makes a listing of a page, and that is said.
+    h.state_mut().run_command(PREPROCESS, &ctx);
+    frames(&mut h, 2);
+    assert!(h.state().ide.artifacts().is_empty());
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().generated_code.rows().is_empty());
+    assert!(h.state().ide.generated_files().is_none());
+}
+
 /// P4E-054: a build asked for a report shows what it did and why, and a
 /// report file is read when it is opened.
 #[test]

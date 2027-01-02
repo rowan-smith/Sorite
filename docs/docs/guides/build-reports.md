@@ -18,7 +18,7 @@ Gradle, CMake and Ninja are not read yet.
 
 ## Get a report
 
-**Build and Report** starts your normal build task and asks the tool for a report as well. With several builds in the folder, choose one. It is an ordinary task: the folder has to be trusted, its output is in **Run**, and **Cancel** stops it. Nothing is cleaned first, and the saved task is not changed.
+**Build and Report** starts your normal build task and asks the tool for a report as well. With several builds in the folder, choose one. It is an ordinary task: the folder has to be trusted, its output is in **Tasks**, and **Cancel** stops it. Nothing is cleaned first, and the saved task is not changed.
 
 **Open Report…** opens a file that is there already, for example one from a colleague that you put into the folder. You can also right-click such a file in the Explorer and choose **Open Build Report**. Opening a report runs nothing.
 

@@ -103,6 +103,8 @@ enum Dialog {
     OpenBuildReport {
         input: String,
     },
+    /// Generated Code Explorer: the generated lines that one line led to.
+    GeneratedLines(Vec<(PathBuf, u32)>, crate::workflows::Picker),
     /// Hex Editor: the file to show, or the one to compare a shown one with.
     OpenBytes {
         input: String,
@@ -502,6 +504,7 @@ pub struct SoriteApp {
     /// JSON Schema Studio (P4E-059).
     pub(crate) json_schema: ide_workbench::model::json_schema::JsonSchemaModel,
     pub(crate) build_reports: ide_workbench::model::build_reports::BuildReportsModel,
+    pub(crate) generated_code: ide_workbench::model::generated_code::GeneratedCodeModel,
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
     /// Binary Explorer (P4E-012).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
@@ -719,6 +722,7 @@ impl SoriteApp {
             json_schema: Default::default(),
             snapshots: Default::default(),
             build_reports: Default::default(),
+            generated_code: Default::default(),
             binary_explorer: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
@@ -1573,6 +1577,7 @@ impl SoriteApp {
             || self.run_json_schema_command(id)
             || self.run_snapshots_command(id)
             || self.run_build_reports_command(id)
+            || self.run_generated_code_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_hex_command(id)
@@ -2286,6 +2291,7 @@ impl SoriteApp {
             // Also when its view is not there to do so: it was switched off.
             self.build_reports.clear();
         }
+        self.follow_generated_code();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -3114,6 +3120,9 @@ impl SoriteApp {
         };
         let origin = self.ide.source_origin(&path);
         let text = match &origin {
+            SourceOrigin::Workspace | SourceOrigin::Generated if self.ide.is_read_only(active) => {
+                "Generated source: read-only while the Generated Code window lists it.".to_owned()
+            }
             SourceOrigin::Workspace | SourceOrigin::Outside => return,
             SourceOrigin::Dependency {
                 kind,
@@ -3823,6 +3832,9 @@ impl SoriteApp {
             }
             Dialog::OpenBuildReport { input } => {
                 next = self.build_report_dialog(ctx, modal, input);
+            }
+            Dialog::GeneratedLines(lines, picker) => {
+                next = self.generated_lines_dialog(ctx, modal, lines, picker);
             }
             Dialog::Snapshots(change) => {
                 next = self.snapshots_dialog(ctx, modal, change);
@@ -5537,6 +5549,8 @@ mod file_templates_ui;
 mod font_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
+#[path = "generated_code_ui.rs"]
+mod generated_code_ui;
 #[path = "hex_ui.rs"]
 mod hex_ui;
 #[path = "ignore_files_ui.rs"]

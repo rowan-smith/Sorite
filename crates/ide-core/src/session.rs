@@ -107,6 +107,8 @@ pub mod build_reports;
 pub mod change_impact;
 #[path = "frameworks.rs"]
 pub mod frameworks;
+#[path = "generated_code.rs"]
+pub mod generated_code;
 #[path = "guidance/mod.rs"]
 pub mod guidance;
 #[path = "history_context.rs"]
@@ -319,6 +321,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/json-schema/extension.toml"),
     include_str!("../../../extensions/testing/snapshot-testing/extension.toml"),
     include_str!("../../../extensions/build-tools/build-detective/extension.toml"),
+    include_str!("../../../extensions/code-quality/generated-code/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -698,6 +701,8 @@ enum PendingJob {
     Binary,
     /// A build report that is read (P4E-054).
     BuildReport,
+    /// Generated files that are looked for (P4E-057).
+    GeneratedCode,
     /// Snapshot files that are read (P4E-065).
     Snapshots,
     /// Bytes of a file that is shown as bytes (P4E-058).
@@ -743,6 +748,7 @@ impl PendingJob {
             | PendingJob::Binary
             | PendingJob::Snapshots
             | PendingJob::BuildReport
+            | PendingJob::GeneratedCode
             | PendingJob::Bytes
             | PendingJob::Paste
             | PendingJob::IgnoreRules
@@ -900,6 +906,8 @@ pub struct Ide {
     binary_explorer: binary_explorer::Exploring,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
+    /// Generated Code Explorer (P4E-057).
+    generated_code: generated_code::Generated,
     /// Snapshot Testing (P4E-065).
     snapshots: snapshots::Snapshots,
     /// Files that are shown as bytes (P4E-058).
@@ -1300,6 +1308,7 @@ impl Ide {
             test_lab: false,
             snapshots: snapshots::Snapshots::default(),
             build_reports: build_reports::Detective::default(),
+            generated_code: generated_code::Generated::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1410,6 +1419,7 @@ impl Ide {
         ide.test_lab_sync();
         ide.snapshots_sync();
         ide.build_detective_sync();
+        ide.generated_code_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.binary_explorer_sync();
@@ -3853,6 +3863,7 @@ impl Ide {
         self.tests_tick(now);
         self.coverage_tick();
         self.build_reports_tick();
+        self.generated_code_tick();
         self.profiling_tick();
         self.index_store_tick();
         self.indexing_tick();
@@ -4169,6 +4180,10 @@ impl Ide {
                 }
                 (PendingJob::BuildReport, outcome) => {
                     self.finish_build_report(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::GeneratedCode, outcome) => {
+                    self.finish_generated_code(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Snapshots, outcome) => {
@@ -6440,6 +6455,7 @@ impl Ide {
         self.recheck_binary();
         self.recheck_bytes();
         self.recheck_build_reports();
+        self.recheck_generated_code();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

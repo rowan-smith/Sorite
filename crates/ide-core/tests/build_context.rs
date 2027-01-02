@@ -203,6 +203,30 @@ fn macro_expansion_is_offered_only_by_a_server_that_expands_macros() {
         hover.text
     );
     assert!(hover.text.contains("expanded(println)"), "{}", hover.text);
+    // The same answer in a tab, when a person wants to read it there
+    // (P4E-057).
+    use ide_core::artifacts::{ArtifactView, DocumentView};
+    use ide_core::generated_code::EXTENSION;
+    assert!(f.ide.show_expansion(id).is_err(), "it is off");
+    f.ide.set_extension_enabled(EXTENSION, true).unwrap();
+    for _ in 0..2 {
+        f.ide.show_expansion(id).unwrap();
+        let mut opened = None;
+        poll_until(&mut f.ide, "the tab", |ide, _| {
+            opened = opened.or(ide.take_opened_generated());
+            opened.is_some()
+        });
+        let all = f.ide.artifacts();
+        assert_eq!(all.len(), 1, "one for the same call");
+        assert_eq!(Some(all[0].id), opened);
+        assert_eq!(all[0].name, "println! (main.rs:2)");
+        assert!(matches!(all[0].view, ArtifactView::Ready(_)));
+        let Some(DocumentView::Ready(text)) = all[0].document("listing") else {
+            panic!("no text");
+        };
+        assert_eq!(text.text, "expanded(println)");
+        assert!(text.unmapped.is_some(), "no origin is invented");
+    }
     // A plain server is never asked.
     let mut plain = fixture(&["rust"], &[], &[("src/main.rs", source)]);
     let id = open(&mut plain, "src/main.rs");

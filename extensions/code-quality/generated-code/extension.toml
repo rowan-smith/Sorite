@@ -1,0 +1,24 @@
+# Bundled. Generated Code Explorer lists the files that generators wrote into
+# the build folders, and shows macros expanded and C and C++ preprocessed.
+# What a file says about itself is read in ide-generated-code. The language
+# server expands macros; compilers and builds run as they do elsewhere in
+# Sorite, when a person asks. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.generated-code"
+name = "Generated Code Explorer"
+version = "0.1.0"
+publisher = "sorite"
+description = "See the code that generators, macros and build scripts write: who wrote it, from what, whether it is out of date, and which line came from where."
+categories = ["code-quality"]
+tags = ["generated", "macros", "generators", "preprocessor", "expansion"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

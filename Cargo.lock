@@ -2261,6 +2261,7 @@ dependencies = [
  "ide-extension-worker",
  "ide-extensions",
  "ide-fonts",
+ "ide-generated-code",
  "ide-hex",
  "ide-hosting",
  "ide-hosting-github",
@@ -2421,6 +2422,13 @@ dependencies = [
  "flate2",
  "ide-artifacts",
  "ide-text",
+]
+
+[[package]]
+name = "ide-generated-code"
+version = "0.1.0"
+dependencies = [
+ "ide-artifacts",
 ]
 
 [[package]]

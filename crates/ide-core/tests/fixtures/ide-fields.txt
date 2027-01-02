@@ -252,6 +252,11 @@ injection
 # Whether Test Lab is on (P4E-014). The results belong to the test explorer.
 test_lab
 
+# Own state of Generated Code Explorer (P4E-057): the generated files that
+# were found, and the build that was asked to keep some. Emptied when the
+# extension goes off.
+generated_code
+
 # Own state of Build Detective (P4E-054): the reports that were read, and
 # the build that was asked for one. Emptied when the extension goes off.
 build_reports

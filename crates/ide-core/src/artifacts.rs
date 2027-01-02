@@ -451,6 +451,14 @@ impl ArtifactState {
             module: "sorite.artifacts".into(),
             provider: Arc::new(ide_artifacts_native::NativeListings::new()),
         });
+        // After the compiler's: it is asked for by its kind only, and a
+        // file's listings in the menu stay the same.
+        if !disabled.contains(crate::generated_code::EXTENSION) {
+            listings.push(ListingSource {
+                module: crate::generated_code::EXTENSION.into(),
+                provider: Arc::new(ide_generated_code::Preprocessor),
+            });
+        }
         (Registry::new(registrations), listings)
     }
 
@@ -591,6 +599,64 @@ impl ArtifactState {
         });
         cx.mark(Invalidation::Artifacts);
         self.start(cx);
+        Ok(id)
+    }
+
+    /// Show what was made without a run of a tool here: a macro's expansion
+    /// from a language server (P4E-057). One with the same title for the
+    /// same source takes its place.
+    pub(crate) fn open_made(
+        &mut self,
+        cx: &mut Cx<'_>,
+        root: PathBuf,
+        path: PathBuf,
+        by: &str,
+        (title, request, inspection, document): (
+            String,
+            ListingRequest,
+            Inspection,
+            VirtualDocument,
+        ),
+    ) -> Result<ArtifactId, String> {
+        let same = |e: &ArtifactEntry| {
+            e.path == path && e.name == title && e.listing.as_ref() == Some(&request)
+        };
+        let old = self.entries.iter().position(same);
+        let old = old.map(|i| self.entries.remove(i).id);
+        if self.entries.len() >= MAX_ARTIFACTS {
+            let Some(pos) = self.entries.iter().position(|e| !e.busy()) else {
+                return Err(format!("at most {MAX_ARTIFACTS} artifacts can be open"));
+            };
+            let closed = self.entries.remove(pos);
+            self.queue.retain(|r| r.artifact != closed.id);
+        }
+        let id = old.unwrap_or_else(|| {
+            self.next += 1;
+            ArtifactId(self.next)
+        });
+        let metadata = (std::fs::metadata(&path).ok()).map(|m| (m.len(), m.modified().ok()));
+        let shown = (
+            document.key.clone(),
+            DocumentView::Ready(Arc::new(document)),
+        );
+        self.entries.push(ArtifactEntry {
+            id,
+            path,
+            name: title,
+            view: ArtifactView::Ready(Arc::new(inspection)),
+            provider: Some((format!("{by}/made"), "Language server".into())),
+            stale: false,
+            root,
+            provider_id: None,
+            content: None,
+            metadata,
+            documents: VecDeque::from([shown]),
+            picture: None,
+            difference: None,
+            font: None,
+            listing: Some(request),
+        });
+        cx.mark(Invalidation::Artifacts);
         Ok(id)
     }
 

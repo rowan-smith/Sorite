@@ -88,6 +88,8 @@ pub(crate) enum Purpose {
     Actions(ActionScope),
     /// A structural search or replace by the server (P4-019).
     Structural,
+    /// A macro's expansion for a tab, not for a hover (P4E-057).
+    Expansion,
     /// Rename the name at these characters; the answer must change it.
     Rename {
         start: usize,
@@ -4294,6 +4296,16 @@ impl Ide {
             SemanticResponse::ExtensionAnswer(_) => {}
             // A macro's expansion, shown like hover at the caret (read
             // only; nothing is written to the file).
+            SemanticResponse::Expansion(Some((name, text)))
+                if matches!(pending.purpose, Purpose::Expansion) =>
+            {
+                let at = pending.ticket.caret.unwrap_or(0);
+                let line = (self.documents.get(&id))
+                    .map_or(0, |d| d.text.char_to_position(at).line as u32 + 1);
+                if let Err(why) = self.open_expansion(id, line, &name, text) {
+                    events.push(IdeEvent::Notice(Notice::Error(why)));
+                }
+            }
             SemanticResponse::Expansion(expansion) => match expansion {
                 Some((name, text)) => {
                     self.semantic.hover = Some(HoverInfo {

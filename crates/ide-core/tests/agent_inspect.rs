@@ -566,6 +566,12 @@ fn listings_are_made_only_of_the_projects_sources() {
             .agent_listing(&cx, "profa", "missing.rs", "mir", false),
     );
     assert!(why.contains("not a file of the project"), "{why}");
+    // P4E-057: it would hold files that the agent may not read.
+    let why = reason(
+        f.ide
+            .agent_listing(&cx, "profa", "lib.rs", "preprocessed", false),
+    );
+    assert!(why.contains("only a person"), "{why}");
     let name = if cfg!(windows) { "rustc.exe" } else { "rustc" };
     let Some(rustc) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join(name))

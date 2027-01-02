@@ -35,6 +35,7 @@ module.exports = {
         'guides/coverage-lens',
         'guides/snapshots',
         'guides/build-reports',
+        'guides/generated-code',
         'guides/binary-explorer',
         'guides/hex-editor',
         'guides/version-control',

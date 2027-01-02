@@ -1,0 +1,15 @@
+[package]
+name = "ide-generated-code"
+description = "What generated code says about itself (P4E-057): which generator wrote it, from what, and which line came from where; and the preprocessed text of C and C++. Functions over text that is given; nothing is opened, written or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-artifacts.workspace = true
+
+[lints]
+workspace = true

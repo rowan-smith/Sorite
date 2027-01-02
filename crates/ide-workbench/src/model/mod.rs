@@ -56,6 +56,7 @@ pub mod fonts;
 pub mod frames;
 pub mod frameworks;
 pub mod frontend_commands;
+pub mod generated_code;
 pub mod geometry;
 pub mod hex_view;
 pub mod hierarchy;

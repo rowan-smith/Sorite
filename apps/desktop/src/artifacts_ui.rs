@@ -71,6 +71,12 @@ impl SoriteApp {
         self.shell.active_tab().and_then(TabKey::artifact)
     }
 
+    /// Forget what a tab showed of an artifact that is made again.
+    pub(super) fn forget_artifact_page(&mut self, id: ArtifactId) {
+        self.artifact_tabs.pages.forget(id);
+        self.artifact_tabs.texts.remove(&id);
+    }
+
     /// Inspect `path` and show it in a tab.
     pub(super) fn inspect_artifact_path(&mut self, path: &Path) {
         match model::inspect(&mut self.ide, path) {
@@ -186,8 +192,7 @@ impl SoriteApp {
                         match model::listing(&mut self.ide, &path, kind, *profile) {
                             Ok(id) => {
                                 // Asking again makes it again: show it anew.
-                                self.artifact_tabs.pages.forget(id);
-                                self.artifact_tabs.texts.remove(&id);
+                                self.forget_artifact_page(id);
                                 self.shell.open(TabKey::Artifact(id));
                             }
                             Err(why) => self.notify(Notice::Warning(why)),

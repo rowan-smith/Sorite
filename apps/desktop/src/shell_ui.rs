@@ -54,6 +54,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::json_schema::VIEW,
     ide_core::snapshots::VIEW,
     ide_core::build_reports::VIEW,
+    ide_core::generated_code::VIEW,
     // And this one while the Dependency Injection Explorer is on (P4E-061).
     ide_core::injection::VIEW,
     // And this one while Binary Explorer is on (P4E-012).
@@ -701,6 +702,7 @@ impl SoriteApp {
             ide_core::json_schema::VIEW => self.json_schema_view(ui),
             ide_core::snapshots::VIEW => self.snapshots_view(ui),
             ide_core::build_reports::VIEW => self.build_reports_view(ui),
+            ide_core::generated_code::VIEW => self.generated_code_view(ui),
             ide_core::injection::VIEW => self.injection_view(ui),
             ide_core::binary_explorer::VIEW => self.binary_explorer_view(ui),
             ide_core::test_lab::VIEW => self.test_lab_view(ui),

@@ -5839,6 +5839,152 @@ fn build_report_failed(theme: &str) {
     shoot(&mut h, "guides/build-reports/failed", theme);
 }
 
+/// A tea shop with the output of four generators in its build folders, as
+/// they wrote it.
+fn generated_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/code-quality/generated-code/tests/real");
+    let real = |name: &str| std::fs::read_to_string(real.join(name)).unwrap();
+    let ws = Workspace::new().settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.generated-code\"]\n"
+    ));
+    let razor = real("Index_cshtml.g.cs").replace(
+        "/tmp/gen/net/Pages/Index.cshtml",
+        &ws.path("web/Pages/Index.cshtml").display().to_string(),
+    );
+    let obj = "web/obj/Debug/net10.0/generated";
+    let razor_at = format!(
+        "{obj}/Microsoft.CodeAnalysis.Razor.Compiler/Microsoft.NET.Sdk.Razor.SourceGenerators.\
+         RazorSourceGenerator/Pages/Index_cshtml.g.cs"
+    );
+    let log_at = format!(
+        "{obj}/Microsoft.Extensions.Logging.Generators/Microsoft.Extensions.Logging.Generators.\
+         LoggerMessageGenerator/LoggerMessage.g.cs"
+    );
+    let run = "target/debug/build/shop-be0ba3abcb2774bf";
+    let ws = ws
+        .file("Cargo.toml", "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        .file("src/main.rs", "include!(concat!(env!(\"OUT_DIR\"), \"/prices.rs\"));\n\nfn main() {\n    println!(\"{}\", PRICES.len());\n}\n")
+        .file("prices.txt", "3\n5\n8\n")
+        .file("build.rs", "fn main() {\n    println!(\"cargo::rerun-if-changed=prices.txt\");\n}\n")
+        .file(&format!("{run}/output"), &real("build-script.txt"))
+        .file(&format!("{run}/out/prices.rs"), "pub const PRICES: &[u32] = &[3, 5];\n")
+        .file("web/Web.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n")
+        .file("web/Pages/Index.cshtml", &real("Index.cshtml"))
+        .file(&razor_at, &razor)
+        .file(&log_at, &real("LoggerMessage.g.cs"))
+        .file("java/pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>shop</groupId><artifactId>shop</artifactId><version>1</version></project>\n")
+        .file("java/src/main/java/shop/Item.java", "package shop;\n")
+        .file("java/target/generated-sources/annotations/shop/ItemMapperImpl.java", &real("ItemMapperImpl.java"));
+    for (name, minutes) in [
+        ("build.rs", 20),
+        // It changed after the script read it.
+        ("prices.txt", 5),
+        (&format!("{run}/output"), 10),
+        (&format!("{run}/out/prices.rs"), 10),
+    ] {
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60);
+        let file = std::fs::File::options().write(true).open(ws.path(name));
+        file.unwrap().set_modified(at).unwrap();
+    }
+    let mut h = launch_trusted_sized(&ws, TALL);
+    settle(&mut h);
+    wait_until(&mut h, "projects", |app| {
+        matches!(app.ide.projects(), ide_core::ProjectsState::Ready(_))
+    });
+    command(&mut h, ide_core::generated_code::SHOW);
+    wait_until(&mut h, "the files", |app| {
+        app.ide.generated_files().is_some() && !app.ide.looking_for_generated()
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+/// What generators wrote, and that one file is out of date.
+fn generated_files(theme: &str) {
+    let (ws, mut h) = generated_shop(theme);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.get_by_label_contains("prices.rs, ").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/generated-code/files", theme);
+}
+
+/// A line of a generated file, and one that the generator wrote itself.
+fn generated_origin(theme: &str) {
+    let (_ws, mut h) = generated_shop(theme);
+    h.get_by_label_contains("Index_cshtml.g.cs, ").click();
+    settle(&mut h);
+    h.get_by_label("Open Generated File").click();
+    settle(&mut h);
+    let doc = h.state().active().unwrap();
+    let text = h.state().ide.document(doc).unwrap().text.text();
+    let own = text
+        .lines()
+        .position(|l| l.contains("public async"))
+        .unwrap();
+    h.state_mut().ide.go_to_line(doc, own + 1, None);
+    command(&mut h, ide_core::generated_code::ORIGIN);
+    shoot(&mut h, "guides/generated-code/origin", theme);
+}
+
+/// A macro call expanded by rust-analyzer.
+fn generated_expansion(theme: &str) {
+    let main = "/// Makes a function for each drink that says its price.\n\
+                macro_rules! prices {\n    ($($drink:ident: $cents:expr),* $(,)?) => {\n        $(\n            \
+                pub fn $drink(cups: u32) -> u32 {\n                cups * $cents\n            }\n        )*\n    };\n}\n\n\
+                prices! {\n    tea: 250,\n    coffee: 320,\n}\n\n\
+                fn main() {\n    println!(\"{}\", tea(2) + coffee(1));\n}\n";
+    let ws = Workspace::new()
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.generated-code\"]\n"
+        ))
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .file("src/main.rs", main);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    let doc = h.state().active().unwrap();
+    wait_until(&mut h, "the server to be ready", |app| {
+        app.ide
+            .document_readiness(doc)
+            .is_some_and(|r| r.state.is_ready())
+    });
+    h.state_mut().ide.go_to_line(doc, 12, Some(2));
+    command(&mut h, ide_core::generated_code::EXPAND);
+    wait_until(&mut h, "the expansion", |app| {
+        !app.ide.artifacts().is_empty()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/generated-code/expansion", theme);
+}
+
+/// A C file after the preprocessor.
+fn generated_preprocessed(theme: &str) {
+    let main = "#include <stdio.h>\n#include \"prices.h\"\n\nint main(void) {\n    \
+                int cups = 2;\n    printf(\"%d\\n\", TOTAL(cups, TEA));\n    return 0;\n}\n";
+    let ws = Workspace::new()
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.generated-code\"]\n"
+        ))
+        .file(
+            "prices.h",
+            "#define TEA 250\n#define TOTAL(cups, price) ((cups) * (price))\n",
+        )
+        .file("main.c", main);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("main.c"));
+    command(&mut h, ide_core::generated_code::PREPROCESS);
+    wait_until(&mut h, "the text", |app| {
+        let all = app.ide.artifacts();
+        !all.is_empty() && all.iter().all(|a| !a.busy())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/generated-code/preprocessed", theme);
+}
+
 const INSTA_MACROS: &str = "#[macro_export]
 macro_rules! assert_snapshot {
     ($made:expr $(, @$old:literal)?) => { let _ = &$made; };
@@ -7557,6 +7703,14 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/build-reports/why", build_report_why, BOTH),
     ("guides/build-reports/compare", build_report_compare, BOTH),
     ("guides/build-reports/failed", build_report_failed, BOTH),
+    ("guides/generated-code/files", generated_files, BOTH),
+    ("guides/generated-code/origin", generated_origin, BOTH),
+    ("guides/generated-code/expansion", generated_expansion, BOTH),
+    (
+        "guides/generated-code/preprocessed",
+        generated_preprocessed,
+        BOTH,
+    ),
     ("guides/snapshots/review", snapshots_review, BOTH),
     ("guides/snapshots/picture", snapshots_picture, BOTH),
     ("guides/snapshots/accept", snapshots_accept, BOTH),

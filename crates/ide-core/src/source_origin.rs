@@ -139,11 +139,13 @@ impl Ide {
     }
 
     /// Whether the open document is a source Sorite does not edit (a
-    /// dependency outside every open folder).
+    /// dependency outside every open folder, or a file that Generated Code
+    /// Explorer lists).
     pub fn is_read_only(&self, id: DocumentId) -> bool {
-        self.documents
-            .get(&id)
-            .is_some_and(|d| !d.untitled && self.source_origin(&d.path).read_only())
+        self.documents.get(&id).is_some_and(|d| {
+            !d.untitled
+                && (self.source_origin(&d.path).read_only() || self.is_listed_generated(&d.path))
+        })
     }
 
     /// The input a generated document was made from, when the document

@@ -2508,7 +2508,8 @@ Session 80, about who else relies on a deletion that cannot be undone, and which
 | [53258494586](https://github.com/rowan-smith/Sorite/actions/runs/53258494586), push | `8cabde81`, P4E-058 | failed on Windows: an import that only Unix tests use, corrected in `0e79eb6c` |
 | [53258741598](https://github.com/rowan-smith/Sorite/actions/runs/53258741598), extended | `8cabde81`, P4E-058 | the same import; the Windows tests **did not run** |
 | [53266497725](https://github.com/rowan-smith/Sorite/actions/runs/53266497725), push | `2fd46874`, P4E-059 | the same import, and the WebView memory below |
-| [53266904607](https://github.com/rowan-smith/Sorite/actions/runs/53266904607), extended | `0e79eb6c`, P4E-059 | still running when this was written; the Java test below failed |
+| [53266904607](https://github.com/rowan-smith/Sorite/actions/runs/53266904607), extended | `0e79eb6c`, P4E-059 | the Java test below failed. Two jobs, Linux and Windows, **were stopped at their time limit**, so what they had not reached is not verified. No test had failed until then. [What was done](#p4e-054-ci) |
+| [53266905471](https://github.com/rowan-smith/Sorite/actions/runs/53266905471), push | `0e79eb6c`, P4E-059 | passed |
 
 **Lint for Windows now runs here before each push**, as the one for macOS does.
 
@@ -2599,3 +2600,92 @@ Session 81, about how Sorite starts builds and where a report can come from. 10 
 - Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView shows none of the window.
 - Cargo promises no fixed form for its page. Another form is refused with what is missing.
+
+### CI {#p4e-054-ci}
+
+- **The full local check stopped once**, at a test of P4H-019 that asks for the project summary. The test writes a `Cargo.toml` after it opened the folder, so the change of that file can start one more search for projects. Asked in that moment, the answer is that projects are not known yet, which is right. The test now waits for the projects, as an agent can. It still checks that no language server starts.
+- **Two jobs of the extended tier ran into their time limit** in run 53266904607: Linux after 45 minutes and Windows after 60. On Windows 34 of them were the build. A job that is stopped stores no cache, so the next one starts from nothing again. Linux and Windows now test the core and the window in two jobs each, as branch pushes on Linux did already. No limit is longer and each test still runs once (`test_the_two_halves_of_windows_are_the_whole_workspace`, `test_core_and_window_are_tested_in_two_jobs`).
+
+## P4E-057: Generated Code Explorer {#p4e-057}
+
+2027-01-02. New bundled extension `sorite.generated-code`, off until switched on.
+
+### In short {#p4e-057-summary}
+
+- **It shows code that no person wrote**: the files of build scripts, source generators and annotation processors, macros expanded, and C and C++ after the preprocessor. [Guide](../guides/generated-code.md).
+- **Nothing is run to find files**, and they are looked for only when a person asks.
+- **A file says what it was made from, and whether that changed since**, by checksum where one is recorded and by time otherwise. Where nothing is recorded, the state is "Not known", with the reason.
+- **A line leads to its source and back** where the generator wrote that down, and nowhere else. No line is guessed.
+- No new dependency, process kind, network use, store or unsafe code. Macros are expanded by the language server that is there, and builds and the preprocessor run as tasks and listings do already.
+
+### What was asked and what shows it {#p4e-057-evidence}
+
+The files that the tests read were written by the tools themselves: .NET SDK 10.0.405, Cargo 1.97.0, MapStruct 1.6.3, Bison, Clang and GCC.
+
+| Asked | Shown by |
+|---|---|
+| Rust macro expansions, nested ones too | `macro_expansion_is_offered_only_by_a_server_that_expands_macros` and the picture in the guide, by rust-analyzer |
+| C and C++ preprocessor | `macros_of_c_are_expanded_and_each_line_leads_back`, `headers_of_the_system_are_one_line_each` |
+| .NET source generators | `what_source_generators_make_is_kept_when_asked`, a real build, for CI also with SDK 11 |
+| Java annotation processors | `attributes_name_the_generator_and_its_version` |
+| Generator, version, inputs | `files_are_found_with_who_wrote_them_and_from_what`, `first_lines_name_the_generator_and_the_source` |
+| Stale output, several generators | the same test: one source changed by time, one by content |
+| To the origin and back; no origin where there is none | `a_line_leads_to_where_it_came_from_and_back`, `bisons_own_code_has_no_origin_and_that_of_a_person_has` |
+| Hostile text | `strange_lines_are_no_origins_and_no_crash` |
+| Build scripts: variables that they name are not shown | `a_build_script_says_what_it_read_and_no_variable_is_shown` |
+| No compiler without trust | `the_preprocessor_runs_only_with_permission` |
+| Not edited in place; off leaves nothing | `a_listed_file_is_not_edited_and_nothing_is_left_when_it_goes_off`, and the window test |
+| Agents get no text of files outside their folders | `listings_are_made_only_of_the_projects_sources` |
+
+### Cost {#p4e-057-cost}
+
+Linux virtual machine, **unoptimised** build, on a background lane.
+
+| | |
+|---|---|
+| Sorite's own build folder, 609 MB of build script output, 48 files found | 54 ms, and 13 ms when asked again |
+| 4,000 Razor pages, each with its checksum | 1.6 s |
+| Asking, on the window's thread | 0.07 to 0.3 ms |
+| Memory of the process for the 4,000 | 88 MiB more, **with Sorite's own indexing of those 8,000 files in it**. The share of this package was not measured apart |
+
+Off, there is a manifest and nothing else. On, nothing is read, watched or timed until a person asks.
+
+### Found on the way {#p4e-057-found}
+
+- **A .NET build that is up to date writes no generated sources**, whatever it is asked. So the button builds everything again and says so.
+- **The details of a file took three lines of the window and hid the rest.** The picture showed it.
+- **The bar above a generated file said that changes will be lost**, while the file could not be changed at all. It now says that it is read-only, and why.
+
+### Sorite's own CLI {#p4e-057-cli}
+
+Session 82, about who relies on a file being read-only, now that listed files are. 9 calls, none refused, 1.3 s, 7 KiB, no language server.
+
+- **It helped.** One search gave all users of `is_read_only`. It showed that smart paste, colours, characters and the data tools ask it already, so none of them had to be changed, and that renames over generated files ask for approval by themselves.
+- **Limits.** Two files over 256 KiB are left out of searches. One of them, `session.rs`, holds the edit itself, so I looked there without Sorite.
+
+### Decided on the way {#p4e-057-decided}
+
+- **AI agents cannot ask for the preprocessed source.** It holds the text of headers from anywhere on the computer.
+- **Only the newest run of each build script is listed.** Cargo keeps the older ones, and nothing uses them. Their number is said.
+- **System headers are one comment line each.** `stdio.h` alone is 306 lines.
+- **The expansion and the preprocessed source use the artifact viewer** that compiler listings use.
+
+### Left {#p4e-057-left}
+
+- Comparing the output of two builds.
+- The steps of a nested expansion: rust-analyzer gives the end result.
+- What .NET generators make without a build, through the language server.
+- The flags of `compile_commands.json` for the preprocessor.
+- Target folders outside the open folder, and files of generators that were removed.
+- C++ templates.
+
+### Questions for the owner {#p4e-057-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
+2. Next: the flags of CMake projects for the preprocessor, or comparing two builds? Recommended: the flags, because without them larger C and C++ projects stop at a missing header.
+
+### Limits {#p4e-057-limits}
+
+- Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView shows none of the window.
+- A time says only that a source is newer, not that the output would differ.

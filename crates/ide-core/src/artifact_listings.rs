@@ -143,6 +143,11 @@ impl Ide {
         holder: ide_process::Holder,
     ) -> Result<ArtifactId, String> {
         if holder != ide_process::Holder::Person {
+            // It holds the text of every file that is included, also of
+            // those outside the folders that an agent may read.
+            if request.kind == ide_generated_code::PREPROCESSED {
+                return Err("only a person can ask for the preprocessed source".into());
+            }
             self.apply_agent_limits();
         }
         if source
