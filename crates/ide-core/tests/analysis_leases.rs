@@ -668,7 +668,10 @@ fn an_outline_and_the_project_summary_start_no_language_server() {
     f.call(&cx, "sorite.project_info", json!({"wait": true}))
         .unwrap();
     let servers = |f: &mut Fixture| {
-        let asked = json!({"summary": true});
+        // The manifest was written after the folder was opened, so its
+        // change may start one more search for projects at any moment.
+        // That is waited for; no server is.
+        let asked = json!({"summary": true, "wait": true});
         let text = f.call(&agent(9), "sorite.project_info", asked).unwrap();
         let line = text.lines().find(|l| l.starts_with("Language servers:"));
         line.unwrap_or_else(|| panic!("{text}")).to_owned()
