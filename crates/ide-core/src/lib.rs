@@ -123,9 +123,9 @@ pub use session::{
     project_templates, queries, recent_projects, recovery, refactoring, regex_play, replica,
     requirements, resource_monitor, resources, roots, schedules, scratchpads, search,
     search_targets, semantics, services, settings_catalogue, settings_transfer, smart_paste,
-    structural_search, symbols, tasks, templates, terminals, test_explorer, tool_discovery,
-    toolchain_install, transaction, transaction_save, unused_code, vcs, watch, workspace_analysis,
-    workspace_session,
+    snapshots, structural_search, symbols, tasks, templates, terminals, test_explorer,
+    tool_discovery, toolchain_install, transaction, transaction_save, unused_code, vcs, watch,
+    workspace_analysis, workspace_session,
 };
 
 pub use ide_ai as ai;

@@ -106,6 +106,7 @@ pub fn describe(ide: &Ide, op: &ResourceOp) -> String {
     match op {
         ResourceOp::CreateFile { path } => format!("Create file {}", p(path)),
         ResourceOp::CreateFolder { path } => format!("Create folder {}", p(path)),
+        ResourceOp::Write { path, .. } => format!("Write {}", p(path)),
         ResourceOp::Move { from, to } => format!("Move {} to {}", p(from), p(to)),
         ResourceOp::Copy { from, to } => format!("Copy {} to {}", p(from), p(to)),
         ResourceOp::Delete { path, .. } => format!("Delete {}", p(path)),

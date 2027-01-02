@@ -2458,6 +2458,119 @@ fn json_schema_studio_shows_checks_and_compares() {
     assert!(h.state().ide.shown_json_schema().is_none());
 }
 
+/// P4E-065: new values are found and shown with what differs, and change a
+/// file only after the dialog that names it.
+#[test]
+fn a_snapshot_is_accepted_only_after_its_files_are_named() {
+    use ide_core::snapshots::{EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    let at = |name: &str| f.root.join(name);
+    fs::write(at("Cart.Total.verified.txt"), "total\n2\n").unwrap();
+    fs::write(at("Cart.Total.received.txt"), "total\n5\n").unwrap();
+    fs::write(at("Cart.New.received.txt"), "fresh\n").unwrap();
+    // 4 by 2 pixels, where the left ones have another red.
+    for (name, red) in [("verified", 10), ("received", 200)] {
+        let mut picture = b"BM".to_vec();
+        for n in [78u32, 0, 54, 40, 4, 2, 0x0018_0001, 0, 24, 0, 0, 0, 0] {
+            picture.extend(n.to_le_bytes());
+        }
+        for x in (0..4).chain(0..4) {
+            picture.extend([90, 90, if x == 0 { red } else { 90 }]);
+        }
+        fs::write(at(&format!("Cart.Draws.{name}.bmp")), picture).unwrap();
+    }
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    let listed = |h: &mut Harness<'static, SoriteApp>, n: usize| {
+        wait_until(h, "the snapshots", |app| {
+            let waits = |l: &std::sync::Arc<ide_core::snapshots::Listing>| {
+                l.items.iter().filter(|i| i.waiting().is_some()).count()
+            };
+            app.ide.snapshots().map(waits) == Some(n) && !app.ide.reading_snapshots()
+        });
+        frames(h, 2);
+    };
+    listed(&mut h, 3);
+    h.get_by_label("New values to review, 3");
+
+    // The picture comes first by its name.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.query_by_label_contains("pixels differ").is_none() {
+        assert!(std::time::Instant::now() < end, "the pictures are compared");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames(&mut h, 1);
+    }
+    frames(&mut h, 2);
+    h.get_by_label("2 of 8 pixels differ (25.0 %), at most by 190 of 255.");
+    h.get_by_label("Every difference counts, no area is left out.");
+    h.get_by_label("Expected picture");
+    h.get_by_label("Differences").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Expected picture").is_none());
+
+    h.get_by_label("Cart.Total, Cart.Total.verified.txt")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("expected: 2");
+    h.get_by_label("new: 5");
+    h.get_by_label("same: total");
+
+    // Ticked with the keyboard, refused, then accepted.
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("Accept 1 Ticked…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    let verified = at("Cart.Total.verified.txt");
+    assert_eq!(fs::read_to_string(&verified).unwrap(), "total\n2\n");
+    h.get_by_label("Accept 1 Ticked…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Write Cart.Total.verified.txt");
+    h.get_by_label("Delete Cart.Total.received.txt");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Accept 1 snapshot")
+        .click();
+    listed(&mut h, 2);
+    assert_eq!(fs::read_to_string(&verified).unwrap(), "total\n5\n");
+    assert!(!at("Cart.Total.received.txt").exists());
+    h.get_by_label("Undo Accept 1 snapshot").click();
+    listed(&mut h, 3);
+    assert_eq!(fs::read_to_string(&verified).unwrap(), "total\n2\n");
+
+    // Enter closes a group, and opens it again.
+    h.get_by_label("New values to review, 3").click();
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("Cart.Total, Cart.Total.verified.txt")
+            .is_none()
+    );
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+
+    // The comparison tab shows the whole file.
+    h.get_by_label("Cart.Total, Cart.Total.verified.txt")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("Compare Side by Side").click();
+    frames(&mut h, 2);
+    assert!(h.query_all_by_label_contains("Expected and new").count() > 0);
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.snapshots().is_none());
+    assert!(h.state().snapshots.rows().is_empty());
+}
+
 /// P4E-007: a tool asks about the active file or a part of it, follows
 /// changes, goes to a value, and puts its text where the other stood.
 #[test]

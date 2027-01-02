@@ -213,7 +213,9 @@ impl Ide {
         }
         for op in &proposal.resources {
             let paths: Vec<&Path> = match op {
-                ResourceOp::CreateFile { path } | ResourceOp::CreateFolder { path } => {
+                ResourceOp::CreateFile { path }
+                | ResourceOp::CreateFolder { path }
+                | ResourceOp::Write { path, .. } => {
                     vec![path]
                 }
                 ResourceOp::Move { from, to } | ResourceOp::Copy { from, to } => vec![from, to],

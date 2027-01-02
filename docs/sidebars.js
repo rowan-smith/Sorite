@@ -33,6 +33,7 @@ module.exports = {
         'guides/testing',
         'guides/test-lab',
         'guides/coverage-lens',
+        'guides/snapshots',
         'guides/binary-explorer',
         'guides/hex-editor',
         'guides/version-control',

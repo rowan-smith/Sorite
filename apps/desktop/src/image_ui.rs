@@ -307,6 +307,68 @@ impl SoriteApp {
     }
 }
 
+/// The two sides of a changed picture, drawn in `area` without an inspector
+/// around them.
+pub(super) struct Pair<'a> {
+    /// Each with its name.
+    pub old: Option<(&'a Arc<Picture>, &'a str)>,
+    pub new: (&'a Arc<Picture>, &'a str),
+    /// Marked on the new one when the look asks for the differences.
+    pub mask: Option<&'a Arc<Picture>>,
+}
+
+impl Pair<'_> {
+    /// Draws them, or nothing when the graphics card has no room for one.
+    /// Returns the zoom and what is under the pointer.
+    pub fn show(
+        &self,
+        ui: &mut egui::Ui,
+        images: &mut Images,
+        look: &mut Look,
+        area: Rect,
+    ) -> Option<String> {
+        let most = ui.ctx().input(|i| i.max_texture_side).min(MAX_SIDE) as u32;
+        let all = self.old.iter().chain([&self.new]);
+        if all.into_iter().any(|(p, _)| p.width.max(p.height) > most) {
+            return None;
+        }
+        let gap = style::tokens(ui.ctx()).spacing.s;
+        let mut view = View {
+            images,
+            look,
+            zoom: 1.0,
+            step: None,
+        };
+        let (new, name) = self.new;
+        let pixel = |of: &Picture, at: Option<(u32, u32)>| {
+            at.and_then(|(x, y)| model::pixel_text(of, x, y))
+        };
+        let said = match (self.old, self.mask) {
+            (Some(_), Some(mask)) if view.look.differences => {
+                let at = view.show(ui, area, new, Some(mask), name);
+                pixel(new, at)
+            }
+            (Some((old, old_name)), _) => {
+                let half = (area.width() - gap) / 2.0;
+                let left = area.with_max_x(area.min.x + half);
+                let right = area.with_min_x(area.max.x - half);
+                let a = view.show(ui, left, old, None, old_name);
+                let b = view.show(ui, right, new, None, name);
+                pixel(old, a).or_else(|| pixel(new, b))
+            }
+            _ => {
+                let at = view.show(ui, area, new, None, name);
+                pixel(new, at)
+            }
+        };
+        let zoom = model::zoom_text(view.zoom, new);
+        Some(match said {
+            Some(said) => format!("{zoom}  ·  {said}"),
+            None => zoom,
+        })
+    }
+}
+
 /// One area with a picture in it. Two beside each other share the zoom and
 /// the place.
 struct View<'a> {

@@ -508,3 +508,30 @@ fn a_wide_table_stays_in_its_room_and_its_headings_move_with_the_cells() {
     let after = headings(&h);
     assert!(after[0] < before[0], "{before:?} {after:?}");
 }
+
+/// Enter on a row of a tree is the key alone. As a click too, a group would
+/// open and close at once. The space bar stays a click.
+#[test]
+fn enter_on_a_tree_row_is_not_a_click_as_well() {
+    use crate::components::{TreeKey, tree_row};
+    let mut h = Harness::builder().build_ui_state(
+        |ui, (clicks, keys): &mut (usize, Vec<TreeKey>)| {
+            crate::style::apply(ui.ctx(), &theme::builtin_dark(), Default::default());
+            let id = ui.scope_id().with("row");
+            let r = tree_row(ui, id, 20.0, "Group", 1, Some(true), true, true);
+            *clicks += usize::from(r.response.clicked());
+            keys.extend(r.key);
+        },
+        (0, Vec::new()),
+    );
+    steps(&mut h, 2);
+    h.get_by_label("Group").click();
+    steps(&mut h, 2);
+    assert_eq!(h.state().0, 1);
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert_eq!(h.state(), &(1, vec![TreeKey::Enter]));
+    h.key_press(Key::Space);
+    steps(&mut h, 2);
+    assert_eq!(h.state(), &(2, vec![TreeKey::Enter]));
+}

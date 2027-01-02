@@ -823,8 +823,8 @@ fn writers_are_enumerated_and_agents_only_propose() {
     );
 }
 
-/// A committed mixed proposal is undone as one step: its file operations
-/// and its text.
+/// A committed mixed proposal is undone as one step: its file operations,
+/// the deletion with them, and its text.
 #[test]
 fn a_committed_mixed_proposal_undoes_as_one_step() {
     let mut f = fixture();
@@ -841,10 +841,7 @@ fn a_committed_mixed_proposal_undoes_as_one_step() {
         None,
         "the text was undone and its buffer closed"
     );
-    // Everything but the deletion is back.
-    let mut expected = original;
-    expected.retain(|(name, _)| name != "z.txt");
-    assert_eq!(f.tree(), expected);
+    assert_eq!(f.tree(), original, "the deleted file came back too");
 }
 
 /// "Undo Last Multi-File Change" knows a change by its text. The files that
@@ -873,8 +870,6 @@ fn undoing_the_text_of_a_change_undoes_its_files() {
     let change = f.ide.transactions().last().unwrap().id;
     f.ide.undo_change(change).unwrap();
     f.finish(txn);
-    let mut expected = original;
-    expected.retain(|(name, _)| name != "z.txt");
-    assert_eq!(f.tree(), expected);
+    assert_eq!(f.tree(), original);
     assert!(f.ide.undone_transactions().is_empty());
 }

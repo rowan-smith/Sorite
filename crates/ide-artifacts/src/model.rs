@@ -457,11 +457,32 @@ impl Picture {
     }
 }
 
+/// What a comparison of two drawings leaves out. Nothing, unless a person
+/// chose it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Leeway {
+    /// The largest difference of one channel that does not count.
+    pub channel: u8,
+    /// Areas that are not compared: left, top, and the first column and row
+    /// after them, in pixels of the drawing.
+    pub ignored: Vec<[u32; 4]>,
+}
+
+impl Leeway {
+    fn ignores(&self, x: usize, y: usize) -> bool {
+        let inside = |from: u32, at: usize, to: u32| from as usize <= at && at < to as usize;
+        (self.ignored.iter())
+            .any(|[left, top, right, below]| inside(*left, x, *right) && inside(*top, y, *below))
+    }
+}
+
 /// How two drawings differ, pixel by pixel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PictureDifference {
     pub pixels: u64,
     pub different: u64,
+    /// Pixels that differ and were left out by the [`Leeway`].
+    pub left_out: u64,
     /// The largest difference of one channel, 1 to 255 (0: none).
     pub largest: u8,
     /// Where they differ: opaque where a pixel differs, clear elsewhere.
@@ -475,21 +496,43 @@ pub fn picture_difference(
     new: &Picture,
     budget: &Budget,
 ) -> Result<Option<PictureDifference>, ArtifactError> {
+    picture_difference_with(old, new, &Leeway::default(), budget)
+}
+
+/// [`picture_difference`] with what a person chose to leave out. The
+/// largest difference is still that of every pixel outside the ignored
+/// areas.
+pub fn picture_difference_with(
+    old: &Picture,
+    new: &Picture,
+    leeway: &Leeway,
+    budget: &Budget,
+) -> Result<Option<PictureDifference>, ArtifactError> {
     if (old.width, old.height, old.reduced) != (new.width, new.height, new.reduced) {
         return Ok(None);
     }
     let mut mask = vec![0; new.rgba.len()];
-    let (mut different, mut largest) = (0, 0);
+    let (mut different, mut largest, mut left_out) = (0, 0, 0);
     let row = new.width as usize * 4;
     let rows = old.rgba.chunks(row).zip(new.rgba.chunks(row));
-    for ((a, b), out) in rows.zip(mask.chunks_mut(row)) {
+    for (y, ((a, b), out)) in rows.zip(mask.chunks_mut(row)).enumerate() {
         budget.check()?;
-        for ((a, b), out) in a.chunks(4).zip(b.chunks(4)).zip(out.chunks_mut(4)) {
+        let pixels = a.chunks(4).zip(b.chunks(4)).zip(out.chunks_mut(4));
+        for (x, ((a, b), out)) in pixels.enumerate() {
             if a == b || (a[3] == 0 && b[3] == 0) {
                 continue;
             }
+            if leeway.ignores(x, y) {
+                left_out += 1;
+                continue;
+            }
             let most = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
-            largest = largest.max(most.unwrap_or_default());
+            let most = most.unwrap_or_default();
+            largest = largest.max(most);
+            if most <= leeway.channel {
+                left_out += 1;
+                continue;
+            }
             different += 1;
             out.copy_from_slice(&[255; 4]);
         }
@@ -498,6 +541,7 @@ pub fn picture_difference(
     Ok(Some(PictureDifference {
         pixels,
         different,
+        left_out,
         largest,
         mask: Arc::new(Picture {
             width: new.width,

@@ -115,6 +115,8 @@ pub mod injection;
 pub mod markers;
 #[path = "queries.rs"]
 pub mod queries;
+#[path = "snapshots.rs"]
+pub mod snapshots;
 #[path = "structural_search.rs"]
 pub mod structural_search;
 #[path = "structural_selection.rs"]
@@ -313,6 +315,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/build-tools/binary-explorer/extension.toml"),
     include_str!("../../../extensions/editor/hex-editor/extension.toml"),
     include_str!("../../../extensions/languages/json-schema/extension.toml"),
+    include_str!("../../../extensions/testing/snapshot-testing/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -690,6 +693,8 @@ enum PendingJob {
     Regex,
     /// A file that Binary Explorer reads (P4E-012).
     Binary,
+    /// Snapshot files that are read (P4E-065).
+    Snapshots,
     /// Bytes of a file that is shown as bytes (P4E-058).
     Bytes,
     /// The ways to paste a text (P4E-051).
@@ -731,6 +736,7 @@ impl PendingJob {
             | PendingJob::Graph
             | PendingJob::Regex
             | PendingJob::Binary
+            | PendingJob::Snapshots
             | PendingJob::Bytes
             | PendingJob::Paste
             | PendingJob::IgnoreRules
@@ -886,6 +892,8 @@ pub struct Ide {
     regex_play: regex_play::RegexPlay,
     /// Binary Explorer (P4E-012).
     binary_explorer: binary_explorer::Exploring,
+    /// Snapshot Testing (P4E-065).
+    snapshots: snapshots::Snapshots,
     /// Files that are shown as bytes (P4E-058).
     hex_view: hex_view::HexView,
     json_schemas: json_schema::JsonSchemas,
@@ -1282,6 +1290,7 @@ impl Ide {
             graphs: architecture_graphs::Graphs::default(),
             injection: injection::Injecting::default(),
             test_lab: false,
+            snapshots: snapshots::Snapshots::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1390,6 +1399,7 @@ impl Ide {
         ide.architecture_sync();
         ide.injection_sync();
         ide.test_lab_sync();
+        ide.snapshots_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.binary_explorer_sync();
@@ -4144,6 +4154,10 @@ impl Ide {
                 }
                 (PendingJob::Binary, outcome) => {
                     self.finish_binary(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Snapshots, outcome) => {
+                    self.finish_snapshots(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Recovery { key, write }, Outcome::Skipped) => {

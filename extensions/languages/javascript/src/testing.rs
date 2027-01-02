@@ -482,6 +482,7 @@ pub(crate) fn plan(
             inner,
             root: project.root.clone(),
             report: Some(report),
+            printed: Printed::default(),
         }),
     })
 }
@@ -685,10 +686,71 @@ pub(crate) struct TestsParser {
     inner: JsParser,
     root: PathBuf,
     report: Option<PathBuf>,
+    printed: Printed,
+}
+
+/// Most that is kept of what Vitest prints about snapshots.
+const MAX_PRINTED: usize = 4 * 1024 * 1024;
+
+/// What Vitest printed about snapshots that did not match. Its report says
+/// that they differ and leaves out how.
+#[derive(Debug, Default)]
+struct Printed {
+    /// For each failure the test, as `file > suite > test`, and the lines.
+    failures: Vec<(String, String)>,
+    open: bool,
+    bytes: usize,
+}
+
+impl Printed {
+    fn line(&mut self, line: &str) {
+        if let Some(test) = line.strip_prefix(" FAIL  ") {
+            self.failures
+                .push((test.trim_end().to_owned(), String::new()));
+            self.open = true;
+        } else if line.starts_with(" \u{276f} ") || line.starts_with('\u{23af}') {
+            // The place in the source, or the end of the failure.
+            self.open = false;
+        } else if self.open
+            && self.bytes + line.len() < MAX_PRINTED
+            && let Some((_, text)) = self.failures.last_mut()
+        {
+            self.bytes += line.len() + 1;
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+
+    /// Put each where the result of its test is.
+    fn add_to(&self, results: &mut [TestResult]) {
+        for (test, text) in &self.failures {
+            if !text.contains("` mismatched") {
+                continue;
+            }
+            let of = results.iter_mut().find(|r| {
+                // The file is named from Vitest's own root.
+                let (file, titles) = r.name.split_once("::").unwrap_or(("", &r.name));
+                let file = file.rsplit('/').next().unwrap_or(file);
+                r.outcome == TestOutcome::Failed
+                    && test.strip_suffix(titles).is_some_and(|rest| {
+                        rest.strip_suffix(SEPARATOR)
+                            .is_some_and(|rest| rest.ends_with(file))
+                    })
+            });
+            if let Some(result) = of {
+                let details = result.details.get_or_insert_default();
+                details.push_str("\n\n");
+                details.push_str(text.trim_end());
+                // Whoever reads it knows that nothing is missing.
+                details.push_str("\n\u{23af}");
+            }
+        }
+    }
 }
 
 impl OutputParser for TestsParser {
     fn line(&mut self, stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
+        self.printed.line(line);
         self.inner.line(stream, line, out);
     }
 
@@ -711,7 +773,10 @@ impl OutputParser for TestsParser {
         let _ = std::fs::remove_file(&path);
         if let Some(text) = text {
             match parse_report(&text, &self.root) {
-                Ok(results) => out.extend(results.into_iter().map(ParsedItem::Test)),
+                Ok(mut results) => {
+                    self.printed.add_to(&mut results);
+                    out.extend(results.into_iter().map(ParsedItem::Test));
+                }
                 Err(e) => out.push(ParsedItem::Malformed(e)),
             }
         }
@@ -742,6 +807,26 @@ describe("Cart", () => {
 test("top level", async () => {});
 foo.test("not a test", () => {});
 "#;
+
+    #[test]
+    fn what_vitest_prints_about_a_snapshot_is_kept_with_its_test() {
+        let name = |t: &str| TestResult::new(t, TestOutcome::Failed);
+        let mut results = [
+            name("web/cart.test.ts::cart > text"),
+            name("web/b.test.ts::text"),
+        ];
+        let mut printed = Printed::default();
+        let block =
+            "Error: Snapshot `cart > text 1` mismatched\n\n- Expected\n+ Received\n\n- 2\n+ 5\n";
+        let text = format!(
+            " FAIL  |unit| src/cart.test.ts > cart > text\n{block}\n \u{276f} src/cart.test.ts:5:60\n  4| x\n FAIL  b.test.ts > text\nError: no\n\u{23af}\u{23af}[1/2]\nmore\n"
+        );
+        text.lines().for_each(|l| printed.line(l));
+        printed.add_to(&mut results);
+        let details = results[0].details.as_deref().unwrap();
+        assert_eq!(details.trim(), format!("{block}\u{23af}"));
+        assert_eq!(results[1].details, None, "no snapshot");
+    }
 
     #[test]
     fn discovers_nested_blocks_and_literal_titles() {

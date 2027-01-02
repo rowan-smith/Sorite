@@ -252,6 +252,11 @@ injection
 # Whether Test Lab is on (P4E-014). The results belong to the test explorer.
 test_lab
 
+# Own state of Snapshot Testing (P4E-065): what its window shows of the
+# snapshot files, and which change of it can be taken back. Emptied when the
+# window closes, and when the extension goes off.
+snapshots
+
 # Own state of JSON Schema Studio (P4E-059): the schema that its window
 # shows with what was asked about it, and the remarks of open schemas.
 # Emptied when the window closes, and when the extension goes off.

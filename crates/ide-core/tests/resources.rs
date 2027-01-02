@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::languages::lsp::lsp_types;
-use ide_core::resources::{ResourceOp, ResourceTxnId};
+use ide_core::resources::{MAX_KEPT_FILE, MAX_WRITTEN, ResourceOp, ResourceTxnId};
 use ide_core::text::EditCommand;
-use ide_core::transaction::Conflict;
+use ide_core::transaction::{Conflict, EditProposal, ProposalSource};
 use ide_core::{BackgroundLimits, Ide, IdeOptions};
 
 struct Fixture {
@@ -459,4 +459,109 @@ fn reviewed_semantic_rename_edits_text_then_moves_the_file() {
         .expect("the edited buffer followed the move");
     assert_eq!(moved.text.text(), "C changed\n");
     assert!(moved.is_dirty(), "edits stay unsaved for the user to save");
+}
+
+/// Writing the whole text of a file (P4E-065): new or in place of one that
+/// is there, never over unsaved edits, something that is no text, or a
+/// link, and undone to what was there.
+#[test]
+fn a_whole_text_is_written_and_undone() {
+    let mut f = fixture();
+    let a = f.root.join("src/a.txt");
+    let new = f.root.join("src/new.txt");
+    let write = |path: &PathBuf, text: &str| ResourceOp::Write {
+        path: path.clone(),
+        text: text.into(),
+    };
+    let doc = f.ide.open_file(&a).unwrap();
+    let ops = [write(&a, "second\r\n"), write(&new, "fresh\n")];
+    let id = f.ide.apply_resources("Write", &ops, None).unwrap();
+    f.finish(id);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "second\r\n");
+    assert_eq!(fs::read_to_string(&new).unwrap(), "fresh\n");
+    // What is changed after it stays, and the rest is not undone then.
+    fs::write(&new, "edited after\n").unwrap();
+    f.ide.undo_resources(id).unwrap();
+    f.finish(id);
+    assert_eq!(fs::read_to_string(&new).unwrap(), "edited after\n");
+    assert_eq!(fs::read_to_string(&a).unwrap(), "second\r\n");
+
+    let id = f
+        .ide
+        .apply_resources("Write", &[write(&a, "third\n")], None)
+        .unwrap();
+    f.finish(id);
+    f.ide.undo_resources(id).unwrap();
+    f.finish(id);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "second\r\n");
+
+    f.ide.edit(doc, EditCommand::Insert("unsaved".into()));
+    let refused =
+        |f: &mut Fixture, op: ResourceOp| f.ide.apply_resources("Write", &[op], None).unwrap_err();
+    let c = refused(&mut f, write(&a, "x"));
+    assert!(matches!(c[0], Conflict::Unsaved(_)), "{c:?}");
+    let c = refused(&mut f, write(&new, &"x".repeat(MAX_WRITTEN as usize + 1)));
+    assert!(matches!(c[0], Conflict::TooLarge(_)), "{c:?}");
+    let (folder, outside) = (f.root.join("src"), f.base.join("outside.txt"));
+    refused(&mut f, write(&folder, "x"));
+    refused(&mut f, write(&outside, "x"));
+    #[cfg(unix)]
+    {
+        let link = f.root.join("link.txt");
+        std::os::unix::fs::symlink(f.base.join("target.txt"), &link).unwrap();
+        refused(&mut f, write(&link, "x"));
+        assert!(!f.base.join("target.txt").exists());
+    }
+    let bytes = f.root.join("bytes.bin");
+    fs::write(&bytes, [0xff, 0xfe, 0]).unwrap();
+    let id = f
+        .ide
+        .apply_resources("Write", &[write(&bytes, "x")], None)
+        .unwrap();
+    f.finish(id);
+    let (_, why) = f.record(id).failed.clone().unwrap();
+    assert!(why.contains("not a text file"), "{why}");
+    assert_eq!(fs::read(&bytes).unwrap(), [0xff, 0xfe, 0]);
+}
+
+/// What a proposal deletes comes back, with its permissions, up to a size.
+#[test]
+fn a_deletion_of_a_proposal_is_undone_up_to_a_size() {
+    let mut f = fixture();
+    let (a, big) = (f.root.join("src/a.txt"), f.root.join("big.bin"));
+    fs::File::create(&big)
+        .unwrap()
+        .set_len(MAX_KEPT_FILE + 1)
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&a, fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    let was = fs::metadata(&a).unwrap().permissions();
+    let delete = |path: &PathBuf| ResourceOp::Delete {
+        path: path.clone(),
+        discard_unsaved: false,
+    };
+    let proposal = EditProposal {
+        title: "Delete both".into(),
+        source: ProposalSource::User,
+        explanation: String::new(),
+        evidence: Vec::new(),
+        changes: Vec::new(),
+        resources: vec![delete(&a), delete(&big)],
+        kind: Default::default(),
+    };
+    let steps = f.ide.preview_proposal_resources(&proposal).unwrap();
+    f.ide
+        .apply_reviewed_with_resources(&proposal, &|_, _| true, &[], &steps)
+        .unwrap();
+    let id = f.ide.resource_transactions().last().unwrap().id;
+    f.finish(id);
+    assert!(!a.exists() && !big.exists());
+    f.ide.undo_resources(id).unwrap();
+    f.finish(id);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "a\n");
+    assert_eq!(fs::metadata(&a).unwrap().permissions(), was);
+    assert!(!big.exists(), "too large to keep");
 }

@@ -2411,3 +2411,91 @@ Session 79, about what else asks the schema engine, and where the editor asks th
 
 - Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView shows none of the window. Checks and remarks appear there as problems.
+
+## P4E-065: Snapshot Testing {#p4e-065}
+
+2027-01-02. New bundled extension `sorite.snapshot-testing`, off until switched on.
+
+### In short {#p4e-065-summary}
+
+- **New values of six tools are listed with what differs**: insta, Verify, Jest, Vitest, jest-image-snapshot and syrupy, as text or as pictures. [Guide](../guides/snapshots.md).
+- **Accepting is one change.** A dialog names each file first. All files change or none, and Undo brings all of them back, also deleted ones.
+- **A new value is never guessed.** It is offered when the tool wrote it to a file, or when what the run printed fits the kept value line by line and was not cut. Otherwise the window says that it is not known.
+- **No second runner, comparison or store.** Tests, results and revisions are those of the Tests window; text and pictures are compared by the engines that were there. No new dependency, no process, no network, no unsafe code.
+
+### What was asked and what shows it {#p4e-065-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Snapshot files and their tests, for each tool | ten tests in `ide-snapshots`, over files that insta, Jest 30.5.2, Vitest 5.1.2 and syrupy 8.0.2 wrote; Verify's names were checked with Verify.Xunit on .NET 10 |
+| Candidates that no test uses, with uncertainty | `snapshots_are_found_with_their_tests_and_what_differs` |
+| Expected and new, as lines and side by side | `a_comparison_keeps_to_what_changed`, and the window test |
+| Same data, written differently | `ide-snapshots` and the window's words |
+| Tolerance and ignored areas only when chosen, with the figures without them | `pictures_are_compared_exactly_unless_a_person_allows_more` |
+| One and many, exact paths, one undo | `accepted_values_are_written_together_and_taken_back_together` |
+| A failure in any step changes nothing | `a_step_that_fails_leaves_every_file_as_it_was`, for each of seven steps |
+| An expected value that changed, or is open and not saved | `what_changed_since_it_was_read_is_never_overwritten` |
+| Rejecting, and taking that back | `a_new_value_that_is_turned_down_is_deleted_and_can_come_back` |
+| Links out of the folder | `a_link_leads_nowhere_else` |
+| No hostile file name in a command to copy | `a_command_never_holds_what_a_shell_reads_in_another_way` |
+| Nothing accepted by itself; off leaves nothing | `a_snapshot_is_accepted_only_after_its_files_are_named` |
+
+Jest, Vitest, insta and syrupy themselves do not run in these tests: what they wrote and printed was recorded once and is kept as files.
+
+### Cost {#p4e-065-cost}
+
+Linux virtual machine, **unoptimised** build, 1,600 snapshot files with 11,000 values, 100 of them waiting.
+
+| | |
+|---|---|
+| First look | 97 ms, on a background lane |
+| Read again | 77 ms, on a background lane |
+| Asking whether a file changed, at most every 2 s while the window shows | 0.1 ms |
+| Accepting 100 values, 200 steps on the disk | 0.9 s |
+
+Off, there is a manifest and nothing else. On, nothing is read until the window shows, and what was read is forgotten when it closes. Start-up and memory of an inactive Sorite were not measured apart.
+
+### Changed for everyone {#p4e-065-shared}
+
+- **Undo of a proposal brings deleted files back**, up to 16 MiB each and 64 MiB together, while Sorite runs. Before, a deletion stayed. Two tests that recorded the old behaviour now expect everything back. After a crash, and for deletions from the Explorer, nothing changed.
+- **A file operation can write a whole text** (`ResourceOp::Write`), with the text before it kept for undo and for a rollback after a crash.
+- **What Vitest prints about a snapshot is kept with its test.** Before, the failed test only said that it did not match.
+
+### Found on the way {#p4e-065-found}
+
+- **Enter on a group in several lists opened and closed it at once**, for example in Problems and Test Lab: it counted as a key and as a click. Corrected in the shared row.
+- **A new value that is a link** to another file was offered first. It is not any more; the test found it.
+
+### Sorite's own CLI {#p4e-065-cli}
+
+Session 80, about who else relies on a deletion that cannot be undone, and which lists take Enter twice. 10 calls, none refused, 0.9 s, 27 KiB, no language server.
+
+- **It helped.** It showed that the fault was in more windows than the four that I had corrected by hand, so the correction went into the shared row.
+- **Limits.** Two files over 256 KiB are left out of searches, as before.
+
+### Decided on the way {#p4e-065-decided}
+
+- **Values in the source, and syrupy's, are accepted by the tool.** The window gives the command and does not run it.
+- **Tolerance and areas are for looking only.** They are not kept, and nothing is accepted because of them.
+- **Files that may not be used any more are never deleted here.**
+- **Off at first**, like each new window.
+
+### Left {#p4e-065-left}
+
+- Playwright's pictures, binary snapshots of insta, new values of syrupy.
+- Running a tool's own update, which needs its own approval each time.
+- Deleting snapshots that no test uses.
+- Drawing an area to leave out with the pointer.
+
+### Questions for the owner {#p4e-065-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It reads nothing until its window is open.
+2. Are these six tools right for the first version?
+3. Is no tolerance by default right for pictures? Recommended: yes.
+4. Should Sorite run a tool's update command after a question, or is copying it enough? Recommended: copying for now.
+
+### Limits {#p4e-065-limits}
+
+- Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView shows none of the window.
+- A crash in the middle of accepting: the next start offers to put written files back, but not deleted ones.

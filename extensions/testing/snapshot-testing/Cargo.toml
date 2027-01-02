@@ -1,0 +1,15 @@
+[package]
+name = "ide-snapshots"
+description = "Snapshot files of test tools (P4E-065): what they hold, which test they belong to, and what a failed run says the new value is. Functions over texts that are given; nothing is opened, written or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

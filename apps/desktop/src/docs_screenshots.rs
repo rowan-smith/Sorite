@@ -5772,6 +5772,176 @@ fn coverage_lens(theme: &str) {
     shoot(&mut h, "guides/coverage-lens/lost", theme);
 }
 
+const INSTA_MACROS: &str = "#[macro_export]
+macro_rules! assert_snapshot {
+    ($made:expr $(, @$old:literal)?) => { let _ = &$made; };
+}
+
+#[macro_export]
+macro_rules! assert_json_snapshot {
+    ($made:expr) => { let _ = &$made; };
+}
+";
+
+/// A shop whose tests keep their results with insta, and one picture.
+fn snapshot_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let source = r##"//! What a customer gets on paper.
+
+use crate::order::Order;
+
+pub fn receipt(order: &Order) -> String {
+    let mut out = format!("Little Tea Shop\nOrder {}\n\n", order.id);
+    for line in &order.lines {
+        out.push_str(&format!("{:<12}{:>3} x {:>6.2}\n", line.item, line.count, line.price));
+    }
+    out + &format!("\nTotal {:>18.2}\n", order.total())
+}
+
+pub fn greeting(name: &str) -> String {
+    format!("Hello, {name}!")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prints_a_receipt() {
+        insta::assert_snapshot!(receipt(&Order::example()));
+    }
+
+    #[test]
+    fn order_as_json() {
+        insta::assert_json_snapshot!(Order::example());
+    }
+
+    #[test]
+    fn greets() {
+        insta::assert_snapshot!(greeting("Ines"), @"Hello Ines");
+    }
+}
+"##;
+    let snap = |expression: &str, line: Option<u32>, text: &str| {
+        let line = line.map_or_else(String::new, |n| format!("assertion_line: {n}\n"));
+        format!("---\nsource: src/receipt.rs\n{line}expression: {expression}\n---\n{text}\n")
+    };
+    let old = "Little Tea Shop\nOrder LP-1041\n\ngreen tea     2 x   4.50\nteapot        1 x  18.00\n\nTotal              27.00";
+    let new = "Little Tea Shop\nOrder LP-1041\n\ngreen tea     2 x   4.50\nteapot        1 x  18.00\n\nSubtotal           27.00\nTax                 6.21\nTotal              33.21";
+    let json = "{\n  \"id\": \"LP-1041\",\n  \"total\": 27.0\n}";
+    let more = "{\n  \"id\": \"LP-1041\",\n  \"tax\": 6.21,\n  \"total\": 33.21\n}";
+    let (to_text, to_json) = ("receipt(&Order::example())", "Order::example()");
+    let ws = Workspace::new()
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.snapshot-testing\"]\n"
+        ))
+        .file("Cargo.toml", "[package]\nname = \"shop\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[dev-dependencies]\ninsta = { path = \"vendor/insta\" }\n")
+        // No crates come from the web here: as much of insta as the editor
+        // needs to know its macros.
+        .file("vendor/insta/Cargo.toml", "[package]\nname = \"insta\"\nversion = \"1.0.0\"\nedition = \"2024\"\n\n[workspace]\n")
+        .file("vendor/insta/src/lib.rs", INSTA_MACROS)
+        .file("src/lib.rs", "pub mod order;\npub mod receipt;\n")
+        .file("src/order.rs", "pub struct Line {\n    pub item: &'static str,\n    pub count: u32,\n    pub price: f64,\n}\n\npub struct Order {\n    pub id: String,\n    pub lines: Vec<Line>,\n}\n\nimpl Order {\n    pub fn example() -> Self {\n        Self { id: \"LP-1041\".into(), lines: Vec::new() }\n    }\n\n    pub fn total(&self) -> f64 {\n        self.lines.iter().map(|l| f64::from(l.count) * l.price).sum()\n    }\n}\n")
+        .file("src/receipt.rs", source)
+        .file(
+            "src/.receipt.rs.pending-snap",
+            "{\"run_id\":\"1\",\"line\":33,\"new\":{\"module_name\":\"shop\",\"snapshot_name\":\"greets\",\"snapshot\":\"Hello, Ines!\"},\"old\":{\"module_name\":\"shop\",\"metadata\":{},\"snapshot\":\"Hello Ines\"}}\n",
+        );
+    let at = "src/snapshots/shop__receipt__tests__";
+    let ws = ws
+        .file(
+            &format!("{at}prints_a_receipt.snap"),
+            &snap(to_text, None, old),
+        )
+        .file(
+            &format!("{at}prints_a_receipt.snap.new"),
+            &snap(to_text, Some(23), new),
+        )
+        .file(
+            &format!("{at}order_as_json.snap"),
+            &snap(to_json, None, json),
+        )
+        .file(
+            &format!("{at}order_as_json.snap.new"),
+            &snap(to_json, Some(28), more),
+        )
+        .file(
+            &format!("{at}prints_a_bill.snap"),
+            &snap("bill()", None, "Bill"),
+        );
+    let pictures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/testing/snapshot-testing/tests/pictures");
+    let folder = ws.path("web/__image_snapshots__");
+    std::fs::create_dir_all(folder.join("__received_output__")).unwrap();
+    for (from, to) in [
+        ("chart-old.png", "sales-chart-1-snap.png"),
+        (
+            "chart-new.png",
+            "__received_output__/sales-chart-1-received.png",
+        ),
+    ] {
+        std::fs::copy(pictures.join(from), folder.join(to)).unwrap();
+    }
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("src/receipt.rs"));
+    wait_long(&mut h, "the discovered tests", |app| {
+        let mut projects = app.ide.test_projects().into_iter();
+        projects.any(|p| p.scanned && p.tests > 0)
+    });
+    command(&mut h, ide_core::snapshots::SHOW);
+    settle(&mut h);
+    wait_until(&mut h, "the snapshots", |app| {
+        let known = |l: &std::sync::Arc<ide_core::snapshots::Listing>| {
+            l.items.iter().any(|i| i.test.is_some())
+        };
+        app.ide.snapshots().is_some_and(known) && !app.ide.reading_snapshots()
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+/// What a receipt says now, line by line.
+fn snapshots_review(theme: &str) {
+    let (_ws, mut h) = snapshot_shop(theme);
+    h.get_by_label_contains("prints_a_receipt, ").click();
+    settle(&mut h);
+    h.get_by_label_contains("new: Tax");
+    shoot(&mut h, "guides/snapshots/review", theme);
+}
+
+/// Where two pictures differ.
+fn snapshots_picture(theme: &str) {
+    let (_ws, mut h) = snapshot_shop(theme);
+    h.get_by_label_contains("sales-chart-1, ").click();
+    frames(&mut h, 2);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.query_by_label_contains("pixels differ").is_none() {
+        assert!(std::time::Instant::now() < end, "the pictures are compared");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames(&mut h, 1);
+    }
+    h.get_by_label("Differences").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/snapshots/picture", theme);
+}
+
+/// The files that change, before they do.
+fn snapshots_accept(theme: &str) {
+    let (_ws, mut h) = snapshot_shop(theme);
+    h.get_by_label("All").click();
+    settle(&mut h);
+    h.get_by_label("Accept 3 Ticked…").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/snapshots/accept", theme);
+}
+
+/// A value in the source: shown, and left to the tool.
+fn snapshots_inline(theme: &str) {
+    let (_ws, mut h) = snapshot_shop(theme);
+    h.get_by_label("greets, receipt.rs").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/snapshots/inline", theme);
+}
+
 /// Test Lab over real pytest runs: a test that fails only when another ran
 /// before it, one that got slower with a commit, and one with cases.
 fn test_lab(theme: &str) {
@@ -7316,6 +7486,10 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/json-schema/check", schema_check, BOTH),
     ("guides/json-schema/samples", schema_samples, BOTH),
     ("guides/json-schema/changes", schema_changes, BOTH),
+    ("guides/snapshots/review", snapshots_review, BOTH),
+    ("guides/snapshots/picture", snapshots_picture, BOTH),
+    ("guides/snapshots/accept", snapshots_accept, BOTH),
+    ("guides/snapshots/inline", snapshots_inline, BOTH),
     ("guides/openapi/explorer", api_explorer, BOTH),
     ("guides/openapi/request", api_request, BOTH),
     ("guides/openapi/changes", api_changes, BOTH),

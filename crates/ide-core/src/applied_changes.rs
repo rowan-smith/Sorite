@@ -82,6 +82,10 @@ impl AppliedChange {
                     now.entry(path.clone())
                         .or_insert_with(|| Some(version_of(b"")));
                 }
+                ResourceOp::Write { path, text } => {
+                    was.entry(path.clone()).or_insert(None);
+                    now.insert(path.clone(), Some(version_of(text.as_bytes())));
+                }
                 ResourceOp::CreateFolder { path } => {
                     was.entry(path.clone()).or_insert(None);
                     now.insert(path.clone(), Some(FileVersion { len: 0, hash: 0 }));
@@ -258,7 +262,9 @@ pub(crate) fn sources_of(ops: &[ResourceOp]) -> Vec<&Path> {
     ops.iter()
         .filter_map(|op| match op {
             ResourceOp::Move { from, .. } | ResourceOp::Copy { from, .. } => Some(from.as_path()),
-            ResourceOp::Delete { path, .. } => Some(path.as_path()),
+            ResourceOp::Delete { path, .. } | ResourceOp::Write { path, .. } => {
+                Some(path.as_path())
+            }
             ResourceOp::CreateFile { .. } | ResourceOp::CreateFolder { .. } => None,
         })
         .collect()

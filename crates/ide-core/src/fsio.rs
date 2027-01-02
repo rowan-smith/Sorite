@@ -890,6 +890,25 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Replace a workspace file in one step, with the permissions given.
+pub(crate) fn replace_file_as(
+    path: &Path,
+    bytes: &[u8],
+    permissions: fs::Permissions,
+) -> io::Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let mut temp = tempfile::Builder::new()
+        .prefix(OWNED_TEMP_PREFIX)
+        .suffix(OWNED_TEMP_SUFFIX)
+        .tempfile_in(parent)?;
+    temp.as_file_mut().write_all(bytes)?;
+    temp.as_file().set_permissions(permissions)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
+    sync_dir(parent);
+    Ok(())
+}
+
 /// Replace a file only the person may read (Unix without a credential
 /// store, [`crate::credentials`]): like [`replace_owned_file`], with the
 /// new file created with mode `0600` before anything is written to it

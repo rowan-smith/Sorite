@@ -269,6 +269,12 @@ impl OutputParser for Lines {
         let mut result = TestResult::new(id, outcome);
         result.case = case;
         result.message = words.next().map(str::to_owned);
+        // `\n` in a message makes it the details, as a tool prints them.
+        if let Some(all) = result.message.as_mut().filter(|m| m.contains("\\n")) {
+            let text = all.replace("\\n", "\n");
+            *all = text.lines().next().unwrap_or_default().to_owned();
+            result.details = Some(text);
+        }
         out.push(ParsedItem::Test(result));
     }
 }

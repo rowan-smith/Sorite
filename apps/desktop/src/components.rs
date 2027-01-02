@@ -1448,7 +1448,7 @@ pub fn tree_row(
     let c = style::colors(ui.ctx());
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
-    let response = ui.interact(
+    let mut response = ui.interact(
         rect,
         id,
         if tab_stop {
@@ -1495,6 +1495,12 @@ pub fn tree_row(
             keys.iter()
                 .find_map(|(k, nav)| input.consume_key(Modifiers::NONE, *k).then_some(*nav))
         });
+    }
+    if key == Some(TreeKey::Enter) {
+        // To egui this is a click as well, and a group would open and close
+        // at once.
+        let click = egui::response::Flags::FAKE_PRIMARY_CLICKED;
+        response.flags.remove(click);
     }
     TreeRow {
         response,

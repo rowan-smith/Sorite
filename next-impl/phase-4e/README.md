@@ -148,7 +148,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 064: Sorite Service Mocking, `sorite.service-mocking` (`064-service-mocking.md`; P2; depends: P4E-001; DS Stage A; P4E-017 contract provider; P4E-003 HTTP client; P4E-007 fixtures)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 065: Sorite Snapshot Testing, `sorite.snapshot-testing` (`065-snapshot-testing.md`; P2; depends: P4E-001; P4-013/024; P4E-014; optional P4E-007/037)
 - 066: Sorite Angular Explorer, `sorite.angular` (`066-angular.md`; P2; depends: P4E-001; P4-021/023; P4E-031 shared preview/component contracts; P4E-039; optional P4E-061/045/046)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 067: Sorite Vue Explorer, `sorite.vue` (`067-vue.md`; P2; depends: P4E-001; P4-021/023; P4E-031 shared preview/component contracts; P4E-039; optional P4E-045/046)

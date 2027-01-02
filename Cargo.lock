@@ -2269,6 +2269,7 @@ dependencies = [
  "ide-scaffolding",
  "ide-schemas",
  "ide-services",
+ "ide-snapshots",
  "ide-svg",
  "ide-sys",
  "ide-terminal",
@@ -2756,6 +2757,13 @@ dependencies = [
  "ide-core",
  "ide-svc-docker",
  "tempfile",
+]
+
+[[package]]
+name = "ide-snapshots"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

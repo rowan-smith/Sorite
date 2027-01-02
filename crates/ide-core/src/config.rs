@@ -1409,6 +1409,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.binary-explorer",
     "sorite.hex-editor",
     "sorite.json-schema",
+    "sorite.snapshot-testing",
     "sorite.test-lab",
     "sorite.coverage-lens",
     "sorite.data-tools",

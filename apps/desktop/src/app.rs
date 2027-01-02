@@ -60,6 +60,8 @@ fn compare_summary(disk: &str, mine: &str) -> String {
 }
 
 enum Dialog {
+    /// Accept snapshots, or delete new values: the files that change.
+    Snapshots(Box<ide_core::snapshots::Change>),
     /// New Scratch: where it goes, and the filter of the languages.
     NewScratch {
         keep: ide_core::scratchpads::Keep,
@@ -495,6 +497,7 @@ pub struct SoriteApp {
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     /// JSON Schema Studio (P4E-059).
     pub(crate) json_schema: ide_workbench::model::json_schema::JsonSchemaModel,
+    pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
     /// Binary Explorer (P4E-012).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
     /// What each tab that shows a file as bytes shows (P4E-058).
@@ -709,6 +712,7 @@ impl SoriteApp {
             regex_text_id: None,
             api: Default::default(),
             json_schema: Default::default(),
+            snapshots: Default::default(),
             binary_explorer: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
@@ -1561,6 +1565,7 @@ impl SoriteApp {
             || self.run_markers_command(id)
             || self.run_api_command(id)
             || self.run_json_schema_command(id)
+            || self.run_snapshots_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_hex_command(id)
@@ -2269,6 +2274,7 @@ impl SoriteApp {
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_api_explorer();
         self.rest_json_schema();
+        self.follow_snapshots(ctx);
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -3803,6 +3809,9 @@ impl SoriteApp {
             }
             Dialog::ExploreBinary { input, compare } => {
                 next = self.explore_binary_dialog(ctx, modal, input, compare);
+            }
+            Dialog::Snapshots(change) => {
+                next = self.snapshots_dialog(ctx, modal, change);
             }
             Dialog::OpenBytes { input, compare } => {
                 next = self.open_bytes_dialog(ctx, modal, input, compare);
@@ -5532,6 +5541,8 @@ mod run_files_ui;
 mod scratchpads_ui;
 #[path = "smart_paste_ui.rs"]
 mod smart_paste_ui;
+#[path = "snapshots_ui.rs"]
+mod snapshots_ui;
 #[path = "test_lab_ui.rs"]
 mod test_lab_ui;
 

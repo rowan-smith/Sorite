@@ -105,6 +105,7 @@ pub mod session;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod snapshots;
 pub mod snippets;
 pub mod status;
 pub mod structural;

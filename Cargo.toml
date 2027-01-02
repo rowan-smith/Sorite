@@ -50,6 +50,7 @@ members = [
     "extensions/code-quality/architecture",
     "extensions/editor/hex-editor",
     "extensions/frameworks/dependency-injection",
+    "extensions/testing/snapshot-testing",
     "extensions/testing/test-lab",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
@@ -109,6 +110,7 @@ default-members = [
     "extensions/api/openapi",
     "extensions/code-quality/architecture",
     "extensions/frameworks/dependency-injection",
+    "extensions/testing/snapshot-testing",
     "extensions/testing/test-lab",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
@@ -158,6 +160,7 @@ ide-architecture = { path = "extensions/code-quality/architecture" }
 ide-json-schema = { path = "extensions/languages/json-schema" }
 ide-hex = { path = "extensions/editor/hex-editor" }
 ide-injection = { path = "extensions/frameworks/dependency-injection" }
+ide-snapshots = { path = "extensions/testing/snapshot-testing" }
 ide-test-lab = { path = "extensions/testing/test-lab" }
 ide-openapi = { path = "extensions/api/openapi" }
 ide-scaffolding = { path = "extensions/productivity/scaffolding" }

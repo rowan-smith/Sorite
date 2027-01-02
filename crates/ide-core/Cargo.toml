@@ -64,6 +64,7 @@ ide-architecture.workspace = true
 ide-hex.workspace = true
 ide-json-schema.workspace = true
 ide-injection.workspace = true
+ide-snapshots.workspace = true
 ide-test-lab.workspace = true
 ide-openapi.workspace = true
 ide-data-tools.workspace = true

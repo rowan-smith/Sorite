@@ -1,0 +1,9 @@
+---
+source: src/lib.rs
+assertion_line: 6
+expression: "receipt(std::env::var(\"N\").map_or(2, |v| v.parse().unwrap()))"
+---
+items: 5
+total: 15
+
+thanks

@@ -339,6 +339,7 @@ impl Owner {
         let last = core_ops.last().map(|op| match op {
             ResourceOp::CreateFile { path }
             | ResourceOp::CreateFolder { path }
+            | ResourceOp::Write { path, .. }
             | ResourceOp::Delete { path, .. } => path.clone(),
             ResourceOp::Move { to, .. } | ResourceOp::Copy { to, .. } => to.clone(),
         });
@@ -393,6 +394,7 @@ impl Owner {
         match op {
             ResourceOp::CreateFile { path } => format!("Create file {}", p(path)),
             ResourceOp::CreateFolder { path } => format!("Create folder {}", p(path)),
+            ResourceOp::Write { path, .. } => format!("Write {}", p(path)),
             ResourceOp::Move { from, to } => format!("Move {} to {}", p(from), p(to)),
             ResourceOp::Copy { from, to } => format!("Copy {} to {}", p(from), p(to)),
             ResourceOp::Delete { path, .. } => format!("Delete {}", p(path)),

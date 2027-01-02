@@ -64,7 +64,7 @@ sequenceDiagram
 
 **On the worker.** Each step checks again that its source is the version the preview saw (kind, size, modification time); a change in between fails that step. When a step fails, completed steps stay done and are reported (*step 2 of 3 failed: …; 1 step(s) done; you can undo them*). A failing folder copy removes what it had created.
 
-**Undo** (Local History panel, *File Operations*) reverses completed steps newest first, each only if what it made is unchanged: a created file with other content, or a folder that gained entries, is left alone and the undo stops there. Undo refuses if it would remove a file with unsaved edits. A deletion is not undone from disk; local history keeps a copy of deleted files when it is on.
+**Undo** (Local History panel, *File Operations*) reverses completed steps newest first, each only if what it made is unchanged: a created file with other content, or a folder that gained entries, is left alone and the undo stops there. Undo refuses if it would remove a file with unsaved edits. A file of up to 16 MiB that was deleted as part of a proposal comes back, while this session lasts and as long as all such content together stays under 64 MiB. Any other deletion is not undone from disk; local history keeps a copy of deleted files when it is on.
 
 The last 32 transactions are kept; each has at most 1000 steps, a copy at most 10 000 entries and 512 MiB.
 
@@ -116,5 +116,5 @@ Bounds: 4 saves at once, 256 MiB copied per save (larger changes are refused: sa
 - History captures whole-file copies at the moments above, not every keystroke.
 - A deleted file's copy is taken just before the delete, from the buffer if open; a file deleted outside the IDE keeps only earlier copies.
 - A multi-file save is journalled but not atomic: see refactoring transactions above.
-- File operations are not atomic across steps. Explorer operations report the completed part and let you undo it. A proposal's operations roll back on failure where safe. A deletion is never undone from disk; local history keeps a copy when it is on.
+- File operations are not atomic across steps. Explorer operations report the completed part and let you undo it. A proposal's operations roll back on failure where safe. Only a proposal's deletions are undone from disk, within the limits above and not after a crash; local history keeps a copy when it is on.
 - Both frontends take copies through the shared core. The native workbench (the default desktop IDE since 2026-12-17) has its own Local History view (NF-012) and the Explorer commands; see [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).

@@ -1,0 +1,30 @@
+# serializer version: 1
+# name: test_cart
+  dict({
+    'items': 2,
+    'lines': list([
+      'line 0',
+      'line 1',
+      'line 2',
+      'line 6',
+      'line 4',
+      'line 5',
+      'line 6',
+      'line 7',
+      'line 8',
+      'line 18',
+      'line 10',
+      'line 11',
+    ]),
+  })
+# ---
+# name: test_text
+  '''
+  one
+  two 2
+    three
+  '''
+# ---
+# name: test_text[named]
+  2
+# ---

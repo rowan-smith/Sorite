@@ -1,0 +1,24 @@
+# Bundled. Snapshot Testing shows what differs between the values that tests
+# expect and those that they made. Tests run in the shared test explorer, and
+# nothing here runs one. What the files say is worked out in ide-snapshots.
+# Data only: no code runs from this file, and an expected value is replaced
+# only after a person has seen which files change.
+manifest_version = 5
+id = "sorite.snapshot-testing"
+name = "Snapshot Testing"
+version = "0.1.0"
+publisher = "sorite"
+description = "See what differs between the values that snapshot tests expect and those that they made, as text or as pictures, and accept the new ones after a look. Reads insta, Verify, Jest, Vitest and syrupy."
+categories = ["testing"]
+tags = ["tests", "snapshots", "golden", "approval"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

@@ -321,6 +321,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.rainbow-indents",
             "sorite.scratchpad",
             "sorite.smart-paste",
+            "sorite.snapshot-testing",
             "sorite.solarized",
             "sorite.test-lab",
             "sorite.unicode-inspector"

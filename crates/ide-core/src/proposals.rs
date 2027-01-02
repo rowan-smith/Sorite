@@ -417,7 +417,9 @@ pub enum InterruptedChoice {
 
 fn kind_rank(op: &ResourceOp) -> u8 {
     match op {
-        ResourceOp::CreateFolder { .. } | ResourceOp::CreateFile { .. } => 0,
+        ResourceOp::CreateFolder { .. }
+        | ResourceOp::CreateFile { .. }
+        | ResourceOp::Write { .. } => 0,
         ResourceOp::Move { .. } | ResourceOp::Copy { .. } => 1,
         ResourceOp::Delete { .. } => 2,
     }
@@ -427,6 +429,7 @@ fn paths_of(op: &ResourceOp) -> Vec<&Path> {
     match op {
         ResourceOp::CreateFolder { path }
         | ResourceOp::CreateFile { path }
+        | ResourceOp::Write { path, .. }
         | ResourceOp::Delete { path, .. } => vec![path],
         ResourceOp::Move { from, to } | ResourceOp::Copy { from, to } => vec![from, to],
     }

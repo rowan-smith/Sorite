@@ -20,8 +20,9 @@
 //! failure. Completed steps stay done and are reported with the failure,
 //! so the user sees a partial result and can undo it. Undo reverses the
 //! completed steps newest first, each only if what it created is unchanged
-//! since; a deletion cannot be undone from disk, but local history keeps a
-//! copy when it is on for the folder.
+//! since. A deleted file comes back when it was part of a proposal and not
+//! too large ([`MAX_KEPT_FILE`]); otherwise local history keeps a copy when
+//! it is on for the folder.
 
 use std::fs;
 use std::io;
@@ -38,6 +39,12 @@ pub const MAX_RESOURCE_OPS: usize = 1_000;
 pub const MAX_COPY_ENTRIES: usize = 10_000;
 /// Bytes a copy may write, all files together.
 pub const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
+/// The largest file whose content is kept when a proposal deletes it, and
+/// all of those together. The oldest give way.
+pub const MAX_KEPT_FILE: u64 = 16 * 1024 * 1024;
+pub const MAX_KEPT: u64 = 64 * 1024 * 1024;
+/// The largest text that [`ResourceOp::Write`] writes or replaces.
+pub const MAX_WRITTEN: u64 = 16 * 1024 * 1024;
 /// Resource transactions kept for undo.
 const MAX_RECORDS: usize = 32;
 
@@ -50,6 +57,12 @@ pub enum ResourceOp {
     },
     CreateFolder {
         path: PathBuf,
+    },
+    /// The whole text of a file: a new one, or in place of a text file that
+    /// is there. What it held is kept for undo.
+    Write {
+        path: PathBuf,
+        text: String,
     },
     /// Rename or move a file or folder; open documents follow.
     Move {
@@ -75,6 +88,7 @@ impl ResourceOp {
         match self {
             ResourceOp::CreateFile { path } => format!("Create file {}", name(path)),
             ResourceOp::CreateFolder { path } => format!("Create folder {}", name(path)),
+            ResourceOp::Write { path, .. } => format!("Write {}", name(path)),
             ResourceOp::Move { from, to } => format!("Move {} to {}", name(from), name(to)),
             ResourceOp::Copy { from, to } => format!("Copy {} to {}", name(from), name(to)),
             ResourceOp::Delete { path, .. } => format!("Delete {}", name(path)),
@@ -90,7 +104,7 @@ pub struct Stamp {
     modified: Option<SystemTime>,
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
+pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     let meta = fs::symlink_metadata(path).ok()?;
     Some(Stamp {
         is_dir: meta.is_dir(),
@@ -139,9 +153,88 @@ pub(crate) enum Done {
         to: PathBuf,
         entries: Vec<(PathBuf, Stamp)>,
     },
+    /// A file that was written, with the text before (`None`: it was not
+    /// there).
+    Written {
+        path: PathBuf,
+        stamp: Option<Stamp>,
+        before: Option<String>,
+    },
     Deleted {
         path: PathBuf,
+        /// What the file held, while this session can bring it back.
+        #[serde(skip)]
+        kept: Option<Kept>,
     },
+}
+
+/// A deleted file's content.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Kept {
+    bytes: std::sync::Arc<[u8]>,
+    permissions: fs::Permissions,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Kept({} bytes)", self.bytes.len())
+    }
+}
+
+impl Kept {
+    /// A regular file that is small enough.
+    fn of(path: &Path) -> Option<Self> {
+        let permissions = fs::symlink_metadata(path).ok()?.permissions();
+        let (bytes, _) = crate::fsio::read_bounded(path, MAX_KEPT_FILE as usize).ok()?;
+        Some(Self {
+            bytes: bytes.into(),
+            permissions,
+        })
+    }
+
+    fn put_back(&self, path: &Path) -> io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        io::Write::write_all(&mut file, &self.bytes)?;
+        file.set_permissions(self.permissions.clone())?;
+        file.sync_all()
+    }
+}
+
+impl Done {
+    /// A deletion that nothing can bring back.
+    fn is_lost(&self) -> bool {
+        matches!(self, Done::Deleted { kept: None, .. })
+    }
+}
+
+/// Write `text` as the whole of `path`. What is there must be a text file.
+fn write_whole(path: &Path, text: &str) -> Result<Option<String>, String> {
+    let there = match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let (bytes, _) =
+                crate::fsio::read_bounded(path, MAX_WRITTEN as usize).map_err(|e| e.to_string())?;
+            let before = String::from_utf8(bytes)
+                .map_err(|_| format!("{} is not a text file", path.display()))?;
+            Some((before, meta.permissions()))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(describe(&e)),
+    };
+    let Some((before, permissions)) = there else {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| describe(&e))?;
+        io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| describe(&e))?;
+        file.sync_all().map_err(|e| describe(&e))?;
+        return Ok(None);
+    };
+    crate::fsio::replace_file_as(path, text.as_bytes(), permissions).map_err(|e| describe(&e))?;
+    Ok(Some(before))
 }
 
 /// A resource transaction and how it went.
@@ -174,11 +267,14 @@ pub(crate) struct ProposalLink {
 }
 
 impl ResourceRecord {
-    /// Whether undo can reverse something (a deletion cannot).
+    /// The change that these file operations belong to.
+    pub(crate) fn of_text(&self) -> Option<crate::transaction::TransactionId> {
+        self.proposal.as_ref()?.text
+    }
+
+    /// Whether undo can reverse something (a deletion on its own cannot).
     pub fn undoable(&self) -> bool {
-        !self.running
-            && !self.undone
-            && self.done.iter().any(|d| !matches!(d, Done::Deleted { .. }))
+        !self.running && !self.undone && self.done.iter().any(|d| !d.is_lost())
     }
 }
 
@@ -200,6 +296,8 @@ pub(crate) enum Step {
         /// Boxed: much larger than the other fields (on Windows it made
         /// every step several times the size of an undo step).
         history: Option<Box<super::history::DeleteCapture>>,
+        /// Keep what a deleted file held.
+        keep: bool,
     },
     Undo(Done),
 }
@@ -296,7 +394,12 @@ impl ResourceJob {
 
 fn run_step(step: Step) -> Result<Done, String> {
     match step {
-        Step::Do { op, basis, history } => {
+        Step::Do {
+            op,
+            basis,
+            history,
+            keep,
+        } => {
             if let (Some(basis), Some(source)) = (basis, source_of(&op))
                 && stamp(source) != Some(basis)
             {
@@ -329,12 +432,21 @@ fn run_step(step: Step) -> Result<Done, String> {
                     let entries = copy_tree(&from, &to)?;
                     Ok(Done::Copied { to, entries })
                 }
+                ResourceOp::Write { path, text } => {
+                    let before = write_whole(&path, &text)?;
+                    Ok(Done::Written {
+                        stamp: stamp(&path),
+                        path,
+                        before,
+                    })
+                }
                 ResourceOp::Delete { path, .. } => {
+                    let kept = if keep { Kept::of(&path) } else { None };
                     if let Some(capture) = history {
                         capture.run(&path);
                     }
                     super::fileops::FileOp::Delete(path.clone()).run()?;
-                    Ok(Done::Deleted { path })
+                    Ok(Done::Deleted { path, kept })
                 }
             }
         }
@@ -345,7 +457,7 @@ fn run_step(step: Step) -> Result<Done, String> {
 fn source_of(op: &ResourceOp) -> Option<&Path> {
     match op {
         ResourceOp::Move { from, .. } | ResourceOp::Copy { from, .. } => Some(from),
-        ResourceOp::Delete { path, .. } => Some(path),
+        ResourceOp::Delete { path, .. } | ResourceOp::Write { path, .. } => Some(path),
         _ => None,
     }
 }
@@ -488,7 +600,24 @@ pub(crate) fn undo_step(done: &Done) -> Result<(), String> {
             }
             Ok(())
         }
-        Done::Deleted { path } => Err(format!(
+        Done::Written {
+            path,
+            stamp: s,
+            before,
+        } => {
+            if stamp(path) != *s {
+                return Err(changed(path));
+            }
+            match before {
+                Some(text) => write_whole(path, text).map(|_| ()),
+                None => fs::remove_file(path).map_err(|e| describe(&e)),
+            }
+        }
+        Done::Deleted {
+            path,
+            kept: Some(kept),
+        } => kept.put_back(path).map_err(|e| describe(&e)),
+        Done::Deleted { path, kept: None } => Err(format!(
             "{} was deleted; recover it from local history",
             path.display()
         )),
@@ -510,6 +639,21 @@ fn count_entries(path: &Path) -> usize {
         }
     }
     n
+}
+
+/// Let go of the oldest kept content above [`MAX_KEPT`].
+fn bound_kept(records: &mut [ResourceRecord]) {
+    let mut all = 0;
+    for done in records.iter_mut().rev().flat_map(|r| r.done.iter_mut()) {
+        if let Done::Deleted { kept, .. } = done
+            && let Some(content) = kept
+        {
+            all += content.bytes.len() as u64;
+            if all > MAX_KEPT {
+                *kept = None;
+            }
+        }
+    }
 }
 
 fn plain_name(name: &std::ffi::OsStr) -> bool {
@@ -703,6 +847,38 @@ impl Ide {
                         };
                         (op, basis)
                     }
+                    ResourceOp::Write { path, text } => {
+                        if text.len() as u64 > MAX_WRITTEN {
+                            return Err(Conflict::TooLarge(path.display().to_string()));
+                        }
+                        let path = if sim.exists(path) {
+                            self.resource_source(path, &sim)?
+                        } else {
+                            self.resource_target(path, &sim)?
+                        };
+                        let basis = if sim.is_planned(&path) {
+                            None
+                        } else {
+                            stamp(&path)
+                        };
+                        if let Ok(meta) = fs::symlink_metadata(&path)
+                            && !meta.is_file()
+                        {
+                            return Err(Conflict::NotRegular {
+                                target: path.display().to_string(),
+                                kind: "not a regular file".into(),
+                            });
+                        }
+                        for doc in docs_under(&path) {
+                            if doc.is_dirty() || self.is_saving(doc.id) {
+                                return Err(Conflict::Unsaved(doc.file_name()));
+                            }
+                            documents += 1;
+                        }
+                        sim.created.push(path.clone());
+                        let text = text.clone();
+                        (ResourceOp::Write { path, text }, basis)
+                    }
                     ResourceOp::Delete {
                         path,
                         discard_unsaved,
@@ -796,6 +972,7 @@ impl Ide {
                 },
                 op: p.op.clone(),
                 basis: p.basis,
+                keep: proposal.is_some(),
             })
             .collect();
         self.resources.next += 1;
@@ -920,7 +1097,7 @@ impl Ide {
             vec![crate::proposals::OpOutcome::NotApplied("not run".into()); ops.len()];
         for (index, done) in applied.iter().rev() {
             outcomes[*index] = crate::proposals::OpOutcome::Applied;
-            if matches!(done, Done::Deleted { .. }) {
+            if done.is_lost() {
                 outcomes[*index] = crate::proposals::OpOutcome::NotRolledBack(
                     "deleted; recover it from local history".into(),
                 );
@@ -1024,7 +1201,8 @@ impl Ide {
 
     /// Reverse the completed steps of a resource transaction, newest
     /// first. Each step is undone only if what it created is unchanged;
-    /// a deletion is skipped (recover it from local history). Refuses if
+    /// a deletion that was not kept is skipped (recover it from local
+    /// history). Refuses if
     /// nothing can be undone or a document under a moved path has a save
     /// in flight.
     pub fn undo_resources(&mut self, id: ResourceTxnId) -> Result<(), Vec<Conflict>> {
@@ -1054,7 +1232,9 @@ impl Ide {
             .map(|d| (d.path.clone(), d))
             .collect();
         for done in record.done.iter().rev() {
-            if let Done::Created { path, .. } | Done::Copied { to: path, .. } = done
+            if let Done::Created { path, .. }
+            | Done::Copied { to: path, .. }
+            | Done::Written { path, .. } = done
                 && let Some((_, doc)) = places.iter().find(|(p, d)| {
                     p.starts_with(path) && d.is_dirty() && !own.contains(&(d.id, d.revision()))
                 })
@@ -1084,7 +1264,7 @@ impl Ide {
                     }
                 }
             }
-            if !matches!(done, Done::Deleted { .. }) {
+            if !done.is_lost() {
                 steps.push(Step::Undo(done.clone()));
             }
         }
@@ -1172,6 +1352,10 @@ impl Ide {
         record.completed = outcome.done.len();
         record.done = outcome.done.clone();
         record.failed = outcome.failed.clone();
+        bound_kept(&mut self.resources.records);
+        let Some(record) = self.resources.records.iter_mut().find(|r| r.id == id) else {
+            return;
+        };
         let total = record.ops.len();
         let title = record.title.clone();
         let Some((failed_at, message)) = outcome.failed else {
@@ -1198,7 +1382,7 @@ impl Ide {
         let mut map = Vec::new();
         let mut steps = Vec::new();
         for (index, done) in outcome.done.iter().enumerate().rev() {
-            if matches!(done, Done::Deleted { .. }) {
+            if done.is_lost() {
                 record.outcomes[index] =
                     OpOutcome::NotRolledBack("deleted; recover it from local history".into());
                 continue;
@@ -1369,11 +1553,7 @@ impl Ide {
         };
         record.running = false;
         let total = if undo {
-            record
-                .done
-                .iter()
-                .filter(|d| !matches!(d, Done::Deleted { .. }))
-                .count()
+            record.done.iter().filter(|d| !d.is_lost()).count()
         } else {
             record.ops.len()
         };
@@ -1384,10 +1564,7 @@ impl Ide {
             let mut remaining: Vec<Done> = record.done.clone();
             let mut removed = 0;
             while removed < undone {
-                match remaining
-                    .iter()
-                    .rposition(|d| !matches!(d, Done::Deleted { .. }))
-                {
+                match remaining.iter().rposition(|d| !d.is_lost()) {
                     Some(i) => {
                         remaining.remove(i);
                         removed += 1;
@@ -1449,7 +1626,7 @@ impl Ide {
         match (done, undo) {
             (Done::Moved { from, to }, false) => relocate(self, from, to),
             (Done::Moved { from, to }, true) => relocate(self, to, from),
-            (Done::Deleted { path }, false) => {
+            (Done::Deleted { path, .. }, false) => {
                 self.history_deleted();
                 let gone: Vec<_> = self
                     .documents
@@ -1461,7 +1638,14 @@ impl Ide {
                     let _ = self.close_document(id, true);
                 }
             }
-            (Done::Created { path, .. } | Done::Copied { to: path, .. }, true) => {
+            (
+                Done::Created { path, .. }
+                | Done::Copied { to: path, .. }
+                | Done::Written {
+                    path, before: None, ..
+                },
+                true,
+            ) => {
                 // Removed again: documents open on it were clean (or the
                 // undo would have failed on a changed stamp).
                 let gone: Vec<_> = self

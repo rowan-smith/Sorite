@@ -1,0 +1,8 @@
+---
+source: src/lib.rs
+expression: "receipt(std::env::var(\"N\").map_or(2, |v| v.parse().unwrap()))"
+---
+items: 2
+total: 6
+
+thanks

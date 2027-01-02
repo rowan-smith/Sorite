@@ -1,0 +1,87 @@
+
+ RUN  v5.1.2 /work
+
+ ❯ cart.test.js (2 tests | 2 failed) 8ms
+   ❯ cart (2)
+     × prints `it` 7ms
+     × text 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  cart.test.js > cart > prints `it`
+Error: Snapshot `cart > prints `it` 1` mismatched
+
+- Expected
++ Received
+
+@@ -1,12 +1,12 @@
+  {
+-   "items": 2,
++   "items": 5,
+    "lines": [
+      "line 0",
+      "line 1",
+      "line 2",
+-     "line 6",
++     "line 15",
+      "line 4",
+      "line 5",
+      "line 6",
+      "line 7",
+      "line 8",
+@@ -24,11 +24,11 @@
+      "line 20",
+      "line 21",
+      "line 22",
+      "line 23",
+      "line 24",
+-     "line 50",
++     "line 125",
+      "line 26",
+      "line 27",
+      "line 28",
+      "line 29",
+    ],
+
+ ❯ cart.test.js:4:160
+      2| const n = Number(process.env.N || 2);
+      3| describe("cart", () => {
+      4|   test("prints `it`", () => { expect({ items: n, lines: Array.from({le…
+       |                                                                                                                                                                ^
+      5|   test("text", () => { expect("one\ntwo " + n + "\nthree").toMatchSnap…
+      6| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  cart.test.js > cart > text
+Error: Snapshot `cart > text > named 1` mismatched
+
+- Expected
++ Received
+
+  "one
+- two 2
++ two 5
+  three"
+
+ ❯ cart.test.js:5:60
+      3| describe("cart", () => {
+      4|   test("prints `it`", () => { expect({ items: n, lines: Array.from({le…
+      5|   test("text", () => { expect("one\ntwo " + n + "\nthree").toMatchSnap…
+       |                                                            ^
+      6| });
+      7|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+  Snapshots  2 failed
+             1 obsolete
+             ↳ ./cart.test.js
+               · cart > text 1
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  07:07:32
+   Duration  135ms (transform 35%, tests 31%, import 24%, worker 9%)
+
