@@ -2882,6 +2882,11 @@ fn a_snapshot_is_accepted_only_after_its_files_are_named() {
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Accept 1 snapshot")
         .click();
     listed(&mut h, 2);
+    // The folder's watcher can show the files before the change has ended.
+    wait_until(&mut h, "the end of the change", |app| {
+        app.ide.undoable_snapshot_change().is_some()
+    });
+    frames(&mut h, 2);
     assert_eq!(fs::read_to_string(&verified).unwrap(), "total\n5\n");
     assert!(!at("Cart.Total.received.txt").exists());
     h.get_by_label("Undo Accept 1 snapshot").click();

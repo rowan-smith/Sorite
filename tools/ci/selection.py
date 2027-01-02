@@ -510,8 +510,12 @@ def changed_files(base: str, head: str) -> list[str] | None:
 # Tests that start a real build and wait for it in a window. Beside the other
 # window tests the build gets too little of a small machine (Windows: still
 # compiling after 15 s, in runs 53209757512 and 53234740764). They run right
-# after those, alone, with the same limits.
-ALONE = {"sorite-desktop": ("sorite", ["app::ui_tests::an_agents_build_is_approved_from_the_agents_window"])}
+# after those, alone, with the same limits. The second one was still building
+# after 15 s in run 53281738920.
+ALONE = {"sorite-desktop": ("sorite", [
+    "app::ui_tests::an_agents_build_is_approved_from_the_agents_window",
+    "app::ui_tests::a_build_report_says_what_took_long_and_opens_its_files",
+])}
 
 
 def _apart(cmd: list[str], selected: list[str]) -> list[list[str]]:
@@ -523,7 +527,7 @@ def _apart(cmd: list[str], selected: list[str]) -> list[list[str]]:
         return [cmd]
     rest = [arg for _, tests in alone for t in tests for arg in ("--skip", t)]
     packages = cmd[: max(i for i, arg in enumerate(cmd) if arg == "-p") + 2]
-    own = [[*packages, "--bin", binary, "--", "--exact", *tests] for binary, tests in alone]
+    own = [[*packages, "--bin", binary, "--", "--exact", test] for binary, tests in alone for test in tests]
     return [[*cmd, "--", *rest], *own]
 
 

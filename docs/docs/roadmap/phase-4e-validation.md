@@ -2691,6 +2691,19 @@ Session 82, about who relies on a file being read-only, now that listed files ar
 - The frozen WebView shows none of the window.
 - A time says only that a source is newer, not that the output would differ.
 
+### CI, also for P4E-054 {#p4e-057-ci}
+
+| Run | On | Result |
+|---|---|---|
+| [53275675964](https://github.com/rowan-smith/Sorite/actions/runs/53275675964), push | `2e11b8ec`, P4E-054 | macOS **was stopped at its time limit** after 15 minutes and is not verified. All else passed. |
+| [53281738920](https://github.com/rowan-smith/Sorite/actions/runs/53281738920), extended, the first with the divided jobs | `21c7b3c6`, P4E-057 | four tests failed on Windows, below. All else that had ended when this was written passed, and no job reached its time limit. macOS was still running. |
+
+The four, all of new extensions, and what was done:
+
+- **Two tests of Generated Code** called a file out of date. Git writes text with Windows line ends there, so the test's own source no longer had the checksum that its compiler had written down. The answer was right and the files were wrong. What real tools wrote is now checked out byte for byte (`.gitattributes`).
+- **The one of Snapshot Testing** looked for **Undo** while the change was still ending. The folder's watcher had already shown the new files. The test now waits for the change itself.
+- **The one of Build Detective** starts a real Cargo build, which was still running after 15 s beside hundreds of other tests. That is how [the agent's build](#p4e-038-ci) behaves there, so it now runs alone like that one, with the same limit. **That it was only slow is likely and not shown**: the next run on Windows decides.
+
 ## P4E-056: Memory Layout Explorer {#p4e-056}
 
 2027-01-02. New bundled extension `sorite.memory-layout`, off until switched on.

@@ -9,3 +9,6 @@ apps/desktop/snapshots/*.scene text eol=lf
 extensions/languages/javascript/tests/fixtures/generated/** -text
 # Markdown highlighting golden test: byte offsets hold only for LF.
 crates/ide-languages/tests/fixtures/markdown-injections.* text eol=lf
+# What real tools wrote, and the sources that they wrote it from: checksums
+# and places in it hold only for the bytes as written.
+extensions/**/tests/real/** -text

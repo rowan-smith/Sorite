@@ -497,11 +497,12 @@ class Tiers(unittest.TestCase):
             for tier, count in (("fast", 1), ("deep", 1), ("extended", 1)):
                 cmds = ci.test_commands(tier, [name, "ide-core"], WS)
                 for test in tests:
-                    runs = [c for c in cmds if c[-len(tests) - 1 :] == ["--exact", *tests]]
+                    runs = [c for c in cmds if c[-2:] == ["--exact", test]]
                     self.assertEqual(len(runs), count, tier)
                     self.assertEqual(runs[0][runs[0].index("--bin") + 1], binary)
                     rest = [c for c in cmds if "--bins" in c and name in c]
-                    self.assertTrue(all(c[c.index("--skip") + 1] == test for c in rest))
+                    skipped = [[a for i, a in enumerate(c) if c[i - 1] == "--skip"] for c in rest]
+                    self.assertTrue(all(s == tests for s in skipped))
                     packages = [a for a in rest[0][: rest[0].index("--bins")] if a != "--lib"]
                     self.assertEqual(packages, runs[0][: runs[0].index("--bin")])
             # A test that is renamed would run nowhere, and nothing would say so.
