@@ -958,6 +958,28 @@ As the last Check for Outdated Packages named them. Nothing is asked by itself.
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.dependency-version-lens`, which is off by default
 
+### Days of history
+
+`extensions."sorite.documentation".days`
+
+A signature is compared with its history when its file changed in so many days.
+
+- **Type:** integer
+- **Default:** `90`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.documentation`, which is off by default
+
+### Look at tests too
+
+`extensions."sorite.documentation".tests`
+
+Test files are left out otherwise.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.documentation`, which is off by default
+
 ### Longest message
 
 `extensions."sorite.error-lens".length`

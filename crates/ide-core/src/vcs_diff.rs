@@ -1154,6 +1154,17 @@ impl RevisionReader {
             .map_err(|e| e.to_string())
     }
 
+    /// Which revision last changed each line (P4E-008).
+    pub(crate) fn annotate(
+        &self,
+        path: &Path,
+        target: &ide_vcs::AnnotateTarget,
+    ) -> Result<ide_vcs::Annotation, String> {
+        self.provider
+            .annotate(&self.repo, path, target, &self.ctx)
+            .map_err(|e| e.to_string())
+    }
+
     pub(crate) fn provider_id(&self) -> &str {
         &self.repo.provider
     }

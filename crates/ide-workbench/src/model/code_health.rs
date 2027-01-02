@@ -40,12 +40,12 @@ pub enum Go {
 
 /// One figure with its name, and where it is from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Figure {
+pub struct Figure<G = Go> {
     pub name: &'static str,
     /// A number, or that there is none.
     pub value: String,
     pub from: String,
-    pub go: Go,
+    pub go: G,
 }
 
 /// A line of the list.
@@ -63,7 +63,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(key: String, level: usize, name: String, more: String) -> Self {
+    pub(super) fn new(key: String, level: usize, name: String, more: String) -> Self {
         Self {
             key,
             level,
@@ -100,7 +100,7 @@ pub struct CodeHealthModel {
 }
 
 /// A number with a space between its thousands: `12 345`.
-fn number(n: usize) -> String {
+pub(super) fn number(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
@@ -112,12 +112,12 @@ fn number(n: usize) -> String {
     out
 }
 
-fn many(n: usize, one: &str, more: &str) -> String {
+pub(super) fn many(n: usize, one: &str, more: &str) -> String {
     format!("{} {}", number(n), if n == 1 { one } else { more })
 }
 
 /// A whole percentage that is 0 or 100 only when it is exactly that.
-fn percent(part: u64, whole: u64) -> String {
+pub(super) fn percent(part: u64, whole: u64) -> String {
     if whole == 0 {
         return "no lines".into();
     }
@@ -249,7 +249,7 @@ pub fn notes(health: &Health) -> Vec<String> {
     out
 }
 
-fn matches(path: &str, filter: &str) -> bool {
+pub(super) fn matches(path: &str, filter: &str) -> bool {
     filter.is_empty() || path.to_lowercase().contains(filter)
 }
 

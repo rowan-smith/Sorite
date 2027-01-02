@@ -80,6 +80,8 @@ enum Dialog {
     /// Project and File Templates (P4E-039).
     NewFromTemplate(Box<ide_workbench::model::file_templates::NewFromTemplate>),
     KeepTemplate(Box<file_templates_ui::Keep>),
+    /// A decision record (P4E-008).
+    NewRecord(Box<ide_workbench::model::documentation_checks::NewRecord>),
     OwnTemplates,
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
@@ -518,6 +520,8 @@ pub struct SoriteApp {
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
     /// Code Health (P4E-004).
     pub(crate) code_health: ide_workbench::model::code_health::CodeHealthModel,
+    /// Sorite Documentation (P4E-008).
+    pub(crate) documentation_checks: ide_workbench::model::documentation_checks::DocumentationModel,
     /// Crash Lab (P4E-055).
     pub(crate) crash_lab: ide_workbench::model::crash_lab::CrashLabModel,
     /// Memory Layout (P4E-056).
@@ -741,6 +745,7 @@ impl SoriteApp {
             generated_code: Default::default(),
             binary_explorer: Default::default(),
             code_health: Default::default(),
+            documentation_checks: Default::default(),
             crash_lab: Default::default(),
             memory_layout: Default::default(),
             hex: Default::default(),
@@ -1602,6 +1607,7 @@ impl SoriteApp {
             || self.run_memory_layout_command(id)
             || self.run_crash_lab_command(id, ctx)
             || self.run_code_health_command(id)
+            || self.run_documentation_checks_command(id)
             || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
@@ -2317,6 +2323,7 @@ impl SoriteApp {
         self.follow_memory_layout();
         self.follow_crash_lab();
         self.follow_code_health();
+        self.follow_documentation_checks();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -4763,6 +4770,7 @@ impl SoriteApp {
             Dialog::NewFromTemplate(form) => {
                 next = self.new_from_template_dialog(ctx, modal, form);
             }
+            Dialog::NewRecord(form) => next = self.new_record_dialog(ctx, modal, form),
             Dialog::KeepTemplate(keep) => {
                 next = self.keep_template_dialog(ctx, modal, keep);
             }
@@ -5578,6 +5586,8 @@ mod crash_lab_ui;
 mod cron_studio_ui;
 #[path = "data_tools_ui.rs"]
 mod data_tools_ui;
+#[path = "documentation_checks_ui.rs"]
+mod documentation_checks_ui;
 #[path = "file_templates_ui.rs"]
 mod file_templates_ui;
 #[path = "font_ui.rs"]

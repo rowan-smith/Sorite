@@ -813,6 +813,34 @@
     "type": "boolean"
   },
   {
+    "default": 90,
+    "description": "A signature is compared with its history when its file changed in so many days.",
+    "extension": "sorite.documentation",
+    "extensionEnabledByDefault": false,
+    "group": "Checks",
+    "key": "extensions.\"sorite.documentation\".days",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Days of history",
+    "type": "integer"
+  },
+  {
+    "default": false,
+    "description": "Test files are left out otherwise.",
+    "extension": "sorite.documentation",
+    "extensionEnabledByDefault": false,
+    "group": "Checks",
+    "key": "extensions.\"sorite.documentation\".tests",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Look at tests too",
+    "type": "boolean"
+  },
+  {
     "default": 120,
     "description": "Characters after which a message is cut.",
     "extension": "sorite.error-lens",

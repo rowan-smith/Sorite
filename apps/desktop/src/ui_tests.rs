@@ -2034,9 +2034,72 @@ fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
     assert!(h.state().ide.binary().is_none());
 }
 
-/// P4E-055: a crash file is shown with its stacks, a call leads to its line,
-/// a report is copied without private paths, and nothing stays when the
-/// extension is off.
+/// P4E-008: the findings lead to their places, a decision record is made
+/// with its line in the list, and nothing stays when the extension is off.
+#[test]
+fn documentation_is_checked_and_a_record_is_made() {
+    use ide_core::documentation_checks::{CHANGELOG, CHECK, Doing, EXTENSION, NEW_RECORD, VIEW};
+    let f = fixture();
+    let adr = f.root.join("adr");
+    fs::create_dir_all(&adr).unwrap();
+    fs::write(adr.join("0001-a.md"), "# 0001: A\n\n- Status: Accepted\n").unwrap();
+    fs::write(adr.join("index.md"), "- [0001](0001-a.md): A\n").unwrap();
+    fs::write(f.root.join("page.md"), "# Page\n\n[gone](gone.md)\n").unwrap();
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(CHECK, &ctx);
+    wait_until(&mut h, "the check", |app| {
+        app.ide.documentation_check().is_some()
+            && app.ide.checking_documentation() == Doing::Nothing
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label_contains("Broken links: 1, of 2 in");
+    h.get_by_label_contains("No file or folder `gone.md`")
+        .click();
+    frames(&mut h, 3);
+    let active = |h: &Harness<'_, SoriteApp>| {
+        let doc = h.state().active().unwrap();
+        let doc = h.state().ide.document(doc).unwrap();
+        (doc.file_name(), doc.text.text())
+    };
+    assert_eq!(active(&h).0, "page.md");
+
+    // A record is shown before it is made, and is not saved then.
+    h.state_mut().run_command(NEW_RECORD, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Title").focus();
+    frames(&mut h, 2);
+    h.get_by_label("Title").type_text("Use tea");
+    frames(&mut h, 2);
+    h.get_by_label("Makes 0002-use-tea.md. Also changes index.md.");
+    // The dialog has grown by the text, and is put into the middle again.
+    frames(&mut h, 2);
+    h.get_by_label("Create").click();
+    frames(&mut h, 3);
+    let (name, text) = active(&h);
+    assert_eq!(name, "0002-use-tea.md");
+    assert!(
+        text.starts_with("# 0002: Use tea\n\n- Status: Proposed\n"),
+        "{text}"
+    );
+    assert!(!adr.join("0002-use-tea.md").exists());
+    // Without a history there is no changelog, and that is said.
+    h.state_mut().run_command(CHANGELOG, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("No history is known.");
+
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().documentation_checks.lines().is_empty());
+}
+
+/// P4E-004: the files that deserve attention, and what each figure leads to.
 #[test]
 fn code_health_lists_files_with_their_reasons() {
     use ide_core::code_health::{EXTENSION, MARKDOWN, SHOW, VIEW};
@@ -2085,6 +2148,9 @@ fn code_health_lists_files_with_their_reasons() {
     assert!(h.state().code_health.lines().is_empty());
 }
 
+/// P4E-055: a crash file is shown with its stacks, a call leads to its line,
+/// a report is copied without private paths, and nothing stays when the
+/// extension is off.
 #[test]
 fn a_crash_is_shown_and_leads_to_its_source() {
     use ide_core::crash_lab::{COPY, EXTENSION, SHOW, VIEW};

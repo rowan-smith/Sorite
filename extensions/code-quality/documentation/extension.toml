@@ -1,0 +1,46 @@
+# Bundled. Sorite Documentation compares documentation with what it is about:
+# links with the files, comments with the declarations, signatures with their
+# history. All of it is read when a person asks. Data only: no code runs from
+# this file, nothing of a project is run, and no web page is opened.
+manifest_version = 5
+id = "sorite.documentation"
+name = "Sorite Documentation"
+version = "0.1.0"
+publisher = "sorite"
+description = "Find broken links, public code without documentation and signatures that changed after it. Write decision records and changelogs."
+categories = ["code-quality"]
+tags = ["markdown", "links", "adr", "changelog", "comments", "signatures"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.setting_groups]]
+id = "checks"
+title = "Checks"
+order = 1
+
+[[contributes.settings]]
+id = "days"
+title = "Days of history"
+description = "A signature is compared with its history when its file changed in so many days."
+group = "checks"
+order = 1
+scopes = ["workspace"]
+value = { integer = { default = 90, min = 7, max = 3650 } }
+
+[[contributes.settings]]
+id = "tests"
+title = "Look at tests too"
+description = "Test files are left out otherwise."
+group = "checks"
+order = 2
+scopes = ["workspace"]
+value = { bool = { default = false } }

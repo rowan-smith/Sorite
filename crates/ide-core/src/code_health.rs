@@ -148,7 +148,7 @@ impl Limits {
     }
 }
 
-fn globs(patterns: &[String]) -> Result<GlobSet, String> {
+pub(crate) fn globs(patterns: &[String]) -> Result<GlobSet, String> {
     if patterns.len() > 256 {
         return Err("exclude has more than 256 patterns".into());
     }
@@ -423,12 +423,10 @@ impl Work {
             };
             let within = path.strip_prefix(&self.roots[root].0).unwrap_or(path);
             let tests = health.roots[root].limits.tests;
-            let vendored = (within.components()).any(|c| {
-                VENDORED
-                    .iter()
-                    .any(|v| c.as_os_str().eq_ignore_ascii_case(v))
-            });
-            if vendored || (!tests && is_test_file(within)) || left_out[root].is_match(within) {
+            if is_vendored(within)
+                || (!tests && is_test_file(within))
+                || left_out[root].is_match(within)
+            {
                 continue;
             }
             let text = match self.open.get(path) {
@@ -609,8 +607,17 @@ fn shared(root: &Path, limits: &Limits) -> Result<Limits, String> {
     (limits.clone().with(&text)).map_err(|e| format!("{FILE} is not used: {e}."))
 }
 
+/// Whether a path is in a folder of other people's code.
+pub(crate) fn is_vendored(within: &Path) -> bool {
+    let is = |c: std::path::Component<'_>| {
+        let c = c.as_os_str();
+        VENDORED.iter().any(|v| c.eq_ignore_ascii_case(v))
+    };
+    within.components().any(is)
+}
+
 /// Whether a file says at its start that a generator wrote it.
-fn is_generated(text: &str) -> bool {
+pub(crate) fn is_generated(text: &str) -> bool {
     let end = (0..=HEADER.min(text.len()))
         .rev()
         .find(|n| text.is_char_boundary(*n))

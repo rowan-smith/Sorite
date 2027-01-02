@@ -98,16 +98,19 @@ pub struct MarkdownDoc {
     pub links: Vec<Link>,
     pub fences: Vec<Fence>,
     pub front_matter: Option<FrontMatter>,
+    /// Anchors that HTML in the text sets (`<a id="x">`, `<a name="x">`).
+    pub anchors: Vec<String>,
     /// An item bound was reached.
     pub truncated: bool,
 }
 
 impl MarkdownDoc {
-    /// Whether `anchor` names a heading (case-insensitive, like browsers
-    /// resolving GitHub anchors).
+    /// Whether `anchor` names a heading, or a place that HTML in the text
+    /// names (case-insensitive, like browsers resolving GitHub anchors).
     pub fn has_anchor(&self, anchor: &str) -> bool {
         let anchor = anchor.to_lowercase();
         self.headings.iter().any(|h| h.anchor == anchor)
+            || self.anchors.iter().any(|a| a.to_lowercase() == anchor)
     }
 
     pub(crate) fn symbols(&self) -> Vec<Symbol> {
@@ -272,6 +275,15 @@ pub(crate) fn parse(text: &str, limits: Limits) -> Analysis {
                     range: offsets.range(trim_newline(&text[range.clone()], range)),
                 });
             }
+            Event::Html(html) | Event::InlineHtml(html) => {
+                for name in html_anchors(&html) {
+                    if doc.anchors.len() >= MAX_ITEMS {
+                        doc.truncated = true;
+                        break;
+                    }
+                    doc.anchors.push(name.to_owned());
+                }
+            }
             Event::Start(Tag::MetadataBlock(kind)) => metadata = Some((kind, range)),
             Event::Text(_) if metadata.is_some() => {
                 if let Some((kind, block)) = &metadata {
@@ -334,6 +346,17 @@ pub(crate) fn parse(text: &str, limits: Limits) -> Analysis {
     });
     analysis.markdown = Some(Box::new(doc));
     analysis
+}
+
+/// The values of `id` and `name` in a piece of HTML.
+fn html_anchors(html: &str) -> impl Iterator<Item = &str> {
+    (html.split([' ', '\n', '\t']).skip(1)).filter_map(|part| {
+        let value = part
+            .strip_prefix("id=")
+            .or_else(|| part.strip_prefix("name="))?;
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        value[1..].split(quote).next().filter(|v| !v.is_empty())
+    })
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {
@@ -467,19 +490,78 @@ fn percent_decode(s: &str) -> String {
 /// Headings of another Markdown file, for anchor checks and completion.
 /// Bounded by size; `None` when unreadable.
 pub fn anchors_of_file(path: &Path) -> Option<Vec<Heading>> {
+    read_file(path).map(|m| m.headings)
+}
+
+fn read_file(path: &Path) -> Option<MarkdownDoc> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_ANCHOR_FILE_BYTES {
         return None;
     }
     let text = std::fs::read_to_string(path).ok()?;
     let analysis = parse(&text, Limits::default());
-    analysis.markdown.map(|m| m.headings)
+    analysis.markdown.map(|m| *m)
 }
 
 fn is_markdown_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
+}
+
+/// What a check of links has seen of other files, for the next document.
+#[derive(Debug)]
+pub struct LinkChecks {
+    /// Most local paths, and most Markdown files read for their anchors.
+    /// Links beyond them are not judged.
+    limits: (usize, usize),
+    there: HashMap<PathBuf, bool>,
+    files: HashMap<PathBuf, Option<MarkdownDoc>>,
+    /// Links that were not judged because of the limits.
+    pub skipped: usize,
+}
+
+impl LinkChecks {
+    pub fn new(paths: usize, files: usize) -> Self {
+        Self {
+            limits: (paths, files),
+            there: HashMap::new(),
+            files: HashMap::new(),
+            skipped: 0,
+        }
+    }
+
+    /// `doc` is the file `path` as it is now, perhaps not saved.
+    pub fn know(&mut self, path: PathBuf, doc: MarkdownDoc) {
+        self.there.insert(path.clone(), true);
+        self.files.insert(path, Some(doc));
+    }
+
+    fn exists(&mut self, path: &Path) -> Option<bool> {
+        if let Some(there) = self.there.get(path) {
+            return Some(*there);
+        }
+        if self.there.len() >= self.limits.0 {
+            self.skipped += 1;
+            return None;
+        }
+        let there = path.exists();
+        self.there.insert(path.to_path_buf(), there);
+        Some(there)
+    }
+
+    /// Whether the file has the anchor; `None` when that is not known.
+    fn has_anchor(&mut self, path: &Path, anchor: &str) -> Option<bool> {
+        if !self.files.contains_key(path) {
+            if self.files.len() >= self.limits.1 {
+                self.skipped += 1;
+                return None;
+            }
+            self.files.insert(path.to_path_buf(), read_file(path));
+        }
+        let doc = self.files.get(path)?.as_ref()?;
+        Some(doc.truncated || doc.has_anchor(anchor))
+    }
 }
 
 /// Markdown lint rules: broken local links and images, missing anchors
@@ -502,77 +584,70 @@ pub fn lint(doc: &MarkdownDoc, base: Option<&LinkBase>) -> Vec<Problem> {
         }
         previous = Some(h.level);
     }
-    let mut checked: HashMap<PathBuf, bool> = HashMap::new();
-    let mut other_anchors: HashMap<PathBuf, Option<Vec<String>>> = HashMap::new();
-    for link in &doc.links {
+    let mut checks = LinkChecks::new(MAX_PATH_CHECKS, MAX_ANCHOR_FILES);
+    let links = broken_links(doc, base, &mut checks);
+    out.extend(links.into_iter().map(|(_, problem)| problem));
+    out
+}
+
+/// The links of `doc` that lead nowhere, each with its number in
+/// [`MarkdownDoc::links`].
+pub fn broken_links(
+    doc: &MarkdownDoc,
+    base: Option<&LinkBase>,
+    checks: &mut LinkChecks,
+) -> Vec<(usize, Problem)> {
+    let mut out = Vec::new();
+    for (n, link) in doc.links.iter().enumerate() {
         let what = match link.kind {
             LinkKind::Link => "link",
             LinkKind::Image => "image",
         };
-        if link.dest.trim().is_empty() {
-            out.push(Problem {
-                range: link.range.clone(),
+        let mut wrong = |range: &Range<usize>, message: String, code: &'static str| {
+            let problem = Problem {
+                range: range.clone(),
                 severity: Severity::Warning,
-                message: format!("The {what} has no destination"),
-                code: "markdown-empty-link",
-            });
+                message,
+                code,
+            };
+            out.push((n, problem));
+        };
+        if link.dest.trim().is_empty() {
+            let message = format!("The {what} has no destination");
+            wrong(&link.range, message, "markdown-empty-link");
             continue;
         }
         let Some((path, fragment)) = local_destination(&link.dest) else {
             continue;
         };
+        let fragment = fragment.filter(|f| !f.is_empty());
         if path.is_empty() {
             if let Some(fragment) = fragment
-                && !fragment.is_empty()
                 && !doc.has_anchor(&fragment)
             {
-                out.push(Problem {
-                    range: link.dest_range.clone(),
-                    severity: Severity::Warning,
-                    message: format!("No heading with the anchor `#{fragment}` in this file"),
-                    code: "markdown-missing-anchor",
-                });
+                let message = format!("No heading with the anchor `#{fragment}` in this file");
+                wrong(&link.dest_range, message, "markdown-missing-anchor");
             }
             continue;
         }
-        let Some(base) = base else { continue };
-        let Some(target) = base.resolve(&path) else {
+        let Some(target) = base.and_then(|b| b.resolve(&path)) else {
             continue;
         };
-        if !checked.contains_key(&target) && checked.len() >= MAX_PATH_CHECKS {
-            continue;
-        }
-        let exists = *checked
-            .entry(target.clone())
-            .or_insert_with(|| target.exists());
-        if !exists {
-            out.push(Problem {
-                range: link.dest_range.clone(),
-                severity: Severity::Warning,
-                message: format!("No file or folder `{path}` (relative to this file)"),
-                code: "markdown-broken-link",
-            });
-            continue;
-        }
-        if let Some(fragment) = fragment.filter(|f| !f.is_empty())
-            && is_markdown_path(&target)
-        {
-            if !other_anchors.contains_key(&target) && other_anchors.len() >= MAX_ANCHOR_FILES {
+        match checks.exists(&target) {
+            None => continue,
+            Some(false) => {
+                let message = format!("No file or folder `{path}` (relative to this file)");
+                wrong(&link.dest_range, message, "markdown-broken-link");
                 continue;
             }
-            let anchors = other_anchors.entry(target.clone()).or_insert_with(|| {
-                anchors_of_file(&target).map(|hs| hs.into_iter().map(|h| h.anchor).collect())
-            });
-            if let Some(anchors) = anchors
-                && !anchors.contains(&fragment.to_lowercase())
-            {
-                out.push(Problem {
-                    range: link.dest_range.clone(),
-                    severity: Severity::Warning,
-                    message: format!("No heading with the anchor `#{fragment}` in `{path}`"),
-                    code: "markdown-missing-anchor",
-                });
-            }
+            Some(true) => {}
+        }
+        if let Some(fragment) = fragment
+            && is_markdown_path(&target)
+            && checks.has_anchor(&target, &fragment) == Some(false)
+        {
+            let message = format!("No heading with the anchor `#{fragment}` in `{path}`");
+            wrong(&link.dest_range, message, "markdown-missing-anchor");
         }
     }
     out
@@ -989,6 +1064,29 @@ mod tests {
         );
         assert_eq!(base.resolve("/src/x"), Some(PathBuf::from("/w/src/x")));
         assert_eq!(base.resolve("../../etc/passwd"), None);
+    }
+
+    #[test]
+    fn html_sets_anchors_and_a_check_remembers_files() {
+        let text = "<a id=\"Here\"></a>\n\nA <span class='x' name='there'>b</span> [c](#here) \
+                    [d](#THERE) [e](#gone) <p data-id=\"no\">\n";
+        let (_, m) = md(text);
+        assert_eq!(m.anchors, ["Here", "there"]);
+        let mut checks = LinkChecks::new(1, 1);
+        let found = broken_links(&m, None, &mut checks);
+        assert_eq!(found.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [2]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let base = LinkBase {
+            dir: dir.path().to_path_buf(),
+            root: dir.path().to_path_buf(),
+        };
+        // Not saved yet, and still an answer.
+        checks.know(dir.path().join("a.md"), m);
+        let (_, links) = md("[a](a.md#here) [b](a.md#gone) [c](b.md)\n");
+        let found = broken_links(&links, Some(&base), &mut checks);
+        assert_eq!(found.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1]);
+        assert_eq!(checks.skipped, 1, "a second file is over the limit");
     }
 
     #[test]

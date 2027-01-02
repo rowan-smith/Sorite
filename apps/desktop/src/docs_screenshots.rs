@@ -1912,8 +1912,23 @@ fn git(root: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
+/// [`git`] on a day that the scene says.
+fn git_at(root: &Path, date: &str, args: &[&str]) {
+    let out = git_command(root, args)
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
 fn git_output(root: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
+    git_command(root, args).output().expect("git on PATH")
+}
+
+fn git_command(root: &Path, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
         .current_dir(root)
         .args([
             "-c",
@@ -1929,9 +1944,8 @@ fn git_output(root: &Path, args: &[&str]) -> std::process::Output {
         ])
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", root)
-        .output()
-        .expect("git on PATH")
+        .env("HOME", root);
+    command
 }
 
 /// One language's editor: the shop example's prices file with its
@@ -5961,6 +5975,115 @@ fn code_health(theme: &str) {
     shoot(&mut h, "guides/code-health/copies", theme);
 }
 
+const CHECKS_PRICES: &str = r#""""What a tea costs."""
+
+
+def price(tea, grams):
+    """The price of a bag in euros.
+
+    Args:
+        tea: the tea that is bought
+        grams: how much of it
+        currency: the currency of the guest
+    """
+    return round(tea.price * grams / 100, 2)
+
+
+def rebate(guest):
+    """What a guest gets off a basket, as a part of its price."""
+    return 0.1 if guest.member else 0
+
+
+class Basket:
+    """What a guest takes home."""
+
+    def __init__(self):
+        self.items = []
+
+    def add(self, tea, grams):
+        self.items.append((tea, grams))
+
+    def total(self, guest):
+        """What the basket costs, with the rebate of the guest."""
+        cost = sum(price(tea, grams) for tea, grams in self.items)
+        return cost * (1 - rebate(guest))
+"#;
+
+const CHECKS_README: &str = "# Tea shop
+
+Prices are made in [prices.py](shop/prices.py). See [how to order](docs/order.md) and
+[the opening hours](#opening-hours).
+
+![The shop](docs/shop.png)
+
+## Open
+
+From nine to six.
+";
+
+/// Sorite Documentation (P4E-008): a tea shop whose documentation is older
+/// than its code.
+fn documentation_checks(theme: &str) {
+    use ide_core::documentation_checks::{CHECK, Doing, EXTENSION, NEW_RECORD};
+    let record = |title: &str, state: &str| {
+        format!(
+            "# {title}\n\n- Status: {state}\n- Date: 2026-11-02\n\n## Context\n\n## Decision\n\n## Consequences\n"
+        )
+    };
+    let ws = themed(theme)
+        .file("README.md", CHECKS_README)
+        .file("shop/prices.py", CHECKS_PRICES)
+        .file("shop/teas.py", "\"\"\"The teas.\"\"\"\n\n\ndef rare(tea):\n    return tea.harvest < 100\n")
+        .file("docs/adr/0001-prices-in-euros.md", &record("0001: Keep prices in euros", "Accepted"))
+        .file("docs/adr/0002-rebates.md", &record("0002: Give members a rebate", "Accepted"))
+        .file("docs/adr/0003-send-by-post.md", &record("0003: Send tea by post", "Proposed"))
+        .file("docs/adr/README.md", "# Decisions\n\n| Record | Decision | State |\n|---|---|---|\n| [0001](0001-prices-in-euros.md) | Keep prices in euros | Accepted |\n| [0002](0002-rebates.md) | Give members a rebate | Accepted |\n| [0003](0003-send-by-post.md) | Send tea by post | Proposed |\n");
+    let commit = |day: u32, message: &str| {
+        let date = format!("2026-12-{day:02}T10:00:00Z");
+        git_at(&ws.root, &date, &["add", "."]);
+        git_at(&ws.root, &date, &["commit", "-q", "-m", message]);
+    };
+    git(&ws.root, &["init", "-q"]);
+    commit(1, "feat: open the shop");
+    git(&ws.root, &["tag", "v1.0"]);
+    let text = CHECKS_PRICES
+        .replace("def rebate(guest)", "def rebate(guest, day)")
+        .replace("rebate(guest))", "rebate(guest, day))")
+        .replace("def total(self, guest)", "def total(self, guest, day)");
+    std::fs::write(ws.path("shop/prices.py"), &text).unwrap();
+    commit(9, "feat(prices)!: rebates depend on the day");
+    let text = text.replace("else 0\n", "else 0.0\n");
+    std::fs::write(ws.path("shop/prices.py"), &text).unwrap();
+    commit(12, "fix(prices): a rebate is always a fraction");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    open_file(&mut h, &ws.path("shop/prices.py"));
+    command(&mut h, CHECK);
+    wait_long(&mut h, "the check", |app| {
+        app.ide.documentation_check().is_some()
+            && app.ide.checking_documentation() == Doing::Nothing
+    });
+    settle(&mut h);
+    h.get_by_label_contains("Signature changed: 2 functions")
+        .click();
+    settle(&mut h);
+    h.get_by_label_contains("rebate in shop/prices.py").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/documentation-checks/signatures", theme);
+
+    h.get_by_label_contains("Broken links: 3").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/documentation-checks/links", theme);
+
+    command(&mut h, NEW_RECORD);
+    settle(&mut h);
+    h.get_by_label("Title").focus();
+    settle(&mut h);
+    h.get_by_label("Title").type_text("Send tea by bicycle");
+    settle(&mut h);
+    shoot(&mut h, "guides/documentation-checks/record", theme);
+}
+
 const CRASH_MAIN: &str = r#"//! A tea shop whose stock is counted on another thread.
 
 mod stock;
@@ -8071,6 +8194,11 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/build-reports/compare", build_report_compare, BOTH),
     ("guides/build-reports/failed", build_report_failed, BOTH),
     ("guides/code-health/files", code_health, BOTH),
+    (
+        "guides/documentation-checks/signatures",
+        documentation_checks,
+        BOTH,
+    ),
     ("guides/crash-lab/stack", crash_stack, BOTH),
     ("guides/crash-lab/panic", crash_panic, BOTH),
     ("guides/crash-lab/rebuilt", crash_rebuilt, BOTH),

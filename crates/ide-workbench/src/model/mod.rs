@@ -43,6 +43,7 @@ pub mod declarative;
 pub mod dependencies_view;
 pub mod dialogs;
 pub mod diff;
+pub mod documentation_checks;
 pub mod documentation_view;
 pub mod events;
 pub mod explorer;

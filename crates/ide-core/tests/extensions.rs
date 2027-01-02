@@ -328,6 +328,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.smart-paste",
             "sorite.snapshot-testing",
             "sorite.solarized",
+            "sorite.documentation",
             "sorite.test-lab",
             "sorite.unicode-inspector"
         ]

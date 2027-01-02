@@ -19,11 +19,18 @@ enum Act {
     Measure,
     Cancel,
     Go(Go),
-    Toggle(Line),
-    Open(PathBuf, u32),
+    Row(Pressed),
 }
 
-fn status(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
+/// What a person did with a line of a list.
+pub(super) enum Pressed {
+    Toggle(Line),
+    Open(PathBuf, u32),
+    /// One that leads to no file and holds nothing.
+    Other(Line),
+}
+
+pub(super) fn status(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
     let r = ui.add(egui::Label::new(egui::RichText::new(text).color(colour)).wrap());
     r.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
 }
@@ -85,8 +92,11 @@ impl SoriteApp {
                 let ctx = ui.ctx().clone();
                 self.run_command(ids::FIND_UNUSED_DECLARATIONS, &ctx);
             }
-            Some(Act::Toggle(line)) => self.code_health.toggle(&line),
-            Some(Act::Open(path, line)) => self.open_at(&path, Some(line as usize)),
+            Some(Act::Row(Pressed::Toggle(line))) => self.code_health.toggle(&line),
+            Some(Act::Row(Pressed::Open(path, line))) => {
+                self.open_at(&path, Some(line as usize));
+            }
+            Some(Act::Row(Pressed::Other(_))) => {}
         }
     }
 
@@ -121,7 +131,11 @@ impl SoriteApp {
             return act;
         };
         model.view(ide);
-        act = tiles(ui, &model.figures(ide, health), model.list).or(act);
+        let figures = model.figures(ide, health);
+        let list = Go::List(model.list);
+        if let Some(n) = tiles(ui, &figures, |f| f.go == list) {
+            act = Some(Act::Go(figures[n].go));
+        }
         status(ui, c.muted, &model::summary(health));
         for note in model::notes(health) {
             status(ui, c.warning, &note);
@@ -138,12 +152,19 @@ impl SoriteApp {
             status(ui, c.muted, text);
             return act;
         }
-        rows(ui, model.lines()).or(act)
+        rows(ui, "code-health-rows", model.lines())
+            .map(Act::Row)
+            .or(act)
     }
 }
 
-/// The figures, two beside each other and equally high.
-fn tiles(ui: &mut egui::Ui, all: &[Figure], list: List) -> Option<Act> {
+/// The figures, two beside each other and equally high. Returns the one
+/// that was pressed.
+pub(super) fn tiles<G>(
+    ui: &mut egui::Ui,
+    all: &[Figure<G>],
+    chosen: impl Fn(&Figure<G>) -> bool,
+) -> Option<usize> {
     let c = style::colors(ui.ctx());
     let space = style::tokens(ui.ctx()).spacing.s;
     let wide = (ui.available_width() - space) / 2.0;
@@ -151,7 +172,7 @@ fn tiles(ui: &mut egui::Ui, all: &[Figure], list: List) -> Option<Act> {
     let strong = egui::TextStyle::Heading.resolve(ui.style());
     let pad = ui.spacing().button_padding;
     let mut act = None;
-    for pair in all.chunks(2) {
+    for (row_of, pair) in all.chunks(2).enumerate() {
         let texts: Vec<_> = (pair.iter())
             .map(|f| {
                 let mut text = egui::text::LayoutJob::default();
@@ -175,8 +196,8 @@ fn tiles(ui: &mut egui::Ui, all: &[Figure], list: List) -> Option<Act> {
         let left = egui::Layout::left_to_right(egui::Align::Min);
         ui.allocate_ui_with_layout(row, left, |ui| {
             ui.spacing_mut().item_spacing.x = space;
-            for (f, text) in pair.iter().zip(texts) {
-                let chosen = f.go == Go::List(list);
+            for (n, (f, text)) in pair.iter().zip(texts).enumerate() {
+                let chosen = chosen(f);
                 let button = egui::Button::selectable(chosen, text)
                     .frame_when_inactive(true)
                     .min_size(size);
@@ -186,7 +207,7 @@ fn tiles(ui: &mut egui::Ui, all: &[Figure], list: List) -> Option<Act> {
                 let r = r.inner;
                 r.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, &said));
                 if r.on_hover_text(&said).clicked() {
-                    act = Some(Act::Go(f.go));
+                    act = Some(row_of * 2 + n);
                 }
             }
         });
@@ -195,14 +216,15 @@ fn tiles(ui: &mut egui::Ui, all: &[Figure], list: List) -> Option<Act> {
     act
 }
 
-fn rows(ui: &mut egui::Ui, all: &[Line]) -> Option<Act> {
+/// The lines of a list, of which `name` is the only one.
+pub(super) fn rows(ui: &mut egui::Ui, name: &str, all: &[Line]) -> Option<Pressed> {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let row_h = components::row_height(ui);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut act = None;
     egui::ScrollArea::vertical()
-        .id_salt("code-health-rows")
+        .id_salt(name)
         .auto_shrink(false)
         .show_rows(ui, row_h, all.len(), |ui, range| {
             for i in range {
@@ -211,7 +233,7 @@ fn rows(ui: &mut egui::Ui, all: &[Line]) -> Option<Act> {
                 };
                 let r = components::tree_row(
                     ui,
-                    ui.scope_id().with(("code-health", &l.key)),
+                    ui.scope_id().with((name, &l.key)),
                     row_h,
                     &l.said(),
                     l.level,
@@ -240,9 +262,9 @@ fn rows(ui: &mut egui::Ui, all: &[Line]) -> Option<Act> {
                 );
                 if response.clicked() || r.key == Some(TreeKey::Enter) || turn {
                     act = match (&l.go, l.expanded) {
-                        (Some((path, line)), _) => Some(Act::Open(path.clone(), *line)),
-                        (None, Some(_)) => Some(Act::Toggle(l.clone())),
-                        _ => act.take(),
+                        (Some((path, line)), _) => Some(Pressed::Open(path.clone(), *line)),
+                        (None, Some(_)) => Some(Pressed::Toggle(l.clone())),
+                        _ => Some(Pressed::Other(l.clone())),
                     };
                 }
             }

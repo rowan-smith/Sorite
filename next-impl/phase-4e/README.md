@@ -91,7 +91,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 005: Sorite Security, `sorite.security` (`005-security.md`; depends: P4E-001; Phase 3 029 audits (ADR 0086); P4-016)
 - 006: Sorite Dev Environments, `sorite.environments` (`006-dev-environments.md`; depends: P4E-001; run configurations (ADR 0063); DS queue for container services; P4E-003 for the shared environment model)
 - 007: Sorite Data Tools, `sorite.data-tools` (`007-data-tools.md`; depends: P4E-001)
-- 008: Sorite Documentation, `sorite.documentation` (`008-documentation.md`; depends: P4E-001; P4-016, P4-032; P4E-003 for OpenAPI)
 - 009: Sorite Regex playground, extends `sorite.regex` (`009-regex-playground.md`; depends: P4E-001; P4-023 Rust matching) **First part done; the engines of other languages wait for ADR 0121.**
 - 010: Sorite Migrations, `sorite.migrations` (`010-migrations.md`; depends: P4E-001; P4-013, P4-014, P4-019, P4-030; ADR 0086)
 - 011: Sorite Observability, `sorite.observability` (`011-observability.md`; depends: P4E-001; DS-009 for container logs; P4E-003 for request correlation)

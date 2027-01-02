@@ -2792,6 +2792,10 @@ Session 83, about how a program that is looked at is found and shown. 4 calls, n
 - Programs for Windows and macOS were read on Linux. The window was not looked at by eye there, and no screen reader was used.
 - The frozen WebView shows none of the window.
 
+### CI {#p4e-056-ci}
+
+The push run [53287071946](https://github.com/rowan-smith/Sorite/actions/runs/53287071946) on `41c1e9cb` passed on all three systems.
+
 ## P4E-055: Crash Lab {#p4e-055}
 
 2027-01-02. New bundled extension `sorite.crash-lab`, off until switched on. It is a reader. Nothing external is started, so the review that the package asks for before external tools is not needed for this part, and stays open for them.
@@ -2876,6 +2880,10 @@ Session 84, on whether something already finds the source of a stack, or reads p
 - The window was not looked at by eye on Windows or macOS, and no screen reader was used.
 - The frozen WebView shows none of the window.
 
+### CI {#p4e-055-ci}
+
+The push run [53291709406](https://github.com/rowan-smith/Sorite/actions/runs/53291709406) on `bfda1c0c` passed on all three systems. It does not run the tests that had failed [in the extended run before](#p4e-057-ci).
+
 ## P4E-004: Code Health {#p4e-004}
 
 2027-01-02. New bundled extension `sorite.code-health`, off until switched on.
@@ -2920,6 +2928,8 @@ The C library kept that memory after the extension was switched off. How much th
 
 - **Copies within code that repeats itself overlapped.** One line written thirty times was a copy of itself moved by one line. Overlapping places are now one.
 - **Version control was asleep.** It starts when something needs it, so the first measure found no history. Measuring now wakes it and waits until it knows the repositories.
+- **The list of contracts still named version control 1.4**, although this package made it 1.5. The full check found it.
+- **A question "from the beginning" was sometimes answered with nothing.** Git reads `@0` as now and not as 1970. The product never asks that, but the contract allows it, and the test passed or failed by the second in which it ran. Such a question now sets no limit, and the test expects the first revision too.
 
 ### Sorite's own CLI {#p4e-004-cli}
 
@@ -2947,3 +2957,63 @@ It helped: it showed that unused declarations are already a command whose result
 - The list was not judged by people who know the projects. On Sorite itself 539 of 1,417 files had a reason, which is many; the order matters more than the length.
 - The window was not looked at by eye on Windows or macOS, and no screen reader was used.
 - The frozen WebView shows none of the window.
+
+## P4E-008: Sorite Documentation {#p4e-008}
+
+2027-01-02. New bundled extension `sorite.documentation`, off until switched on. Built in part.
+
+### In short {#p4e-008-summary}
+
+- **It compares documentation with what it is about**, when asked: links, comments, parameters and signatures. [Guide](../guides/documentation-checks.md).
+- **The example of the owner is there**: a method whose signature changed while its documentation did not is listed with both signatures and both revisions. It is shown as a fact. That the documentation is wrong is never claimed.
+- **Decision records** are listed with their states. A new one is written like the last ones, with its line in the list and the state of the one that it supersedes, as one change that Undo takes back.
+- **A changelog** is made for any release, by what its tag reaches. It is a new text and is never committed.
+- **Nothing was duplicated.** The preview and the documentation viewer stay as they are. Links are checked by the function that checks an open Markdown file, history comes through the version control contract, and declarations from the shared reader.
+
+### What was asked and what shows it {#p4e-008-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Every broken link, and none that is right | `documentation_checks.rs` in the core; Sorite's own source below |
+| Missing documentation and wrong parameters, for each language | `doc_comments.rs` in `ide-languages`: Rust, TypeScript, C#, Java, and Python in three styles |
+| A changed signature with the revisions; not for new words or a new layout; also before it is committed | the same suite of the core, on a made history |
+| Decision records: number, state, next one, supersede, list | `records.rs`, and the core suite for the change |
+| Changelog | `changelog.rs`, with a branch that is older than the tag and was merged after it; the text in the workbench |
+| Coverage by folder, without a score | `documentation_checks.rs` in the workbench |
+| Off means gone; nothing by itself; cancel | the core suite, and the window test |
+
+### Sorite's own source {#p4e-008-own}
+
+Linux virtual machine with four cores, unoptimised build, while a full check was running on it:
+
+| | |
+|---|---|
+| Files | 505 pages with 5,340 links and 1,112 files of code, in 10.8 s |
+| Broken links | 1, in a file made for a test. 171 links begin with `/` and lead to the website |
+| Documented | 11,482 of 15,721 declarations that others can use |
+| History | 500 files in about 90 s, two at a time. 524 more had changed and were named as not compared |
+| Signature changed after the documentation | 103 functions. The 25 that were looked at are right |
+| Longest time that it held up the owner thread | 13 ms, on that busy machine |
+
+One file takes Git 0.13 to 0.36 s. One after another, 183 files took 84 s, so up to four are compared at a time, on half of the processors at most. Memory and an optimised build were not measured.
+
+### Sorite's own CLI {#p4e-008-cli}
+
+Session 86, on what there is to read documentation with. Its program was older than the change. 8 calls, none refused, 2.9 s, 4 KiB, no language server. Seven searches took 401 ms at the median and 616 ms at most, one outline 63 ms. Ready after 1.2 s with 3,958 files.
+
+It helped: it showed that the Markdown reader already finds broken links and missing anchors in an open file, and that nothing read documentation comments.
+
+### Left {#p4e-008-left}
+
+- **AsciiDoc.** It needs a renderer, which is a new dependency or an installed tool.
+- **Previews of OpenAPI documentation**, with [P4E-017](#p4e-017).
+- From a name in the documentation to the symbol, and from a symbol to the pages that name it.
+- Findings as problems in the editor. They are in the window only, apart from the links of an open Markdown file.
+- Trying links to the web, when asked and with consent.
+- Comparing with the history for systems other than Git.
+
+### Questions for the owner {#p4e-008-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
+2. Is the Markdown preview to become part of it? Recommended: no. It is on for everybody and works without this.
+3. How is AsciiDoc to be drawn? Recommended: decide it when somebody needs it.

@@ -131,6 +131,9 @@ pub(crate) enum Job {
     Crash(Box<crate::crash_lab::Work>),
     /// Which files deserve attention (P4E-004).
     CodeHealth(Box<crate::code_health::Work>),
+    /// Links, documentation comments and records, and then their history
+    /// (P4E-008).
+    Documentation(Box<crate::documentation_checks::Work>),
     Snapshots(Box<crate::snapshots::Work>),
     BuildReport(Box<crate::build_reports::Work>),
     GeneratedCode(Box<crate::generated_code::Work>),
@@ -244,6 +247,7 @@ pub(crate) enum Outcome {
     Layout(Box<crate::memory_layout::Done>),
     Crash(Box<crate::crash_lab::Done>),
     CodeHealth(Box<crate::code_health::Done>),
+    Documentation(Box<crate::documentation_checks::Done>),
     Snapshots(Box<crate::snapshots::Done>),
     BuildReport(Box<crate::build_reports::Done>),
     GeneratedCode(Box<crate::generated_code::Done>),
@@ -594,6 +598,7 @@ fn run(job: Job) -> Outcome {
         Job::Layout(work) => Outcome::Layout(Box::new(work.run())),
         Job::Crash(work) => Outcome::Crash(Box::new(work.run())),
         Job::CodeHealth(work) => Outcome::CodeHealth(Box::new(work.run())),
+        Job::Documentation(work) => Outcome::Documentation(Box::new(work.run())),
         Job::BuildReport(work) => Outcome::BuildReport(Box::new(work.run())),
         Job::GeneratedCode(work) => Outcome::GeneratedCode(Box::new(work.run())),
         Job::Snapshots(work) => Outcome::Snapshots(Box::new(work.run())),
