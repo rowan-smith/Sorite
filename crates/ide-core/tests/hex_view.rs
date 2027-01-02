@@ -7,9 +7,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::hex_view::tools::find::Pattern;
-use ide_core::hex_view::{
-    BytesId, Doing, EXTENSION, LOOK, MAX_OPEN, OPEN, OPEN_ACTIVE, PAGE, PAGES,
-};
+use ide_core::hex_view::{BytesId, Doing, EXTENSION, LOOK, MAX_OPEN, OPEN, OPEN_ACTIVE, PAGE};
 use ide_core::{Ide, IdeOptions};
 
 struct Fixture {
@@ -114,6 +112,9 @@ fn nul_bytes_and_bad_text_are_shown_as_they_are() {
 #[test]
 fn a_file_larger_than_four_gigabytes_takes_little_memory() {
     use std::os::unix::fs::FileExt;
+
+    use ide_core::hex_view::PAGES;
+
     let mut f = open(true);
     let path = f.root.join("disk.img");
     let file = fs::File::create(&path).unwrap();
