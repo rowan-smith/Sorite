@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-013. **Phase:** Phase 4E — First-party extensions. **Priority:** P2. **Owner idea:** "Sorite Diagrams", supplied by the owner on 2026-12-19 03:34 UTC in the thread "Plan first-party extensions phase". Everything marked *Proposed* is the planner's.
 
+**State (2027-01-02):** waits for the owner. Every way to draw needs a new library or starts a program: [ADR 0126](../../docs/docs/adr/0126-diagram-renderers.md). Nothing is built.
+
 ## Objective
 
 Manually authored diagrams as text, with live preview and export, kept separate from the automatically generated graphs of Sorite Architecture (P4E-002).
