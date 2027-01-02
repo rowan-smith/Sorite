@@ -125,6 +125,9 @@ pub(crate) struct WatchState {
     /// Folders newly watched: a change between their listing and the
     /// subscription had no event, so they are read once more.
     relist: BTreeSet<PathBuf>,
+    /// When the last search for projects began, in the time that files get.
+    /// Their folders are watched only once it has found them.
+    pub(super) discovery_began: Option<SystemTime>,
     rescan: bool,
     deadline: Option<Instant>,
     /// The first event of the batch that waits.
@@ -170,6 +173,7 @@ impl WatchState {
             pending: BTreeSet::new(),
             rechecked: BTreeSet::new(),
             relist: BTreeSet::new(),
+            discovery_began: None,
             rescan: false,
             deadline: None,
             first_event: None,
@@ -439,6 +443,7 @@ impl Ide {
         }
         if let super::ProjectsState::Ready(report) = &self.projects {
             report.projects.len().hash(&mut h);
+            report.manifest_folders.hash(&mut h);
         }
         self.exclusions.version().hash(&mut h);
         self.vcs_watch_folders().hash(&mut h);
@@ -466,6 +471,7 @@ impl Ide {
         // (a change between their listing and the watch had no event).
         let relist = std::mem::take(&mut self.watch.relist);
         self.guidance_watched(&relist);
+        self.manifests_before_watch(&relist);
         let mut reread: Vec<(RootId, crate::workspace::NodeId)> = Vec::new();
         for dir in &relist {
             for root in &self.roots {
@@ -478,6 +484,35 @@ impl Ide {
         }
         for (root, node) in reread {
             self.refresh_folder(root, node);
+        }
+    }
+
+    /// Manifests and Sorite's own files in newly watched folders that
+    /// changed while the projects were searched for: no event told of it,
+    /// and the search may have read what was there before.
+    fn manifests_before_watch(&mut self, dirs: &BTreeSet<PathBuf>) {
+        let super::ProjectsState::Ready(report) = &self.projects else {
+            return;
+        };
+        let Some(began) = self.watch.discovery_began else {
+            return;
+        };
+        let roots: HashSet<&Path> = (report.projects.iter().map(|p| p.root.as_path()))
+            .chain(report.manifest_folders.iter().map(PathBuf::as_path))
+            .collect();
+        let markers = self.manifest_markers();
+        let mut changed = Vec::new();
+        for dir in dirs {
+            if roots.contains(dir.as_path()) {
+                changed.extend(manifests_in(dir, &markers));
+            } else if dir.file_name().is_some_and(|n| n == ".sorite") {
+                changed.extend(own_files(dir));
+            }
+        }
+        changed.retain(|f| crate::exclusions::stamp(f).is_some_and(|(at, _)| at > began));
+        if !changed.is_empty() {
+            self.watch.pending.extend(changed);
+            self.watch.deadline = Some(Instant::now());
         }
     }
 
@@ -537,6 +572,12 @@ impl Ide {
                 }
             }
         }
+        // The packages of a workspace have manifests in folders that nobody
+        // may have opened, and a terminal edits them.
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            let folders = report.manifest_folders.iter().filter(|d| inside_roots(d));
+            wanted.extend(folders.map(|d| (d.clone(), true)));
+        }
         // The folders of files that evaluated project models read (P4-008):
         // their change makes the result stale (bounded by
         // MAX_WATCHED_INPUTS).
@@ -592,6 +633,7 @@ impl Ide {
     fn poll_folders(&mut self) {
         self.watch.status.polls += 1;
         let dirs: Vec<PathBuf> = self.watch.polled.keys().cloned().collect();
+        let mut new = BTreeSet::new();
         // The open documents of each polled folder.
         let mut docs: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
         for doc in self.documents.values() {
@@ -606,7 +648,11 @@ impl Ide {
         // so their manifests are stamped too (P4-010 metadata detection).
         let markers = self.manifest_markers();
         let model = self.project_model();
-        let project_roots: HashSet<&Path> = model.projects.iter().map(|p| p.root()).collect();
+        let mut project_roots: HashSet<PathBuf> =
+            (model.projects.iter().map(|p| p.root().to_path_buf())).collect();
+        if let super::ProjectsState::Ready(report) = &self.projects {
+            project_roots.extend(report.manifest_folders.iter().cloned());
+        }
         // Evaluated inputs edited in place change no folder time either.
         let (_, evaluated) = self.project_model_watched_inputs();
         for dir in dirs {
@@ -631,17 +677,8 @@ impl Ide {
             // Sorite's own folder files (run configurations, inspection
             // profiles, toolchain overrides) are edited in place too; at
             // most 32 stamps.
-            if dir.file_name().is_some_and(|n| n == ".sorite")
-                && let Ok(entries) = std::fs::read_dir(&dir)
-            {
-                let mut files: Vec<PathBuf> = entries
-                    .flatten()
-                    .take(32)
-                    .map(|e| e.path())
-                    .filter(|p| p.is_file())
-                    .collect();
-                files.sort();
-                for file in files {
+            if dir.file_name().is_some_and(|n| n == ".sorite") {
+                for file in own_files(&dir) {
                     if !manifests.contains(&file) {
                         manifests.push(file);
                     }
@@ -660,6 +697,9 @@ impl Ide {
                 set.finish(),
             );
             let previous = self.watch.polled.insert(dir.clone(), Some(stamp));
+            if previous.flatten().is_none() {
+                new.insert(dir.clone());
+            }
             // A folder just moved to polling may have changed between its
             // last listing (or native event) and this baseline: read it
             // once more.
@@ -682,6 +722,9 @@ impl Ide {
                 }
                 self.watch.deadline = Some(Instant::now());
             }
+        }
+        if !new.is_empty() {
+            self.manifests_before_watch(&new);
         }
     }
 
@@ -867,6 +910,33 @@ fn manifests_in(dir: &Path, markers: &[RootMarker]) -> Vec<PathBuf> {
         .collect();
     found.sort();
     found
+}
+
+/// The files of a `.sorite` folder, at most 32.
+fn own_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = (entries.flatten().take(32))
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+/// Now, as the file system would write it. Linux gives files the time of
+/// its last tick, which is up to 10 ms behind the clock.
+pub(super) fn file_time() -> SystemTime {
+    #[cfg(target_os = "linux")]
+    {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::RealtimeCoarse);
+        let seconds = u64::try_from(now.tv_sec).unwrap_or(0);
+        let nanos = u32::try_from(now.tv_nsec).unwrap_or(0);
+        SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos)
+    }
+    #[cfg(not(target_os = "linux"))]
+    SystemTime::now()
 }
 
 /// Files whose change can change discovered projects and tasks.

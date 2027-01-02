@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ide_core::architecture::{RULES_FILE, SOURCE, UnitKind};
 use ide_core::config::ConfigPaths;
 use ide_core::watch::WatchLimits;
-use ide_core::{Ide, IdeOptions};
+use ide_core::{Ide, IdeOptions, ProjectsState};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -77,6 +77,8 @@ impl Fixture {
         loop {
             self.ide.poll(Instant::now());
             self.ide.wait_for_background(Duration::from_millis(5));
+            // A changed manifest waits until somebody asks, as the window does.
+            let _ = self.ide.request_projects();
             if done(&self.ide) {
                 return;
             }
@@ -218,6 +220,12 @@ fn members_form_the_graph_and_a_forbidden_reference_is_reported_until_allowed() 
 #[test]
 fn a_cycle_is_reported_when_the_rules_allow_none() {
     let mut f = fixture();
+    // The edit is one to a project that is known, not one in the middle of
+    // the first search.
+    f.settle("the projects", |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+            && !ide.boundary_report().violations.is_empty()
+    });
     // A Cargo workspace can have one through development dependencies.
     let manifest = "[package]\nname = \"dbstore\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dev-dependencies]\ncore = { path = \"../core\" }\n";
     write(&f.root, "dbstore/Cargo.toml", manifest);
@@ -226,10 +234,6 @@ fn a_cycle_is_reported_when_the_rules_allow_none() {
         RULES_FILE,
         &format!("cycles = \"warning\"\n{RULES}"),
     );
-    // The first search may have read the manifest before this edit, and
-    // another request while it runs asks for nothing: search again.
-    f.ide.drop_project_discovery_for_test();
-    f.ide.request_projects().unwrap();
     f.settle("the cycle", |ide| {
         let report = ide.boundary_report();
         report.violations.iter().any(|v| v.code() == "cycle")

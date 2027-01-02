@@ -1492,7 +1492,9 @@ impl Ide {
             task_providers: self.task_providers(),
             cancel: cancel.clone(),
         };
+        let began = watch::file_time();
         let id = self.background.submit(job)?;
+        self.watch.discovery_began = Some(began);
         self.jobs.insert(
             id,
             PendingJob::Discover {

@@ -172,6 +172,7 @@ pub(crate) fn discover_roots(
         tasks: Vec::new(),
         failures: Vec::new(),
         truncated: false,
+        manifest_folders: Vec::new(),
     };
     for (index, (root, prefix)) in roots.iter().enumerate() {
         let snapshot = ide_languages::provider::WorkspaceSnapshot::scan(root, limits, cancel)?;
@@ -192,6 +193,10 @@ pub(crate) fn discover_roots(
         merged.tasks.extend(report.tasks);
         merged.failures.extend(report.failures);
         merged.truncated |= report.truncated;
+        let room = ide_languages::provider::MAX_MANIFEST_FOLDERS
+            .saturating_sub(merged.manifest_folders.len());
+        let folders = report.manifest_folders.into_iter().take(room);
+        merged.manifest_folders.extend(folders);
     }
     Ok(merged)
 }

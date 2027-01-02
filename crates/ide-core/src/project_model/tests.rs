@@ -43,9 +43,7 @@ fn reference(rel: &str) -> ProjectReference {
 fn build(projects: Vec<ProjectDescriptor>) -> ProjectModel {
     let report = DiscoveryReport {
         projects,
-        tasks: Vec::new(),
-        failures: Vec::new(),
-        truncated: false,
+        ..DiscoveryReport::default()
     };
     ProjectModel::build(&report, &[(RootId(1), root())])
 }
@@ -365,9 +363,7 @@ fn measure_model() {
         .collect();
     let report = DiscoveryReport {
         projects,
-        tasks: Vec::new(),
-        failures: Vec::new(),
-        truncated: false,
+        ..DiscoveryReport::default()
     };
     let started = std::time::Instant::now();
     let model = ProjectModel::build(&report, &[(RootId(1), root())]);

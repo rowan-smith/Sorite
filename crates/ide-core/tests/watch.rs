@@ -15,7 +15,7 @@ use ide_core::documents::DiskState;
 use ide_core::text::EditCommand;
 use ide_core::watch::WatchLimits;
 use ide_core::workspace::NodeId;
-use ide_core::{Ide, IdeOptions};
+use ide_core::{Ide, IdeOptions, ProjectsState};
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -61,6 +61,17 @@ fn fast() -> WatchLimits {
 }
 
 impl Fixture {
+    /// Settle while asking for the projects, as the window does.
+    fn settle_asking(&mut self, done: impl Fn(&Ide) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(&self.ide) {
+            assert!(Instant::now() < deadline, "the edit was not noticed");
+            self.ide.poll(Instant::now());
+            self.ide.wait_for_background(Duration::from_millis(5));
+            let _ = self.ide.request_projects();
+        }
+    }
+
     fn settle(&mut self, mut done: impl FnMut(&Ide) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -405,4 +416,52 @@ fn measure_a_large_batch_with_many_files_open() {
         "longest turn with {} changed files: {longest:?}",
         paths.len()
     );
+}
+
+/// A manifest that changes after the search for projects read it, and
+/// before its folder is watched, is read again. Nothing else tells of it.
+fn a_manifest_that_changed_before_its_folder_was_watched(limits: WatchLimits) {
+    let mut f = fixture(limits);
+    let member = f.root.join("member/Cargo.toml");
+    fs::create_dir_all(member.parent().unwrap().join("src")).unwrap();
+    fs::write(member.parent().unwrap().join("src/lib.rs"), "").unwrap();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"member\"]\n",
+    )
+    .unwrap();
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    fs::write(&member, package("before")).unwrap();
+    // What the watch of the open folder says of these files is over.
+    let quiet = Instant::now() + Duration::from_millis(300);
+    f.settle(|_| Instant::now() > quiet);
+    assert!(matches!(f.ide.projects(), ProjectsState::NotRequested));
+    f.ide.request_projects().unwrap();
+    // The search ends, and its folders are watched at the next turn.
+    f.ide.wait_for_background(Duration::from_secs(20));
+    let names = |ide: &Ide| match ide.projects() {
+        ProjectsState::Ready(r) => r.projects.iter().map(|p| format!("{p:?}")).collect(),
+        _ => Vec::new(),
+    };
+    assert!(
+        names(&f.ide).iter().any(|n| n.contains("before")),
+        "{:?}",
+        names(&f.ide)
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&member, package("after")).unwrap();
+    f.settle_asking(|ide| names(ide).iter().any(|n| n.contains("after")));
+}
+
+#[test]
+fn a_manifest_edit_before_the_first_event_is_not_lost() {
+    a_manifest_that_changed_before_its_folder_was_watched(fast());
+}
+
+#[test]
+fn a_manifest_edit_before_the_first_look_is_not_lost() {
+    a_manifest_that_changed_before_its_folder_was_watched(WatchLimits {
+        native: false,
+        ..fast()
+    });
 }

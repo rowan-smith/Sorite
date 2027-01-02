@@ -10,6 +10,7 @@ pub mod requirements;
 pub mod toolchains;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::language::LanguageId;
@@ -153,6 +154,7 @@ pub fn discover_all(
 ) -> Result<DiscoveryReport, ProviderError> {
     let mut report = DiscoveryReport {
         truncated: snapshot.truncated,
+        manifest_folders: manifest_folders(providers, snapshot),
         ..DiscoveryReport::default()
     };
     for provider in providers {
@@ -226,6 +228,30 @@ pub struct DiscoveryReport {
     pub failures: Vec<(ProviderId, String)>,
     /// The snapshot hit a limit, so some projects may be missing.
     pub truncated: bool,
+    /// Folders with a manifest of one of the providers, the packages of a
+    /// workspace among them: an edit there can change what was found.
+    /// Sorted, at most [`MAX_MANIFEST_FOLDERS`].
+    pub manifest_folders: Vec<PathBuf>,
+}
+
+/// Folders in [`DiscoveryReport::manifest_folders`].
+pub const MAX_MANIFEST_FOLDERS: usize = 1_024;
+
+/// The folders of `snapshot` that hold a manifest of one of `providers`.
+fn manifest_folders(
+    providers: &[Arc<dyn LanguageProvider>],
+    snapshot: &WorkspaceSnapshot,
+) -> Vec<PathBuf> {
+    let markers: Vec<RootMarker> = (providers.iter())
+        .flat_map(|p| p.manifest_files().iter().copied())
+        .collect();
+    let folders: std::collections::BTreeSet<&str> = (snapshot.files())
+        .filter(|f| markers.iter().any(|m| m.matches(f.file_name())))
+        .map(SnapshotEntry::folder)
+        .collect();
+    (folders.into_iter().take(MAX_MANIFEST_FOLDERS))
+        .map(|f| snapshot.absolute(f))
+        .collect()
 }
 
 /// Most provider tests use the bundled ecosystems, so they run in the
