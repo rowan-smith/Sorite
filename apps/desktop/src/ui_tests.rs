@@ -4891,7 +4891,8 @@ fn a_suggested_extension_is_turned_on_from_the_profiles_page() {
     let mut h = launch(&f);
     h.state_mut().show_view("extensions");
     let _ = h.state_mut().ide.request_projects();
-    wait_for_label_containing(&mut h, "SQL suits this workspace");
+    // The other one is Sorite EF Core.
+    wait_for_label_containing(&mut h, "2 extensions suit this workspace");
     frames(&mut h, 3);
     h.get_by_label("Review suggested extensions").click();
     frames(&mut h, 4);
