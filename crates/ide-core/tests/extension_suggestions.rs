@@ -117,7 +117,10 @@ fn saved(f: &Fixture) -> Settings {
     Settings::load(&f.config.join("settings.toml")).unwrap()
 }
 
-const SQL_OFF: &str = "disabled_extensions = [\"sorite.sql\"]\n";
+/// One extension is off that suits the projects here, so that each test
+/// follows one suggestion. Two at once are in the workbench's tests.
+const SQL_OFF: &str =
+    "disabled_extensions = [\"sorite.sql\"]\nenabled_extensions = [\"sorite.dotnet.efcore\"]\n";
 
 #[test]
 fn a_package_fact_suggests_an_extension_once_and_a_person_turns_it_on() {
