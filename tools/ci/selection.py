@@ -375,6 +375,7 @@ def plan(
         "reason": reason,
         "rust": rust,
         "packages": " ".join(selected),
+        "linux_parts": linux_parts(tier, selected),
         "desktop_smoke": rust and tier in ("main", "deep", "extended") and "sorite-desktop" in selected,
         "other_os": rust and tier in ("deep", "extended"),
         "other_os_tests": rust and tier == "extended",
@@ -400,6 +401,28 @@ def plan(
     return result
 
 
+# The packages that draw, whose test programs take longest to build. A
+# branch push that tests these and the core does so in two jobs: in one, it
+# reached the 45 minutes of the job while its programs were still compiled,
+# so nothing was cached either and the next push was no faster (push
+# 53234695013 and 53250678014).
+WINDOW = frozenset({"ide-editor-view", "ide-workbench", "sorite-desktop", "sorite-workspace-host", "sorite-perf"})
+
+
+def linux_parts(tier: str, selected: list[str]) -> list[dict]:
+    """The legs of the Linux job: their names and which packages they test."""
+    if tier == "fast" and "ide-core" in selected and WINDOW & set(selected):
+        return [{"name": "Linux", "part": "core"}, {"name": "Linux, window", "part": "window"}]
+    return [{"name": "Linux", "part": "all"}]
+
+
+def part_of(part: str, selected: list[str]) -> list[str]:
+    """The packages of `selected` that a leg tests. Each is in one leg."""
+    if part == "all":
+        return selected
+    return [name for name in selected if (name in WINDOW) == (part == "window")]
+
+
 # Job names as they appear in a run (matrix legs expanded). test_selection
 # checks them against .github/workflows/ci.yml.
 OTHER_OS = ("macos-latest", "windows-latest")
@@ -417,7 +440,7 @@ def required_jobs(flags: dict) -> list[str]:
     success where it applied."""
     jobs = ["Unsafe boundary check"]
     if flags["rust"]:
-        jobs.append("Rust (Linux)")
+        jobs += [f"Rust ({leg['name']})" for leg in flags["linux_parts"]]
     if flags["other_os"] or flags["platform_lint"]:
         jobs += ["Rust (macos-latest)", "Rust (windows-latest, checks)"]
     if flags["other_os"]:
@@ -543,6 +566,17 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
     return commands
 
 
+def workspace_commands() -> list[list[str]]:
+    """Every test of the workspace, as Windows and macOS run them, and after
+    them the tests that run on their own. They were only apart on Linux at
+    first: extended 53250731306 ran one beside the others on Windows."""
+    everything = ["cargo", "test", "--workspace", "--locked"]
+    tests = [(binary, test) for binary, tests in ALONE.values() for test in tests]
+    rest = [arg for _, test in tests for arg in ("--skip", test)]
+    return [[*everything, "--no-fail-fast", "--", *rest],
+            *([*everything, "--bin", binary, "--", "--exact", test] for binary, test in tests)]
+
+
 # --- command line ------------------------------------------------------------
 
 
@@ -599,10 +633,19 @@ def main(argv: list[str]) -> int:
     t = sub.add_parser("test")
     t.add_argument("--tier", required=True, choices=TIERS)
     t.add_argument("--packages", required=True)
+    t.add_argument("--part", choices=("all", "core", "window"), default="all")
     t.add_argument("--dry-run", action="store_true")
+    sub.add_parser("test-workspace")
     sub.add_parser("check-tiers")
     args = parser.parse_args(argv)
     try:
+        if args.command == "test-workspace":
+            code = 0
+            for cmd in workspace_commands():
+                print("+ " + " ".join(cmd), flush=True)
+                # All of them, as `--no-fail-fast` says.
+                code = subprocess.run(cmd, cwd=ROOT, check=False).returncode or code
+            return code
         if args.command == "check-tiers":
             load_tiers(load_workspace())
             print("every integration test target is classified")
@@ -618,7 +661,7 @@ def main(argv: list[str]) -> int:
             if args.github_output:
                 write_outputs(result, args.github_output)
             return 0
-        commands = test_commands(args.tier, args.packages.split())
+        commands = test_commands(args.tier, part_of(args.part, args.packages.split()))
         for cmd in commands:
             print("+ " + " ".join(cmd), flush=True)
             if not args.dry_run:

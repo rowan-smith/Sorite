@@ -104,6 +104,7 @@ jobs:
       reason: ${{ steps.plan.outputs.reason }}
       rust: ${{ steps.plan.outputs.rust }}
       packages: ${{ steps.plan.outputs.packages }}
+      linux_parts: ${{ steps.plan.outputs.linux_parts }}
       desktop_smoke: ${{ steps.plan.outputs.desktop_smoke }}
       other_os: ${{ steps.plan.outputs.other_os }}
       other_os_tests: ${{ steps.plan.outputs.other_os_tests }}
@@ -190,9 +191,16 @@ jobs:
         run: python3 tools/ci/release_features.py
 
   rust-linux:
-    name: Rust (Linux)
+    name: Rust (${{ matrix.name }})
     needs: plan
     if: needs.plan.outputs.rust == 'true'
+    # One leg, or also "Linux, window" for a branch push that tests the core
+    # and the window (linux_parts in tools/ci/selection.py). What is not about the tests of
+    # one of them runs in the first.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux_parts) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -218,9 +226,13 @@ jobs:
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part == 'window' && 'window' || '' }}
       - name: Format
+        if: matrix.part != 'window'
         run: cargo fmt --all -- --check
       - name: Clippy (affected packages, all targets)
+        if: matrix.part != 'window'
         run: |
           # Never lint nothing: the plan selected this job for Rust changes.
           [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
@@ -228,7 +240,7 @@ jobs:
           for p in $PACKAGES; do args+=(-p "$p"); done
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
       - name: Language ecosystems build one at a time (ADR 0042)
-        if: contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
+        if: matrix.part != 'window' && contains(format(' {0} ', env.PACKAGES), ' ide-languages ')
         run: |
           for f in "" rust dotnet python java javascript cpp sql regex container-files; do
             echo "features: [$f]"
@@ -236,12 +248,12 @@ jobs:
           done
           cargo test --locked -p ide-languages --no-default-features --lib
       - name: Fonts for the editor view's text tests (Hebrew, CJK, emoji)
-        if: contains(format(' {0} ', env.PACKAGES), ' ide-editor-view ')
+        if: matrix.part != 'core' && contains(format(' {0} ', env.PACKAGES), ' ide-editor-view ')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
-        run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
+        run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES" --part "${{ matrix.part }}"
       # Extended 52971181795 filled the disk in the step after this one, when
       # every test had passed. The test programs were run already.
       - name: Make room for the product build
@@ -253,7 +265,7 @@ jobs:
       - name: Agentic debugging in a product build (ide-core without `testing`)
         # Run on its own: in the workspace run Cargo unifies features.
         # Reports even when the suite above failed.
-        if: ${{ !cancelled() && contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ') }}
+        if: ${{ !cancelled() && matrix.part != 'window' && contains(format(' {0} ', env.PACKAGES), ' ide-agent-product ') }}
         run: python3 tools/ci/agent_product.py
       # Extended 52933477996 filled the disk here, after every test had
       # passed. The test programs were run already.
@@ -375,7 +387,7 @@ jobs:
       # have a passing history; ready PRs build only.
       - name: Test
         if: matrix.part != 'checks' && needs.plan.outputs.other_os_tests == 'true'
-        run: cargo test --workspace --locked --no-fail-fast
+        run: '"$(command -v python3 || command -v python)" tools/ci/selection.py test-workspace'
       - name: Agentic debugging in a product build (Windows on, macOS refused)
         # Run on its own: in the workspace run Cargo unifies features.
         # Reports even when the suite above failed.

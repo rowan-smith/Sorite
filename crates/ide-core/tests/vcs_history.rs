@@ -235,6 +235,17 @@ fn fixture() -> Fixture {
 
 /// With `text` in the synthetic repository's file from the start.
 fn fixture_with(text: &str) -> Fixture {
+    fixture_watched(
+        text,
+        WatchLimits {
+            debounce: Duration::from_millis(20),
+            poll_interval: Duration::from_millis(100),
+            ..WatchLimits::default()
+        },
+    )
+}
+
+fn fixture_watched(text: &str, watch: WatchLimits) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("ws");
@@ -244,11 +255,7 @@ fn fixture_with(text: &str) -> Fixture {
     fs::write(root.join("depot/f.txt"), text).unwrap();
     let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
     options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
-    options.watch = WatchLimits {
-        debounce: Duration::from_millis(20),
-        poll_interval: Duration::from_millis(100),
-        ..WatchLimits::default()
-    };
+    options.watch = watch;
     options.vcs.debounce = Duration::from_millis(20);
     let asked = Arc::new(AtomicUsize::new(0));
     options.vcs_providers = vec![Arc::new(Synthetic(Arc::clone(&asked)))];
@@ -554,10 +561,16 @@ fn git_lens_is_dead_while_off_and_leaves_nothing() {
 
 #[test]
 fn the_carets_line_says_who_changed_it_and_edits_do_not_ask_again() {
-    let mut f = fixture_with("a\nb\nc\n");
+    // Nothing changes on disk here, and nothing is watched: a change there
+    // is a good reason to ask again, and the notices of the files that the
+    // fixture wrote came late on Windows (extended 53250731306).
+    let unwatched = WatchLimits {
+        native: false,
+        max_polled_dirs: 0,
+        ..WatchLimits::default()
+    };
+    let mut f = fixture_watched("a\nb\nc\n", unwatched);
     f.ide.set_extension_enabled(GIT_LENS, true).unwrap();
-    // Not written here: a change on disk is a reason to ask again, and its
-    // notice can come late.
     let doc = f.ide.open_file(&f.root.join("depot/f.txt")).unwrap();
     f.ide.follow_last_change(doc);
     f.settle("the last change", |ide| ide.last_change(doc, 0).is_some());

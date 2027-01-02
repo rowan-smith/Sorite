@@ -210,6 +210,7 @@ What the workflow does about it:
 
 - Runs in progress finish and save their caches; only the newest waiting push run of a branch is kept.
 - **Rust (Linux)**, **Rust (macOS/Windows)** and the **WebView candidate** jobs build tests with `line-tables-only` debug info (file and line in panics and backtraces are kept). The Real toolchains legs, which debug real programs, keep full debug info.
+- A branch push that tests both the core and the window does so in two jobs, **Rust (Linux)** and **Rust (Linux, window)** (`linux_parts` in `tools/ci/selection.py`). In one job the test programs were still being compiled when the 45 minutes ended (January 2027), and a cancelled job saves no cache, so each next push was as slow.
 - The Real toolchains legs and the .NET SDK jobs share one Rust cache, which the `core` leg saves.
 - Dev builds cache the Cargo registry only, and run at checkpoints or on request rather than after every push.
 

@@ -237,7 +237,7 @@ class Required(unittest.TestCase):
         self.assertFalse(p["other_os"])
         self.assertEqual(
             p["required_jobs"],
-            ["Unsafe boundary check", "Rust (Linux)", "Rust (macos-latest)",
+            ["Unsafe boundary check", "Rust (Linux)", "Rust (Linux, window)", "Rust (macos-latest)",
              "Rust (windows-latest, checks)", "WebView candidate (Linux)"],
         )
 
@@ -279,7 +279,8 @@ class Required(unittest.TestCase):
         ]
         every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
                                                      "dependencies", "docs", "web", "preview_host", "extension_host",
-                                                     "kernel_cgroup")})
+                                                     "kernel_cgroup")}
+                                 | {"linux_parts": ci.linux_parts("fast", sorted(WS))})
         for job in every:
             matched = [p for p in patterns if p.match(job)]
             self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")
@@ -453,6 +454,29 @@ class Tiers(unittest.TestCase):
         cmds = ci.test_commands("deep", ["sorite-desktop"], WS)
         self.assertEqual(cmds[0][5:8], ["--bins", "--examples", "--"])
         self.assertFalse(any("--doc" in c for c in cmds))
+
+    def test_a_push_that_tests_core_and_window_does_so_in_two_jobs(self):
+        every = sorted(WS)
+        parts = ci.linux_parts("fast", every)
+        self.assertEqual([p["part"] for p in parts], ["core", "window"])
+        tested = [name for p in parts for name in ci.part_of(p["part"], every)]
+        self.assertEqual(sorted(tested), every, "each package is tested in one of them")
+        self.assertTrue(ci.WINDOW <= set(WS), "a package is called otherwise")
+        for tier, selected in (("extended", every), ("fast", ["ide-core"]), ("fast", ["sorite-desktop"])):
+            self.assertEqual(ci.linux_parts(tier, selected), [{"name": "Linux", "part": "all"}])
+        self.assertEqual(ci.part_of("all", every), every)
+        p = plan("push", ["Cargo.toml"], ref="refs/heads/x")
+        for name in ("Rust (Linux)", "Rust (Linux, window)"):
+            self.assertIn(name, p["required_jobs"])
+
+    def test_other_systems_run_every_test_once(self):
+        rest, *own = ci.workspace_commands()
+        alone = [test for _, tests in ci.ALONE.values() for test in tests]
+        self.assertEqual([a for i, a in enumerate(rest) if rest[i - 1] == "--skip"], alone)
+        self.assertEqual([c[-1] for c in own], alone)
+        text = (ci.ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+        self.assertIn("selection.py test-workspace", text)
+        self.assertNotIn("run: cargo test --workspace", text)
 
     def test_a_real_build_in_a_window_runs_alone_and_is_never_lost(self):
         for name, (binary, tests) in ci.ALONE.items():
