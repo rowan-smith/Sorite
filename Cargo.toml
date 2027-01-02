@@ -45,6 +45,7 @@ members = [
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
+    "extensions/api/openapi",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -100,6 +101,7 @@ default-members = [
     "crates/ide-profiling",
     "crates/ide-http",
     "extensions/editor/rainbow",
+    "extensions/api/openapi",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -144,6 +146,7 @@ ide-data-tools = { path = "extensions/productivity/data-tools" }
 ide-fonts = { path = "extensions/productivity/font-inspector" }
 ide-images = { path = "extensions/productivity/image-inspector" }
 ide-ignore-files = { path = "extensions/version-control/gitignore" }
+ide-openapi = { path = "extensions/api/openapi" }
 ide-scaffolding = { path = "extensions/productivity/scaffolding" }
 ide-services = { path = "crates/ide-services" }
 ide-text = { path = "crates/ide-text" }

@@ -130,7 +130,7 @@ fn golden_queries() {
     assert_eq!(sorted(ids(&r, "@bundled @tag:languages")), LANGUAGES);
     assert_eq!(sorted(ids(&r, "@bundled @category:languages")), LANGUAGES);
     let sorite = ids(&r, "@author:Sorite");
-    assert_eq!(sorite.len(), 40, "{sorite:?}");
+    assert_eq!(sorite.len(), 41, "{sorite:?}");
     assert!(sorite.iter().all(|id| id.starts_with("sorite.")));
     assert_eq!(ids(&r, "@author:\"acme ltd\""), ["acme.midnight"]);
     let themes = ids(&r, "@category:languages @category:themes");
@@ -150,7 +150,7 @@ fn golden_queries() {
             "example.tools"
         ]
     );
-    assert_eq!(ids(&r, "@official").len(), 40);
+    assert_eq!(ids(&r, "@official").len(), 41);
     // Sorite AI and the four model provider kinds (EM-011).
     assert_eq!(
         sorted(ids(&r, "@category:ai")),

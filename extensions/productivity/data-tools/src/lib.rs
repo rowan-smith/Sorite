@@ -13,7 +13,7 @@ pub mod hash;
 pub mod jwt;
 pub mod query;
 pub mod table;
-pub mod value;
+pub use ide_contracts::tree as value;
 
 #[cfg(test)]
 mod tests;

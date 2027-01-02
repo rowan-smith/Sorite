@@ -48,6 +48,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::scratchpads::VIEW,
     // And this one while Bookmarks Plus is on (P4E-036).
     ide_core::bookmarks::VIEW,
+    // And this one while OpenAPI is on (P4E-017).
+    ide_core::api_contracts::VIEW,
     // And this one while Data Tools is on (P4E-007).
     ide_core::data_tools::VIEW,
     // And this one while Regular expressions is on (P4E-009).
@@ -685,6 +687,7 @@ impl SoriteApp {
             ide_core::markers::VIEW => self.markers_view(ui),
             ide_core::scratchpads::VIEW => self.scratchpads_view(ui),
             ide_core::bookmarks::VIEW => self.bookmarks_view(ui),
+            ide_core::api_contracts::VIEW => self.api_view(ui),
             ide_core::data_tools::VIEW => self.data_tools_view(ui),
             ide_core::regex_play::VIEW => self.regex_play_view(ui),
             ide_core::schedules::VIEW => self.cron_studio_view(ui),

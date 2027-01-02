@@ -1,5 +1,6 @@
-//! Structured data as the tools see it: the same for JSON, YAML and TOML.
-//! Every value knows where it stands in its text.
+//! Structured data, the same for JSON, YAML and TOML. Every value knows
+//! where it stands in its text. Extensions that read such files get them
+//! in this form (Data Tools, OpenAPI).
 
 use std::ops::Range;
 
@@ -8,6 +9,8 @@ use std::ops::Range;
 pub struct Node {
     pub value: Value,
     pub range: Range<usize>,
+    /// Where its name stands, when it is a member of an object.
+    pub key: Range<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +39,29 @@ impl Value {
         }
     }
 
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The members of an object, and none of anything else.
+    pub fn members(&self) -> &[(String, Node)] {
+        match self {
+            Self::Map(members) => members,
+            _ => &[],
+        }
+    }
+
+    /// The items of a list, and none of anything else.
+    pub fn items(&self) -> &[Node] {
+        match self {
+            Self::List(items) => items,
+            _ => &[],
+        }
+    }
+
     /// What kind it is, for people.
     pub fn called(&self) -> &'static str {
         match self {
@@ -53,7 +79,11 @@ impl Value {
 impl Node {
     /// A value that stands in no text.
     pub fn new(value: Value) -> Self {
-        Self { value, range: 0..0 }
+        Self {
+            value,
+            range: 0..0,
+            key: 0..0,
+        }
     }
 
     pub fn text(text: impl Into<String>) -> Self {

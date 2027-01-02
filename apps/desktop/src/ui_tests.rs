@@ -1780,6 +1780,85 @@ fn bookmarks_are_named_followed_and_listed() {
     assert!(!h.state().shell_view_shown(core::VIEW));
 }
 
+/// P4E-017: the API Explorer shows an API description, leads to its
+/// places, writes a request without sending it, and compares versions.
+#[test]
+fn the_api_explorer_shows_a_description_and_what_changed() {
+    use ide_core::api_contracts::{Against, EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    let api = "openapi: 3.1.0\ninfo: {title: Shop, version: '2'}\nservers: [{url: http://127.0.0.1:9}]\npaths:\n  /teas:\n    get:\n      summary: Every tea\n      parameters:\n        - {name: kind, in: query, required: true, schema: {type: string}}\n      responses:\n        '200':\n          description: The teas.\n          content:\n            application/json:\n              schema: {$ref: '#/components/schemas/Tea'}\n  /pots:\n    get:\n      summary: Every pot\n      responses: {'200': {description: The pots.}}\ncomponents:\n  schemas:\n    Tea: {type: object, properties: {name: {type: string}}}\n";
+    fs::write(f.root.join("api.yaml"), api).unwrap();
+    fs::write(f.root.join("old.yaml"), api.replace("required: true, ", "")).unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut().open_file(&f.root.join("api.yaml"));
+    wait_until(&mut h, "the file", |app| active_text(app) == api);
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the description", |app| {
+        (app.ide.shown_api()).is_some_and(|s| s.api.is_some() && !s.reading)
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+
+    // An operation, and the place where it stands.
+    h.get_by_label("GET /teas Every tea").click();
+    frames(&mut h, 2);
+    h.get_by_label("Go to Source").click();
+    frames(&mut h, 2);
+    let (line, _) = caret(h.state());
+    assert!(
+        (4..=6).contains(&line),
+        "the operation starts there: {line}"
+    );
+
+    // A new request is text in a tab. Nothing is sent.
+    h.get_by_label("New Request").click();
+    frames(&mut h, 2);
+    let request = active_text(h.state());
+    assert!(request.contains("GET {{baseUrl}}/teas?kind="), "{request}");
+    assert!(h.state().ide.last_http_answer().is_none());
+
+    // The filter, by what a row says.
+    h.state_mut().api.filter = "pot".into();
+    frames(&mut h, 2);
+    assert!(h.query_by_label("GET /teas Every tea").is_none());
+    h.get_by_label("GET /pots Every pot");
+    h.state_mut().api.filter.clear();
+
+    // What changed, with the way to both versions.
+    let old = f.root.join("old.yaml");
+    h.state_mut().ide.compare_api(Against::File(old.clone()));
+    wait_until(&mut h, "the comparison", |app| {
+        let shown = app.ide.shown_api().and_then(|s| s.compared.as_ref());
+        shown.is_some_and(|c| c.answer.is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Breaking: The query parameter `kind` is required now");
+    h.get_by_label("Before").click();
+    wait_until(&mut h, "the older file", |app| {
+        let doc = app.active().and_then(|d| app.ide.document(d));
+        doc.is_some_and(|d| d.path.ends_with("old.yaml"))
+    });
+    h.get_by_label("Back to Description").click();
+    frames(&mut h, 2);
+    h.get_by_label("GET /pots Every pot");
+
+    // Off: the window and what it held go; the file stays as it is.
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.shown_api().is_none());
+    assert_eq!(fs::read_to_string(f.root.join("api.yaml")).unwrap(), api);
+}
+
 /// P4E-007: a tool asks about the active file or a part of it, follows
 /// changes, goes to a value, and puts its text where the other stood.
 #[test]

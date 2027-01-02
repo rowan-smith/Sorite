@@ -1,5 +1,7 @@
 # P4E-017 — Sorite OpenAPI (`sorite.openapi`)
 
+> **State, 2027-01-02:** sections 1 to 5, 8 and 9 and the checks of section 7 are built (ledger `#p4e-017`). The package stops for the owner's acceptance. Left, each behind a decision: code generation (section 6), files of test examples and mock servers (section 7), hover for references, and comparison with the description of a running program.
+
 **Task identifier:** P4E-017. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite OpenAPI — Extension Specification", supplied by the owner on 2026-12-19 03:42 UTC in the thread "Plan first-party extensions phase". The requirements below are the owner's specification, condensed without dropping any item; wording marked *Proposed* is the planner's.
 
 ## Objective

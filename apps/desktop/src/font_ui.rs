@@ -66,10 +66,12 @@ impl Fonts {
         self.stages.len()
     }
 
-    /// Everything that is in sight is drawn.
+    /// Everything that is in sight is drawn: also a font beside another
+    /// one whose file is still being read.
     pub fn settled(&self) -> bool {
         let done = |s: &Stage| !s.painter.busy() && s.pending.is_empty() && !s.asked.is_empty();
-        !self.stages.is_empty() && self.stages.values().all(done)
+        let read = self.looked.keys().all(|k| self.stages.contains_key(k));
+        read && !self.stages.is_empty() && self.stages.values().all(done)
     }
 }
 

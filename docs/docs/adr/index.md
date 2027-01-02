@@ -134,6 +134,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0119](./0119-jemalloc-on-linux.md) | jemalloc for all memory of the Linux programs, freed memory back after a second, settings compiled in, the system allocator as a build option; Windows and macOS unchanged | Accepted, subject to long verification |
 | [0120](./0120-distribution-architecture.md) | How Sorite is distributed: a form and a signature for each system, updates only as a signed notice, crash reports that stay on the computer, origin of files; eleven decisions with costs | Accepted 2027-01-01 as an architecture; purchases, signing and publishing need their own approval |
 | [0121](./0121-regex-engines-of-other-languages.md) | Regular expressions tried by the program's own engine: a fixed helper in Python, Node, Java or .NET, started for one question, ended after two seconds | Proposed 2027-01-01; nothing is built |
+| [0122](./0122-api-contract.md) | One form for what an API offers, for OpenAPI documents and for endpoints found in code: a versioned contract that says what a source does not know; category `api` | Proposed 2027-01-01; built with P4E-017, off by default |
 
 ## Template
 

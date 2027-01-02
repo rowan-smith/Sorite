@@ -139,6 +139,8 @@ pub mod analysis;
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
+#[path = "api_contracts.rs"]
+pub mod api_contracts;
 #[path = "bookmarks.rs"]
 pub mod bookmarks;
 #[path = "clipboard_history.rs"]
@@ -293,6 +295,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/icon-preview/extension.toml"),
     include_str!("../../../extensions/productivity/cron-studio/extension.toml"),
     include_str!("../../../extensions/editor/smart-paste/extension.toml"),
+    include_str!("../../../extensions/api/openapi/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
@@ -658,6 +661,8 @@ enum PendingJob {
     IconPack(String),
     Picture,
     Data,
+    /// A question about an API description (P4E-017).
+    Api,
     /// A question of the Regex Playground (P4E-009): a try, or a look for
     /// the pattern at a place.
     Regex,
@@ -695,6 +700,7 @@ impl PendingJob {
             | PendingJob::IconPack(_)
             | PendingJob::Picture
             | PendingJob::Data
+            | PendingJob::Api
             | PendingJob::Regex
             | PendingJob::Paste
             | PendingJob::IgnoreRules
@@ -857,6 +863,7 @@ pub struct Ide {
     /// Cron Studio (P4E-062).
     schedules: schedules::Schedules,
     /// The last question to the Data Tools (P4E-007).
+    api: api_contracts::ApiContracts,
     data_tools: data_tools::DataTools,
     /// Gitignore Generator (P4E-029).
     ignore_files: ignore_files::IgnoreFiles,
@@ -1228,6 +1235,7 @@ impl Ide {
             scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
             schedules: schedules::Schedules::default(),
+            api: api_contracts::ApiContracts::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1332,6 +1340,7 @@ impl Ide {
         ide.ai_follow_enablement();
         ide.ai_workbench_sync();
         ide.markers_sync();
+        ide.api_contracts_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.schedules_sync();
@@ -3779,6 +3788,7 @@ impl Ide {
         self.structural_tick();
         self.markers_tick();
         self.framework_tick();
+        self.api_vcs_tick();
         self.query_tick();
         self.debug_tick(now, &mut events);
         self.extensions_teardown_tick(now);
@@ -4283,6 +4293,10 @@ impl Ide {
                 }
                 (PendingJob::Table, outcome) => {
                     self.finish_table(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Api, outcome) => {
+                    self.finish_api(outcome, events);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Data, outcome) => {

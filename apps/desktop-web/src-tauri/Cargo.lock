@@ -2078,6 +2078,7 @@ dependencies = [
  "ide-images",
  "ide-index-store",
  "ide-languages",
+ "ide-openapi",
  "ide-process",
  "ide-profiling",
  "ide-scaffolding",
@@ -2132,6 +2133,7 @@ version = "0.1.0"
 name = "ide-data-tools"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
  "ide-text",
  "serde_json",
  "sha2 0.10.9",
@@ -2411,6 +2413,14 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
+]
+
+[[package]]
+name = "ide-openapi"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "serde_json",
 ]
 
 [[package]]

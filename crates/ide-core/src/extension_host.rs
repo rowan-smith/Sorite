@@ -127,6 +127,7 @@ impl Ide {
         self.ai_follow_enablement();
         self.ai_workbench_sync();
         self.markers_sync();
+        self.api_contracts_sync();
         self.data_tools_sync();
         self.regex_play_sync();
         self.schedules_sync();

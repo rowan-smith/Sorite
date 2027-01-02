@@ -1,0 +1,24 @@
+# Bundled and off until it is switched on. What an OpenAPI document says is
+# worked out by functions compiled into ide-openapi; the core reads the
+# files, inside the workspace folder, on its background lanes, and the
+# window is the core's and there while this is on. Data only: no code runs
+# from this file, nothing is sent, and no generator is started or fetched.
+manifest_version = 5
+id = "sorite.openapi"
+name = "OpenAPI"
+version = "0.1.0"
+publisher = "sorite"
+description = "Read OpenAPI 3.0, 3.1 and 3.2 descriptions as documentation, follow and rename what they name, find their mistakes, compare versions, and write requests for the HTTP client."
+categories = ["api"]
+tags = ["openapi", "swagger", "api", "rest", "http", "contract"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

@@ -3870,6 +3870,200 @@ fn todo_menu(theme: &str) {
     shoot(&mut h, "guides/todo-explorer/menu", theme);
 }
 
+/// The description of a tea shop's API, its code, and an older version of
+/// it.
+fn api_shop(theme: &str) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = Workspace::new().settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.openapi\"]\n"
+    ));
+    let api = r#"openapi: 3.1.0
+info:
+  title: Leaf and Pot
+  version: 2.0.0
+  description: Orders and teas of the shop.
+servers:
+  - url: https://api.leafandpot.example/v2
+    description: Live
+  - url: http://127.0.0.1:8000
+    description: On this computer
+tags:
+  - name: Orders
+  - name: Teas
+security:
+  - token: [orders]
+paths:
+  /orders:
+    get:
+      tags: [Orders]
+      summary: The orders of a day
+      operationId: listOrders
+      parameters:
+        - {name: day, in: query, required: true, schema: {type: string, format: date}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Order'}}
+    post:
+      tags: [Orders]
+      summary: Place an order
+      operationId: placeOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Order'}
+      responses:
+        '201': {description: The order was placed.}
+        '409': {description: Something is sold out.}
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      summary: One order
+      operationId: getOrder
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        '404': {description: There is no such order.}
+  /teas:
+    get:
+      tags: [Teas]
+      summary: Every tea that is for sale
+      operationId: listTeas
+      security: []
+      responses:
+        '200':
+          description: The teas.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Tea'}}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+  parameters:
+    OrderId:
+      name: id
+      in: path
+      required: true
+      description: The number on the receipt.
+      schema: {type: integer}
+  schemas:
+    Order:
+      type: object
+      required: [customer, lines]
+      properties:
+        id: {type: integer, readOnly: true}
+        customer: {type: string, description: Who it is sent to.}
+        state: {type: string, enum: [open, paid, sent]}
+        lines:
+          type: array
+          items: {$ref: '#/components/schemas/Line'}
+    Line:
+      type: object
+      required: [tea, count]
+      properties:
+        tea: {$ref: '#/components/schemas/Tea'}
+        count: {type: integer, minimum: 1}
+    Tea:
+      type: object
+      required: [name, price]
+      properties:
+        name: {type: string, examples: [Sencha]}
+        price: {type: number, minimum: 0}
+"#;
+    let older = (api.replace("2.0.0", "1.4.0"))
+        .replace("required: true, schema: {type: string, format: date}", "schema: {type: string, format: date}")
+        .replace("enum: [open, paid, sent]", "enum: [open, paid]")
+        .replace("        count: {type: integer, minimum: 1}\n", "        count: {type: integer, minimum: 1}\n        note: {type: string}\n")
+        .replace("  /teas:\n", "  /offers:\n    get:\n      summary: Offers of the week\n      responses: {'200': {description: The offers.}}\n  /teas:\n");
+    for (name, text) in [
+        ("api/shop.yaml", api),
+        ("api/shop-1.4.yaml", older.as_str()),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"shop\"\nversion = \"2.0\"\nrequires-python = \">=3.12\"\ndependencies = [\"fastapi\"]\n",
+        ),
+        (
+            "app/main.py",
+            "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get(\"/orders\")\ndef list_orders(day: str, limit: int = 20):\n    return []\n\n\n@app.get(\"/orders/{order_id}\")\ndef get_order(order_id: int):\n    return {}\n\n\n@app.get(\"/teas\")\ndef list_teas():\n    return []\n\n\n@app.get(\"/health\")\ndef health():\n    return \"ok\"\n",
+        ),
+    ] {
+        let path = ws.path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("api/shop.yaml"));
+    command(&mut h, ide_core::api_contracts::SHOW);
+    settle(&mut h);
+    wait_until(&mut h, "the description", |app| {
+        app.ide
+            .shown_api()
+            .is_some_and(|s| s.api.is_some() && !s.reading)
+    });
+    settle(&mut h);
+    (ws, h)
+}
+
+/// An operation with what it takes and gives.
+fn api_explorer(theme: &str) {
+    let (_ws, mut h) = api_shop(theme);
+    h.get_by_label("GET /orders/{id} One order").click();
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/openapi/explorer", theme);
+}
+
+/// The request that is written for it.
+fn api_request(theme: &str) {
+    let (_ws, mut h) = api_shop(theme);
+    h.get_by_label("POST /orders Place an order").click();
+    settle(&mut h);
+    h.get_by_label("New Request").click();
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/openapi/request", theme);
+}
+
+/// What changed since an older version.
+fn api_changes(theme: &str) {
+    let (ws, mut h) = api_shop(theme);
+    let older = ide_core::api_contracts::Against::File(ws.path("api/shop-1.4.yaml"));
+    h.state_mut().ide.compare_api(older);
+    wait_until(&mut h, "the comparison", |app| {
+        let shown = app.ide.shown_api().and_then(|s| s.compared.as_ref());
+        shown.is_some_and(|c| c.answer.is_some())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/openapi/changes", theme);
+}
+
+/// The endpoints in code beside the description.
+fn api_code(theme: &str) {
+    let (_ws, mut h) = api_shop(theme);
+    h.state_mut().ide.request_projects().unwrap();
+    wait_until(&mut h, "the project", |app| {
+        !app.ide.api_code_projects().is_empty()
+    });
+    let project = h.state().ide.api_code_projects()[0].0.clone();
+    h.state_mut().ide.find_api_in_code(&project).unwrap();
+    wait_until(&mut h, "the endpoints", |app| {
+        app.ide.shown_api().is_some_and(|s| s.code.is_some())
+    });
+    settle(&mut h);
+    h.get_by_label("In Code and Not Described").click();
+    settle(&mut h);
+    settle(&mut h);
+    shoot(&mut h, "guides/openapi/code", theme);
+}
+
 /// A shop's orders and its settings, with the Data Tools beside them.
 fn data_shop(theme: &str, file: &str) -> (Workspace, Harness<'static, SoriteApp>) {
     let ws = Workspace::new().settings(&format!(
@@ -6321,6 +6515,10 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         |t| regex_play(t, ide_workbench::model::regex_play::Page::Explain),
         BOTH,
     ),
+    ("guides/openapi/explorer", api_explorer, BOTH),
+    ("guides/openapi/request", api_request, BOTH),
+    ("guides/openapi/changes", api_changes, BOTH),
+    ("guides/openapi/code", api_code, BOTH),
     ("guides/data-tools/query", data_query, BOTH),
     ("guides/data-tools/convert", data_convert, BOTH),
     ("guides/data-tools/compare", data_compare, BOTH),

@@ -67,6 +67,7 @@ pub fn trust_label(trust: Trust) -> &'static str {
 pub fn category_label(id: &str) -> String {
     match id {
         "ai" => "AI".into(),
+        "api" => "API".into(),
         _ => {
             let text = id.replace('-', " ");
             let mut chars = text.chars();
@@ -1353,6 +1354,7 @@ mod tests {
     fn labels_read_as_sentences() {
         assert_eq!(category_label("version-control"), "Version control");
         assert_eq!(category_label("ai"), "AI");
+        assert_eq!(category_label("api"), "API");
         assert_eq!(
             layer_label(&SettingLayer::Language("rust".into())),
             "User, rust files"

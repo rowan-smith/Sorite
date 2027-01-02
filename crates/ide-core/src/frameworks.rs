@@ -381,6 +381,7 @@ impl Ide {
                 Err(e) => report.state = ReportState::Failed(e),
             }
         }
+        self.api_code_tick();
         self.mark(Invalidation::Search);
         true
     }

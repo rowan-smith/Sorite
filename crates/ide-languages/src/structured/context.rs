@@ -42,7 +42,12 @@ fn is_token(c: char) -> bool {
 /// The context at the end of `before` (the document text up to the caret).
 pub fn context(format: Format, before: &str, analysis: Option<&Analysis>) -> Option<Context> {
     let line = before.rsplit('\n').next().unwrap_or(before);
-    let typed = line.chars().rev().take_while(|&c| is_token(c)).count();
+    let mut typed = line.chars().rev().take_while(|&c| is_token(c)).count();
+    // A reference (`"#/components/…`). Elsewhere `#` begins a comment.
+    let mut back = line.chars().rev().skip(typed);
+    if back.next() == Some('#') && matches!(back.next(), Some('"' | '\'')) {
+        typed += 1;
+    }
     let line_head: String = {
         let n = line.chars().count() - typed;
         line.chars().take(n).collect()

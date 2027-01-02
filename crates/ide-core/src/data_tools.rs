@@ -467,10 +467,29 @@ fn data(text: &str, format: Format, analysis: &Analysis) -> Result<Data, String>
             Node {
                 value: Value::List(documents),
                 range: 0..end,
+                key: 0..0,
             }
         }
     };
     Ok(Data { node, notes })
+}
+
+/// The data of an analysed text; of YAML with several documents, the first.
+pub(crate) fn first_document(analysis: &Analysis) -> Result<Node, String> {
+    let mut all = analysis.problems.iter();
+    if let Some(p) = all.find(|p| p.severity == Severity::Error) {
+        return Err(format!("it has a mistake: {}", p.message));
+    }
+    if analysis.truncated {
+        return Err("it has too many values, or they are nested too deeply".to_owned());
+    }
+    let root = analysis.documents.first().ok_or("there is no data in it")?;
+    let mut reader = Reader {
+        analysis,
+        left: MAX_VALUES,
+        merged: false,
+    };
+    reader.node(*root, 0)
 }
 
 struct Reader<'a> {
@@ -489,6 +508,7 @@ impl Reader<'_> {
             .filter(|_| depth <= 256)
             .ok_or("The aliases of this YAML stand for too much data.")?;
         let own = &self.analysis.nodes[id];
+        let key = own.key.as_ref().map_or(0..0, |k| k.range.clone());
         if own.kind == Kind::Alias {
             let target = self.analysis.resolve(id);
             if target == id {
@@ -501,6 +521,7 @@ impl Reader<'_> {
             return Ok(Node {
                 value: self.node(target, depth + 1)?.value,
                 range: own.range.clone(),
+                key,
             });
         }
         let text = || own.value.clone().unwrap_or_default();
@@ -542,6 +563,7 @@ impl Reader<'_> {
         Ok(Node {
             value,
             range: own.range.clone(),
+            key,
         })
     }
 }

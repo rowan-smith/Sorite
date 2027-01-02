@@ -6,6 +6,7 @@
 pub const CATEGORIES: &[&str] = &[
     "languages",
     "services",
+    "api",
     "version-control",
     "themes",
     "icon-packs",

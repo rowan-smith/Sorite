@@ -131,6 +131,8 @@ pub(crate) enum Job {
     Scratches(PathBuf, u64),
     /// Ask one of the Data Tools (P4E-007).
     Data(std::sync::Arc<crate::data_tools::Request>),
+    /// A question about an API description (P4E-017).
+    Api(Box<crate::api_contracts::Work>),
     /// Find the records of a CSV file (P4E-052).
     Table(crate::tables::TableJob),
     /// Write a transaction's documents as one journalled change, or
@@ -215,6 +217,7 @@ pub(crate) enum Outcome {
     IconPack(crate::icon_packs::LoadOutcome),
     Picture(crate::pictures::PictureOutcome),
     Data(crate::data_tools::Answer),
+    Api(Box<crate::api_contracts::Done>),
     Regex(Box<crate::regex_play::Done>),
     Paste(Box<crate::smart_paste::Ways>),
     IgnoreRules(Box<crate::ignore_files::Effect>),
@@ -549,6 +552,7 @@ fn run(job: Job) -> Outcome {
         Job::IconPack(job) => Outcome::IconPack(job.run()),
         Job::Picture(job) => Outcome::Picture(job.run()),
         Job::Data(request) => Outcome::Data(request.run()),
+        Job::Api(work) => Outcome::Api(Box::new(work.run())),
         Job::Paste(work) => Outcome::Paste(Box::new(work.run())),
         Job::IgnoreRules(work) => Outcome::IgnoreRules(Box::new(work.run())),
         Job::Scratches(base, now) => {

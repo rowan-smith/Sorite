@@ -661,9 +661,9 @@ pub(crate) struct SemanticState {
     completion_due: Option<(DocumentId, Instant, CompletionTrigger)>,
     hover: Option<HoverInfo>,
     signature: Option<SignatureInfo>,
-    locations: Option<LocationList>,
+    pub(crate) locations: Option<LocationList>,
     code_actions: Option<CodeActionMenu>,
-    rename: Option<RenameTarget>,
+    pub(crate) rename: Option<RenameTarget>,
     outline: Option<Outline>,
     occurrences: Option<Occurrences>,
     folds: Option<Folds>,
@@ -2627,7 +2627,8 @@ impl Ide {
     pub fn goto_definition(&mut self, id: DocumentId) -> Result<(), String> {
         self.semantic.touched = true;
         let head = self.documents.get(&id).ok_or("no document")?.selection.head;
-        if self.serves_structure(id) && self.structured_definition(id) {
+        if self.serves_structure(id) && (self.api_definition(id) || self.structured_definition(id))
+        {
             return Ok(());
         }
         if self.analysis_navigates(id) {
@@ -2747,6 +2748,9 @@ impl Ide {
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
         self.semantic.touched = true;
         if self.serves_structure(id) {
+            if self.api_uses(id) {
+                return Ok(());
+            }
             if let Some(list) = self.structured_references(id) {
                 self.semantic.locations = Some(list);
             }
@@ -3044,6 +3048,9 @@ impl Ide {
     /// server says what can be renamed; otherwise the word at the caret is
     /// used. The target appears in [`Ide::rename_target`].
     pub fn prepare_rename(&mut self, id: DocumentId) -> Result<(), String> {
+        if self.serves_structure(id) && self.api_prepare_rename(id) {
+            return Ok(());
+        }
         let (key, _) = self.semantic_target(id, SemanticOp::Rename)?;
         self.refuse_unapplied_context(id, "rename")?;
         self.refactoring_ready(&key, "rename")?;
@@ -3115,6 +3122,9 @@ impl Ide {
             return Err("The new name is empty".into());
         }
         let target = self.semantic.rename.take().ok_or("nothing to rename")?;
+        if self.serves_structure(target.doc) && self.api_rename(&target, new_name) {
+            return Ok(());
+        }
         self.refuse_unapplied_context(target.doc, "rename")?;
         let doc = self
             .documents

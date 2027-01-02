@@ -481,6 +481,7 @@ pub struct SoriteApp {
     /// The box of its text.
     regex_text_id: Option<egui::Id>,
     /// The Data Tools window (P4E-007).
+    pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
     data_lines: data_tools_ui::Lines,
     /// The open preview of a change mark (NF-019).
@@ -684,6 +685,7 @@ impl SoriteApp {
             cron_studio: Default::default(),
             regex_play: Default::default(),
             regex_text_id: None,
+            api: Default::default(),
             data_tools: Default::default(),
             data_lines: Default::default(),
             change_preview: None,
@@ -1516,6 +1518,7 @@ impl SoriteApp {
             || self.run_frontend_command(id, ctx)
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
+            || self.run_api_command(id)
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
             || self.run_cron_studio_command(id)
@@ -2210,6 +2213,7 @@ impl SoriteApp {
     }
 
     fn process_events(&mut self, ctx: &egui::Context) {
+        self.rest_api_explorer();
         self.rest_data_tools();
         self.rest_regex_play();
         self.follow_cron_studio();
@@ -5408,6 +5412,8 @@ mod ai_management_ui;
 mod ai_ui;
 #[path = "ai_workbench_ui.rs"]
 mod ai_workbench_ui;
+#[path = "api_ui.rs"]
+mod api_ui;
 #[path = "bookmarks_ui.rs"]
 mod bookmarks_ui;
 #[path = "clipboard_history_ui.rs"]

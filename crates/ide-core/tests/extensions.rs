@@ -309,6 +309,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.icon-preview",
             "sorite.image-inspector",
             "sorite.literal-hints",
+            "sorite.openapi",
             "sorite.scaffolding",
             "sorite.rainbow-brackets",
             "sorite.rainbow-csv",

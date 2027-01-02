@@ -182,7 +182,7 @@ Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissio
 | Field | Rule |
 |---|---|
 | `authors` | Up to 16; `name` 1 to 128 bytes with no `@` (no e-mail addresses); `kind` `person` or `organisation`; optional https `url` |
-| `categories` | Up to 4 of `languages`, `services`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, `editor`, `other`. An unknown id is a warning and is ignored |
+| `categories` | Up to 4 of `languages`, `services`, `api`, `version-control`, `themes`, `icon-packs`, `databases`, `frameworks`, `build-tools`, `debuggers`, `testing`, `code-quality`, `formatters`, `ai`, `remote-development`, `productivity`, `keymaps`, `editor`, `other`. An unknown id is a warning and is ignored |
 | `tags` | Up to 16, 1 to 32 bytes of `a-z`, `0-9` and `-`; duplicates dropped |
 | `license` | An SPDX expression up to 128 bytes, checked against the SPDX licence list with the `spdx` crate; `NOASSERTION` and `LicenseRef-…` are allowed |
 | `repository`, `homepage` | `https://` links up to 512 printable ASCII bytes, with a host and no user name. Shown, never fetched |
@@ -379,6 +379,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.gitignore` | [Generate .gitignore and Test Ignore Rules](../guides/gitignore.md): templates and how they are added by `ide-ignore-files`, the rest by `ide_core::ignore_files`. What is ignored is the Git extension's answer. Off until switched on. Format 5. |
 | `sorite.image-inspector` | [Images in a tab](../guides/image-inspector.md): the readers and the drawing of PNG, BMP and icons in `ide-images`, an [artifact inspector](./artifact-inspection.md#images); SVG through `ide-svg` in `ide_core::image_files`. Off until switched on. Format 5. |
 | `sorite.font-inspector` | [Fonts in a tab](../guides/font-inspector.md): the readers in `ide-fonts`, an [artifact inspector](./artifact-inspection.md#fonts). Text is drawn by the editor's text engine in `ide_editor_view::specimen`. Off until switched on. Format 5. |
+| `sorite.openapi` | [OpenAPI](../guides/openapi.md): reading, comparing, requests and mistakes of API descriptions in `ide-openapi`; the files and the window by `ide_core::api_contracts`. See [API descriptions](#api-descriptions). Off until switched on. Format 5, category `api`. |
 | `sorite.scaffolding` | [Templates of files and projects](../guides/file-templates.md): the catalogue and what a project suggests in `ide-scaffolding`, the form of a template in `ide_language_api::blueprints`. See [Templates](#templates). Off until switched on. Format 5. |
 | `sorite.scratchpad` | [Scratchpads](../guides/scratchpads.md): files below `<config>/scratchpads` that save themselves, by `ide_core::scratchpads`. Off until switched on. Format 5. |
 | `sorite.smart-paste` | [Paste Special](../guides/smart-paste.md): the ways to paste a text at its place, by `ide_core::smart_paste`. Off until switched on. Format 5. |
@@ -393,6 +394,15 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 ### Source layout
 
 Each first-party extension lives under `extensions/<category>/<name>`, with its manifest, its Rust crate (if it has code), resources and tests together ([ADR 0078](../adr/0078-extension-source-layout.md)). The category is one of the [discovery categories](#discovery-metadata-and-trust-format-5); the folder never changes an id. `crates/ide-extensions/tests/source_layout.rs` enforces the boundary over `cargo metadata`: an extension crate depends only on the shared contracts and services (`ide-contracts`, `ide-language-api`, `ide-toolchains`, `ide-process`, `ide-text`, `ide-artifacts`, and `ide-vcs` for version control), never on the core, another extension or a frontend; only `ide-languages` and `ide-core` compile them in; and every manifest under `extensions/` is bundled.
+
+### API descriptions
+
+What an API offers has one form, `ide_contracts::api` 1.0 ([ADR 0122](../adr/0122-api-contract.md), proposed), for OpenAPI documents and for endpoints that framework support finds in code.
+
+- **`ide-openapi` computes.** It reads the form from a document, compares two of them, writes a request and an example, and finds mistakes and uses. It opens no file, and asks for each through `Files`.
+- **`ide_core::api_contracts` reads the files**, on the background lanes: unsaved text first, only inside the workspace folder or in one revision, at most 8 MiB a file, 64 MiB a question and 256 files. An address is never opened.
+- **No second engine.** Structure is checked by the shared schema engine with the bundled schemas, an answer by the same engine. Requests go to the HTTP client as unsaved text. Endpoints come from framework support.
+- **Nothing is kept** but the description in the window, and that goes when the window closes. The checks of open documents run again only when a document changes.
 
 ### Templates
 

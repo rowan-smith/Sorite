@@ -59,6 +59,7 @@
 //! wire::<ide_contracts::Deadline>();
 //! ```
 
+pub mod api;
 pub mod appearance;
 pub mod characters;
 pub mod colour;
@@ -67,6 +68,7 @@ pub mod decorations;
 pub mod quantity;
 pub mod runtime;
 pub mod services;
+pub mod tree;
 pub mod wire;
 
 pub use characters::{invisible, reorders_text};

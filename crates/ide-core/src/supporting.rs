@@ -528,6 +528,7 @@ impl Ide {
                 continue;
             }
             changed |= self.structured_diagnostics(id, result.format, &result.analysis);
+            self.api_analysed(id, &result.analysis);
             if self.supporting.wanted.outline == Some(id) {
                 self.supporting.wanted.outline = None;
                 self.fill_structured_outline(id);
@@ -540,6 +541,15 @@ impl Ide {
             }
         }
         changed
+    }
+
+    /// Say again what is wrong in a document, from its last analysis.
+    pub(crate) fn refresh_structured_diagnostics(&mut self, id: DocumentId) -> bool {
+        let Some((format, analysis)) = self.structured_analysis(id) else {
+            return false;
+        };
+        let analysis = Arc::clone(analysis);
+        self.structured_diagnostics(id, format, &analysis)
     }
 
     fn structured_diagnostics(
@@ -604,6 +614,23 @@ impl Ide {
                 })
             })
             .collect();
+        // What an API description gets wrong about itself (P4E-017).
+        let mistakes = self.api_mistakes(id, self.documents[&id].revision().0);
+        converted.extend(mistakes.iter().filter_map(|m| {
+            use crate::session::api_contracts as api;
+            let severity = api::severity(m.weight);
+            let severity =
+                inspections.severity(severity, Some(api::SOURCE), Some(m.code), &relative)?;
+            let start = m.range.start.min(len);
+            Some(DocumentDiagnostic {
+                range: start..m.range.end.clamp(start, len),
+                severity,
+                message: m.message.clone(),
+                source: Some(api::SOURCE.to_owned()),
+                code: Some(m.code.to_owned()),
+                unnecessary: m.code == "unused",
+            })
+        }));
         // Boundary rule violations this manifest declares (P4-031).
         let violations = self.boundary_violations_in(&self.documents[&id].path.clone());
         let doc = self.documents.get_mut(&id).expect("checked above");
@@ -813,7 +840,8 @@ impl Ide {
         let before = doc.text.rope().slice(from..caret).to_string();
         let ctx = structured::context::context(format, &before, Some(&analysis))?;
         let after_quote = ctx.in_quotes && doc.text.char_at(caret) == Some('"');
-        let names = self.reference_completions(id, format, &analysis, &ctx, &before);
+        let mut names = self.reference_completions(id, format, &analysis, &ctx, &before);
+        names.extend(self.api_completions(format, &analysis, &ctx, &before));
         let of_schema = self
             .loaded_schema(id)
             .map(|set| structured::context::proposals(format, &set, &ctx, Some(&analysis)));

@@ -1,0 +1,16 @@
+[package]
+name = "ide-openapi"
+description = "OpenAPI documents (P4E-017): what they describe, their references and mistakes, what differs between two of them, requests and examples. Functions over data that is given; nothing is read, sent or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-contracts.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

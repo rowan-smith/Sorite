@@ -1424,6 +1424,10 @@ Session 68. One question: who besides Git answers for a rule file that is not wr
 1. On or off by default. The package proposes on. It costs nothing until its command is run.
 2. The other files. `.dockerignore`, `.gitattributes` and `.editorconfig` have other rules each. Proposed: none now; `.dockerignore` with the container files when that is next worked on.
 
+### CI {#p4e-029-ci}
+
+The extended run [53209757512](https://github.com/rowan-smith/Sorite/actions/runs/53209757512) on `345120d1` covers this package. See [its results](#p4e-038-ci).
+
 ### Limits {#p4e-029-limits}
 
 - Only files that Sorite lists are looked at. Folders left out of searches are not.
@@ -1499,6 +1503,10 @@ Session 69. One question: what else follows an extension that is off only after 
 3. Metadata: is it right that places and persons are only counted until they are opened?
 4. Comparing: are facts, side by side and the marked difference enough? An overlay with a slider is not there.
 
+### CI {#p4e-037-ci}
+
+The extended run [53209757512](https://github.com/rowan-smith/Sorite/actions/runs/53209757512) on `345120d1` covers this package. See [its results](#p4e-038-ci).
+
 ### Limits {#p4e-037-limits}
 
 - An SVG is drawn only when it uses what an icon pack may use, up to 64 KiB.
@@ -1568,6 +1576,13 @@ Session 70. One question: is there a shared worker that could draw the fonts, so
 
 1. On or off by default. The package proposes on. It then opens fonts in this tab, which is a visible change; it costs nothing until then.
 2. WOFF2. It is the usual format on the web. Reading it needs a Brotli library. May one be added?
+
+### CI {#p4e-038-ci}
+
+The extended run [53209757512](https://github.com/rowan-smith/Sorite/actions/runs/53209757512) on `345120d1` covers P4E-029, P4E-037 and P4E-038. Everything passed on Linux. On Windows two tests failed. The macOS job for the Rust tests was cancelled after 23 minutes and left no log, so **on macOS these three packages are not verified**.
+
+- **`a_font_is_tried_searched_and_compared`: the test looked too early.** It waited until every font that is being drawn was done, and overlooked a second font whose file was still being read. With reading made 400 ms slower on Linux it failed at the same line with the same message. Its wait now includes a font that is still being read, and with the same delay it passes. Font Inspector itself is unchanged.
+- **`an_agents_build_is_approved_from_the_agents_window`: still open, but better known.** It is the test of [P4E-041](#p4e-041-ci). This time the log shows that the build was compiling when the 15 s were over, and that it ended 8 s later. So it was slow and did not stand still. About 360 other tests ran on the same machine at that time. That they are the reason is likely and not shown. The limit stays.
 
 ### Limits {#p4e-038-limits}
 
@@ -1657,3 +1672,104 @@ Three calls were refused because of me: I guessed the names of two arguments and
 - Suggestions read project files as text. Values that come from imported build files are not seen.
 - Windows and macOS were not looked at by eye.
 - The frozen WebView has no window for templates.
+
+## P4E-017: OpenAPI {#p4e-017}
+
+2027-01-02. New bundled extension `sorite.openapi`, off until switched on. **This package stops for the owner's acceptance.** Code generation, files of test examples and mock servers are not built: each waits for a [decision](#p4e-017-owner).
+
+### In short {#p4e-017-summary}
+
+- **OpenAPI 3.0, 3.1 and 3.2** are checked by their own schemas, in JSON and YAML. This part is in Sorite itself and needs no extension.
+- **The API Explorer** shows what an API offers, writes a request for the HTTP client, and checks an answer. [Guide](../guides/openapi.md).
+- **Two versions** are compared, with what breaks, why, and where both stand.
+- **Names** are followed, found, renamed and completed across files.
+- **Code and description** are put side by side, with the endpoints that framework support finds.
+- **Nothing is sent or fetched** by it.
+
+### Versions {#p4e-017-versions}
+
+| | 3.0 | 3.1 | 3.2 | Swagger 2.0 |
+|---|---|---|---|---|
+| Structure checked | Yes | Yes | Yes | No |
+| Schemas in the document checked | By the 3.0 schema | As JSON Schema 2020-12 | As JSON Schema 2020-12 | No |
+| Explorer, requests, comparison, rename | Yes | Yes | Yes | No |
+| Webhooks | Not in 3.0 | Yes | Yes | No |
+| `query` method, own methods, whole query string | Not in 3.0 | Not in 3.1 | Yes | No |
+| Another `jsonSchemaDialect` | Not in 3.0 | The schemas are not checked | The schemas are not checked | No |
+
+Against the published cases, which are downloaded by hand (`crates/ide-schemas/tests/standards.rs`):
+
+- All 117 documents of the OpenAPI Initiative are judged as their authors do, but for 4 whose rules are newer than the published schemas.
+- 1,593 of 2,125 cases of the JSON Schema 2020-12 suite pass. Missing are mainly `format`, `$id` inside a schema, equal lists and objects in `uniqueItems`, and `1.0` as a whole number. These gaps leave a mistake unreported or report one too many, so Sorite's check does not replace the one of a build.
+- An independent validator, `@hyperjump/json-schema`, agreed on the documents that were compared.
+
+### What was asked and what shows it {#p4e-017-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Schema by the declared version | `openapi_documents_are_checked_by_their_declared_version` |
+| References, navigation, rename in several files | `references_are_followed_found_and_renamed_across_files`, `a_name_is_found_and_renamed_in_every_file` |
+| Mistakes that a schema does not see | `mistakes_that_a_schema_does_not_see_are_told`, `a_sound_document_has_no_mistakes` |
+| Completion | `a_reference_is_completed_with_what_fits` |
+| Explorer | `the_api_explorer_shows_a_description_and_what_changed`, `rows_follow_the_tags_and_the_filter`, `details_say_what_is_sent_and_end_at_a_schema_within_itself` |
+| Requests, never sent by themselves, without secrets | `a_request_is_written_sent_by_the_person_and_its_answer_checked`, `a_request_holds_no_secret_and_says_what_is_missing` |
+| A document cannot add lines to a request | `a_document_cannot_write_lines_of_its_own_into_a_request` |
+| Comparison with a file and a revision | `the_explorer_follows_the_text_and_compares_with_a_revision_and_a_file`, which also gives the name of an option as a revision |
+| What breaks, with the reason | `what_is_sent_and_what_is_received_are_judged_apart`, `operations_parameters_answers_and_sign_in_are_compared`, `a_webhook_goes_the_other_way`, `the_same_description_has_no_changes` |
+| Unknown is not different | `what_one_side_does_not_know_is_no_change` |
+| Code beside the description | `endpoints_in_code_are_put_beside_the_operations`, `paths_of_code_are_found_by_their_shape` |
+| Hostile documents | `a_hostile_document_reaches_nothing_and_ends`: an address, a path out of the folder, a link out of it, a system file and a text file are all refused, and a server that counts sees no call. A YAML bomb and 5,000 levels end. Also `deep_wide_and_circular_documents_end` |
+| Off leaves nothing, and HTTP and frameworks go on | `mistakes_are_problems_and_go_with_the_extension`, the window test, and the unchanged tests of both |
+
+**Accessibility.** The tests of the window find every row, button, field and message by its role and name, as a screen reader gets them. The list works with the arrow keys. Effects are written as words and not only coloured. No screen reader was used.
+
+### Cost {#p4e-017-cost}
+
+Debug build on the Linux virtual machine. "Large" is the public description of Stripe, 8.3 MB of JSON with 53 changes made to it.
+
+| | Small, two files | Large |
+|---|---|---|
+| Open the file and read its structure | 25 ms | 0.7 s |
+| Show in the Explorer, first and later | 9 and 4 ms | 0.53 and 0.32 s |
+| Compare with another file | 4 ms | 1.2 s |
+| Longest wait of the window after an edit | 0.8 ms | 17 ms |
+| Memory of the test process, before and after showing | 125 and 127 MB | 192 and 357 MB |
+
+All but the "longest wait" is done in the background. With the extension off no description is read, there is no command and no window, and the references are not looked at. Switching it off took 23 ms with the large file open, and on 6 ms. No process and no language server is started. The memory of a large description is high while the window shows it. Closing the window lets go of it, but how much of it the system gets back was not measured.
+
+**A defect that the measurement found.** Comparing the large description took 19 s. Every operation went through all schemas again, and there nearly every operation leads to nearly every schema. Two named schemas are now compared once, and operations only follow where they lead. The same 62 changes of another trial were found in 0.23 s instead of 18 s, one of them in 14 more operations, which the old limit of depth had missed. `many_operations_that_lead_to_the_same_schemas_are_compared_once` keeps it so.
+
+A file over 8 MiB is not read, as for all structured files. The description of GitHub (14.8 MB) is one: the check of its structure alone takes 0.6 s without limits, and with them it says that it is incomplete.
+
+### Sorite's own CLI {#p4e-017-cli}
+
+Session 72. Where is the closed list of categories repeated, now that it has a new entry? 8 calls, 1.2 s, 5 KiB, no language server.
+
+It found the list a second time, in the schema for extension manifests. Without it, a manifest of this extension would have been completed with an old list. A third place, in the architecture page, was not found by it: the words there are between code marks, and I had searched for them without. Two limits showed again: a search of the whole workspace stops at 32 MiB and says where, and files over 256 KiB are left out and only counted.
+
+### Decided on the way {#p4e-017-decided}
+
+- **One form for what an API offers**, for documents and for code: [ADR 0122](../adr/0122-api-contract.md), proposed. API Studio, ASP.NET Core and the other packages build on it.
+- **Checking the structure needs no extension.** 3.0 was there without one, and 3.1 and 3.2 follow.
+- **A request is text in a tab.** The person sends it, with the HTTP client and its rules.
+- **A name that was not found in code is not called missing.** Addresses that a program puts together cannot be found.
+- **References to addresses are never opened**, not even with a question. Nothing that was asked needs it yet.
+
+Two defects were found by the new tests and corrected: going to the older version ended the comparison, and so did closing it while the older file was in front.
+
+### Questions for the owner {#p4e-017-owner}
+
+1. Is the package accepted without code generation, example files and mock servers?
+2. On or off by default? Recommended: on, as the package proposes. Without an OpenAPI file it does nothing.
+3. ADR 0122 with the contract 1.0 and the category `api`. Recommended: yes.
+4. Generators. Recommended: a later package, beginning with those that a project already has, such as NSwag as a .NET tool or `openapi-typescript` in `package.json`. Sorite would run them only when asked and show the result first.
+5. Mock servers. Recommended: with P4E-064, which owns them, and with a decision of its own.
+
+### Limits {#p4e-017-limits}
+
+- Not built: code generation, files of test examples, a tab with the documentation as a page, text on hover for a reference, completion of parts in other files, comparison with a description that a running program gives.
+- Endpoints of one project are compared at a time.
+- Links and the contents of callbacks are not shown, only the names of callbacks.
+- Swagger 2.0 is not read.
+- Windows and macOS were not looked at by eye.
+- The frozen WebView has no API Explorer.
