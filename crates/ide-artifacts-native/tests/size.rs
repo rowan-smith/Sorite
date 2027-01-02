@@ -51,6 +51,11 @@ fn functions_sections_and_namespaces_have_the_sizes_that_nm_says() {
     let budget = Budget::new(Limits::default(), CancelToken::new(), Instant::now());
     let doc = NativeProvider::new().document(&input, &key, &budget);
     assert!(doc.unwrap().title.starts_with("shapes::sum"));
+    // Its bytes are where `objdump -d` shows them: `mov $0x11,%eax; ret`.
+    let main = all.items.iter().find(|i| i.name == "main").unwrap();
+    let at = all.place(main).unwrap() as usize;
+    let file = bytes("shapes-x64-release");
+    assert_eq!(file[at..at + 6], [0xb8, 0x11, 0, 0, 0, 0xc3]);
     // Largest first, and every one in the namespace its name says.
     assert!(all.items.is_sorted_by(|a, b| a.size >= b.size));
     let shapes = all.groups.iter().find(|g| g.name == "shapes").unwrap();
@@ -80,7 +85,21 @@ fn every_format_is_read_and_says_how_its_sizes_were_found() {
         for item in &all.items {
             let section = &all.sections[item.section as usize];
             assert!(item.size <= section.file, "{name}: {item:?}");
+            let at = all.place(item).unwrap();
+            assert!(
+                at >= section.offset && at + item.size <= all.file,
+                "{name}: {item:?}"
+            );
         }
+        // The first bytes that `objdump -d` shows of it.
+        let first: &[u8] = match name {
+            "lib-x86_64-apple-darwin.o" => &[0x55, 0x48, 0x89, 0xe5, 0x89, 0xf8],
+            "lib-x86_64-pc-windows-gnu.o" => &[0x89, 0xc8, 0x31, 0xc9],
+            _ => continue,
+        };
+        let scale = (all.items.iter()).find(|i| i.name.contains("checked_scale"));
+        let at = all.place(scale.unwrap()).unwrap() as usize;
+        assert!(bytes(name)[at..].starts_with(first), "{name}");
     }
 }
 

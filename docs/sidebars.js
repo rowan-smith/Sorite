@@ -34,6 +34,7 @@ module.exports = {
         'guides/test-lab',
         'guides/coverage-lens',
         'guides/binary-explorer',
+        'guides/hex-editor',
         'guides/version-control',
         'guides/local-history',
         'guides/terminal',

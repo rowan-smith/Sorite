@@ -34,7 +34,7 @@ It reads ELF (Linux), PE and COFF (Windows) and Mach-O (macOS) files, whatever c
 - **Sections** is how the file is divided. Its parts add up to the size of the file. Debug information is here too, and is often the largest part of a development build.
 - **About this file** has its format, the libraries it needs, its build id and its protections.
 
-Type in **Filter by name** to find a function, crate or section. Press **Enter** on a function, or choose **Show Disassembly** in its menu, to see its instructions. **Inspect Artifact** opens the whole file in the [artifact inspector](./artifacts.md).
+Type in **Filter by name** to find a function, crate or section. Press **Enter** on a function, or choose **Show Disassembly** in its menu, to see its instructions. With the [Hex Editor](./hex-editor.md) switched on, **Show Bytes** in the menu of a function, a piece of data or a section selects its bytes in the file. **Inspect Artifact** opens the whole file in the [artifact inspector](./artifacts.md).
 
 All sizes are bytes in the file. A line above the list says where they come from:
 

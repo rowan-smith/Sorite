@@ -2,6 +2,10 @@
 
 **Task identifier:** P4E-058. **Phase:** Phase 4E — First-party extensions. **Priority:** P2 (*Proposed*). **Owner idea:** Sorite project conversation, 2026-12-19: owner explicitly selected Hex Editor and requested specification and addition to Phase 4E, reusing existing functionality and consolidating overlap. Detailed design below is *Proposed*; no early implementation authorised.
 
+## State (2027-01-02)
+
+The part that reads is built: bytes of a file of any size, finding, numbers, offsets and comparing. Evidence and what is left: /docs/docs/roadmap/phase-4e-validation.md#p4e-058 and `#p4e-058-left`. Editing waits for the owner's review of ADR 0124. Off by default until the owner says otherwise.
+
 ## Objective
 
 Generic byte editing, search, offsets and binary diff, integrated with the existing Sorite workbench and authoritative providers.

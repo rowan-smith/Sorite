@@ -2034,6 +2034,146 @@ fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
     assert!(h.state().ide.binary().is_none());
 }
 
+/// P4E-058: a file is shown as bytes from the Project window, looked through
+/// with the keyboard, searched and compared, and nothing stays when the
+/// extension is off.
+#[test]
+fn a_file_is_looked_through_as_bytes() {
+    use ide_core::hex_view::{EXTENSION, OPEN, OPEN_ACTIVE};
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    let mut data: Vec<u8> = (0..200_000_u32).map(|n| (n % 7) as u8).collect();
+    data[..4].copy_from_slice(b"\x7FELF");
+    data[150_000..150_006].copy_from_slice(b"SORITE");
+    let (old, new) = (f.root.join("old.bin"), f.root.join("new.bin"));
+    fs::write(&old, &data).unwrap();
+    data[150_000] = b'F';
+    data.splice(160_000..160_000, [0xAA; 3]);
+    fs::write(&new, &data).unwrap();
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(OPEN, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("The file:");
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    h.state_mut().open_bytes(&old);
+    let Some(TabKey::Bytes(id)) = h.state().shell.active_tab() else {
+        panic!("the file has no tab");
+    };
+    wait_until(&mut h, "the first bytes", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.byte(0).is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("0x0: 7F 45 4C 46");
+    h.get_by_label("Offset 0x0 (0), byte 0x7F (127)");
+
+    // The keyboard: along the rows, and a selection that is copied.
+    h.get_by_label_contains("Bytes of old.bin").click();
+    frames(&mut h, 2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Home);
+    frames(&mut h, 2);
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+        frames(&mut h, 1);
+    }
+    frames(&mut h, 1);
+    h.get_by_label("Offset 0x0 (0), 4 bytes selected");
+    h.event(egui::Event::Copy);
+    h.step();
+    let copied = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "7F 45 4C 46"));
+    assert!(copied, "{:?}", h.output().platform_output.commands);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::End);
+    frames(&mut h, 2);
+    h.get_by_label("Offset 0x30D3F (199999), byte 0x02 (2)");
+
+    // Find a text and go to an offset.
+    let page = h.state_mut().hex.page(id, 0);
+    page.kind = ide_workbench::model::hex_view::Kind::Text;
+    page.find = "SORITE".into();
+    frames(&mut h, 1);
+    h.get_by_label("Find Previous").click();
+    wait_until(&mut h, "the text", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.found().is_some())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Offset 0x249F0 (150000), 6 bytes selected");
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::GO_TO_LINE, &ctx);
+    frames(&mut h, 2);
+    h.event(egui::Event::Text("0x10".into()));
+    frames(&mut h, 1);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("Offset 0x10 (16), byte 0x02 (2)");
+
+    // Compared with another one.
+    h.state_mut().ide.compare_bytes(id, &new).unwrap();
+    wait_until(&mut h, "the comparison", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.doing().is_none())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("2 differences from new.bin.");
+    h.get_by_label("Next Difference").click();
+    frames(&mut h, 2);
+    h.get_by_label("1 of 2: 1 byte changed");
+    h.get_by_label("Next Difference").click();
+    frames(&mut h, 2);
+    h.get_by_label("2 of 2: 3 bytes only in the other file");
+    h.get_by_label("End Comparison").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().ide.bytes_open(), 1);
+
+    // Another view leads to a part of it, in the same tab.
+    h.state_mut().open_bytes_at(&old, 100_000, 5);
+    frames(&mut h, 3);
+    h.get_by_label("Offset 0x186A0 (100000), 5 bytes selected");
+    assert_eq!(h.state().ide.bytes_open(), 1);
+
+    // The tab's own menu knows its file.
+    let tab = TabKey::Bytes(id);
+    let copy = ide_core::commands::ids::COPY_PATH;
+    h.state_mut().run_on_tab(copy, 0, tab, &ctx);
+    frames(&mut h, 1);
+    assert!(h.query_by_label_contains("This tab has no file").is_none());
+
+    // A change on the disk is said, and shown when the person asks.
+    fs::write(&old, b"short").unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    while h.query_by_label("Read Again").is_none() {
+        assert!(Instant::now() < end, "the change is not noticed");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label("Read Again").click();
+    wait_until(&mut h, "the new bytes", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.byte(0) == Some(b's'))
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("0x0: 73 68 6F 72 74, short");
+
+    // From a text in the editor, and gone with the extension.
+    h.state_mut().run_command(OPEN_ACTIVE, &ctx);
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.bytes_open(), 0);
+    let tabs = |app: &SoriteApp| {
+        let groups = app.shell.groups.groups.iter();
+        groups.flat_map(|g| g.tabs.clone()).collect::<Vec<_>>()
+    };
+    let left = tabs(h.state());
+    assert!(!left.iter().any(|t| matches!(t, TabKey::Bytes(_))));
+}
+
 #[test]
 fn the_injection_window_reads_lists_and_leads_to_places() {
     use ide_core::injection::{EXTENSION, SHOW, SHOW_CONSUMERS, VIEW};

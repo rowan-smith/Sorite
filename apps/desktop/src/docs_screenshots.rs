@@ -5268,6 +5268,114 @@ fn injection(theme: &str) {
     shoot(&mut h, "guides/dependency-injection/diagram", theme);
 }
 
+const PARCEL_FORMAT: &str = r#"//! `parcels.dat`: a header and then one record after the other, all numbers
+//! with their smallest byte first.
+
+/// The first bytes of every file.
+pub const MAGIC: &[u8; 8] = b"PARCELS\x01";
+
+pub struct Record {
+    pub number: u32,
+    pub grams: u32,
+    pub price: f32,
+    /// As long as the byte before it says.
+    pub receiver: String,
+}
+"#;
+
+fn parcel_file(records: &[(u32, u32, f32, &str)]) -> Vec<u8> {
+    let mut out = b"PARCELS\x01".to_vec();
+    out.extend((records.len() as u32).to_le_bytes());
+    for (number, grams, price, receiver) in records {
+        out.extend(number.to_le_bytes());
+        out.extend(grams.to_le_bytes());
+        out.extend(price.to_le_bytes());
+        out.push(receiver.len() as u8);
+        out.extend(receiver.as_bytes());
+    }
+    out
+}
+
+/// Hex Editor (P4E-058): a data file with a name that was found, and the
+/// same file beside an older one.
+fn hex_editor(theme: &str) {
+    use ide_core::hex_view::EXTENSION;
+    use ide_workbench::model::shell::TabKey;
+    let names = [
+        "Ada Byron",
+        "Grace Hopper",
+        "Edsger Dijkstra",
+        "Barbara Liskov",
+        "Ken Thompson",
+        "Frances Allen",
+        "Dennis Ritchie",
+        "Radia Perlman",
+        "John Backus",
+        "Karen Jones",
+        "Niklaus Wirth",
+        "Jean Sammet",
+        "Tony Hoare",
+        "Adele Goldberg",
+        "Donald Knuth",
+        "Mary Hawes",
+        "Robin Milner",
+        "Betty Holberton",
+        "Alan Kay",
+        "Kathleen Booth",
+        "Peter Landin",
+        "Evelyn Boyd",
+        "John McCarthy",
+        "Joan Clarke",
+        "Dana Scott",
+    ];
+    let mut records: Vec<(u32, u32, f32, &str)> = (names.iter().enumerate())
+        .map(|(n, name)| (1001 + n as u32, 180 + 137 * n as u32, 4.8 + n as f32, *name))
+        .collect();
+    let old = parcel_file(&records);
+    records[3].1 = 2_500;
+    records.insert(5, (1_090, 320, 9.6, "Hedy Lamarr"));
+    let ws = themed(theme)
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"parcels\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .file("src/lib.rs", PARCEL_FORMAT);
+    std::fs::create_dir_all(ws.path("data")).unwrap();
+    std::fs::write(ws.path("data/parcels.dat"), parcel_file(&records)).unwrap();
+    std::fs::write(ws.path("data/yesterday.dat"), old).unwrap();
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    h.state_mut().open_bytes(&ws.path("data/parcels.dat"));
+    let Some(TabKey::Bytes(id)) = h.state().shell.active_tab() else {
+        panic!("the file has no tab");
+    };
+    let page = h.state_mut().hex.page(id, 0);
+    page.kind = ide_workbench::model::hex_view::Kind::Text;
+    page.find = "Barbara".into();
+    settle(&mut h);
+    h.get_by_label("Find Next").click();
+    wait_long(&mut h, "the name", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.found().is_some())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/hex-editor/bytes", theme);
+
+    (h.state_mut()
+        .ide
+        .compare_bytes(id, &ws.path("data/yesterday.dat")))
+    .unwrap();
+    wait_long(&mut h, "the comparison", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.doing().is_none())
+    });
+    settle(&mut h);
+    h.get_by_label("Next Difference").click();
+    settle(&mut h);
+    h.get_by_label("3 of 3: 24 bytes only here");
+    shoot(&mut h, "guides/hex-editor/compare", theme);
+}
+
 const BINARY_PRICES: &str = r#"//! What a parcel costs.
 
 /// Cents for a parcel of `grams`.
@@ -6953,6 +7061,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/dependency-injection/window", injection, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),
+    ("guides/hex-editor/bytes", hex_editor, BOTH),
     ("guides/test-lab/flaky", test_lab, BOTH),
     (
         "guides/editor/refactoring-preview",

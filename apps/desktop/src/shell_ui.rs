@@ -1037,6 +1037,12 @@ impl SoriteApp {
                     Some(path) => self.explore_binary(&path),
                     None => self.notify(Notice::Info("Only local files can be explored.".into())),
                 },
+                ExplorerAction::OpenBytes(key) => match key.to_local(&self.ide) {
+                    Some(path) => {
+                        self.open_bytes(&path);
+                    }
+                    None => self.notify(Notice::Info("Only local files can be shown.".into())),
+                },
                 ExplorerAction::History(key, is_dir) => match key.to_local(&self.ide) {
                     Some(path) => {
                         let _ = self.open_history(&path, is_dir);
@@ -1574,6 +1580,11 @@ impl SoriteApp {
                 Some((name, icon, dirty))
             }
             TabKey::Architecture => plain("Architecture".into()),
+            TabKey::Bytes(id) => {
+                let file = self.ide.bytes(id)?;
+                let icon = file_icons::of_file(&self.ide, &file.path);
+                Some((format!("{} (hex)", file.name()), icon, false))
+            }
             TabKey::Restored(key) => {
                 let (name, icon, dirty, _) = self.restored_tab_info(key)?;
                 Some((name, icon, dirty))
@@ -1597,6 +1608,12 @@ impl SoriteApp {
             }
             TabKey::Contributed(tab) => self.contributed_tab_info(tab)?.3,
             TabKey::Architecture => "Architecture diagram of the projects".into(),
+            TabKey::Bytes(id) => {
+                format!(
+                    "{} as bytes (read-only)",
+                    self.ide.bytes(id)?.path.display()
+                )
+            }
             TabKey::Restored(key) => self.restored_tab_info(key)?.3,
         })
     }
@@ -1637,6 +1654,7 @@ impl SoriteApp {
                 self.close_contributed_tab(group, tab, false);
             }
             TabAction::Close(group, TabKey::Restored(key)) => self.close_restored_tab(group, key),
+            TabAction::Close(group, TabKey::Bytes(id)) => self.close_bytes_tab(group, id),
             TabAction::Close(group, TabKey::Architecture) => self.close_architecture_tab(group),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),

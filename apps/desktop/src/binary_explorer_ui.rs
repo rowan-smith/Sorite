@@ -26,6 +26,8 @@ enum Act {
     Inspect,
     /// The disassembly of a function.
     Disassemble(usize),
+    /// So many bytes from a place on, in the Hex Editor.
+    Bytes(u64, u64),
 }
 
 fn status(ui: &mut egui::Ui, colour: egui::Color32, text: &str) {
@@ -149,6 +151,12 @@ impl SoriteApp {
                 }
             }
             Some(Act::Disassemble(item)) => self.disassemble_binary(item),
+            Some(Act::Bytes(from, len)) => {
+                let path: Option<PathBuf> = self.ide.binary().map(|b| b.path.clone());
+                if let Some(path) = path {
+                    self.open_bytes_at(&path, from, len);
+                }
+            }
         }
     }
 
@@ -254,7 +262,9 @@ impl SoriteApp {
             let item = read.sizes.items.get(n);
             item.is_some_and(|i| read.sizes.disassembly(i).is_some())
         };
-        act = rows(ui, model, &code).or(act);
+        // The bytes are those of the file as it is now.
+        let bytes = ide.hex_view_on() && !outdated;
+        act = rows(ui, model, &code, bytes).or(act);
         // A new build is noticed while the window is shown.
         ui.ctx()
             .request_repaint_after(ide_core::binary_explorer::LOOK);
@@ -266,6 +276,7 @@ fn rows(
     ui: &mut egui::Ui,
     model: &mut BinaryExplorerModel,
     code: &dyn Fn(usize) -> bool,
+    bytes: bool,
 ) -> Option<Act> {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
@@ -342,6 +353,12 @@ fn rows(
                         && ui.button("Show Disassembly").clicked()
                     {
                         act = Some(Act::Disassemble(n));
+                        ui.close();
+                    }
+                    if let Some((from, len)) = row.bytes.filter(|_| bytes)
+                        && ui.button("Show Bytes").clicked()
+                    {
+                        act = Some(Act::Bytes(from, len));
                         ui.close();
                     }
                     if ui.button("Copy Name").clicked() {

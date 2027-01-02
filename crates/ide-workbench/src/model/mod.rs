@@ -56,6 +56,7 @@ pub mod frames;
 pub mod frameworks;
 pub mod frontend_commands;
 pub mod geometry;
+pub mod hex_view;
 pub mod hierarchy;
 pub mod history;
 pub mod history_context;

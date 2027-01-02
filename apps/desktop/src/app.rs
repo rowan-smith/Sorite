@@ -97,6 +97,11 @@ enum Dialog {
         input: String,
         compare: bool,
     },
+    /// Hex Editor: the file to show, or the one to compare a shown one with.
+    OpenBytes {
+        input: String,
+        compare: Option<ide_core::hex_view::BytesId>,
+    },
     /// A choice an artifact command asks for.
     ArtifactChoice(artifacts_ui::ArtifactChoice, Picker),
     ConfirmClose(DocumentId),
@@ -490,6 +495,8 @@ pub struct SoriteApp {
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     /// The Dependency Injection window (P4E-061).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
+    /// What each tab that shows a file as bytes shows (P4E-058).
+    pub(crate) hex: hex_ui::HexTabs,
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
     /// The Test Lab window (P4E-014).
     pub(crate) test_lab: ide_workbench::model::test_lab::TestLabModel,
@@ -700,6 +707,7 @@ impl SoriteApp {
             regex_text_id: None,
             api: Default::default(),
             binary_explorer: Default::default(),
+            hex: Default::default(),
             injection: Default::default(),
             test_lab: Default::default(),
             data_tools: Default::default(),
@@ -1551,6 +1559,7 @@ impl SoriteApp {
             || self.run_api_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
+            || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
             || self.run_data_tools_command(id)
@@ -1668,7 +1677,9 @@ impl SoriteApp {
                 }
             }
             ids::FIND | ids::REPLACE => {
-                if self.active().is_some() {
+                if let Some(TabKey::Bytes(_)) = self.shell.active_tab() {
+                    self.hex.focus = Some(hex_ui::Field::Find);
+                } else if self.active().is_some() {
                     self.find.open = true;
                     self.find.replace = id == ids::REPLACE;
                     self.find.focus = true;
@@ -1681,7 +1692,9 @@ impl SoriteApp {
             }
             ids::QUICK_OPEN => self.open_quick_open(""),
             ids::GO_TO_LINE => {
-                if self.active().is_some() {
+                if let Some(TabKey::Bytes(_)) = self.shell.active_tab() {
+                    self.hex.focus = Some(hex_ui::Field::GoTo);
+                } else if self.active().is_some() {
                     self.dialog = Some(Dialog::GoToLine {
                         input: String::new(),
                     });
@@ -2253,6 +2266,7 @@ impl SoriteApp {
         self.rest_api_explorer();
         self.follow_injection();
         self.rest_architecture();
+        self.rest_bytes();
         self.rest_data_tools();
         self.rest_regex_play();
         self.follow_cron_studio();
@@ -3448,6 +3462,10 @@ impl SoriteApp {
                     self.history_pane(&mut pane_ui, id, pane);
                     continue;
                 }
+                TabKey::Bytes(id) => {
+                    self.bytes_pane(&mut pane_ui, id, pane);
+                    continue;
+                }
                 TabKey::Architecture => {
                     self.architecture_pane(&mut pane_ui, pane);
                     continue;
@@ -3780,6 +3798,9 @@ impl SoriteApp {
             }
             Dialog::ExploreBinary { input, compare } => {
                 next = self.explore_binary_dialog(ctx, modal, input, compare);
+            }
+            Dialog::OpenBytes { input, compare } => {
+                next = self.open_bytes_dialog(ctx, modal, input, compare);
             }
             Dialog::NewScratch { keep, picker } => {
                 next = self.new_scratch_dialog(ctx, modal, keep, picker);
@@ -5486,6 +5507,8 @@ mod file_templates_ui;
 mod font_ui;
 #[path = "fonts_ui.rs"]
 pub(crate) mod fonts_ui;
+#[path = "hex_ui.rs"]
+mod hex_ui;
 #[path = "ignore_files_ui.rs"]
 mod ignore_files_ui;
 #[path = "image_ui.rs"]

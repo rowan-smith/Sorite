@@ -29,6 +29,8 @@ pub struct Row {
     pub expanded: Option<bool>,
     /// The function or piece of data it is, in the sizes' list.
     pub item: Option<usize>,
+    /// Where its bytes begin in the file, and how many there are.
+    pub bytes: Option<(u64, u64)>,
 }
 
 impl Row {
@@ -140,6 +142,7 @@ impl BinaryExplorerModel {
             grew: None,
             expanded: Some(expanded),
             item: None,
+            bytes: None,
         });
         expanded
     }
@@ -174,6 +177,7 @@ impl BinaryExplorerModel {
                         grew: None,
                         expanded: None,
                         item: Some(n),
+                        bytes: all.place(item).map(|at| (at, item.size)),
                     });
                 }
                 rest(
@@ -208,6 +212,7 @@ impl BinaryExplorerModel {
                     grew: None,
                     expanded: None,
                     item: None,
+                    bytes: (s.file > 0).then_some((s.offset, s.file)),
                 });
             }
             let left = fitting.iter().skip(MAX_ROWS).map(|s| s.file);
@@ -223,6 +228,7 @@ impl BinaryExplorerModel {
                     grew: None,
                     expanded: None,
                     item: None,
+                    bytes: None,
                 });
             }
         }
@@ -243,6 +249,7 @@ impl BinaryExplorerModel {
                     grew: None,
                     expanded: None,
                     item: None,
+                    bytes: None,
                 });
             }
         }
@@ -277,6 +284,7 @@ impl BinaryExplorerModel {
                 grew: None,
                 expanded: Some(expanded),
                 item: None,
+                bytes: None,
             });
             if !expanded {
                 continue;
@@ -296,6 +304,7 @@ impl BinaryExplorerModel {
                     grew: None,
                     expanded: None,
                     item: Some(n),
+                    bytes: all.place(item).map(|at| (at, item.size)),
                 });
             }
             let left = of().skip(MAX_ROWS).map(|(_, i)| i.size);
@@ -318,6 +327,7 @@ impl BinaryExplorerModel {
                 grew: None,
                 expanded: None,
                 item: None,
+                bytes: None,
             });
         }
     }
@@ -348,6 +358,7 @@ impl BinaryExplorerModel {
                 grew: (c.by() != 0).then_some(c.by() > 0),
                 expanded,
                 item: None,
+                bytes: None,
             };
             for (at, c) in fitting.iter().take(MAX_ROWS).enumerate() {
                 let key = match title == GREW_GROUPS {
@@ -434,6 +445,7 @@ fn more(out: &mut Vec<Row>, key: &str, level: usize, all: usize) {
             grew: None,
             expanded: None,
             item: None,
+            bytes: None,
         });
     }
 }

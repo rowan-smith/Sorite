@@ -159,6 +159,8 @@ pub mod data_tools;
 pub mod file_templates;
 #[path = "font_files.rs"]
 pub mod font_files;
+#[path = "hex_view.rs"]
+pub mod hex_view;
 #[path = "ignore_files.rs"]
 pub mod ignore_files;
 #[path = "image_files.rs"]
@@ -307,6 +309,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/code-quality/architecture/extension.toml"),
     include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
     include_str!("../../../extensions/build-tools/binary-explorer/extension.toml"),
+    include_str!("../../../extensions/editor/hex-editor/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -683,6 +686,8 @@ enum PendingJob {
     Regex,
     /// A file that Binary Explorer reads (P4E-012).
     Binary,
+    /// Bytes of a file that is shown as bytes (P4E-058).
+    Bytes,
     /// The ways to paste a text (P4E-051).
     Paste,
     /// What ignore rules would hide (P4E-029).
@@ -721,6 +726,7 @@ impl PendingJob {
             | PendingJob::Graph
             | PendingJob::Regex
             | PendingJob::Binary
+            | PendingJob::Bytes
             | PendingJob::Paste
             | PendingJob::IgnoreRules
             | PendingJob::Scratches
@@ -875,6 +881,8 @@ pub struct Ide {
     regex_play: regex_play::RegexPlay,
     /// Binary Explorer (P4E-012).
     binary_explorer: binary_explorer::Exploring,
+    /// Files that are shown as bytes (P4E-058).
+    hex_view: hex_view::HexView,
     /// Clipboard History (P4E-043).
     clipboard_history: clipboard_history::ClipboardHistory,
     /// Scratchpad (P4E-044).
@@ -1258,6 +1266,7 @@ impl Ide {
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
             binary_explorer: binary_explorer::Exploring::default(),
+            hex_view: hex_view::HexView::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
             scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
@@ -1377,6 +1386,7 @@ impl Ide {
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.binary_explorer_sync();
+        ide.hex_view_sync();
         ide.schedules_sync();
         ide.smart_paste_sync();
         ide.scratchpads_sync();
@@ -4119,6 +4129,10 @@ impl Ide {
                     self.finish_regex(outcome);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::Bytes, outcome) => {
+                    self.finish_bytes(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Binary, outcome) => {
                     self.finish_binary(outcome);
                     events.push(IdeEvent::Changed);
@@ -6373,6 +6387,7 @@ impl Ide {
     pub(crate) fn subsystems_permission_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
         self.recheck_binary();
+        self.recheck_bytes();
     }
 
     /// The set of open folders changed (added, removed, closed).
@@ -6380,6 +6395,7 @@ impl Ide {
         self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
         self.bookmarks_roots_changed();
         self.recheck_binary();
+        self.recheck_bytes();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

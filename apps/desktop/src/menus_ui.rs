@@ -263,6 +263,7 @@ impl SoriteApp {
                         .document(d)
                         .filter(|d| !d.untitled)
                         .map(|d| d.path.clone()),
+                    TabKey::Bytes(id) => self.ide.bytes(id).map(|b| b.path.clone()),
                     _ => None,
                 };
                 match path {

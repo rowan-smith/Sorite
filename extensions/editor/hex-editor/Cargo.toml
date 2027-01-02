@@ -1,0 +1,12 @@
+[package]
+name = "ide-hex"
+description = "Bytes of a file (P4E-058): patterns to find, numbers at a place, and what differs between two files. Works on any reader in bounded parts; opens and writes nothing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

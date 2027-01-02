@@ -309,6 +309,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.font-inspector",
             "sorite.git-lens",
             "sorite.gitignore",
+            "sorite.hex-editor",
             "sorite.icon-preview",
             "sorite.image-inspector",
             "sorite.literal-hints",

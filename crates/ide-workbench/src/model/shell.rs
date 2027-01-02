@@ -549,6 +549,8 @@ pub enum TabKey {
     Restored(u64),
     /// The architecture diagram (P4-031): one per window.
     Architecture,
+    /// A file shown as bytes (P4E-058; the core's id).
+    Bytes(u64),
 }
 
 impl TabKey {
@@ -562,7 +564,8 @@ impl TabKey {
             | Self::Documentation(_)
             | Self::Contributed(_)
             | Self::Restored(_)
-            | Self::Architecture => None,
+            | Self::Architecture
+            | Self::Bytes(_) => None,
         }
     }
 
@@ -576,7 +579,8 @@ impl TabKey {
             | Self::Documentation(_)
             | Self::Contributed(_)
             | Self::Restored(_)
-            | Self::Architecture => None,
+            | Self::Architecture
+            | Self::Bytes(_) => None,
         }
     }
 
@@ -590,7 +594,8 @@ impl TabKey {
             | Self::Documentation(_)
             | Self::Contributed(_)
             | Self::Restored(_)
-            | Self::Architecture => None,
+            | Self::Architecture
+            | Self::Bytes(_) => None,
         }
     }
 }

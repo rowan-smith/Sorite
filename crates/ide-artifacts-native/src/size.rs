@@ -62,6 +62,10 @@ pub struct Section {
     pub holds: Use,
     /// Bytes in the file.
     pub file: u64,
+    /// Where they begin in the file.
+    pub offset: u64,
+    /// Where they are in memory, or what symbols count from.
+    pub address: u64,
     /// Bytes in memory; 0 for what is not loaded.
     pub memory: u64,
     /// Bytes in the file that symbols cover.
@@ -149,6 +153,14 @@ impl Sizes {
         let section = &self.sections[item.section as usize];
         let code = section.holds == Use::Code && self.names != Names::None;
         code.then(|| crate::disassembly_key(section.index, item.address))
+    }
+
+    /// Where the bytes of a function or a piece of data begin in the file.
+    /// `None` for what is only in memory.
+    pub fn place(&self, item: &Item) -> Option<u64> {
+        let section = &self.sections[item.section as usize];
+        let into = item.address.checked_sub(section.address)?;
+        (item.size > 0 && into < section.file).then(|| section.offset.checked_add(into))?
     }
 }
 
@@ -264,7 +276,8 @@ fn read<'d, R: ReadRef<'d>>(
         } else {
             holds(section.kind())
         };
-        let stored = section.file_range().map_or(0, |(_, size)| size).min(len);
+        let (offset, stored) = section.file_range().unwrap_or((0, 0));
+        let stored = stored.min(len);
         let loaded = matches!(holds, Use::Code | Use::Data | Use::Zeroed);
         let at = out.sections.len() as u32;
         let end = section.address().saturating_add(section.size());
@@ -273,6 +286,8 @@ fn read<'d, R: ReadRef<'d>>(
             name,
             holds,
             file: if holds == Use::Zeroed { 0 } else { stored },
+            offset,
+            address: section.address(),
             memory: if loaded { section.size() } else { 0 },
             named: 0,
             index: section.index().0,

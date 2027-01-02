@@ -134,6 +134,7 @@ impl Ide {
         self.data_tools_sync();
         self.regex_play_sync();
         self.binary_explorer_sync();
+        self.hex_view_sync();
         self.schedules_sync();
         self.smart_paste_sync();
         self.scratchpads_sync();

@@ -1,0 +1,22 @@
+# Bundled. Finding, reading and comparing bytes is ide-hex; files are opened
+# by the core, a part at a time. Data only: no code runs from this file, and
+# nothing of a file that is looked at is run or changed.
+manifest_version = 5
+id = "sorite.hex-editor"
+name = "Hex Editor"
+version = "0.1.0"
+publisher = "sorite"
+description = "See any file as bytes, whatever its size: find bytes or text, read them as numbers, go to an offset and compare two files. It changes nothing yet."
+categories = ["editor"]
+tags = ["hex", "bytes", "binary", "offset", "compare"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

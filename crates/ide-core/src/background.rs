@@ -125,6 +125,8 @@ pub(crate) enum Job {
     Regex(Box<crate::regex_play::Work>),
     /// Read what a program spends its bytes on.
     Binary(Box<crate::binary_explorer::Work>),
+    /// Read, search or compare the bytes of a file (P4E-058).
+    Bytes(Box<crate::hex_view::Work>),
     /// Work out the ways to paste a text (P4E-051).
     Paste(Box<crate::smart_paste::Work>),
     /// What ignore rules would hide (P4E-029).
@@ -190,6 +192,10 @@ impl Job {
 
     /// Runs on the scan pool rather than the file-work pool.
     fn is_scan(&self) -> bool {
+        // A whole file is read, which may be a large one.
+        if let Job::Bytes(work) = self {
+            return work.is_scan();
+        }
         matches!(
             self,
             Job::Search(_)
@@ -224,6 +230,7 @@ pub(crate) enum Outcome {
     Graph(Box<crate::architecture_graphs::Done>),
     Regex(Box<crate::regex_play::Done>),
     Binary(Box<crate::binary_explorer::Done>),
+    Bytes(Box<crate::hex_view::Done>),
     Paste(Box<crate::smart_paste::Ways>),
     IgnoreRules(Box<crate::ignore_files::Effect>),
     Scratches(Box<crate::scratchpads::Found>),
@@ -566,6 +573,7 @@ fn run(job: Job) -> Outcome {
         }
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
         Job::Binary(work) => Outcome::Binary(Box::new(work.run())),
+        Job::Bytes(work) => Outcome::Bytes(Box::new(work.run())),
         Job::Table(job) => Outcome::Table(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {

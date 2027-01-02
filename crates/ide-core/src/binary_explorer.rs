@@ -45,12 +45,18 @@ pub struct Stamp {
     pub modified: Option<SystemTime>,
 }
 
+impl Stamp {
+    pub(crate) fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     let meta = std::fs::symlink_metadata(path).ok()?;
-    meta.is_file().then(|| Stamp {
-        len: meta.len(),
-        modified: meta.modified().ok(),
-    })
+    meta.is_file().then(|| Stamp::of(&meta))
 }
 
 /// A file and what was read of it.
@@ -119,10 +125,7 @@ impl Work {
         let rel = files.relative(&self.path).map_err(|e| cannot(&e))?;
         let file = files.open_regular(&rel).map_err(|e| cannot(&e))?;
         let meta = file.metadata().map_err(|e| cannot(&e))?;
-        let was = Stamp {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        };
+        let was = Stamp::of(&meta);
         // What the file says is not trusted, and its readers are not ours.
         let read = std::panic::AssertUnwindSafe(|| size::sizes(file, &stop));
         let sizes = std::panic::catch_unwind(read)

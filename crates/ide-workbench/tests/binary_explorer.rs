@@ -56,6 +56,11 @@ fn a_program_is_listed_by_namespace_function_and_section() {
     let all = lines(&m);
     assert!(all[2].starts_with("    shapes::sum(int const*, int), 160 bytes, .text"));
     assert!(all[3].starts_with("    shapes::classify(int), 32 bytes"));
+    // Where its bytes are, for the hex editor: `.text` begins at 0x120.
+    let (from, len) = m.rows()[3].bytes.unwrap();
+    assert!((0x120..0x1f6).contains(&from) && len == 32);
+    let text = m.rows().iter().find(|r| r.text == ".text").unwrap();
+    assert_eq!(text.bytes, Some((0x120, 0xd6)));
 
     // A filter finds a function whatever is open, and no heading is empty.
     m.filter = "CLASSIFY".into();

@@ -2215,3 +2215,87 @@ The full check before this package failed once in a test of P4E-002, which asked
 - No real Windows program and no linked macOS program was read, only object files of both. Windows and macOS were not looked at by eye, and no screen reader was used.
 - C++ was tried with a small program only.
 - The frozen WebView shows none of it.
+
+## P4E-058: Hex Editor {#p4e-058}
+
+2027-01-02. New bundled extension `sorite.hex-editor`, off until switched on. The part that reads is built. Changing bytes waits for the owner's review of [ADR 0124](../adr/0124-byte-documents.md), as the package asks. Nothing of that is built.
+
+### In short {#p4e-058-summary}
+
+- **A file of any size as bytes**, in a tab: offsets, hexadecimal digits and text. [Guide](../guides/hex-editor.md).
+- **Finding** bytes with open digits, and text as UTF-8 or UTF-16; **going** to an offset; **numbers** at the cursor in both byte orders.
+- **Comparing** two files, with what was put in or taken out.
+- **Binary Explorer leads there**: **Show Bytes** in the menu of a function, a piece of data or a section.
+- **It writes nothing and runs nothing.** No process, no network, no new dependency and no unsafe code.
+
+### What was asked and what shows it {#p4e-058-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Huge files without loading them | `a_file_larger_than_four_gigabytes_takes_little_memory`: a file of 5 GB, never more than 64 pages of 64 KiB in memory |
+| Offsets beyond 32 bits | the same test, `places_beyond_four_gigabytes_are_right` (6 GB) and `places_in_a_huge_file_are_exact` (5 TB, the rows of the window) |
+| Search of patterns | `finding_agrees_with_looking_at_every_place`: 300 random files and patterns, forwards and backwards, against the plain way; `bytes_are_found_wherever_the_parts_end` |
+| Numbers in both byte orders | `bytes_are_read_as_numbers_in_both_orders` |
+| Comparison that says when it is not exact | `what_is_outside_of_the_differences_is_equal`: 400 random pairs, the new file is made again from the old one and the differences; `many_differences_end_in_one_that_says_so` |
+| NUL and bytes that are no text | `nul_bytes_and_bad_text_are_shown_as_they_are` |
+| Changes by other programs | `a_file_that_changed_is_never_mixed_with_what_it_was` |
+| Links, folders, missing files | `what_may_not_be_read_is_refused`, `a_link_out_of_the_folder_is_not_followed` |
+| Selecting, copying, keyboard, both files of a comparison | `a_file_is_looked_through_as_bytes`, in the window |
+| Off leaves nothing | `nothing_is_left_when_the_extension_is_off` |
+| The same bytes as `objdump` from Binary Explorer | `functions_sections_and_namespaces_have_the_sizes_that_nm_says` and `every_format_is_read_and_says_how_its_sizes_were_found`, for ELF, Mach-O and COFF |
+
+Inserting, deleting, undo, read-only files and failed saves belong to the part that writes.
+
+### Cost {#p4e-058-cost}
+
+Linux virtual machine, optimised build, file in the system's cache, with other builds running at the same time.
+
+| | Time |
+|---|---|
+| Find 7 bytes in 1 GB of random bytes, to the end | 0.46 s |
+| The same backwards | 1.0 s |
+| Find with an open digit in the first byte | 1.3 s |
+| Compare two equal files of 1 GB | 0.19 s |
+| Match two files of 16 MiB with nothing in common | 0.49 s |
+| Match two files of 16 MiB with 1,000 bytes put in | 0.14 s |
+
+One file keeps at most 4 MiB. While two files of different sizes are matched, the part that differs is in memory, at most 16 MiB of each, and an index of it that was estimated at 40 MB and not measured.
+
+Off, there is a manifest and nothing else. On, nothing is read before a file is opened. While a tab with bytes is shown, the file's size and time are looked at every 2 seconds. Start-up and memory of an inactive Sorite were not measured apart.
+
+### Found on the way {#p4e-058-found}
+
+- **The first matching was wrong to take any equal part.** In a file that repeats itself, a changed byte made 3,264 bytes different, because an equal part further on was found first. The place as far on as in the old file is now tried first, and then the nearest one.
+
+### Sorite's own CLI {#p4e-058-cli}
+
+Session 78, about a new kind of tab: what else acts on tabs, and would it act rightly on this one? 7 calls, none refused, 0.6 s, 14 KiB, no language server.
+
+- **It helped.** Closing the others, pinning and splitting work for any tab. **Copy Path** did not: it would have said that the tab has no file. Corrected, and in the window test.
+- **Nothing failed.** Two files over 256 KiB are left out of searches, and it says so. One of them is the window's main file, which had to be looked at in another way.
+
+### Decided on the way {#p4e-058-decided}
+
+- **Any file that the person picks can be opened**, also outside of the open folders, as a text file can. Files inside a folder follow that folder's permissions.
+- **No open file is kept.** Each page is read through a file that is opened anew and compared with what it was. A build on Windows can therefore replace a program that is shown.
+- **Files of one size are compared at the same offsets.** For data with fixed places that is what is meant.
+- **Off at first**, like each new window.
+
+### Left {#p4e-058-left}
+
+- Everything that writes: [ADR 0124](../adr/0124-byte-documents.md).
+- Opening certain kinds of files as bytes by themselves. Today a file whose bytes are no text is refused with the offset of the first such byte, and that message does not lead here yet.
+- Tabs with bytes coming back after a restart.
+- Names and colours for the parts of known formats. The artifact inspector knows some of them.
+- Files in remote folders.
+
+### Questions for the owner {#p4e-058-owner}
+
+1. May the part that writes be built as ADR 0124 proposes?
+2. On or off by default? The package proposes on. Recommended: on. It reads nothing until a file is opened.
+
+### Limits {#p4e-058-limits}
+
+- Windows and macOS were not looked at by eye, and no screen reader was used. Each row has its bytes as words for one.
+- The test with 5 GB does not run on Windows, where the file would take that much of the disk.
+- The frozen WebView shows none of it.

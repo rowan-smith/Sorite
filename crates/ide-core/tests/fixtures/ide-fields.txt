@@ -203,6 +203,10 @@ regex_play
 # compared with, and the one that is read. Emptied when it is closed, when
 # its folder is, and when the extension goes off.
 binary_explorer
+# Own state of the Hex Editor (P4E-058): the files that are shown as bytes,
+# with the parts of them that were read. Emptied when a tab is closed, when
+# its folder is, and when the extension goes off.
+hex_view
 # Own state of Smart Paste (P4E-051): whether it is on, and the ways to
 # paste the text that was asked about last. Emptied when it goes off.
 smart_paste
