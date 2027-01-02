@@ -185,6 +185,8 @@ pub mod ignore_files;
 pub mod image_files;
 #[path = "json_schema.rs"]
 pub mod json_schema;
+#[path = "localization.rs"]
+pub mod localization;
 #[path = "memory_layout.rs"]
 pub mod memory_layout;
 #[path = "migrations.rs"]
@@ -349,6 +351,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/frameworks/css-explorer/extension.toml"),
     include_str!("../../../extensions/code-quality/accessibility-lens/extension.toml"),
     include_str!("../../../extensions/testing/gherkin/extension.toml"),
+    include_str!("../../../extensions/productivity/localization/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -737,6 +740,7 @@ enum PendingJob {
     StyleSheets,
     Accessibility,
     Gherkin,
+    Localization,
     /// Migrations that are read from the source (P4E-015).
     Migrations,
     /// A build report that is read (P4E-054).
@@ -793,6 +797,7 @@ impl PendingJob {
             | PendingJob::StyleSheets
             | PendingJob::Accessibility
             | PendingJob::Gherkin
+            | PendingJob::Localization
             | PendingJob::Migrations
             | PendingJob::Snapshots
             | PendingJob::BuildReport
@@ -963,6 +968,7 @@ pub struct Ide {
     css_explorer: stylesheets::Exploring,
     accessibility: accessibility::Lens,
     gherkin: gherkin::Gherkin,
+    localization: localization::Localization,
     migrations: migrations::Migrations,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
@@ -1364,6 +1370,7 @@ impl Ide {
             css_explorer: stylesheets::Exploring::default(),
             accessibility: accessibility::Lens::default(),
             gherkin: gherkin::Gherkin::default(),
+            localization: localization::Localization::default(),
             migrations: migrations::Migrations::at(
                 (options.toolchain_host.as_ref())
                     .map_or_else(dirs::home_dir, |host| host.home.clone()),
@@ -1504,6 +1511,7 @@ impl Ide {
         ide.css_explorer_sync();
         ide.accessibility_sync();
         ide.gherkin_sync();
+        ide.localization_sync();
         ide.migrations_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
@@ -3984,6 +3992,7 @@ impl Ide {
         self.analysis_tick(now);
         self.accessibility_tick();
         self.gherkin_tick();
+        self.localization_tick();
         self.schema_download_tick(&mut events);
         if self.apply_syntax_updates()
             | self.apply_structured_results()
@@ -4264,6 +4273,10 @@ impl Ide {
                 }
                 (PendingJob::Migrations, outcome) => {
                     self.finish_migration_reading(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Localization, outcome) => {
+                    self.finish_localization(job, outcome, events);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Gherkin, outcome) => {
@@ -5068,6 +5081,7 @@ impl Ide {
             self.agent_sessions_deadline(),
             self.analysis_deadline(),
             self.gherkin_deadline(),
+            self.localization_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -6586,6 +6600,7 @@ impl Ide {
         self.recheck_style_sheets();
         self.recheck_accessibility();
         self.recheck_gherkin();
+        self.recheck_localization();
         self.recheck_migrations();
     }
 

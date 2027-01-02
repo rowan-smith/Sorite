@@ -2799,6 +2799,85 @@ fn the_steps_window_leads_to_definitions_and_writes_them() {
     assert!(!h.state().shell_view_shown(VIEW));
 }
 
+/// P4E-022: the Translations window lists what a language has no text for,
+/// and a text and a name are written after a review.
+#[test]
+fn the_translations_window_writes_texts_and_renames_keys() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_core::localization::{EXTENSION, SHOW, VIEW};
+    let f = fixture();
+    fs::create_dir(f.root.join("locales")).unwrap();
+    let en = "{\n  \"title\": \"Basket\",\n  \"pay\": \"Pay\"\n}\n";
+    fs::write(f.root.join("locales/en.json"), en).unwrap();
+    let de = "{\n  \"title\": \"Korb\"\n}\n";
+    fs::write(f.root.join("locales/de.json"), de).unwrap();
+    let app = "import { t } from 'i18next';\nt('pay');\n";
+    fs::write(f.root.join("app.ts"), app).unwrap();
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the translations", |app| {
+        app.ide.localization_book().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label("2 keys in 2 languages. de has no text for 1.");
+    h.get_by_label("Missing").click();
+    frames(&mut h, 2);
+    h.get_by_label("pay, Pay, No text").click();
+    frames(&mut h, 2);
+    h.get_by_label("It has no text.");
+    h.get(by().label("de").role(Role::MultilineTextInput))
+        .focus();
+    frames(&mut h, 2);
+    h.get(by().label("de").role(Role::MultilineTextInput))
+        .type_text("Zahlen");
+    frames(&mut h, 2);
+    h.get_by_label("Save Text…").click();
+    wait_until(&mut h, "the change", |app| app.ide.refactoring().is_some());
+    h.state_mut().apply_refactoring_now(&[]);
+    // The change was reviewed in the place of the window.
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the text", |app| {
+        let book = app.ide.localization_book();
+        book.is_some_and(|b| b.groups[0].languages[1].missing.is_empty())
+    });
+    frames(&mut h, 2);
+    h.get_by_label("This language has a text for every key.");
+
+    h.get_by_label("All").click();
+    frames(&mut h, 2);
+    // The notice about the change may lie over the row.
+    h.get_by_label("pay, Pay, Zahlen").click_accesskit();
+    frames(&mut h, 2);
+    h.get_by_label("Rename Key…").click_accesskit();
+    frames(&mut h, 2);
+    h.get_by_label("New name").focus();
+    frames(&mut h, 2);
+    h.get_by_label("New name").type_text("Now");
+    frames(&mut h, 2);
+    h.get_by_label("Rename…").click_accesskit();
+    wait_until(&mut h, "the new name", |app| {
+        app.ide.refactoring().is_some()
+    });
+    h.state_mut().apply_refactoring_now(&[]);
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the book", |app| {
+        let book = app.ide.localization_book();
+        book.is_some_and(|b| b.uses("payNow").len() == 1)
+    });
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
 /// P4E-046: a page says in the editor what is wrong, the window lists the
 /// whole folder, a fix and a reason are changes that are reviewed.
 #[test]

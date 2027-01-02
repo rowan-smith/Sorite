@@ -119,14 +119,15 @@ pub use session::{
     extension_data, extension_diagnostics, extension_disable, extension_packages, extension_scopes,
     extension_suggestions, extension_surfaces, feature_owners, file_templates, fileops, font_files,
     frameworks, generated_code, gherkin, guidance, hex_view, history, history_context, hosting,
-    http_client, ignore_files, image_files, injection, inspection_registry, json_schema, markers,
-    memory_layout, migrations, package_ops, pictures, prediction, prediction_insight, profiling,
-    project_model, project_requirements, project_setup, project_templates, queries,
-    recent_projects, recovery, refactoring, regex_play, replica, requirements, resource_monitor,
-    resources, roots, schedules, scratchpads, search, search_targets, semantics, services,
-    settings_catalogue, settings_transfer, smart_paste, snapshots, structural_search, stylesheets,
-    symbols, tasks, templates, terminals, test_explorer, tool_discovery, toolchain_install,
-    transaction, transaction_save, unused_code, vcs, watch, workspace_analysis, workspace_session,
+    http_client, ignore_files, image_files, injection, inspection_registry, json_schema,
+    localization, markers, memory_layout, migrations, package_ops, pictures, prediction,
+    prediction_insight, profiling, project_model, project_requirements, project_setup,
+    project_templates, queries, recent_projects, recovery, refactoring, regex_play, replica,
+    requirements, resource_monitor, resources, roots, schedules, scratchpads, search,
+    search_targets, semantics, services, settings_catalogue, settings_transfer, smart_paste,
+    snapshots, structural_search, stylesheets, symbols, tasks, templates, terminals, test_explorer,
+    tool_discovery, toolchain_install, transaction, transaction_save, unused_code, vcs, watch,
+    workspace_analysis, workspace_session,
 };
 
 pub use ide_ai as ai;

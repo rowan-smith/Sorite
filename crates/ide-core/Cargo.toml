@@ -74,6 +74,7 @@ ide-ignore-files.workspace = true
 ide-fonts.workspace = true
 ide-scaffolding.workspace = true
 ide-images.workspace = true
+ide-localization.workspace = true
 tempfile.workspace = true
 
 [features]

@@ -5740,6 +5740,111 @@ fn gherkin(theme: &str) {
     shoot(&mut h, "guides/gherkin/definitions", theme);
 }
 
+const SHOP_EN: &str = r#"{
+  "basket": {
+    "title": "Your basket",
+    "empty": "There is nothing in it yet.",
+    "count": "{{count}} teas",
+    "total": "Total: {{sum}}"
+  },
+  "checkout": {
+    "pay": "Pay now",
+    "gift": "Pack it as a gift",
+    "thanks": "Thank you, {{name}}!"
+  },
+  "oldOffer": "Two for one"
+}
+"#;
+
+const SHOP_DE: &str = r#"{
+  "basket": {
+    "title": "Dein Warenkorb",
+    "empty": "Hier ist noch nichts.",
+    "count": "{{count}} Tees",
+    "total": "Summe: {{summe}}"
+  },
+  "checkout": {
+    "pay": "Jetzt bezahlen",
+    "thanks": "Danke, {{name}}!"
+  }
+}
+"#;
+
+const SHOP_FR: &str = r#"{
+  "basket": {
+    "title": "Votre panier",
+    "empty": "Il est encore vide.",
+    "count": "{{count}} th\u00e9s",
+    "total": "Total : {{sum}}"
+  },
+  "checkout": {
+    "pay": "Payer",
+    "gift": "Emballage cadeau",
+    "thanks": "Merci, {{name}} !"
+  }
+}
+"#;
+
+const SHOP_TSX: &str = r#"import { useTranslation } from 'react-i18next';
+
+export function Checkout({ name, sum }: { name: string; sum: string }) {
+  const { t } = useTranslation();
+  return (
+    <section>
+      <h1>{t('basket.title')}</h1>
+      <p>{t('basket.total', { sum })}</p>
+      <label>
+        <input type="checkbox" /> {t('checkout.gift')}
+      </label>
+      <button>{t('checkout.pay')}</button>
+      <p>{t('checkout.thanks', { name })}</p>
+    </section>
+  );
+}
+"#;
+
+/// Sorite Localization (P4E-022): a key that one language has no text for,
+/// and a placeholder that is not the same.
+fn localization(theme: &str) {
+    use ide_core::localization::{EXTENSION, SHOW, VIEW};
+    let ws = themed(theme)
+        .file("package.json", "{\n  \"name\": \"tea\"\n}\n")
+        .file("locales/en.json", SHOP_EN)
+        .file("locales/de.json", SHOP_DE)
+        .file("locales/fr.json", SHOP_FR)
+        .file("src/checkout.tsx", SHOP_TSX);
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("locales/de.json"));
+    wait_long(&mut h, "the marks", |app| {
+        let doc = app.active().and_then(|d| app.ide.document(d));
+        doc.is_some_and(|d| !d.diagnostics.is_empty())
+    });
+    command(&mut h, SHOW);
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    // A tab of the same dock has this name too.
+    let problems = h.get_all_by_label("Problems").last();
+    problems.unwrap().click();
+    settle(&mut h);
+    let wrong = "basket.total, Total: {{sum}}, de: {{sum}} is not in this text, and {{summe}} has no value here.";
+    h.get_by_label(wrong).click();
+    settle(&mut h);
+    shoot(&mut h, "guides/localization/editor", theme);
+
+    h.get_by_label("All").click();
+    h.state_mut().translations.filter = "checkout".into();
+    settle(&mut h);
+    h.get_by_label("checkout.gift, Pack it as a gift, No text")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/localization/table", theme);
+}
+
 /// Sorite CSS Explorer (P4E-045): the variables, one of them, and the
 /// classes that nobody was found to use.
 fn css_explorer(theme: &str) {
@@ -8526,6 +8631,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/react/tree", react, BOTH),
     ("guides/accessibility-lens/folder", accessibility, BOTH),
     ("guides/gherkin/missing", gherkin, BOTH),
+    ("guides/localization/table", localization, BOTH),
     ("guides/css-explorer/variables", css_explorer, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),

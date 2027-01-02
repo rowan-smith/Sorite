@@ -1421,6 +1421,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.css-explorer",
     "sorite.accessibility-lens",
     "sorite.gherkin",
+    "sorite.localization",
     "sorite.test-lab",
     "sorite.coverage-lens",
     "sorite.data-tools",

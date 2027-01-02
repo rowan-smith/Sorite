@@ -1142,6 +1142,32 @@
     "type": "boolean"
   },
   {
+    "default": true,
+    "description": "Marks a key in the editor when a language has no text for it. The Translations window lists them in any case.",
+    "extension": "sorite.localization",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.localization\".missing",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Mark keys without a text",
+    "type": "boolean"
+  },
+  {
+    "default": "en",
+    "description": "The language that the others are compared with when no file is without one: en, de, pt-BR.",
+    "extension": "sorite.localization",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.localization\".reference",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Language to compare with",
+    "type": "string"
+  },
+  {
     "default": [],
     "description": "The six colours, outermost first. Defaults come from the theme.",
     "extension": "sorite.rainbow-brackets",

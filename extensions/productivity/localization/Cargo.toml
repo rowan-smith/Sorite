@@ -1,0 +1,17 @@
+[package]
+name = "ide-localization"
+description = "Translation files (P4E-022): which languages and texts .resx, JSON, .po, .properties and Android files hold, what is missing or does not fit between them, and the smallest changes to one text, as functions over text that is given. Nothing is read, run or sent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex.workspace = true
+roxmltree.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -111,7 +111,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 021: Sorite CI/CD, `sorite.cicd` (`021-cicd.md`; P1; depends: P4E-001; Phase 3 037; P4-023/024/030/032; optional P4E-002/014)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 022: Sorite Localization, `sorite.localization` (`022-localization.md`; P2; depends: P4E-001; P4-007–009/013/014/016/023)
 - 023: Sorite Query Profiler, `sorite.query-profiler` (`023-query-profiler.md`; P2; depends: P4E-001; P4-028/029 gated; DS Stage A where applicable; optional P4E-002/015)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 024: Sorite Request Journey, `sorite.request-journey` (`024-request-journey.md`; P2; depends: P4E-001; P4E-002/003/011/016; P4-007–009/012/024/025/030; after 020/023/025 where delivered; P4E-015 optional)

@@ -59,6 +59,7 @@ members = [
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
     "extensions/productivity/image-inspector",
+    "extensions/productivity/localization",
     "extensions/productivity/scaffolding",
     "extensions/productivity/font-inspector",
     "extensions/version-control/gitignore",
@@ -122,6 +123,7 @@ default-members = [
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
     "extensions/productivity/image-inspector",
+    "extensions/productivity/localization",
     "extensions/productivity/scaffolding",
     "extensions/productivity/font-inspector",
     "extensions/version-control/gitignore",
@@ -161,6 +163,7 @@ ide-svc-docker = { path = "extensions/services/docker" }
 ide-cron = { path = "extensions/productivity/cron-studio" }
 ide-data-tools = { path = "extensions/productivity/data-tools" }
 ide-fonts = { path = "extensions/productivity/font-inspector" }
+ide-localization = { path = "extensions/productivity/localization" }
 ide-images = { path = "extensions/productivity/image-inspector" }
 ide-ignore-files = { path = "extensions/version-control/gitignore" }
 ide-architecture = { path = "extensions/code-quality/architecture" }

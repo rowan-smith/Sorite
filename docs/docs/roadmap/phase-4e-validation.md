@@ -3330,6 +3330,10 @@ Session 90, for the next package, on what there is for tests that Cucumber runs.
 
 It helped: nothing in Sorite knows Gherkin, tests are found by the task providers of the languages, and **four modules each read JUnit reports with code of their own** (C++, Java, JavaScript, Python, the last one twice). Cucumber writes such reports too, so a fifth reader would be wrong. It did not help that a search for a name which is only guessed finds nothing and does not say what is close: six of eleven searches were empty.
 
+### CI {#p4e-046-ci}
+
+Run [53326582890](https://github.com/rowan-smith/Sorite/actions/runs/53326582890), push, on `0146131d`: every job that a push starts passed on Linux, macOS and Windows, with the preview hosts and the extension hosts of all three. On Windows a push builds and checks; its tests run in the extended tier.
+
 ### Left {#p4e-046-left}
 
 - **An audit of a running page.** Optional in the package. It needs the approved preview, and a tool for the page or rules of its own.
@@ -3424,3 +3428,79 @@ It helped: nothing in Sorite knows translation files yet, and XML is read by one
 1. On or off by default? The package says on. Recommended: on. Nothing is read in a folder without feature files.
 2. The package asks for a maintained parser. The published ones stop at the first fault, which does not suit a file that is being written, and would be a new dependency. So the reader is written here and compared with Cucumber's kit. The words of the 80 languages are Cucumber's table (MIT, its licence is beside it). Is this right? Recommended: yes.
 3. May Cucumber.js, behave, pytest-bdd and Reqnroll be installed and run in the test environment, to build and prove the running of scenarios? Recommended: yes, as a second part.
+
+## P4E-022: Sorite Localization {#p4e-022}
+
+2027-01-02. New bundled extension `sorite.localization`, off until switched on. It reads the translation files of a folder, compares the languages and changes them after a review. No text is sent anywhere, and nothing runs.
+
+### In short {#p4e-022-summary}
+
+- **Five formats**: .NET resources, JSON (also nested, and `.arb`), gettext, Java properties and Android. [Guide](../guides/localization.md).
+- **The Translations window** shows one language beside the one that all are compared with, and lists what is missing, what does not fit, what no source asks for and what no file has.
+- **Checks** of placeholders and plural forms, each by the rules of its format. A text of a wider language (`de` for `de-AT`) counts.
+- **From a key to its texts and back.** A key between quotes is answered here. A name such as `Texts.Title` stays with the language server, and a command of its own goes to the text.
+- **Reviewed changes**: write a text, add, rename and remove a key, add a language. The rest of a file stays byte for byte.
+- **What is found in sources is called that.** It comes from their text and not from a compiler. Keys that are put together while a program runs are counted and named as not known.
+
+### What was asked and what shows it {#p4e-022-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Formats, with order, comments, escapes and line ends kept | 13 tests of `ide-localization`, real projects below |
+| Table, languages, fallback, missing, twice, empty | the same, workbench suite |
+| Placeholders and plural forms per format | the same |
+| Navigation, dynamic lookups not known | core suite (`localization.rs`, 6 tests) |
+| Rename, new language, entries as reviewed changes; unsafe ones are refused | core suite, window test |
+| Off means gone; nothing is read before it is needed | core suite, window test |
+| Import and export with a preview | **not built**, see [what is left](#p4e-022-left) |
+
+**Real projects.** Their files were read as data, and nothing of them was run. Each text was written again as it is, in all files of every sample, and no text changed by it.
+
+| Project | Files | Found |
+|---|---|---|
+| Django 5.1.4 (gettext) | 1,258 | 251 texts with another number of plural forms than their file says, 1 wrong placeholder (a file that is wrong on purpose) |
+| Wagtail 6.3.1 (gettext) | 1,025 | 43,240 missing |
+| Home Assistant 2024.12.5 (JSON) | 28,683 | 309,471 missing, 179 empty, 45 that only one language has, 84 placeholders |
+| React Native 0.76.5 (Android) | 68 | 190 missing |
+| Hibernate Validator 8.0.1 (Java) | 26 | 154 missing, 1 wrong placeholder, which is a fault of its Dutch text |
+| Spring Security 6.4.2 (Java) | 18 | 35 missing |
+
+The rules were corrected with these files, so they are no independent check any more. The plural forms were compared with the table of the Unicode CLDR 48. The 84 placeholders in Home Assistant were not looked at one by one.
+
+### Costs {#p4e-022-costs}
+
+- **Off**: the manifest and nothing else.
+- **On**: nothing is read until a translation file is open or the window is shown. Then one worker reads, and only changed files are read again. Folders with translations are watched, 200 at most.
+- A whole folder with its sources, in a build without optimisation. The memory is that of the whole test program:
+
+| Folder | First | Again | Memory |
+|---|---|---|---|
+| Django, 1,259 files, 207 sources that ask | 1.3 to 2.1 s | 0.6 s | 108 to 166 MiB |
+| Wagtail, 1,025 files, 461 sources | 1.9 s | 0.8 s | 179 to 216 MiB |
+| React Native, 68 files, 39 sources | 0.4 to 0.5 s | 0.05 s | no more than 4 MiB |
+| Home Assistant, stopped at the limit of 5,000 files | 10.7 s | 1.4 s | 220 to 476 MiB |
+
+- The thread of the window was not kept longer than when nothing is read (up to 20 ms in this build, 44 ms once with Home Assistant).
+- The memory of very large folders is the price of keeping every text. The limit is 5,000 files and 64 MiB, and the window says when it is reached. This was measured while other builds ran.
+- No process was added, and no dependency that Sorite did not have.
+
+### Sorite's own CLI {#p4e-022-cli}
+
+Session 92, for the next package, on what there is for Protobuf. 10 calls, none refused, 1.4 s, 37 KiB, no language server. Eight searches took 192 ms at the median and 297 ms at most, one outline 40 ms, one reading 57 ms, while the full check of P4E-060 ran beside it. Ready after 1.3 s with 4,098 files.
+
+It helped: `crates/ide-languages/src/contracts.rs` reads the declarations of `.proto` files already and links them to generated code by the mark of the generator. Protobuf has to build on this and not read the files a second time. It did not help with the word `protoc` in the documents: every line with "protocol" came too, because a search takes part of a word and has no choice for whole words.
+
+### Left {#p4e-022-left}
+
+- Import and export, as CSV or XLIFF, with a preview of conflicts.
+- PHP arrays, YAML, XLIFF and the files of iOS.
+- Moving a nested JSON key to another parent. A rename that needs this is refused.
+- A key that a tool of .NET writes into a class: refused now, because the tool has to run.
+- Apostrophes in Java messages and in Android texts, which change what a text says.
+- An answer from the compiler for names such as `Texts.Title`, instead of their text. This needs a language server.
+
+### Questions for the owner {#p4e-022-owner}
+
+1. On or off by default? The package says on. Recommended: on. Nothing is read in a folder until a translation file is open.
+2. The five formats are read by Sorite's own code, with the XML and JSON libraries that are there. Is this right, rather than new dependencies? Recommended: yes, because published readers do not keep comments, order and escapes.
+3. The package asks for import and export. May this wait until somebody needs it? Recommended: yes.

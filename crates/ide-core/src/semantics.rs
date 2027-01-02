@@ -2636,7 +2636,7 @@ impl Ide {
         {
             return Ok(());
         }
-        if self.gherkin_definition(id) {
+        if self.gherkin_definition(id) || self.localization_definition(id) {
             return Ok(());
         }
         if self.analysis_navigates(id) {
@@ -2755,6 +2755,9 @@ impl Ide {
 
     pub fn find_references(&mut self, id: DocumentId) -> Result<(), String> {
         self.semantic.touched = true;
+        if self.localization_references(id) {
+            return Ok(());
+        }
         if self.serves_structure(id) {
             if self.api_uses(id) || self.json_schema_uses(id) {
                 return Ok(());
@@ -3849,6 +3852,7 @@ impl Ide {
         }
         self.accessibility_settings_changed();
         self.gherkin_settings_changed();
+        self.localization_settings_changed();
     }
 
     /// The diagnostics of `path` that `hazards` name (P4-027): an open

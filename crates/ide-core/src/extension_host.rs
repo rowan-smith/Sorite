@@ -142,6 +142,7 @@ impl Ide {
         self.css_explorer_sync();
         self.accessibility_sync();
         self.gherkin_sync();
+        self.localization_sync();
         self.migrations_sync();
         self.snapshots_sync();
         self.build_detective_sync();

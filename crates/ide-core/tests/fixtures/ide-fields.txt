@@ -300,3 +300,7 @@ accessibility
 # of the open folders, read while a feature file is open or its window is
 # shown. Forgotten when the folders close and when it goes off.
 gherkin
+# Sorite Localization (P4E-022): the translation files of the open folders and
+# the places that ask for a text, read while one of the files is open or its
+# window is shown. Forgotten when the folders close and when it goes off.
+localization

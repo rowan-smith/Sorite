@@ -452,6 +452,7 @@ impl Ide {
         self.guidance_scan_shown().hash(&mut h);
         let pictures = self.pictures.folders();
         pictures.hash(&mut h);
+        self.localization_folders().hash(&mut h);
         let inputs = h.finish();
         if inputs != self.watch.inputs {
             self.watch.inputs = inputs;
@@ -626,6 +627,11 @@ impl Ide {
         wanted.extend(self.guidance_watch_folders().map(|d| (d.clone(), true)));
         // The SVG files that the lines on the screen name (P4E-032).
         wanted.extend(self.pictures.folders().into_iter().map(|d| (d, true)));
+        wanted.extend(
+            self.localization_folders()
+                .iter()
+                .map(|d| (d.clone(), true)),
+        );
         wanted
     }
 
@@ -818,6 +824,7 @@ impl Ide {
             self.dependency_file_changed(path, true);
         }
         self.gherkin_paths_changed(&changed, rescan);
+        self.localization_paths_changed(&changed, rescan);
         self.continuous_paths_changed(&changed);
         if rules {
             for root in &mut self.roots {

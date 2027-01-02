@@ -1,0 +1,39 @@
+# Bundled and off until it is switched on. Translation files are read by
+# ide-localization, which the core calls; the window is the core's and there
+# while this is on. Data only: no code runs from this file, and no text is
+# sent to anyone.
+manifest_version = 5
+id = "sorite.localization"
+name = "Sorite Localization"
+version = "0.1.0"
+publisher = "sorite"
+description = "Translations of .resx, JSON, .po, .properties and Android files side by side: what is missing, what does not fit, and where the program uses it. Changes are reviewed."
+categories = ["productivity"]
+tags = ["localization", "translation", "i18n", "l10n", "resx", "gettext"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.settings]]
+id = "reference"
+title = "Language to compare with"
+description = "The language that the others are compared with when no file is without one: en, de, pt-BR."
+order = 1
+scopes = ["workspace"]
+value = { string = { default = "en", max_length = 20 } }
+
+[[contributes.settings]]
+id = "missing"
+title = "Mark keys without a text"
+description = "Marks a key in the editor when a language has no text for it. The Translations window lists them in any case."
+order = 2
+scopes = ["workspace"]
+value = { bool = { default = true } }

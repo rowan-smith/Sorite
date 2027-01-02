@@ -178,6 +178,9 @@ impl Ide {
         if self.gherkin_on() {
             out.extend(crate::gherkin::families());
         }
+        if self.localization_on() {
+            out.extend(crate::localization::families());
+        }
         out
     }
 

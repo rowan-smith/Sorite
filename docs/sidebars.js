@@ -45,6 +45,7 @@ module.exports = {
         'guides/css-explorer',
         'guides/accessibility-lens',
         'guides/gherkin',
+        'guides/localization',
         'guides/crash-lab',
         'guides/hex-editor',
         'guides/version-control',

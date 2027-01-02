@@ -77,6 +77,7 @@ pub mod json_schema;
 pub mod keymap;
 pub mod layouts;
 pub mod line_change;
+pub mod localization;
 pub mod markdown_preview;
 pub mod markers;
 pub mod memory_layout;

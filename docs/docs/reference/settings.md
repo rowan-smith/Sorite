@@ -1190,6 +1190,28 @@ The date and time in UTC of a number of seconds or milliseconds since 1970.
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.literal-hints`, which is off by default
 
+### Mark keys without a text
+
+`extensions."sorite.localization".missing`
+
+Marks a key in the editor when a language has no text for it. The Translations window lists them in any case.
+
+- **Type:** boolean
+- **Default:** `true`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.localization`, which is off by default
+
+### Language to compare with
+
+`extensions."sorite.localization".reference`
+
+The language that the others are compared with when no file is without one: en, de, pt-BR.
+
+- **Type:** string
+- **Default:** `en`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.localization`, which is off by default
+
 ### Nesting colours
 
 `extensions."sorite.rainbow-brackets".colours`
