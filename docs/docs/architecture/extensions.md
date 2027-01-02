@@ -379,6 +379,7 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 | `sorite.gitignore` | [Generate .gitignore and Test Ignore Rules](../guides/gitignore.md): templates and how they are added by `ide-ignore-files`, the rest by `ide_core::ignore_files`. What is ignored is the Git extension's answer. Off until switched on. Format 5. |
 | `sorite.image-inspector` | [Images in a tab](../guides/image-inspector.md): the readers and the drawing of PNG, BMP and icons in `ide-images`, an [artifact inspector](./artifact-inspection.md#images); SVG through `ide-svg` in `ide_core::image_files`. Off until switched on. Format 5. |
 | `sorite.font-inspector` | [Fonts in a tab](../guides/font-inspector.md): the readers in `ide-fonts`, an [artifact inspector](./artifact-inspection.md#fonts). Text is drawn by the editor's text engine in `ide_editor_view::specimen`. Off until switched on. Format 5. |
+| `sorite.architecture` | [Architecture](../guides/architecture.md): neighbours, ways, cycles, places and export of any graph in `ide-architecture`; the graphs by `ide_core::architecture_graphs`. See [Graphs](#graphs). Boundary rules are in the core and stay without it. Format 5. |
 | `sorite.openapi` | [OpenAPI](../guides/openapi.md): reading, comparing, requests and mistakes of API descriptions in `ide-openapi`; the files and the window by `ide_core::api_contracts`. See [API descriptions](#api-descriptions). Off until switched on. Format 5, category `api`. |
 | `sorite.scaffolding` | [Templates of files and projects](../guides/file-templates.md): the catalogue and what a project suggests in `ide-scaffolding`, the form of a template in `ide_language_api::blueprints`. See [Templates](#templates). Off until switched on. Format 5. |
 | `sorite.scratchpad` | [Scratchpads](../guides/scratchpads.md): files below `<config>/scratchpads` that save themselves, by `ide_core::scratchpads`. Off until switched on. Format 5. |
@@ -394,6 +395,14 @@ All are format 5 unless the table says otherwise, built in (trusted, no consent)
 ### Source layout
 
 Each first-party extension lives under `extensions/<category>/<name>`, with its manifest, its Rust crate (if it has code), resources and tests together ([ADR 0078](../adr/0078-extension-source-layout.md)). The category is one of the [discovery categories](#discovery-metadata-and-trust-format-5); the folder never changes an id. `crates/ide-extensions/tests/source_layout.rs` enforces the boundary over `cargo metadata`: an extension crate depends only on the shared contracts and services (`ide-contracts`, `ide-language-api`, `ide-toolchains`, `ide-process`, `ide-text`, `ide-artifacts`, and `ide-vcs` for version control), never on the core, another extension or a frontend; only `ide-languages` and `ide-core` compile them in; and every manifest under `extensions/` is bundled.
+
+### Graphs
+
+Projects, packages and symbols have one form of graph, `ide_contracts::graph` 1.0 ([ADR 0123](../adr/0123-graph-contract.md), proposed). Every relation says where it comes from, and the graph says what is missing.
+
+- **The core makes it** from the project model, the dependency graphs and the open hierarchy, when a view asks. Nothing is resolved, run or fetched for it.
+- **`ide-architecture` computes** on the background lanes, and stops when the question changes. The same question about the same facts is answered from what is there.
+- **Nothing is kept** once no view shows a graph, and nothing runs while none does.
 
 ### API descriptions
 

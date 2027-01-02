@@ -1782,6 +1782,129 @@ fn bookmarks_are_named_followed_and_listed() {
 
 /// P4E-017: the API Explorer shows an API description, leads to its
 /// places, writes a request without sending it, and compares versions.
+/// The list and the diagram tab show one answer: what is near a node, the
+/// ways between two, groups as one, and the export as a new document.
+#[test]
+fn the_architecture_window_and_diagram_follow_what_is_chosen() {
+    use ide_core::architecture_graphs::EXTENSION;
+    use ide_workbench::model::architecture::ARCHITECTURE_VIEW;
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"app\", \"core\", \"store\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    for (name, uses) in [("app", "core"), ("core", "store"), ("store", "")] {
+        let uses = match uses {
+            "" => String::new(),
+            u => format!("{u} = {{ path = \"../{u}\" }}\n"),
+        };
+        fs::create_dir_all(f.root.join(name).join("src")).unwrap();
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{uses}"
+        );
+        fs::write(f.root.join(name).join("Cargo.toml"), manifest).unwrap();
+        fs::write(f.root.join(name).join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+    }
+    let rules = "[groups]\ntop = [\"app\", \"core\"]\nbottom = [\"store\"]\n\n[[rules]]\nfrom = \"bottom\"\nforbid = [\"top\"]\n";
+    fs::create_dir_all(f.root.join(".sorite")).unwrap();
+    fs::write(f.root.join(".sorite/architecture.toml"), rules).unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    let show = ide_core::commands::ids::SHOW_ARCHITECTURE;
+    h.state_mut().run_command(show, &ctx);
+    let shown = |app: &SoriteApp| -> Vec<String> {
+        let drawn = app.ide.drawn_architecture();
+        let names = drawn.iter().flat_map(|d| &d.part.graph.nodes);
+        let mut names: Vec<String> = names.map(|n| n.name.clone()).collect();
+        names.sort();
+        names
+    };
+    let group = |app: &SoriteApp, name: &str| {
+        let drawn = app.ide.drawn_architecture()?;
+        let node = drawn.source.graph.nodes.iter().find(|n| n.name == name)?;
+        Some((node.key.clone(), node.group.clone()))
+    };
+    wait_until(&mut h, "the graph with its groups", |app| {
+        group(app, "app").is_some_and(|(_, g)| g.as_deref() == Some("top"))
+            && app.shell_view_shown(ARCHITECTURE_VIEW)
+    });
+    frames(&mut h, 2);
+    h.get_by_label("top (2)");
+
+    // Facts about the chosen one, in the window.
+    let (core, _) = group(h.state(), "core").unwrap();
+    let (app_key, _) = group(h.state(), "app").unwrap();
+    h.state_mut().architecture.view.selected = Some(app_key.clone());
+    frames(&mut h, 2);
+    h.get_by_label("Uses 1, and 1 through them");
+
+    // What it uses, one step and then two.
+    h.get_by_label("Actions").click();
+    frames(&mut h, 2);
+    h.get_by_label("Show What It Uses").click();
+    wait_until(&mut h, "the neighbours", |app| {
+        shown(app) == ["app", "core"]
+    });
+    frames(&mut h, 2);
+    h.get_all_by_label("More").next().unwrap().click();
+    wait_until(&mut h, "one step further", |app| {
+        shown(app) == ["app", "core", "store"]
+    });
+    frames(&mut h, 2);
+    h.get_all_by_label("Show All").next().unwrap().click();
+    wait_until(&mut h, "all of it", |app| shown(app).len() == 4);
+
+    // The ways between two.
+    h.state_mut().architecture.view.start = Some(app_key);
+    h.state_mut().architecture.view.trace_to(&core);
+    wait_until(&mut h, "the way", |app| shown(app) == ["app", "core"]);
+    frames(&mut h, 2);
+    assert!(h.get_all_by_label("Ways from app to core").next().is_some());
+
+    // A group as one, and what is shown as a document.
+    let view = &mut h.state_mut().architecture.view;
+    view.everything();
+    view.question.folded = ["top".to_owned()].into();
+    wait_until(&mut h, "the group", |app| {
+        shown(app).contains(&"top".to_owned())
+    });
+    frames(&mut h, 2);
+    h.get_all_by_label("Export").next().unwrap().click();
+    frames(&mut h, 2);
+    h.get_by_label("Graphviz DOT").click();
+    frames(&mut h, 3);
+    let text = active_text(h.state());
+    assert!(text.starts_with("digraph dependencies {"), "{text}");
+    assert!(text.contains("label=\"top\""), "{text}");
+
+    // Once neither is there, nothing is kept.
+    let close = |app: &mut SoriteApp| {
+        app.hide_view(ARCHITECTURE_VIEW);
+        let groups = app.shell.groups.groups.len();
+        for g in 0..groups {
+            app.close_architecture_tab(g);
+        }
+    };
+    close(h.state_mut());
+    frames(&mut h, 3);
+    assert!(h.state().ide.drawn_architecture().is_none());
+
+    // Off, the command says so and opens nothing.
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    h.state_mut().run_command(show, &ctx);
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(ARCHITECTURE_VIEW));
+    let tabs = h.state().shell.groups.groups.iter();
+    assert!(
+        tabs.flat_map(|g| &g.tabs)
+            .all(|t| *t != TabKey::Architecture)
+    );
+}
+
 #[test]
 fn the_api_explorer_shows_a_description_and_what_changed() {
     use ide_core::api_contracts::{Against, EXTENSION, SHOW, VIEW};

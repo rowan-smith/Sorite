@@ -6,6 +6,7 @@
 //! and runs it, with the consent it asks for; a change opens for review.
 
 use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::architecture_graphs::Scope;
 use ide_core::dependencies::{DependencyKind, ResolveState, Spot};
 use ide_core::languages::packages::PackageRequest;
 use ide_core::package_ops::PackageRunState;
@@ -20,6 +21,7 @@ use crate::{icons, style};
 
 enum Act {
     Project(String),
+    Graph(String),
     Resolve,
     CancelResolve,
     Plan(PackageRequest),
@@ -61,6 +63,7 @@ impl SoriteApp {
             &self.dependencies,
             &locations,
             show_impact,
+            self.ide.architecture_on(),
             &mut self.labels,
             &mut acts,
         );
@@ -68,6 +71,7 @@ impl SoriteApp {
             let d = &mut self.dependencies;
             match act {
                 Act::Project(p) => d.choose_project(p),
+                Act::Graph(project) => self.show_graph_of(Scope::Project(project)),
                 Act::Resolve => d.resolve(&mut self.ide),
                 Act::CancelResolve => d.cancel_resolve(&mut self.ide),
                 Act::Plan(r) => d.plan(&mut self.ide, r),
@@ -132,6 +136,7 @@ fn show(
     m: &DependenciesView,
     locations: &[Spot],
     show_impact: bool,
+    graph: bool,
     labels: &mut Labels,
     acts: &mut Vec<Act>,
 ) {
@@ -164,6 +169,9 @@ fn show(
             })
             .response
             .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Project"));
+        if graph && current.is_some() && ui.button("Show Graph").clicked() {
+            acts.push(Act::Graph(chosen.clone()));
+        }
         let resolving = current.is_some_and(|p| p.resolve == ResolveState::Running);
         if resolving {
             if ui.button("Cancel Resolution").clicked() {

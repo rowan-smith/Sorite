@@ -749,6 +749,17 @@ Offer pull and merge requests for repositories whose remotes are on github.com, 
 
 ## Bundled extensions
 
+### Most nodes drawn at once
+
+`extensions."sorite.architecture".nodes`
+
+Of a larger graph only what is closest to your own projects is drawn.
+
+- **Type:** integer
+- **Default:** `2000`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.architecture`
+
 ### Hide the texts
 
 `extensions."sorite.clipboard-history".hide`

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use ide_ai::commands::AiCommand;
+use ide_core::architecture_graphs::Scope;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError};
@@ -1382,8 +1383,21 @@ impl SoriteApp {
             match self.ide.execute_command(id, self.active()) {
                 Err(err) => self.notify(Notice::Info(err)),
                 Ok(_) => {
-                    self.architecture.show_window = true;
-                    self.shell.open(TabKey::Architecture);
+                    let projects = self.ide.dependency_projects();
+                    // One project alone has no references to others.
+                    let scope = match projects.as_slice() {
+                        [one]
+                            if !self.ide.architecture_offered()
+                                && matches!(
+                                    self.ide.projects(),
+                                    ide_core::ProjectsState::Ready(_)
+                                ) =>
+                        {
+                            Scope::Project(one.id.clone())
+                        }
+                        _ => Scope::Workspace { packages: false },
+                    };
+                    self.show_graph_of(scope);
                 }
             }
             ctx.request_repaint();
@@ -1519,6 +1533,7 @@ impl SoriteApp {
             || self.run_ai_workbench_command(id)
             || self.run_markers_command(id)
             || self.run_api_command(id)
+            || self.run_architecture_command(id)
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
             || self.run_cron_studio_command(id)
@@ -2214,6 +2229,7 @@ impl SoriteApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         self.rest_api_explorer();
+        self.rest_architecture();
         self.rest_data_tools();
         self.rest_regex_play();
         self.follow_cron_studio();
@@ -3163,6 +3179,7 @@ impl SoriteApp {
             &mut self.hierarchy,
             &mut self.labels,
             self.ide.hierarchy(),
+            self.ide.architecture_on(),
         );
         match go {
             Some(Go::Expand(node)) => {
@@ -3182,6 +3199,7 @@ impl SoriteApp {
                     self.notify(Notice::Info(err));
                 }
             }
+            Some(Header::Graph) => self.show_graph_of(Scope::Hierarchy),
             Some(Header::Close) => {
                 self.ide.close_hierarchy();
                 self.hide_view(ide_workbench::model::hierarchy::HIERARCHY_VIEW);

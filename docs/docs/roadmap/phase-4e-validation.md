@@ -1773,3 +1773,100 @@ Two defects were found by the new tests and corrected: going to the older versio
 - Swagger 2.0 is not read.
 - Windows and macOS were not looked at by eye.
 - The frozen WebView has no API Explorer.
+
+## P4E-002: Architecture {#p4e-002}
+
+2027-01-02. The Architecture window and diagram of P4-031 are now the bundled extension `sorite.architecture`, on as the owner's specification says. It draws more graphs and can be asked more. The package stays open for [what is left](#p4e-002-left).
+
+### In short {#p4e-002-summary}
+
+- **Three graphs in one window**: the projects of the workspace, the packages of a project, and the callers or types of a symbol. [Guide](../guides/architecture.md).
+- **Questions**: what a package uses, what uses it, and all ways between two.
+- **Less at once**: filter, problems only, own only, kinds of relations, groups as one box.
+- **Compared with a revision**: packages, versions, relations and cycles that came or went.
+- **Export** as SVG, JSON and DOT into an unsaved document.
+- **Rules can forbid cycles** (`cycles = "error"`). Rules are still checked with the extension off.
+- **Lines go around boxes.** Before, a line over several rows went behind what stood between, and looked as if it ended there.
+
+### What each language gives {#p4e-002-languages}
+
+The extension finds nothing by itself. It draws what the [dependency support](../guides/dependencies.md) and the project model know.
+
+| | Projects | Packages and their relations | Modules and imports |
+|---|---|---|---|
+| Rust | Workspaces and members | From `Cargo.lock` | No |
+| .NET | Projects and references | As the Dependencies window has them | No |
+| Java and Kotlin, JavaScript and TypeScript, Python, C and C++ | As the project model has them | As the Dependencies window has them | No |
+
+Only Rust was tried with real projects here, with Sorite itself as the largest. The other languages use the same form and were not measured.
+
+### What was asked and what shows it {#p4e-002-evidence}
+
+| Asked | Shown by |
+|---|---|
+| One graph for all languages | `ide_contracts::graph`, [ADR 0123](../adr/0123-graph-contract.md) |
+| Direct, in all and reverse, ways, cycles | `cycles_reach_and_heights_agree_with_their_definitions` checks made-up graphs against a slow and simple way to count; `paths_say_when_there_are_more`; `the_packages_of_a_project_are_followed_and_traced` |
+| Places that can be read | `no_line_goes_behind_a_node`, `whoever_uses_is_above_and_lines_seldom_cross`, `places_do_not_overlap_and_what_is_in_sight_is_found` |
+| Groups, filters, problems | `a_group_is_shown_as_one_and_keeps_what_is_best_known`, `the_list_has_groups_and_puts_problems_first` |
+| Declared, locked, resolved, inferred | The same, and in the summary of each graph |
+| Revisions | `packages_are_compared_with_an_older_revision`, `a_comparison_is_said_by_kind_of_change` |
+| No cycles allowed | `a_cycle_is_reported_when_the_rules_allow_none` |
+| Export, whatever the names are | `what_is_written_is_sound_whatever_the_names_are` |
+| No second drawing for the same facts | `the_workspace_and_its_packages_are_drawn_once_for_the_same_facts` |
+| Too many | `more_than_fits_begins_with_what_is_near_the_own_projects`, `many_packages_stay_bounded_and_begin_readable` |
+| Off leaves nothing, rules go on | `switched_off_nothing_is_drawn_and_nothing_is_kept` |
+| Window, keyboard, names for a screen reader | `the_architecture_window_and_diagram_follow_what_is_chosen` |
+
+### Cost {#p4e-002-cost}
+
+Debug build on the Linux virtual machine.
+
+| Made-up graph | Places | What is in sight, each frame |
+|---|---|---|
+| 100 nodes, 145 relations | 0.2 ms | 0.02 ms |
+| 1,000 nodes, 2,793 relations | 3 ms | 0.2 ms |
+| 2,000 nodes, 5,741 relations | 6 ms | 0.3 ms |
+| 10,000 nodes, 29,268 relations | 31 ms | 1.5 ms |
+
+The two large ones are too wide for one row. Their lines go straight, and can pass behind boxes.
+
+Sorite's own workspace, 109 projects and 175 references, took 11 ms from the question to the picture. Its 673 packages with 2,179 relations took 83 ms, with reading the files. It found one cycle and 37 packages in several versions. A filter took 1 ms, and what uses one package 0.9 ms. Everything but "in sight" is done in the background.
+
+While no view shows a graph there is no work and nothing is kept. No process is started for it. Memory was not measured.
+
+### Sorite's own CLI {#p4e-002-cli}
+
+Session 73. Who else shows architecture and has to follow the switch? 8 calls, 1.4 s, 4 KiB, no language server.
+
+- It showed the AI reference `view:architecture` and the one place that offers the window, and that the WebView has no part in it.
+- **It also gave a wrong picture.** By its answer only tests used `architecture_graph`. The copy for a session has the files that Git tracks, and the new module was not among them. Leaving out untracked files is on purpose, so that a local secret stays out, but nothing said so. `dogfood.py` now names them and how to include them.
+
+### Decided on the way {#p4e-002-decided}
+
+- **No new category.** The package proposed "Architecture and Analysis". `code-quality` was there and fits.
+- **The same view as before**, so that what was learned and stored for it goes on. The rules, their file and their check did not move.
+- **A comparison reads Git and the files that name dependencies.** Nothing is checked out and no package tool runs.
+- **Export makes a document.** The person sees all of it, and a message says what is in it, before it is saved anywhere.
+
+### Left {#p4e-002-left}
+
+- Modules and imports: no language support reports them yet.
+- Filters for .NET target frameworks and Cargo features.
+- A comparison of the projects of a workspace, and not only of packages.
+- Change impact, affected tests and public API changes in the diagram. Change impact itself is an experiment and off, and its remaining work is in the package.
+- Rules that tell production from tests.
+- How often parts change, and change together; coverage, profiling and complexity as colours.
+- Implementations of an interface as relations. Types show what they extend.
+- PNG. SVG can be converted.
+- A column in the language matrices.
+
+### Questions for the owner {#p4e-002-owner}
+
+1. ADR 0123 with the graph form 1.0. Recommended: yes.
+2. Is `code-quality` right as its category, instead of a new one? Recommended: yes.
+3. Is it accepted with what is left, to be taken up when the sources exist? Recommended: yes. The specification asks to stop for acceptance, and the queue puts that stop at the end of the phase.
+
+### Limits {#p4e-002-limits}
+
+- Windows and macOS were not looked at by eye. No screen reader was used.
+- With more than 20,000 places to go around, or more than 40 boxes in a row, lines go straight.

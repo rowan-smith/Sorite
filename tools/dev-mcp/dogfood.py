@@ -51,6 +51,21 @@ def tracked(repo: Path) -> list[str]:
     return found
 
 
+def left_out(repo: Path) -> str:
+    """A line naming new files that the copy does not have, or nothing.
+    Without it an answer that lacks them looks complete."""
+    out = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "-z", "--others", "--exclude-standard"],
+        check=True, capture_output=True,
+    ).stdout.decode()
+    new = sorted(filter(None, out.split("\0")))
+    if not new:
+        return ""
+    more = f" and {len(new) - 5} more" if len(new) > 5 else ""
+    return (f"\nnot in the copy, because Git does not track them: {', '.join(new[:5])}{more}"
+            " (`git add -N` the ones to include, then `sync`)")
+
+
 def sync(repo: Path, work: Path) -> tuple[int, int]:
     """Copy what changed and remove what Git no longer tracks. How many
     files were written and removed."""
@@ -137,7 +152,8 @@ def start(args: argparse.Namespace) -> int:
             print((folder / "session.log").read_text(), file=sys.stderr)
             return 1
         time.sleep(0.05)
-    print(f"copied {written} files; ready after {time.monotonic() - began:.1f} s")
+    print(f"copied {written} files; ready after {time.monotonic() - began:.1f} s"
+          + left_out(repo))
     return 0
 
 
@@ -203,8 +219,9 @@ def main() -> int:
         return stop(folder)
     if args.command == "ask":
         return ask(folder, args.rest)
-    written, gone = sync(Path((folder / "repo.txt").read_text().strip()), folder / "work")
-    print(f"{written} files written, {gone} removed")
+    repo = Path((folder / "repo.txt").read_text().strip())
+    written, gone = sync(repo, folder / "work")
+    print(f"{written} files written, {gone} removed{left_out(repo)}")
     return 0
 
 

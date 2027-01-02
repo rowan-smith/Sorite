@@ -644,9 +644,9 @@ impl Ide {
             converted.push(DocumentDiagnostic {
                 range: start..end.saturating_sub(1).max(start),
                 severity: v.severity,
+                code: Some(v.code()),
                 message: v.message,
                 source: Some(crate::architecture::SOURCE.to_owned()),
-                code: Some(format!("{}->{}", v.from_group, v.to_group)),
                 unnecessary: false,
             });
         }

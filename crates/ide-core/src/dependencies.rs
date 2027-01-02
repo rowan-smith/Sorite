@@ -723,7 +723,7 @@ fn read_files(
     Ok(out)
 }
 
-fn guarded(
+pub(crate) fn guarded(
     call: impl FnOnce() -> Result<DependencyGraph, ide_languages::provider::ProviderError>,
 ) -> Result<DependencyGraph, String> {
     let graph = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
@@ -1763,7 +1763,7 @@ impl Ide {
     }
 
     /// A spot as a location: from the open document, else from the file.
-    fn location_item(&self, spot: &Spot) -> Option<crate::semantics::LocationItem> {
+    pub(crate) fn location_item(&self, spot: &Spot) -> Option<crate::semantics::LocationItem> {
         if let Some(doc) = self.documents.values().find(|d| d.path == spot.path) {
             let at = spot.chars.start.min(doc.text.len_chars());
             let position = doc.text.char_to_utf16(at);

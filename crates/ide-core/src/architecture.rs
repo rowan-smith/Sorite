@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use globset::{Glob, GlobMatcher};
+use ide_architecture::walk::{Neighbours, Way};
 use serde::Deserialize;
 
 use crate::Ide;
@@ -142,6 +143,9 @@ struct RawRule {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRules {
+    /// The severity of each reference cycle; without it they are allowed.
+    #[serde(default)]
+    cycles: Option<String>,
     #[serde(default)]
     groups: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -168,6 +172,19 @@ pub struct BoundaryRules {
     /// Group name and its unit patterns (`*` and `?` allowed).
     pub groups: Vec<(String, Vec<GlobMatcher>)>,
     pub rules: Vec<Rule>,
+    /// How severe a reference cycle is, when none is allowed.
+    pub cycles: Option<Severity>,
+}
+
+fn severity_of(name: &str) -> Result<Severity, String> {
+    match name {
+        "warning" => Ok(Severity::Warning),
+        "error" => Ok(Severity::Error),
+        "info" => Ok(Severity::Information),
+        other => Err(format!(
+            "{RULES_FILE}: severity {other} is not error, warning or info"
+        )),
+    }
 }
 
 impl BoundaryRules {
@@ -225,16 +242,7 @@ impl BoundaryRules {
                     r.from
                 ));
             }
-            let severity = match r.severity.as_deref() {
-                None | Some("warning") => Severity::Warning,
-                Some("error") => Severity::Error,
-                Some("info") => Severity::Information,
-                Some(other) => {
-                    return Err(format!(
-                        "{RULES_FILE}: severity {other} is not error, warning or info"
-                    ));
-                }
-            };
+            let severity = severity_of(r.severity.as_deref().unwrap_or("warning"))?;
             rules.push(Rule {
                 line: from_lines.next().unwrap_or(1),
                 from: r.from,
@@ -248,6 +256,7 @@ impl BoundaryRules {
             file: file.to_path_buf(),
             groups,
             rules,
+            cycles: raw.cycles.as_deref().map(severity_of).transpose()?,
         })
     }
 
@@ -265,6 +274,7 @@ impl BoundaryRules {
 pub struct Violation {
     pub from: String,
     pub to: String,
+    /// Both are empty for a reference cycle.
     pub from_group: String,
     pub to_group: String,
     pub message: String,
@@ -273,6 +283,16 @@ pub struct Violation {
     /// no line names it), else the rules file at the rule's line.
     pub path: PathBuf,
     pub line: u32,
+}
+
+impl Violation {
+    /// What it is listed under: the two groups, or that it is a cycle.
+    pub fn code(&self) -> String {
+        match self.from_group.is_empty() {
+            true => "cycle".into(),
+            false => format!("{}->{}", self.from_group, self.to_group),
+        }
+    }
 }
 
 /// The source of violation problems.
@@ -631,6 +651,7 @@ fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> (BoundaryReport, Vec<Bounda
     };
     let mut lines: HashMap<(PathBuf, String), Option<u32>> = HashMap::new();
     let mut read = Vec::new();
+    let mut near: Option<Neighbours> = None;
     for root in roots {
         let rules = match BoundaryRules::load(root) {
             Ok(Some(r)) => r,
@@ -695,6 +716,47 @@ fn evaluate(graph: &ArchGraph, roots: &[PathBuf]) -> (BoundaryReport, Vec<Bounda
                     line,
                 });
                 break;
+            }
+        }
+        if let Some(severity) = rules.cycles {
+            for cycle in &graph.cycles {
+                let Some(&a) = cycle.iter().find(|u| in_root(&graph.units[**u])) else {
+                    continue;
+                };
+                let near = near.get_or_insert_with(|| {
+                    Neighbours::of(graph.units.len(), graph.edges.iter().copied())
+                });
+                // The shortest way from it back to itself.
+                let round = (near.of_node(a, Way::Uses).iter())
+                    .filter_map(|b| near.paths(*b, a, 1).0.pop())
+                    .min_by_key(Vec::len);
+                let Some(round) = round else { continue };
+                if report.violations.len() >= MAX_VIOLATIONS {
+                    report.truncated = true;
+                    break;
+                }
+                let (from, to) = (&graph.units[a], &graph.units[round[0]]);
+                let names: Vec<&str> = std::iter::once(&a)
+                    .chain(&round)
+                    .map(|u| graph.units[*u].name.as_str())
+                    .collect();
+                let (path, line) = match from.manifest() {
+                    Some(m) => {
+                        let line = line_naming(&m, &to.name).unwrap_or(0);
+                        (m, line)
+                    }
+                    None => (rules.file.clone(), 0),
+                };
+                report.violations.push(Violation {
+                    from: from.name.clone(),
+                    to: to.name.clone(),
+                    from_group: String::new(),
+                    to_group: String::new(),
+                    message: format!("Reference cycle: {}", names.join(" uses ")),
+                    severity,
+                    path,
+                    line,
+                });
             }
         }
         read.push(rules);

@@ -16,6 +16,8 @@ use crate::style;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Header {
     Reverse,
+    /// Show what it found as a graph.
+    Graph,
     Close,
 }
 
@@ -25,6 +27,7 @@ pub fn show(
     model: &mut HierarchyView,
     labels: &mut Labels,
     tree: Option<&HierarchyTree>,
+    graph: bool,
 ) -> (Option<Go>, Option<Header>) {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
@@ -49,6 +52,9 @@ pub fn show(
             };
             if ui.button(other).clicked() {
                 header = Some(Header::Reverse);
+            }
+            if graph && ui.button("Show as Graph").clicked() {
+                header = Some(Header::Graph);
             }
         });
     });

@@ -1,621 +1,509 @@
-//! The Architecture tool window and diagram tab (P4-031): the core's unit
-//! graph ([`ide_core::architecture::ArchGraph`]) and boundary report as
-//! a keyboard-accessible list (the tool window) and a layered diagram
-//! (an editor-area tab).
+//! The Architecture window and its diagram tab (P4-031, P4E-002): what
+//! was chosen in them, and the answer of the core
+//! ([`ide_core::architecture_graphs`]) as a list, as facts about one node
+//! and as sentences. The list is the accessible form of the diagram.
 //!
-//! Nothing here asks the core for work: the host builds the graph from
-//! memory only while one of the two views is shown, and keeps it until
-//! the project model or the rules change ([`GraphKey`]). The diagram is
-//! laid out once per graph and filter ([`Layout`]); each frame paints
-//! only the nodes and edges inside the viewport ([`Layout::visible`]).
+//! The core is asked only while one of the two is shown, and answers on a
+//! background lane. Lists are built once for each answer.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-use ide_core::architecture::{ArchGraph, BoundaryReport, UnitKind};
+use ide_core::architecture::BoundaryReport;
+use ide_core::architecture_graphs::contract::{self, NodeKind, Relation};
+use ide_core::architecture_graphs::tools::compare::Difference;
+use ide_core::architecture_graphs::tools::walk::{Counts, Way};
+use ide_core::architecture_graphs::{Drawn, Focus, Older, Question, Scope};
 
 /// The tool window's id in the shell's layout.
 pub const ARCHITECTURE_VIEW: &str = "architecture";
 
-/// Node size and spacing in the diagram, in points.
-pub const NODE_W: f32 = 168.0;
-pub const NODE_H: f32 = 26.0;
-pub const GAP_X: f32 = 24.0;
-pub const GAP_Y: f32 = 64.0;
-/// Nodes in one diagram row; a wider layer wraps onto more rows.
-pub const MAX_PER_ROW: usize = 40;
-/// Edges painted per frame; the rest of the visible ones are counted.
-pub const MAX_PAINTED_EDGES: usize = 4_000;
-/// Units listed in the tool window per group; the rest are counted.
+/// Nodes listed per group; the rest are counted.
 pub const MAX_LISTED: usize = 500;
-
-/// When the host must build the graph again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GraphKey {
-    pub generation: u64,
-    pub packages: bool,
-    /// Identity of the boundary report the groups were read with.
-    pub report: usize,
-}
+/// Lines told about a comparison, for each kind of change.
+pub const MAX_CHANGES: usize = 200;
+/// How large the diagram can be drawn, in parts of its size.
+pub const SCALES: [f32; 9] = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 1.0, 1.25, 1.5];
+/// The one of [`SCALES`] that is its size.
+const WHOLE: usize = 6;
+/// The smallest scale at which names are easily read.
+const READABLE: usize = 4;
+/// The group of what has none.
+const UNGROUPED: &str = "Ungrouped";
 
 /// The person's choices, shared by the window and the tab.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ArchitectureView {
-    /// Only units whose name, group or kind contains this (case ignored).
-    pub filter: String,
-    /// Show external packages from resolved dependency graphs.
-    pub packages: bool,
-    /// Only units in a reference cycle, or with a violation.
-    pub problems_only: bool,
+    pub question: Question,
+    /// The key of the chosen node.
+    pub selected: Option<String>,
+    /// Where a way begins that is to be traced.
+    pub start: Option<String>,
     /// Groups the person folded in the list.
     pub collapsed: HashSet<String>,
-    /// The selected unit (an index into the graph's units).
-    pub selected: Option<usize>,
+    /// The revision typed for a comparison.
+    pub revision: String,
+    scale: usize,
+    /// The scale was chosen for what is shown now.
+    framed: bool,
+    made: Option<Made>,
 }
 
-/// What the host should do after an input.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Go {
-    /// Open the unit's manifest.
-    OpenUnit(usize),
-    /// Open the manifest line declaring the edge.
-    OpenEdge(usize, usize),
-    /// Open the diagram tab.
-    OpenDiagram,
-    /// Run the boundary check now.
-    Check,
+/// What was worked out of an answer.
+#[derive(Debug, Clone)]
+struct Made {
+    of: Arc<Drawn>,
+    sections: Arc<Vec<GroupSection>>,
+    counts: Option<(usize, Counts)>,
 }
 
-/// Facts about the graph the views need per unit, computed once.
-#[derive(Debug, Clone, Default)]
-pub struct Facts {
-    /// The cycle each unit is in.
-    pub cycle: Vec<Option<u32>>,
-    /// Edges a rule forbids, by unit index.
-    pub violating: HashSet<(usize, usize)>,
-    /// Units with an outgoing violation.
-    pub offending: HashSet<usize>,
-    /// Outgoing and incoming edges per unit.
-    pub out: Vec<Vec<usize>>,
-    pub incoming: Vec<usize>,
-}
-
-impl Facts {
-    pub fn new(graph: &ArchGraph, report: &BoundaryReport) -> Self {
-        let n = graph.units.len();
-        let mut cycle = vec![None; n];
-        for (i, c) in graph.cycles.iter().enumerate() {
-            for &u in c {
-                if u < n {
-                    cycle[u] = Some(i as u32);
-                }
-            }
-        }
-        let index: HashMap<&str, usize> = graph
-            .units
-            .iter()
-            .enumerate()
-            .map(|(i, u)| (u.name.as_str(), i))
-            .collect();
-        let mut violating = HashSet::new();
-        let mut offending = HashSet::new();
-        for v in &report.violations {
-            if let (Some(&a), Some(&b)) = (index.get(v.from.as_str()), index.get(v.to.as_str())) {
-                violating.insert((a, b));
-                offending.insert(a);
-            }
-        }
-        let mut out = vec![Vec::new(); n];
-        let mut incoming = vec![0; n];
-        for &(a, b) in &graph.edges {
-            if a < n && b < n {
-                out[a].push(b);
-                incoming[b] += 1;
-            }
-        }
+impl Default for ArchitectureView {
+    fn default() -> Self {
         Self {
-            cycle,
-            violating,
-            offending,
-            out,
-            incoming,
+            question: Question::new(Scope::Workspace { packages: false }),
+            selected: None,
+            start: None,
+            collapsed: HashSet::new(),
+            revision: String::new(),
+            scale: WHOLE,
+            framed: false,
+            made: None,
+        }
+    }
+}
+
+impl ArchitectureView {
+    /// Show something else. What was chosen in the one before is gone.
+    pub fn show(&mut self, scope: Scope) {
+        if self.question.scope != scope {
+            let collapsed = std::mem::take(&mut self.collapsed);
+            *self = Self {
+                question: Question::new(scope),
+                collapsed,
+                ..Self::default()
+            };
         }
     }
 
-    pub fn edge_in_cycle(&self, a: usize, b: usize) -> bool {
-        matches!((self.cycle[a], self.cycle[b]), (Some(x), Some(y)) if x == y)
+    /// With or without the packages that projects use directly.
+    pub fn with_packages(&mut self, packages: bool) {
+        self.question.scope = Scope::Workspace { packages };
+    }
+
+    /// Only what is near the node `key`.
+    pub fn near(&mut self, key: &str, uses: bool, used_by: bool) {
+        self.question.between = None;
+        self.question.focus = Some(Focus {
+            key: key.to_owned(),
+            uses,
+            used_by,
+            steps: 1,
+        });
+        self.selected = Some(key.to_owned());
+    }
+
+    /// Follow the focus one step further, or one less.
+    pub fn further(&mut self, more: bool) {
+        if let Some(focus) = &mut self.question.focus {
+            focus.steps = match more {
+                true => focus.steps + 1,
+                false => focus.steps.saturating_sub(1).max(1),
+            };
+        }
+    }
+
+    /// Only the ways from the noted node to `key`.
+    pub fn trace_to(&mut self, key: &str) {
+        if let Some(start) = self.start.take() {
+            self.question.focus = None;
+            self.question.between = Some((start, key.to_owned()));
+        }
+    }
+
+    /// The whole graph again.
+    pub fn everything(&mut self) {
+        self.question.focus = None;
+        self.question.between = None;
+    }
+
+    pub fn scale(&self) -> f32 {
+        SCALES[self.scale]
+    }
+
+    pub fn zoom(&mut self, closer: bool) {
+        self.scale = match closer {
+            true => (self.scale + 1).min(SCALES.len() - 1),
+            false => self.scale.saturating_sub(1),
+        };
+    }
+
+    /// The largest scale, at most the whole size, at which `size` fits
+    /// into `room`.
+    pub fn fit(&mut self, size: (f32, f32), room: (f32, f32)) {
+        let fits = |s: &usize| size.0 * SCALES[*s] <= room.0 && size.1 * SCALES[*s] <= room.1;
+        self.scale = (0..=WHOLE).rev().find(fits).unwrap_or(0);
+    }
+
+    /// Choose the scale once for what is shown first: the largest at which
+    /// its width fits and names can still be read. Returns whether it did.
+    pub fn frame(&mut self, drawn: &Drawn, room: f32) -> bool {
+        if self.framed || drawn.question.scope != self.question.scope {
+            return false;
+        }
+        self.framed = true;
+        let fits = |s: &usize| drawn.layout.width * SCALES[*s] <= room;
+        self.scale = (READABLE..=WHOLE).rev().find(fits).unwrap_or(READABLE);
+        true
+    }
+
+    /// Let go of the answer that lists were made of.
+    pub fn forget(&mut self) {
+        self.made = None;
+    }
+
+    fn made(&mut self, drawn: &Arc<Drawn>) -> &mut Made {
+        let old = self.made.take().filter(|m| Arc::ptr_eq(&m.of, drawn));
+        self.made.insert(old.unwrap_or_else(|| Made {
+            of: Arc::clone(drawn),
+            sections: Arc::new(list(drawn)),
+            counts: None,
+        }))
+    }
+
+    pub fn sections(&mut self, drawn: &Arc<Drawn>) -> Arc<Vec<GroupSection>> {
+        Arc::clone(&self.made(drawn).sections)
+    }
+
+    /// The chosen node in the whole graph.
+    pub fn chosen(&self, drawn: &Drawn) -> Option<usize> {
+        drawn.source.graph.find(self.selected.as_deref()?)
+    }
+
+    /// What is counted of the chosen node.
+    pub fn counts(&mut self, drawn: &Arc<Drawn>) -> Option<Counts> {
+        let node = self.chosen(drawn)?;
+        let made = self.made(drawn);
+        let counts = made.counts.filter(|(n, _)| *n == node);
+        let (_, counts) = *made
+            .counts
+            .insert(counts.unwrap_or_else(|| (node, drawn.source.counts(node))));
+        Some(counts)
     }
 }
 
-/// Whether the view shows unit `i`.
-pub fn shown(graph: &ArchGraph, facts: &Facts, view: &ArchitectureView, i: usize) -> bool {
-    let u = &graph.units[i];
-    if !view.packages && u.kind == UnitKind::Package {
-        return false;
-    }
-    if view.problems_only && facts.cycle[i].is_none() && !facts.offending.contains(&i) {
-        return false;
-    }
-    let f = view.filter.trim().to_lowercase();
-    f.is_empty()
-        || u.name.to_lowercase().contains(&f)
-        || u.group
-            .as_deref()
-            .is_some_and(|g| g.to_lowercase().contains(&f))
-        || u.kind.label().contains(&f)
-}
-
-/// A line of the summary above the list and the diagram.
-pub fn summary(graph: &ArchGraph, report: &BoundaryReport) -> String {
-    let mut parts = vec![
-        plural(graph.units.len(), "unit"),
-        plural(graph.edges.len(), "reference"),
-    ];
-    if !graph.cycles.is_empty() {
-        parts.push(plural(graph.cycles.len(), "cycle"));
-    }
-    if !report.violations.is_empty() {
-        parts.push(plural(report.violations.len(), "boundary violation"));
-    }
-    if graph.truncated {
-        parts.push("graph truncated at its bounds".into());
-    }
-    parts.join(", ")
-}
-
-fn plural(n: usize, what: &str) -> String {
-    if n == 1 {
-        format!("1 {what}")
-    } else {
-        format!("{n} {what}s")
-    }
-}
-
-/// Warnings for the person: invalid rules files, unread packages.
-pub fn notes(graph: &ArchGraph, report: &BoundaryReport, view: &ArchitectureView) -> Vec<String> {
-    let mut notes: Vec<String> = report
-        .invalid
-        .iter()
-        .map(|(path, why)| format!("{}: {why}", path.display()))
-        .collect();
-    if view.packages && graph.packages_unread > 0 {
-        notes.push(format!(
-            "{} projects have no resolved dependency graph; run Resolve Dependency Graph to show their packages",
-            graph.packages_unread
-        ));
-    }
-    notes
-}
-
-/// One edge in the list.
+/// One thing that is used, in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeRow {
+    /// In the whole graph.
     pub to: usize,
     pub name: String,
     pub cycle: bool,
     pub violation: bool,
+    /// How it is used, when not in the usual way.
+    pub how: Option<&'static str>,
 }
 
-/// One unit in the list.
+/// One node in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitRow {
+    /// In the whole graph.
     pub unit: usize,
     pub name: String,
     /// "member, used by 3"
     pub detail: String,
     pub cycle: bool,
     pub violation: bool,
+    /// How many others have its name.
+    pub versions: usize,
     pub uses: Vec<EdgeRow>,
 }
 
-/// The units of one group.
+/// The nodes of one group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupSection {
-    /// The group name, or "Ungrouped".
     pub title: String,
     pub rows: Vec<UnitRow>,
     pub more: usize,
 }
 
-/// The list alternative: units by group, each with what it uses.
-pub fn list(graph: &ArchGraph, facts: &Facts, view: &ArchitectureView) -> Vec<GroupSection> {
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    for i in 0..graph.units.len() {
-        if !shown(graph, facts, view, i) {
-            continue;
+/// What is shown, by group, each with what it uses of what is shown.
+pub fn list(drawn: &Drawn) -> Vec<GroupSection> {
+    let graph = &drawn.source.graph;
+    let mut shown: Vec<usize> = drawn.part.of.iter().flatten().copied().collect();
+    shown.sort_by(|a, b| {
+        let (a, b) = (&graph.nodes[*a], &graph.nodes[*b]);
+        let key = |n: &contract::Node| {
+            (
+                n.group.is_none(),
+                n.group.clone(),
+                n.name.clone(),
+                n.version.clone(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    let seen: HashSet<usize> = shown.iter().copied().collect();
+    let mut out: Vec<GroupSection> = Vec::new();
+    // The relations of each node that is listed.
+    let mut uses: Vec<Vec<usize>> = vec![Vec::new(); graph.nodes.len()];
+    for (i, e) in graph.edges.iter().enumerate() {
+        let left = drawn.question.without.contains(&e.relation);
+        if !left && seen.contains(&e.from) && seen.contains(&e.to) {
+            uses[e.from].push(i);
         }
-        let title = graph.units[i]
-            .group
-            .clone()
-            .unwrap_or_else(|| "Ungrouped".into());
-        let slot = *at.entry(title.clone()).or_insert_with(|| {
-            groups.push((title, Vec::new()));
-            groups.len() - 1
-        });
-        groups[slot].1.push(i);
     }
-    groups.sort_by(|a, b| (a.0 == "Ungrouped", &a.0).cmp(&(b.0 == "Ungrouped", &b.0)));
-    groups
-        .into_iter()
-        .map(|(title, mut units)| {
-            units.sort_by(|&a, &b| graph.units[a].name.cmp(&graph.units[b].name));
-            let more = units.len().saturating_sub(MAX_LISTED);
-            let rows = units
-                .into_iter()
-                .take(MAX_LISTED)
-                .map(|i| unit_row(graph, facts, view, i))
-                .collect();
-            GroupSection { title, rows, more }
-        })
-        .collect()
+    for n in shown {
+        let title = graph.nodes[n].group.as_deref().unwrap_or(UNGROUPED);
+        if out.last().is_none_or(|s| s.title != title) {
+            out.push(GroupSection {
+                title: title.to_owned(),
+                rows: Vec::new(),
+                more: 0,
+            });
+        }
+        let Some(section) = out.last_mut() else {
+            continue;
+        };
+        match section.rows.len() < MAX_LISTED {
+            true => section.rows.push(row(drawn, n, &uses[n])),
+            false => section.more += 1,
+        }
+    }
+    out
 }
 
-fn unit_row(graph: &ArchGraph, facts: &Facts, view: &ArchitectureView, i: usize) -> UnitRow {
-    let u = &graph.units[i];
-    let mut uses: Vec<EdgeRow> = facts.out[i]
-        .iter()
-        .filter(|&&b| view.packages || graph.units[b].kind != UnitKind::Package)
-        .map(|&b| EdgeRow {
-            to: b,
-            name: graph.units[b].name.clone(),
-            cycle: facts.edge_in_cycle(i, b),
-            violation: facts.violating.contains(&(i, b)),
+fn row(drawn: &Drawn, n: usize, edges: &[usize]) -> UnitRow {
+    let (source, graph) = (&drawn.source, &drawn.source.graph);
+    let mut uses: Vec<EdgeRow> = (edges.iter())
+        .map(|e| {
+            let e = &graph.edges[*e];
+            EdgeRow {
+                to: e.to,
+                name: name(drawn, e.to),
+                cycle: source.in_cycle(e.from, e.to),
+                violation: source.forbidden.contains(&(e.from, e.to)),
+                how: (e.relation != Relation::Uses && e.relation != Relation::Calls)
+                    .then(|| e.relation.label()),
+            }
         })
         .collect();
     uses.sort_by(|a, b| (!a.violation, !a.cycle, &a.name).cmp(&(!b.violation, !b.cycle, &b.name)));
+    uses.dedup_by(|a, b| a.to == b.to && a.how == b.how);
+    let several = source.several.iter().find(|(_, all)| all.contains(&n));
     UnitRow {
-        unit: i,
-        name: u.name.clone(),
-        detail: format!("{}, used by {}", u.kind.label(), facts.incoming[i]),
-        cycle: facts.cycle[i].is_some(),
-        violation: facts.offending.contains(&i),
+        unit: n,
+        name: name(drawn, n),
+        detail: format!(
+            "{}, used by {}",
+            graph.nodes[n].kind.label(),
+            source.near.of_node(n, Way::UsedBy).len()
+        ),
+        cycle: source.cycle_of[n].is_some(),
+        violation: uses.iter().any(|u| u.violation),
+        versions: several.map_or(0, |(_, all)| all.len()),
         uses,
     }
 }
 
-/// A node's place in the diagram.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NodeBox {
-    pub unit: usize,
-    pub x: f32,
-    pub y: f32,
-    /// The diagram row it is drawn in.
-    pub row: usize,
-}
-
-/// The diagram of the shown units: dependents above what they use.
-#[derive(Debug, Clone, Default)]
-pub struct Layout {
-    pub nodes: Vec<NodeBox>,
-    /// Node index by unit index.
-    pub at: HashMap<usize, usize>,
-    /// Edges between shown units, as node indices.
-    pub edges: Vec<(usize, usize)>,
-    pub width: f32,
-    pub height: f32,
-    /// Node indices of each diagram row, left to right.
-    pub rows: Vec<Vec<usize>>,
-}
-
-/// What a frame paints.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Visible {
-    pub nodes: Vec<usize>,
-    pub edges: Vec<(usize, usize)>,
-    /// Visible edges past [`MAX_PAINTED_EDGES`].
-    pub edges_left_out: usize,
-}
-
-impl Layout {
-    /// Lay the shown units out in layers: a unit's layer is one more than
-    /// the highest layer it uses, so leaves are at the bottom. A cycle's
-    /// units share a layer. Linear in units plus edges.
-    pub fn new(graph: &ArchGraph, facts: &Facts, view: &ArchitectureView) -> Self {
-        let shown: Vec<usize> = (0..graph.units.len())
-            .filter(|&i| shown(graph, facts, view, i))
-            .collect();
-        let shown_set: HashSet<usize> = shown.iter().copied().collect();
-        // Components: a cycle is one component, every other unit its own.
-        let n = graph.units.len();
-        let cycles = graph.cycles.len();
-        let comp = |u: usize| facts.cycle[u].map_or(cycles + u, |c| c as usize);
-        let comps = cycles + n;
-        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); comps];
-        let mut indegree = vec![0usize; comps];
-        let mut present = vec![false; comps];
-        for &u in &shown {
-            present[comp(u)] = true;
-        }
-        let mut edges = Vec::new();
-        for &(a, b) in &graph.edges {
-            if !(shown_set.contains(&a) && shown_set.contains(&b)) {
-                continue;
-            }
-            edges.push((a, b));
-            let (ca, cb) = (comp(a), comp(b));
-            if ca != cb {
-                succ[ca].push(cb);
-                indegree[cb] += 1;
-            }
-        }
-        // Topological order from the top (units nothing uses), then the
-        // layer of each component from the bottom.
-        let mut order = Vec::with_capacity(comps);
-        let mut queue: Vec<usize> = (0..comps)
-            .filter(|&c| present[c] && indegree[c] == 0)
-            .collect();
-        while let Some(c) = queue.pop() {
-            order.push(c);
-            for &d in &succ[c] {
-                indegree[d] -= 1;
-                if indegree[d] == 0 {
-                    queue.push(d);
-                }
-            }
-        }
-        let mut layer = vec![0usize; comps];
-        for &c in order.iter().rev() {
-            layer[c] = succ[c].iter().map(|&d| layer[d] + 1).max().unwrap_or(0);
-        }
-        let top = layer.iter().copied().max().unwrap_or(0);
-        let mut by_layer: Vec<Vec<usize>> = vec![Vec::new(); top + 1];
-        for &u in &shown {
-            by_layer[top - layer[comp(u)]].push(u);
-        }
-        let mut layout = Layout::default();
-        let mut y = 0.0;
-        for units in &mut by_layer {
-            units.sort_by(|&a, &b| {
-                let (ua, ub) = (&graph.units[a], &graph.units[b]);
-                (&ua.group, &ua.name).cmp(&(&ub.group, &ub.name))
-            });
-            for chunk in units.chunks(MAX_PER_ROW) {
-                let row = layout.rows.len();
-                let mut ids = Vec::with_capacity(chunk.len());
-                for (k, &u) in chunk.iter().enumerate() {
-                    let x = k as f32 * (NODE_W + GAP_X);
-                    layout.at.insert(u, layout.nodes.len());
-                    ids.push(layout.nodes.len());
-                    layout.nodes.push(NodeBox { unit: u, x, y, row });
-                    layout.width = layout.width.max(x + NODE_W);
-                }
-                layout.rows.push(ids);
-                y += NODE_H + GAP_Y;
-            }
-        }
-        layout.height = (y - GAP_Y).max(0.0);
-        layout.edges = edges
-            .into_iter()
-            .filter_map(|(a, b)| Some((*layout.at.get(&a)?, *layout.at.get(&b)?)))
-            .collect();
-        layout
+/// The name of a node of the whole graph, with its version.
+pub fn name(drawn: &Drawn, n: usize) -> String {
+    let node = &drawn.source.graph.nodes[n];
+    match &node.version {
+        Some(version) => format!("{} {version}", node.name),
+        None => node.name.clone(),
     }
+}
 
-    /// The nodes and edges inside `min..max` (diagram coordinates).
-    pub fn visible(&self, min: (f32, f32), max: (f32, f32)) -> Visible {
-        let inside = |x0: f32, y0: f32, x1: f32, y1: f32| {
-            x1 >= min.0 && x0 <= max.0 && y1 >= min.1 && y0 <= max.1
+fn plural(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        _ => format!("{n} {what}s"),
+    }
+}
+
+/// A line of the summary above the list and the diagram.
+pub fn summary(drawn: &Drawn, report: &BoundaryReport) -> String {
+    let source = &drawn.source;
+    let (node, edge) = match drawn.question.scope {
+        Scope::Workspace { .. } => ("unit", "reference"),
+        Scope::Project(_) => ("package", "relation"),
+        Scope::Hierarchy => ("item", "relation"),
+    };
+    let mut parts = vec![
+        plural(source.graph.nodes.len(), node),
+        plural(source.graph.edges.len(), edge),
+    ];
+    if !source.cycles.is_empty() {
+        parts.push(plural(source.cycles.len(), "cycle"));
+    }
+    if matches!(drawn.question.scope, Scope::Workspace { .. }) && !report.violations.is_empty() {
+        parts.push(plural(report.violations.len(), "boundary violation"));
+    }
+    if !source.several.is_empty() {
+        let n = source.several.len();
+        parts.push(format!("{n} in several versions"));
+    }
+    let shown: usize = drawn.part.of.iter().map(Vec::len).sum();
+    if shown < source.graph.nodes.len() {
+        parts.push(format!("{shown} shown"));
+    }
+    if source.graph.cut {
+        parts.push("cut at its limits".into());
+    }
+    let basis: std::collections::BTreeSet<_> = source.graph.edges.iter().map(|e| e.basis).collect();
+    let basis: Vec<&str> = basis.into_iter().map(|b| b.label()).collect();
+    match basis.is_empty() {
+        true => parts.join(", "),
+        false => format!("{} ({})", parts.join(", "), basis.join(" and ")),
+    }
+}
+
+/// What the person should know of: rules that cannot be read, and what
+/// the graph does not tell.
+pub fn notes(drawn: &Drawn, report: &BoundaryReport) -> Vec<String> {
+    let invalid = report.invalid.iter();
+    let mut notes: Vec<String> = match drawn.question.scope {
+        Scope::Workspace { .. } => invalid
+            .map(|(path, why)| format!("{}: {why}", path.display()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    notes.extend(drawn.left_out.clone());
+    if drawn.more_ways {
+        notes.push("There are more ways than these.".into());
+    }
+    notes.extend(drawn.source.graph.gaps.iter().cloned());
+    notes
+}
+
+/// What is told of one node: a line each.
+pub fn about(drawn: &Drawn, n: usize, counts: &Counts) -> Vec<String> {
+    let (source, node) = (&drawn.source, &drawn.source.graph.nodes[n]);
+    let mut lines = vec![match &node.group {
+        Some(group) => format!("{} of {group}", node.kind.label()),
+        None => node.kind.label().to_owned(),
+    }];
+    let in_all = |direct: usize, all: usize| match all > direct {
+        true => format!("{direct}, and {} through them", all - direct),
+        false => direct.to_string(),
+    };
+    lines.push(format!("Uses {}", in_all(counts.uses, counts.uses_in_all)));
+    lines.push(format!(
+        "Used by {}",
+        in_all(counts.used_by, counts.used_by_in_all)
+    ));
+    lines.push(format!(
+        "{} above the lowest",
+        plural(counts.height, "step")
+    ));
+    if let Some(cycle) = source.cycle_of[n] {
+        let others = source.cycles[cycle].iter().filter(|m| **m != n);
+        let names: Vec<String> = others.take(5).map(|m| name(drawn, *m)).collect();
+        let more = source.cycles[cycle].len().saturating_sub(names.len() + 1);
+        let more = match more {
+            0 => String::new(),
+            n => format!(" and {n} more"),
         };
-        let mut v = Visible {
-            nodes: self
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| inside(b.x, b.y, b.x + NODE_W, b.y + NODE_H))
-                .map(|(i, _)| i)
+        lines.push(format!("In a cycle with {}{more}", names.join(", ")));
+    }
+    if let Some((_, all)) = source.several.iter().find(|(_, all)| all.contains(&n)) {
+        let versions: Vec<&str> = (all.iter())
+            .filter_map(|m| source.graph.nodes[*m].version.as_deref())
+            .collect();
+        lines.push(format!("Also here as {}", versions.join(", ")));
+    }
+    let how: std::collections::BTreeSet<Relation> = (source.graph.edges.iter())
+        .filter(|e| e.to == n)
+        .map(|e| e.relation)
+        .collect();
+    if !how.is_empty() && !how.contains(&Relation::Uses) && node.kind == NodeKind::Package {
+        let how: Vec<&str> = how.iter().map(|r| r.label()).collect();
+        lines.push(format!("Nothing but: {}", how.join(", ")));
+    }
+    lines
+}
+
+/// The relations that the whole graph has, for choosing among them.
+pub fn relations(drawn: &Drawn) -> Vec<Relation> {
+    let all: std::collections::BTreeSet<Relation> = drawn
+        .source
+        .graph
+        .edges
+        .iter()
+        .map(|e| e.relation)
+        .collect();
+    all.into_iter().collect()
+}
+
+/// The groups of the whole graph with how many nodes each has.
+pub fn groups(drawn: &Drawn) -> Vec<(String, usize)> {
+    let mut all: std::collections::BTreeMap<&str, usize> = Default::default();
+    for group in drawn
+        .source
+        .graph
+        .nodes
+        .iter()
+        .filter_map(|n| n.group.as_deref())
+    {
+        *all.entry(group).or_default() += 1;
+    }
+    all.into_iter().map(|(g, n)| (g.to_owned(), n)).collect()
+}
+
+/// A comparison as a title for each kind of change and its lines.
+pub fn changes(older: &Older) -> Vec<(String, Vec<String>)> {
+    let Some(Ok(found)) = &older.answer else {
+        return Vec::new();
+    };
+    changed(&found.0)
+}
+
+/// The same of what was found.
+pub fn changed(d: &Difference) -> Vec<(String, Vec<String>)> {
+    let named = |n: &contract::Node| match &n.version {
+        Some(version) => format!("{} {version}", n.name),
+        None => n.name.clone(),
+    };
+    let edge = |(a, b, how): &(String, String, Relation)| format!("{a} {} {b}", how.label());
+    let round = |names: &Vec<String>| names.join(", ");
+    let all: [(&str, Vec<String>); 7] = [
+        ("New cycles", d.new_cycles.iter().map(round).collect()),
+        (
+            "Cycles that are gone",
+            d.gone_cycles.iter().map(round).collect(),
+        ),
+        ("New packages", d.new_nodes.iter().map(named).collect()),
+        (
+            "Packages that are gone",
+            d.gone_nodes.iter().map(named).collect(),
+        ),
+        (
+            "Other versions",
+            (d.versions.iter())
+                .map(|(n, was)| {
+                    format!(
+                        "{}: {was}, now {}",
+                        n.name,
+                        n.version.as_deref().unwrap_or("?")
+                    )
+                })
                 .collect(),
-            ..Visible::default()
-        };
-        for &(a, b) in &self.edges {
-            let (p, q) = (self.anchor_out(a), self.anchor_in(b));
-            if !inside(p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1)) {
-                continue;
+        ),
+        ("New relations", d.new_edges.iter().map(edge).collect()),
+        (
+            "Relations that are gone",
+            d.gone_edges.iter().map(edge).collect(),
+        ),
+    ];
+    (all.into_iter())
+        .filter(|(_, lines)| !lines.is_empty())
+        .map(|(title, mut lines)| {
+            let count = lines.len();
+            if count > MAX_CHANGES {
+                lines.truncate(MAX_CHANGES);
+                lines.push(format!("{} more", count - MAX_CHANGES));
             }
-            if v.edges.len() < MAX_PAINTED_EDGES {
-                v.edges.push((a, b));
-            } else {
-                v.edges_left_out += 1;
-            }
-        }
-        v
-    }
-
-    /// Where an edge leaves node `i` (the bottom middle).
-    pub fn anchor_out(&self, i: usize) -> (f32, f32) {
-        let b = self.nodes[i];
-        (b.x + NODE_W / 2.0, b.y + NODE_H)
-    }
-
-    /// Where an edge enters node `i` (the top middle).
-    pub fn anchor_in(&self, i: usize) -> (f32, f32) {
-        let b = self.nodes[i];
-        (b.x + NODE_W / 2.0, b.y)
-    }
-
-    /// The node at a diagram point.
-    pub fn hit(&self, p: (f32, f32)) -> Option<usize> {
-        let row = (p.1 / (NODE_H + GAP_Y)) as usize;
-        self.rows.get(row)?.iter().copied().find(|&i| {
-            let b = self.nodes[i];
-            p.0 >= b.x && p.0 <= b.x + NODE_W && p.1 >= b.y && p.1 <= b.y + NODE_H
+            (format!("{title} ({count})"), lines)
         })
-    }
-
-    /// The node the arrow keys move to from `from` (a node index); the
-    /// first node when nothing is selected.
-    pub fn step(&self, from: Option<usize>, key: Step) -> Option<usize> {
-        let Some(from) = from else {
-            return (!self.nodes.is_empty()).then_some(0);
-        };
-        let b = *self.nodes.get(from)?;
-        let row = &self.rows[b.row];
-        let k = row.iter().position(|&i| i == from)?;
-        match key {
-            Step::Left => Some(row[k.saturating_sub(1)]),
-            Step::Right => Some(row[(k + 1).min(row.len() - 1)]),
-            Step::Up | Step::Down => {
-                let target = if key == Step::Up {
-                    b.row.checked_sub(1)?
-                } else {
-                    b.row + 1
-                };
-                let other = self.rows.get(target)?;
-                other
-                    .iter()
-                    .copied()
-                    .min_by(|&p, &q| {
-                        let dp = (self.nodes[p].x - b.x).abs();
-                        let dq = (self.nodes[q].x - b.x).abs();
-                        dp.total_cmp(&dq)
-                    })
-                    .or(Some(from))
-            }
-        }
-    }
-}
-
-/// An arrow key in the diagram.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ide_core::architecture::{Unit, Violation};
-    use ide_core::documents::Severity;
-    use std::path::PathBuf;
-
-    fn unit(name: &str, group: Option<&str>) -> Unit {
-        Unit {
-            name: name.into(),
-            kind: UnitKind::Member,
-            project: Some("p".into()),
-            root: None,
-            group: group.map(str::to_owned),
-        }
-    }
-
-    fn graph(names: &[&str], edges: &[(usize, usize)]) -> ArchGraph {
-        ArchGraph {
-            units: names.iter().map(|n| unit(n, None)).collect(),
-            edges: edges.to_vec(),
-            ..ArchGraph::default()
-        }
-    }
-
-    #[test]
-    fn dependents_are_drawn_above_what_they_use() {
-        // app -> core, app -> ui, ui -> core
-        let g = graph(&["app", "core", "ui"], &[(0, 1), (0, 2), (2, 1)]);
-        let facts = Facts::new(&g, &BoundaryReport::default());
-        let l = Layout::new(&g, &facts, &ArchitectureView::default());
-        let y = |u: usize| l.nodes[l.at[&u]].y;
-        assert!(y(0) < y(2) && y(2) < y(1));
-        assert_eq!(l.edges.len(), 3);
-        // Arrow keys move between rows and within them.
-        let app = l.at[&0];
-        assert_eq!(l.step(Some(app), Step::Down), Some(l.at[&2]));
-        assert_eq!(l.step(Some(app), Step::Up), None);
-        assert_eq!(l.step(None, Step::Right), Some(0));
-    }
-
-    #[test]
-    fn a_cycle_shares_a_layer_and_is_marked() {
-        let mut g = graph(&["a", "b", "c"], &[(0, 1), (1, 0), (1, 2)]);
-        g.cycles = vec![vec![0, 1]];
-        let facts = Facts::new(&g, &BoundaryReport::default());
-        assert!(facts.edge_in_cycle(0, 1) && !facts.edge_in_cycle(1, 2));
-        let l = Layout::new(&g, &facts, &ArchitectureView::default());
-        let y = |u: usize| l.nodes[l.at[&u]].y;
-        assert_eq!(y(0), y(1));
-        assert!(y(1) < y(2));
-        let view = ArchitectureView {
-            problems_only: true,
-            ..ArchitectureView::default()
-        };
-        let rows: Vec<String> = list(&g, &facts, &view)
-            .into_iter()
-            .flat_map(|s| s.rows.into_iter().map(|r| r.name))
-            .collect();
-        assert_eq!(rows, ["a", "b"]);
-    }
-
-    #[test]
-    fn violations_lead_the_list_and_groups_are_sections() {
-        let mut g = graph(&["web", "db", "ui"], &[(0, 1), (0, 2)]);
-        g.units[0].group = Some("presentation".into());
-        g.units[2].group = Some("presentation".into());
-        g.units[1].group = Some("data".into());
-        let report = BoundaryReport {
-            violations: vec![Violation {
-                from: "web".into(),
-                to: "db".into(),
-                from_group: "presentation".into(),
-                to_group: "data".into(),
-                message: "no".into(),
-                severity: Severity::Warning,
-                path: PathBuf::from("Cargo.toml"),
-                line: 0,
-            }],
-            ..BoundaryReport::default()
-        };
-        let facts = Facts::new(&g, &report);
-        let sections = list(&g, &facts, &ArchitectureView::default());
-        let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["data", "presentation"]);
-        let web = &sections[1].rows[1];
-        assert_eq!(web.name, "web");
-        assert!(web.violation && web.uses[0].violation && web.uses[0].name == "db");
-        assert!(summary(&g, &report).contains("1 boundary violation"));
-    }
-
-    /// A 2,000-unit graph: laid out within bounds, wide layers wrap, and
-    /// a viewport paints a bounded part of it (the timing is advisory and
-    /// printed; the ledger records it).
-    #[test]
-    fn a_large_graph_stays_bounded() {
-        let n = 2_000;
-        let names: Vec<String> = (0..n).map(|i| format!("unit{i:04}")).collect();
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        // Every unit uses up to three lower-numbered ones: a deep DAG.
-        let mut edges = Vec::new();
-        for i in 1..n {
-            for d in [1, 7, 31] {
-                if i >= d {
-                    edges.push((i, i - d));
-                }
-            }
-        }
-        let g = graph(&refs, &edges);
-        let started = std::time::Instant::now();
-        let facts = Facts::new(&g, &BoundaryReport::default());
-        let l = Layout::new(&g, &facts, &ArchitectureView::default());
-        let laid = started.elapsed();
-        let started = std::time::Instant::now();
-        let v = l.visible((0.0, 0.0), (1600.0, 1000.0));
-        let culled = started.elapsed();
-        println!(
-            "2000 units, {} edges: facts+layout {laid:?}, visible {culled:?}, {} nodes and {} edges painted",
-            g.edges.len(),
-            v.nodes.len(),
-            v.edges.len()
-        );
-        assert_eq!(l.nodes.len(), n);
-        assert!(l.rows.iter().all(|r| r.len() <= MAX_PER_ROW));
-        assert!(v.nodes.len() < 200, "{}", v.nodes.len());
-        assert!(v.edges.len() <= MAX_PAINTED_EDGES);
-        // One wide layer wraps.
-        let flat = graph(&refs, &[]);
-        let facts = Facts::new(&flat, &BoundaryReport::default());
-        let l = Layout::new(&flat, &facts, &ArchitectureView::default());
-        assert_eq!(l.rows.len(), n.div_ceil(MAX_PER_ROW));
-        assert!(l.width <= MAX_PER_ROW as f32 * (NODE_W + GAP_X));
-        let hit = l.hit((l.nodes[45].x + 3.0, l.nodes[45].y + 3.0));
-        assert_eq!(hit, Some(45));
-    }
+        .collect()
 }

@@ -216,6 +216,49 @@ fn members_form_the_graph_and_a_forbidden_reference_is_reported_until_allowed() 
 }
 
 #[test]
+fn a_cycle_is_reported_when_the_rules_allow_none() {
+    let mut f = fixture();
+    // A Cargo workspace can have one through development dependencies.
+    let manifest = "[package]\nname = \"dbstore\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dev-dependencies]\ncore = { path = \"../core\" }\n";
+    write(&f.root, "dbstore/Cargo.toml", manifest);
+    write(
+        &f.root,
+        RULES_FILE,
+        &format!("cycles = \"warning\"\n{RULES}"),
+    );
+    f.ide.request_projects().unwrap();
+    f.settle("the cycle", |ide| {
+        let report = ide.boundary_report();
+        report.violations.iter().any(|v| v.code() == "cycle")
+    });
+    let report = f.ide.boundary_report();
+    let cycle = report.violations.iter().find(|v| v.code() == "cycle");
+    let cycle = cycle.unwrap();
+    assert_eq!(
+        cycle.message,
+        "Reference cycle: core uses dbstore uses core"
+    );
+    assert_eq!(cycle.path, f.root.join("core/Cargo.toml"));
+    assert_eq!(cycle.line, 6);
+    // The rule is the core's: it holds without the graphs.
+    f.ide
+        .set_extension_enabled("sorite.architecture", false)
+        .unwrap();
+    assert!(violations_in_problems(&f.ide).len() >= 2);
+    write(&f.root, RULES_FILE, RULES);
+    f.ide.check_boundaries().unwrap();
+    f.settle("cycles to be allowed", |ide| {
+        let report = ide.boundary_report();
+        report.violations.iter().all(|v| v.code() != "cycle") && !report.violations.is_empty()
+    });
+    write(&f.root, RULES_FILE, "cycles = \"never\"\n");
+    f.ide.check_boundaries().unwrap();
+    f.settle("the unknown word", |ide| {
+        !ide.boundary_report().invalid.is_empty()
+    });
+}
+
+#[test]
 fn a_broken_rules_file_is_reported() {
     let mut f = fixture();
     write(

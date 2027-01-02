@@ -455,10 +455,12 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if id == super::hierarchy::HIERARCHY_VIEW {
         return ide.hierarchy().is_some();
     }
-    // Contextual: offered while the model has a reference between units
-    // or a boundary check found something (P4-031).
+    // Contextual: offered while the model has a reference between units,
+    // a boundary check found something (P4-031) or a graph was asked for.
     if id == super::architecture::ARCHITECTURE_VIEW {
-        return ide.workspace().is_some() && ide.architecture_offered();
+        return ide.workspace().is_some()
+            && ide.architecture_on()
+            && (ide.architecture_offered() || ide.architecture_shown());
     }
     // Contextual: offered while a framework report exists (P4-020).
     if id == super::frameworks::FRAMEWORKS_VIEW {

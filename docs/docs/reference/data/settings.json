@@ -528,6 +528,20 @@
     "type": "boolean"
   },
   {
+    "default": 2000,
+    "description": "Of a larger graph only what is closest to your own projects is drawn.",
+    "extension": "sorite.architecture",
+    "extensionEnabledByDefault": true,
+    "group": "Graph",
+    "key": "extensions.\"sorite.architecture\".nodes",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Most nodes drawn at once",
+    "type": "integer"
+  },
+  {
     "default": false,
     "description": "The list shows the file and length of each text, and the text only while you hold Alt.",
     "extension": "sorite.clipboard-history",

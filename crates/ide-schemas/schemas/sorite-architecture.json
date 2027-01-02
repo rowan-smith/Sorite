@@ -16,6 +16,7 @@
         "minItems": 1
       }
     },
+    "cycles": {"type": "string", "enum": ["error", "warning", "info"], "description": "Report each reference cycle between projects or packages of this folder, with this severity. Without it cycles are only marked in the graph."},
     "rules": {
       "type": "array",
       "description": "What each group may depend on. A dependency inside one group is always allowed.",

@@ -13,7 +13,7 @@ command palette (**Ctrl+Shift+P**, **⌘⇧P** on macOS), and change a
 shortcut in the key map ([Keyboard](../guides/keyboard.md)). The list is
 written by the app itself, so it matches the build it was generated from.
 
-324 commands.
+325 commands.
 
 **Available when** names the condition a command needs, such as an open
 folder or a trusted folder. A command from an extension is listed while
@@ -352,6 +352,7 @@ not commands and are listed in the [editor guide](../guides/editor.md).
 | Reopen Closed Editor |  |  | always | `view.reopenClosedEditor` |
 | Reset Layout |  |  | always | `view.resetLayout` |
 | Show Compiler Listing… |  |  | an editor has focus; a folder is open; the folder is trusted | `artifact.showListing` |
+| Show Dependency Graph |  |  | always | `sorite.architecture.showDependencyGraph` |
 | Show Notifications and Activity |  |  | always | `view.showActivity` |
 | Show Output |  |  | always | `view.showOutput` |
 | Show Project |  |  | a folder is open | `view.showExplorer` |

@@ -2211,6 +2211,14 @@
   },
   {
     "category": "View",
+    "id": "sorite.architecture.showDependencyGraph",
+    "shortcut": {},
+    "source": "frontend sorite.architecture",
+    "title": "Show Dependency Graph",
+    "when": []
+  },
+  {
+    "category": "View",
     "id": "sorite.regex.openInPlayground",
     "shortcut": {},
     "source": "frontend sorite.regex",

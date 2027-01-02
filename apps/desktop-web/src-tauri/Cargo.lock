@@ -2019,6 +2019,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-architecture"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-artifacts"
 version = "0.1.0"
 dependencies = [
@@ -2059,6 +2067,7 @@ dependencies = [
  "dirs",
  "globset",
  "ide-ai",
+ "ide-architecture",
  "ide-artifacts",
  "ide-artifacts-native",
  "ide-contracts",

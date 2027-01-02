@@ -235,3 +235,5 @@ file_templates
 # Own state of OpenAPI (P4E-017): the shown description, a comparison and the
 # questions that wait; empty while it is off.
 api
+# What is asked of the graphs of sorite.architecture (P4E-002).
+graphs

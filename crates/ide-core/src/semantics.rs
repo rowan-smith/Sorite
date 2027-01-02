@@ -3972,7 +3972,7 @@ impl Ide {
                 severity: v.severity,
                 message: v.message.clone(),
                 source: Some(crate::architecture::SOURCE.to_owned()),
-                code: Some(format!("{}->{}", v.from_group, v.to_group)),
+                code: Some(v.code()),
                 position: Utf16Position {
                     line: v.line,
                     character: 0,

@@ -65,6 +65,7 @@ pub mod characters;
 pub mod colour;
 pub mod colour_roles;
 pub mod decorations;
+pub mod graph;
 pub mod quantity;
 pub mod runtime;
 pub mod services;

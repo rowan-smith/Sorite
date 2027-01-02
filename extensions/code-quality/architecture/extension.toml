@@ -1,0 +1,38 @@
+# Bundled and on: its window and diagram were part of Sorite before. What
+# can be worked out of a graph is in ide-architecture; the facts come from
+# the project model, the dependency graphs and the hierarchy of the core,
+# which stay without it, and so do the boundary rules. Data only: no code
+# runs from this file, and no graph runs, fetches or resolves anything.
+manifest_version = 5
+id = "sorite.architecture"
+name = "Sorite Architecture"
+version = "0.1.0"
+publisher = "sorite"
+description = "Draw what the projects and packages of a workspace depend on, follow the ways between them, find cycles and broken rules, compare with an older revision, and export the graph."
+categories = ["code-quality"]
+tags = ["architecture", "dependencies", "graph", "cycles"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.setting_groups]]
+id = "graph"
+title = "Graph"
+order = 1
+
+[[contributes.settings]]
+id = "nodes"
+title = "Most nodes drawn at once"
+description = "Of a larger graph only what is closest to your own projects is drawn."
+group = "graph"
+order = 1
+scopes = ["workspace"]
+value = { integer = { default = 2000, min = 100, max = 10000 } }

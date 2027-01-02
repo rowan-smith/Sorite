@@ -58,6 +58,20 @@ class Copy(unittest.TestCase):
         dogfood.sync(self.repo, self.work)
         self.assertEqual(self.copied(), ["src/lib.rs"])
 
+    def test_new_files_that_are_left_out_are_named(self):
+        self.assertEqual(dogfood.left_out(self.repo).count(".env"), 1)
+        (self.repo / "src/new.rs").write_text("new")
+        said = dogfood.left_out(self.repo)
+        self.assertIn(".env, src/new.rs", said)
+        self.assertNotIn("SECRET", said)
+        self.git("add", "-N", "src/new.rs")
+        dogfood.sync(self.repo, self.work)
+        self.assertIn("src/new.rs", self.copied())
+        self.assertNotIn("new.rs", dogfood.left_out(self.repo))
+        (self.repo / ".gitignore").write_text(".env\n")
+        self.git("add", ".gitignore")
+        self.assertEqual(dogfood.left_out(self.repo), "")
+
     def test_a_summary_counts_calls_and_refusals(self):
         calls = [
             {"tool": "a", "ok": True, "ms": 10, "bytes": 1024},

@@ -797,14 +797,112 @@ fn architecture(theme: &str) {
         !app.ide.boundary_report().violations.is_empty()
     });
     // Select the offending member in the diagram.
+    wait_until(&mut h, "the graph", |app| {
+        (app.ide.drawn_architecture()).is_some_and(|d| !d.source.forbidden.is_empty())
+    });
     {
         let app = h.state_mut();
-        let graph = app.ide.architecture_graph(false);
-        app.architecture.view.selected = graph.index_of("web");
+        let drawn = app.ide.drawn_architecture().unwrap();
+        let nodes = &drawn.source.graph.nodes;
+        let web = nodes.iter().find(|n| n.name == "web").unwrap();
+        app.architecture.view.selected = Some(web.key.clone());
     }
     h.state_mut().toasts.clear();
     frames(&mut h, 4);
     shoot(&mut h, "guides/architecture/architecture", theme);
+}
+
+/// A lock file of the layered workspace: its seven members, and what two
+/// of them use from outside.
+fn shop_lock(now: bool) -> String {
+    let mut all: Vec<(&str, &str, &[&str])> = vec![
+        (
+            "api",
+            "",
+            &["billing", "domain", "hyper", "serde_json", "shared"],
+        ),
+        ("app", "", &["api", "web"]),
+        ("billing", "", &["domain", "shared"]),
+        ("bytes", if now { "1.10.1" } else { "1.9.0" }, &[]),
+        ("domain", "", &["serde", "shared"]),
+        ("http", "1.3.1", &["bytes", "itoa"]),
+        ("http-body", "1.0.1", &["bytes", "http"]),
+        ("hyper", "1.6.0", &["bytes", "http", "http-body", "itoa"]),
+        ("itoa", "1.0.15", &[]),
+        ("serde", "1.0.219", &[]),
+        ("serde_json", "1.0.140", &["itoa", "serde"]),
+        ("shared", "", &[]),
+        ("web", "", &["domain", "hyper", "shared", "storage"]),
+    ];
+    match now {
+        true => all.extend([
+            ("libsqlite3-sys", "0.32.0", &[] as &[&str]),
+            ("rusqlite", "0.34.0", &["libsqlite3-sys"]),
+            ("storage", "", &["domain", "rusqlite", "shared"]),
+        ]),
+        false => all.push(("storage", "", &["domain", "serde_json", "shared"])),
+    }
+    all.sort();
+    let mut text = "version = 4\n".to_owned();
+    for (name, version, uses) in all {
+        let (version, source) = match version {
+            "" => ("0.1.0", ""),
+            v => (
+                v,
+                "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+            ),
+        };
+        text += &format!("\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{source}");
+        if !uses.is_empty() {
+            let uses: Vec<String> = uses.iter().map(|u| format!(" \"{u}\",\n")).collect();
+            text += &format!("dependencies = [\n{}]\n", uses.concat());
+        }
+    }
+    text
+}
+
+/// The packages of the workspace, compared with the last commit, and then
+/// the ways from one to another (P4E-002).
+fn architecture_packages(theme: &str) {
+    use ide_core::architecture_graphs::SHOW_PACKAGES;
+    let ws = example(theme, "architecture");
+    std::fs::write(ws.path("Cargo.lock"), shop_lock(false)).unwrap();
+    git(&ws.root, &["init", "-q"]);
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "The shop"]);
+    std::fs::write(ws.path("Cargo.lock"), shop_lock(true)).unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    wait_until(&mut h, "the project", |app| {
+        !app.ide.dependency_projects().is_empty()
+    });
+    command(&mut h, SHOW_PACKAGES);
+    let key = |app: &SoriteApp, name: &str| {
+        let drawn = app.ide.drawn_architecture()?;
+        let node = drawn.source.graph.nodes.iter().find(|n| n.name == name);
+        node.map(|n| n.key.clone())
+    };
+    wait_until(&mut h, "the packages", |app| key(app, "rusqlite").is_some());
+    let project = h.state().ide.dependency_projects()[0].id.clone();
+    h.state_mut().ide.compare_architecture(&project, "HEAD");
+    wait_until(&mut h, "the comparison", |app| {
+        let older = app.ide.older_architecture();
+        older.is_some_and(|o| o.answer.is_some())
+    });
+    h.state_mut().toasts.clear();
+    settle(&mut h);
+    shoot(&mut h, "guides/architecture/packages", theme);
+
+    let (from, to) = (key(h.state(), "app"), key(h.state(), "bytes"));
+    let app = h.state_mut();
+    app.ide.end_architecture_comparison();
+    app.architecture.view.start = from;
+    app.architecture.view.trace_to(&to.clone().unwrap());
+    app.architecture.view.selected = to;
+    wait_until(&mut h, "the ways", |app| {
+        (app.ide.drawn_architecture()).is_some_and(|d| !d.ways.is_empty())
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/architecture/ways", theme);
 }
 
 /// Version Control: the History section for the file and the symbol at
@@ -6689,6 +6787,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         BOTH,
     ),
     ("guides/architecture/architecture", architecture, BOTH),
+    ("guides/architecture/packages", architecture_packages, BOTH),
     (
         "guides/version-control/history-context",
         vcs_history_context,

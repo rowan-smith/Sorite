@@ -2,6 +2,10 @@
 
 **Task identifier:** P4E-002. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite Architecture — Extension Specification", supplied by the owner on 2026-12-19 03:28 UTC (project chat). The requirements below are the owner's specification, condensed without dropping any item; wording marked *Proposed* is the planner's.
 
+## State (2027-01-02)
+
+Built in part. What is there and what is left: /docs/docs/roadmap/phase-4e-validation.md#p4e-002 and `#p4e-002-left`. Open decisions are settled as proposed there, until the owner says otherwise: category `code-quality`, rules in the core, graph contract ADR 0123.
+
 ## Objective
 
 Provide interactive architecture intelligence and dependency visualisation across supported language ecosystems using Sorite's shared project, indexing and semantic analysis infrastructure.
