@@ -841,6 +841,20 @@
     "type": "boolean"
   },
   {
+    "default": "",
+    "description": "The name of the environment that the program is told when the tool starts it. Empty means what the tool takes by itself, which is Development.",
+    "extension": "sorite.dotnet.efcore",
+    "extensionEnabledByDefault": false,
+    "group": "Tool",
+    "key": "extensions.\"sorite.dotnet.efcore\".environment",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "Environment",
+    "type": "string"
+  },
+  {
     "default": 120,
     "description": "Characters after which a message is cut.",
     "extension": "sorite.error-lens",

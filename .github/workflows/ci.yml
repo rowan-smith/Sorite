@@ -1092,6 +1092,10 @@ jobs:
         env:
           SORITE_TEST_TFM: net${{ matrix.sdk }}
         run: cargo test --locked -p ide-core --features testing --test framework_runs -- --ignored a_real_program_gets_the_profile
+      - name: Migrations with the real Entity Framework Core tool
+        # Its fixture targets .NET 10, whose runtime only that leg has.
+        if: ${{ !cancelled() && matrix.sdk == '10.0' }}
+        run: cargo test --locked -p ide-core --features testing --test migrations -- --ignored
       - name: ASP.NET Core 8 to 11 accept the fixture
         # One SDK builds all four; only 11 knows them all.
         if: ${{ !cancelled() && matrix.sdk == '11.0' }}

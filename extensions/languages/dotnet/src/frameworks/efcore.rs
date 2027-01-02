@@ -36,7 +36,7 @@ const SPEC: FrameworkSpec = FrameworkSpec {
 #[derive(Debug, Default)]
 pub struct EfCore;
 
-const CONTEXT_BASES: &[&str] = &[
+pub(crate) const CONTEXT_BASES: &[&str] = &[
     "DbContext",
     "IdentityDbContext",
     "IdentityUserContext",

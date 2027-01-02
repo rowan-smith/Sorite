@@ -181,6 +181,8 @@ pub mod image_files;
 pub mod json_schema;
 #[path = "memory_layout.rs"]
 pub mod memory_layout;
+#[path = "migrations.rs"]
+pub mod migrations;
 #[path = "regex_play.rs"]
 pub mod regex_play;
 #[path = "schedules.rs"]
@@ -334,6 +336,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/debuggers/crash-lab/extension.toml"),
     include_str!("../../../extensions/code-quality/code-health/extension.toml"),
     include_str!("../../../extensions/code-quality/documentation/extension.toml"),
+    include_str!("../../../extensions/frameworks/efcore/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -719,6 +722,8 @@ enum PendingJob {
     CodeHealth,
     /// Documentation that is checked (P4E-008).
     Documentation,
+    /// Migrations that are read from the source (P4E-015).
+    Migrations,
     /// A build report that is read (P4E-054).
     BuildReport,
     /// Generated files that are looked for (P4E-057).
@@ -770,6 +775,7 @@ impl PendingJob {
             | PendingJob::Crash
             | PendingJob::CodeHealth
             | PendingJob::Documentation
+            | PendingJob::Migrations
             | PendingJob::Snapshots
             | PendingJob::BuildReport
             | PendingJob::GeneratedCode
@@ -936,6 +942,7 @@ pub struct Ide {
     code_health: code_health::Overview,
     /// Sorite Documentation (P4E-008).
     documentation_checks: documentation_checks::Checking,
+    migrations: migrations::Migrations,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
     /// Generated Code Explorer (P4E-057).
@@ -1332,6 +1339,10 @@ impl Ide {
             crash_lab: crash_lab::Lab::default(),
             code_health: code_health::Overview::default(),
             documentation_checks: documentation_checks::Checking::default(),
+            migrations: migrations::Migrations::at(
+                (options.toolchain_host.as_ref())
+                    .map_or_else(dirs::home_dir, |host| host.home.clone()),
+            ),
             hex_view: hex_view::HexView::default(),
             json_schemas: json_schema::JsonSchemas::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
@@ -1463,6 +1474,7 @@ impl Ide {
         ide.crash_lab_sync();
         ide.code_health_sync();
         ide.documentation_checks_sync();
+        ide.migrations_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
         ide.schedules_sync();
@@ -3906,6 +3918,7 @@ impl Ide {
         self.generated_code_tick();
         self.code_health_tick();
         self.documentation_checks_tick();
+        self.migrations_tick();
         self.profiling_tick();
         self.index_store_tick();
         self.indexing_tick();
@@ -4214,6 +4227,10 @@ impl Ide {
                 }
                 (PendingJob::Bytes, outcome) => {
                     self.finish_bytes(job, outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::Migrations, outcome) => {
+                    self.finish_migration_reading(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Documentation, outcome) => {
@@ -6520,6 +6537,7 @@ impl Ide {
         self.recheck_generated_code();
         self.recheck_code_health();
         self.recheck_documentation_checks();
+        self.recheck_migrations();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

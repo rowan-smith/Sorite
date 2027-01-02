@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-015. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite EF Core — Extension Specification", supplied by the owner on 2026-12-19 03:37 UTC in the thread "Plan first-party extensions phase". The requirements below are the owner's specification, condensed without dropping any item; wording marked *Proposed* is the planner's.
 
+> **State (2027-01-02):** sequence 1, 2, 4, 5 and 6 are done, and of 3 the generation of migrations. Left: whatever needs a database (applying, going back, states, 7), which waits for the owner. See the ledger, `#p4e-015-left`. **Owner stop.**
+
 ## Objective
 
 Integrated Entity Framework Core development: migration management, entity-model exploration and database schema workflows.

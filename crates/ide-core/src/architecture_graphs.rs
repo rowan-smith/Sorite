@@ -12,6 +12,7 @@
 //! is on.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,6 +23,7 @@ use ide_architecture::layout::{Layout, layout};
 use ide_architecture::walk::{Counts, Neighbours, Way, counts, several_versions};
 use ide_contracts::graph::{Basis, Edge, Graph, Node, NodeKind, Relation};
 use ide_languages::dependencies::{DependencyGraph, DependencyKind, DependencySource, FileRole};
+use ide_languages::migrations::{Cardinality, Model};
 use ide_languages::provider::{LanguageProvider, ProjectDescriptor};
 
 use super::architecture::{ArchGraph, BoundaryReport, UnitKind};
@@ -59,6 +61,9 @@ pub enum Scope {
     Hierarchy,
     /// Who asks for what in the project whose injection was read last.
     Injection,
+    /// What is stored: the entities of a context, counted as in
+    /// [`crate::migrations::Found::sets`] (P4E-015).
+    Entities(usize),
 }
 
 /// Only what is near one node.
@@ -123,6 +128,8 @@ pub(crate) enum Made {
     Packages(Arc<DependencyView>),
     Items(Arc<HierarchyTree>),
     Wired(Arc<Wired>),
+    /// A model and the file that says it.
+    Entities(PathBuf, Arc<Model>),
 }
 
 impl Made {
@@ -132,6 +139,7 @@ impl Made {
             (Self::Packages(a), Self::Packages(b)) => Arc::ptr_eq(a, b),
             (Self::Items(a), Self::Items(b)) => Arc::ptr_eq(a, b),
             (Self::Wired(a), Self::Wired(b)) => Arc::ptr_eq(a, b),
+            (Self::Entities(_, a), Self::Entities(_, b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -492,6 +500,63 @@ fn of_items(tree: &HierarchyTree) -> (Graph, Vec<Stands>, Vec<usize>) {
     (graph, from, edges)
 }
 
+/// What is stored, and how one holds the key of another.
+fn of_entities(model: &Model) -> (Graph, Vec<Stands>, Vec<usize>) {
+    let mut graph = Graph::default();
+    let mut lines = Vec::new();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for entity in &model.entities {
+        at.insert(&entity.name, graph.nodes.len());
+        graph.nodes.push(Node {
+            key: entity.name.clone(),
+            name: entity.short().to_owned(),
+            kind: NodeKind::Entity,
+            group: (entity.table.as_ref().or(entity.view.as_ref())).cloned(),
+            version: None,
+        });
+    }
+    for (from, entity) in model.entities.iter().enumerate() {
+        let owner = entity
+            .owner
+            .iter()
+            .map(|o| (o, Relation::PartOf, entity.line));
+        let base = entity
+            .base
+            .iter()
+            .map(|b| (b, Relation::Extends, entity.line));
+        // What is owned says its owner twice.
+        let others = (entity.relations.iter())
+            .filter(|r| entity.owner.as_ref() != Some(&r.to))
+            .map(|r| {
+                let how = match r.cardinality {
+                    Cardinality::ManyToOne => Relation::ManyToOne,
+                    Cardinality::OneToOne => Relation::OneToOne,
+                };
+                (&r.to, how, r.line)
+            });
+        for (to, relation, line) in owner.chain(base).chain(others) {
+            let Some(to) = at.get(to.as_str()) else {
+                continue;
+            };
+            graph.edges.push(Edge {
+                from,
+                to: *to,
+                relation,
+                basis: Basis::Resolved,
+                asked: None,
+            });
+            lines.push(line as usize);
+        }
+    }
+    graph.gaps.push(
+        "This is the model as the last migration wrote it down. What changed in the source since is not in it."
+            .into(),
+    );
+    graph.cut = model.truncated;
+    let from = (0..graph.nodes.len()).map(Stands::Item).collect();
+    (graph, from, lines)
+}
+
 fn source(made: Made) -> Source {
     let (graph, from, edges) = match &made {
         Made::Units(units, _) => of_units(units),
@@ -507,8 +572,13 @@ fn source(made: Made) -> Source {
             let from = (0..graph.nodes.len()).map(Stands::Item).collect();
             (graph, from, edges)
         }
+        Made::Entities(_, model) => of_entities(model),
     };
     Source::new(made, graph, from, edges)
+}
+
+fn line_start(line: u32) -> ide_text::Utf16Position {
+    ide_text::Utf16Position { line, character: 0 }
 }
 
 /// What is shown of `source` for `question`.
@@ -890,6 +960,16 @@ impl Ide {
                     "No injection was read. Run Show Dependency Injection in a file of the project.",
                 )),
             },
+            Scope::Entities(set) => {
+                let found = self.migrations().map(|(found, _)| found);
+                match found.and_then(|f| f.sets.get(*set)?.model.as_ref()) {
+                    Some((path, model)) => Ok(Made::Entities(path.clone(), Arc::clone(model))),
+                    None if self.reading_migrations() => Err(Standing::Working),
+                    None => Err(nothing(
+                        "No model was read. Run Show Migrations, and choose Diagram there.",
+                    )),
+                }
+            }
         }
     }
 
@@ -1122,6 +1202,9 @@ impl Ide {
                 let place = wired.place_of(*i);
                 place.map(|p| (p.path.clone(), position_of(p)))
             }
+            (Made::Entities(path, model), Some(Stands::Item(i))) => {
+                Some((path.clone(), line_start(model.entities[*i].line)))
+            }
             (Made::Units(units, _), Some(Stands::Unit(i))) => {
                 let manifest = units.units[*i].manifest();
                 manifest.map(|m| (m, ide_text::Utf16Position::default()))
@@ -1170,6 +1253,7 @@ impl Ide {
                 let place = &wired.asked[ask];
                 Some((place.path.clone(), position_of(place)))
             }
+            (Made::Entities(path, _), Some(line)) => Some((path.clone(), line_start(line as u32))),
             (Made::Items(tree), Some(i)) => {
                 let item = &tree.nodes[i];
                 // Call sites are in the file of who calls.

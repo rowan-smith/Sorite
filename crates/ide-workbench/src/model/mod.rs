@@ -79,6 +79,7 @@ pub mod markers;
 pub mod memory_layout;
 pub mod menus;
 pub mod merge;
+pub mod migrations;
 pub mod navigation;
 pub mod notifications;
 pub mod numbers;

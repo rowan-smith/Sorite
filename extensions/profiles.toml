@@ -111,7 +111,10 @@ purpose = "Database contexts, entities and migrations."
 includes = ["sorite.dotnet"]
 when = { any = [{ framework = "sorite.dotnet.efcore" }, { dependency = "Microsoft.EntityFrameworkCore*", in = "csharp" }] }
 baseline = [{ id = "sorite.csharp", reason = "lists contexts, entities and migrations" }]
-recommended = [{ id = "sorite.sql", reason = "highlights SQL files and SQL inside C# strings" }]
+recommended = [
+  { id = "sorite.dotnet.efcore", reason = "shows migrations and the model, and runs dotnet ef when asked" },
+  { id = "sorite.sql", reason = "highlights SQL files and SQL inside C# strings" },
+]
 
 [[profile]]
 id = "sorite.spring"

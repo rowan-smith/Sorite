@@ -2099,6 +2099,152 @@ fn documentation_is_checked_and_a_record_is_made() {
     assert!(h.state().documentation_checks.lines().is_empty());
 }
 
+/// P4E-015: migrations are read, what the tool will run is shown first, and
+/// what it wrote is reviewed. The tool is a script that answers as it does.
+#[cfg(unix)]
+#[test]
+fn a_migration_is_read_added_and_reviewed() {
+    use ide_core::migrations::{EXTENSION, SHOW, VIEW};
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let write = |name: &str, text: &str| {
+        let path = f.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("Shop.csproj", MIGRATIONS_PROJECT);
+    write(
+        "Shop.cs",
+        "namespace Shop;\npublic class ShopContext : DbContext { }\n",
+    );
+    write("Migrations/Less.cs", MIGRATIONS_LESS);
+    write(".config/dotnet-tools.json", MIGRATIONS_TOOLS);
+    let bin = f.config.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("dotnet"), MIGRATIONS_TOOL).unwrap();
+    fs::set_permissions(bin.join("dotnet"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    env.insert("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()));
+    env.remove("DOTNET_ROOT");
+
+    let mut h = launch(&f);
+    let mut options = ide_core::IdeOptions::new(ide_core::config::ConfigPaths::at(&f.config));
+    options.toolchain_host = Some(ide_core::toolchains::Host::new(
+        ide_core::toolchains::Os::current(),
+        ide_core::toolchains::Arch::current(),
+        Some(f.config.clone()),
+        env,
+    ));
+    let mut ide = ide_core::Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    h.state_mut().ide = ide;
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the migrations", |app| {
+        app.ide.migrations().is_some() && !app.ide.reading_migrations()
+    });
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label_contains("20270105101500_Less, 2027-01-05, 1 step, removes stored data")
+        .click();
+    frames(&mut h, 2);
+    h.get_by_label("Remove column Teas.Price, removes stored data")
+        .click();
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    assert_eq!(h.state().ide.document(doc).unwrap().file_name(), "Less.cs");
+
+    // What will run is said before it runs, and a folder that may not run
+    // code runs nothing.
+    h.get_by_label("Add…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Give it a name.");
+    h.get_by_label("Name").focus();
+    frames(&mut h, 2);
+    h.get_by_label("Name").type_text("More");
+    frames(&mut h, 4);
+    h.get_by_label("Commands");
+    h.get_by_label("Run the Tool").click_accesskit();
+    frames(&mut h, 4);
+    h.get_by_label_contains("Trust the folder first");
+    assert!(h.state().ide.migration_running().is_none());
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.get_by_label("Run the Tool").click_accesskit();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the tool", |app| app.ide.migration_ran().is_some());
+    frames(&mut h, 3);
+    let review = matches!(h.state().dialog, Some(super::Dialog::Review(_)));
+    assert!(review, "{:?}", h.state().ide.migration_ran());
+    assert!(!f.root.join("Migrations/20270106000000_More.cs").exists());
+    h.state_mut().dialog = None;
+    frames(&mut h, 2);
+    h.get_by_label_contains("Add migration More: done in a copy.");
+
+    // Statements come as a new document.
+    h.get_by_label("SQL…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Run the Tool").click_accesskit();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the statements", |app| {
+        app.ide.migration_running().is_none()
+    });
+    frames(&mut h, 3);
+    let doc = h.state().active().unwrap();
+    let text = h.state().ide.document(doc).unwrap().text.text();
+    assert_eq!(text.trim(), "ALTER TABLE Teas DROP COLUMN Price;");
+
+    // A file that goes is reviewed where files can go.
+    h.get_by_label("Remove Last…").click();
+    frames(&mut h, 4);
+    h.get_by_label_contains("It connects to the database of the context");
+    h.get_by_label("Run the Tool").click_accesskit();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the removal", |app| app.ide.refactoring().is_some());
+    frames(&mut h, 3);
+    let less = f.root.join("Migrations/Less.cs");
+    assert!(less.exists());
+    h.get_by_label("Apply Changes").click();
+    wait_until(&mut h, "the file to go", |_| !less.exists());
+
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().migrations.lines().is_empty());
+}
+
+#[cfg(unix)]
+const MIGRATIONS_PROJECT: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" /></ItemGroup>
+</Project>
+"#;
+
+#[cfg(unix)]
+const MIGRATIONS_LESS: &str = r#"[DbContext(typeof(ShopContext))]
+[Migration("20270105101500_Less")]
+public class Less : Migration {
+  protected override void Up(MigrationBuilder migrationBuilder) {
+    migrationBuilder.DropColumn(name: "Price", table: "Teas");
+  }
+}
+"#;
+
+#[cfg(unix)]
+const MIGRATIONS_TOOLS: &str =
+    r#"{"version":1,"tools":{"dotnet-ef":{"version":"10.0.0","commands":["dotnet-ef"]}}}"#;
+
+#[cfg(unix)]
+const MIGRATIONS_TOOL: &str = r#"#!/bin/sh
+case "$*" in
+  *"migrations add"*) echo "// more" > Migrations/20270106000000_More.cs ;;
+  *"migrations remove"*) rm Migrations/Less.cs ;;
+  *script*) echo "data:    ALTER TABLE Teas DROP COLUMN Price;" ;;
+esac
+"#;
+
 /// P4E-004: the files that deserve attention, and what each figure leads to.
 #[test]
 fn code_health_lists_files_with_their_reasons() {
@@ -3005,6 +3151,12 @@ fn a_snapshot_is_accepted_only_after_its_files_are_named() {
     assert!(!at("Cart.Total.received.txt").exists());
     h.get_by_label("Undo Accept 1 snapshot").click();
     listed(&mut h, 3);
+    // Here too: the new value is back before the accepted one is undone.
+    wait_until(&mut h, "the end of the undo", |app| {
+        let last = app.ide.resource_transactions().last();
+        last.is_some_and(|r| r.undone && !r.running)
+    });
+    frames(&mut h, 2);
     assert_eq!(fs::read_to_string(&verified).unwrap(), "total\n2\n");
 
     // Enter closes a group, and opens it again.

@@ -153,7 +153,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// test result say its case of a parametrised test
 /// ([`crate::task::TestResult::case`]), P4E-014. 3.62 has a coverage run note
 /// which tests ran each line ([`crate::testing::CoverageSetup::line_tests`]),
-/// P4E-049.
+/// P4E-049. 3.63 has migrations of a data access framework
+/// ([`LanguageProvider::migrations`], [`crate::migrations`]), P4E-015.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -162,7 +163,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 62);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 63);
 
 /// The version a file's language is compiled as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -932,6 +933,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// endpoints, registrations, entities and the like. Run only for
     /// projects where they were detected, when asked.
     fn framework_modules(&self) -> Vec<std::sync::Arc<dyn crate::frameworks::FrameworkModule>> {
+        Vec::new()
+    }
+
+    /// Schema migrations of the data access frameworks of this language.
+    /// Provisional ([`crate::migrations`]). Contract 3.63.
+    fn migrations(&self) -> Vec<std::sync::Arc<dyn crate::migrations::MigrationProvider>> {
         Vec::new()
     }
 

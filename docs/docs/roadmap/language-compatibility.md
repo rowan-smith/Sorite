@@ -248,6 +248,24 @@ These notes say what the later packages must establish. They are requirements fo
 
 The matrix must separate: SDK versions tested; `global.json` resolution including roll-forward and `paths`; target frameworks, including multi-targeting with a model per framework; solution formats (`.sln`, `.slnx`, `.slnf`); MSBuild evaluation of conditions, imports, `Directory.Build.*` and central package management; NuGet restore and navigation; ASP.NET Core, Razor and Blazor; Entity Framework Core. The language server's own runtime is a service requirement and never changes the project's SDK or target framework. The open-source servers differ in depth; Razor tooling in particular may be limited by licence or embedding, and that must be stated if so.
 
+#### Entity Framework Core {#entity-framework-core}
+
+What [Sorite EF Core](../guides/entity-framework.md) does, and with what it was tried (2027-01-02, Linux x86_64 development VM, EF Core 10.0.0 on .NET SDK 10.0.405). *Rule* means that Sorite takes the version limit from Microsoft's documentation and refuses below it, without a run.
+
+| Operation | EF Core | SQLite | SQL Server | PostgreSQL (Npgsql) | MySQL |
+|---|---|---|---|---|---|
+| Migrations, steps and risks from the source | 10 | Verified | Verified | Verified | Not tried |
+| Model from the snapshot | 10 | Verified | Verified | Verified | Not tried |
+| Add, and review | 10 | Verified | The tool alone | The tool alone | Not tried |
+| Remove last | 10 | Verified, without a database | Not tried | Not tried | Not tried |
+| Has the model changed | 8 (rule) | Verified with 10 | Not tried | Not tried | Not tried |
+| SQL | 10 | Verified | The tool alone | The tool alone | Not tried |
+| SQL for a database in any state | 10 | The tool refuses it | The tool alone | The tool alone | Not tried |
+| Program with the migrations | 6 (rule) | Built with 10, not started | Not tried | Not tried | Not tried |
+| Apply, go back, compare with a database, make classes | | Not built | Not built | Not built | Not built |
+
+EF Core 6 to 9 and 11, Windows and macOS were not tried with the real tool. Detection of versions 8 to 11 is verified separately above.
+
 ### Rust
 
 Toolchain channels and components from `rust-toolchain.toml`; targets and features; build scripts and procedural macros (which run project code); editions; `cargo metadata` under permission; debugger pretty-printing of Rust types, which the plain LLDB adapter lacks.

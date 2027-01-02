@@ -17,6 +17,7 @@ pub mod frameworks;
 mod inspections;
 mod launch_settings;
 pub mod literals;
+mod migrations;
 mod msbuild_files;
 mod packages;
 mod predict;

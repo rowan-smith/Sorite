@@ -23,6 +23,7 @@ pub mod frameworks;
 pub mod injection;
 pub mod inspections;
 mod language;
+pub mod migrations;
 pub mod packages;
 pub mod predict;
 #[cfg(feature = "tree-sitter")]

@@ -1,0 +1,37 @@
+# Bundled. Sorite EF Core shows the migrations and the model of Entity
+# Framework Core from the source, and runs the framework's own tool when a
+# person asks and has read what will run. Data only: no code runs from this
+# file. It has no operation that changes a database.
+manifest_version = 5
+id = "sorite.dotnet.efcore"
+name = "Sorite EF Core"
+version = "0.1.0"
+publisher = "sorite"
+description = "See the migrations and the model of Entity Framework Core, what a migration can lose, and add, compare and script migrations."
+categories = ["frameworks"]
+tags = ["dotnet", "csharp", "migrations", "orm", "database", "sql"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.setting_groups]]
+id = "tool"
+title = "Tool"
+order = 1
+
+[[contributes.settings]]
+id = "environment"
+title = "Environment"
+description = "The name of the environment that the program is told when the tool starts it. Empty means what the tool takes by itself, which is Development."
+group = "tool"
+order = 1
+scopes = ["workspace"]
+value = { string = { default = "", max_length = 64 } }

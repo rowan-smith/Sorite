@@ -40,7 +40,7 @@ Sorite suggests extensions from these profiles. A suggestion turns nothing on. S
 
 | Profile | Matches | Needed for support | Recommended | Optional |
 |---|---|---|---|---|
-| Entity Framework Core<br />`sorite.efcore`<br />with C# and .NET | framework `sorite.dotnet.efcore` or package `Microsoft.EntityFrameworkCore*` | C#: lists contexts, entities and migrations | SQL: highlights SQL files and SQL inside C# strings |  |
+| Entity Framework Core<br />`sorite.efcore`<br />with C# and .NET | framework `sorite.dotnet.efcore` or package `Microsoft.EntityFrameworkCore*` | C#: lists contexts, entities and migrations | Sorite EF Core: shows migrations and the model, and runs dotnet ef when asked<br />SQL: highlights SQL files and SQL inside C# strings |  |
 | Jakarta Persistence<br />`sorite.jpa`<br />with Java | framework `sorite.java.jpa` | Java: lists entities and their relations | SQL: highlights SQL files and SQL inside Java strings |  |
 
 ## Ecosystem

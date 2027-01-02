@@ -98,7 +98,7 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 012: Sorite Binary Explorer, `sorite.binary-explorer` (`012-binary-explorer.md`; depends: P4E-001; Phase 3 artifact inspection; P4-025 for hotspot overlay) **First part done; see its state.**
 - 013: Sorite Diagrams, `sorite.diagrams` (`013-diagrams.md`; depends: P4E-001; NF-021 preview host; P4E-002 rendering components)
 - 014: Sorite Test Lab, `sorite.test-lab` (`014-test-lab.md`; depends: P4E-001; P4-024, P4-030; P4E-002 graph components)
-- 015: Sorite EF Core, `sorite.dotnet.efcore` (`015-efcore.md`; depends: P4E-001; P4-020, P4-007 to P4-009; P4-028/029 and DS Stage A for database-connected slices; P4E-002 for diagrams)
+- 015: Sorite EF Core, `sorite.dotnet.efcore` (`015-efcore.md`; depends: P4E-001; P4-020, P4-007 to P4-009; P4-028/029 and DS Stage A for database-connected slices; P4E-002 for diagrams). **Built without its database parts, owner stop**: ledger `#p4e-015`
   - **Checkpoint: stop for owner review** (owner: stop for acceptance after validation).
 - 016: Sorite ASP.NET Core, `sorite.dotnet.aspnet` (`016-aspnet.md`; depends: P4E-001; P4-020, P4-016; P4E-017 slice 1)
   - **Checkpoint: stop for owner review** (owner: stop for acceptance after implementation).

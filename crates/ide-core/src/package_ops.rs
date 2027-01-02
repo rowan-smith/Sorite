@@ -100,6 +100,8 @@ pub struct PackagePlanView {
 /// and does not protect.
 pub const COPY_IS_NOT_A_SANDBOX: &str = "The change runs in a temporary copy of the project, so the project's files stay as they are until you apply it. The copy isolates the change; it is not a sandbox: the package manager and any scripts it runs can still reach files, the network and credentials outside the copy.";
 
+const MADE_IN_A_COPY: &str = "The package manager made this change in a temporary copy of the project; nothing in the project has changed yet. The copy isolated the change, but it was not a sandbox.";
+
 /// What the person allowed for one run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PackageConsent {
@@ -237,8 +239,8 @@ struct RunEntry {
 }
 
 /// A file a change touches, read on the worker.
-struct Changed {
-    path: PathBuf,
+pub(crate) struct Changed {
+    pub(crate) path: PathBuf,
     /// The original text and its version on disk; `None` for a new file.
     before: Option<(String, crate::fsio::Fingerprint)>,
     /// `None`: the change deletes it.
@@ -385,6 +387,7 @@ impl PackageOps {
                         entry.run.summary = Some(summary);
                         PackageRunState::Proposed(Box::new(proposal(
                             &entry.run.label,
+                            MADE_IN_A_COPY,
                             &evidence,
                             changes,
                         )))
@@ -413,9 +416,15 @@ impl PackageOps {
 }
 
 /// The reviewed change: each file replaced whole, against the text and
-/// version the preview read; new files created; deleted files as file
+/// version the preview read; new files created, with the folders they need;
+/// deleted files as file
 /// operations.
-fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposal {
+pub(crate) fn proposal(
+    label: &str,
+    explanation: &str,
+    notes: &[String],
+    changes: Vec<Changed>,
+) -> EditProposal {
     let mut files = Vec::new();
     let mut resources = Vec::new();
     for c in changes {
@@ -427,10 +436,23 @@ fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposa
                 },
                 edits: vec![TextChange::chars(0..before.chars().count(), after).expecting(before)],
             }),
-            (None, Some(after)) => files.push(FileChange {
-                target: ChangeTarget::NewFile { path: c.path },
-                edits: vec![TextChange::chars(0..0, after)],
-            }),
+            (None, Some(after)) => {
+                let missing: Vec<&Path> = (c.path.ancestors().skip(1))
+                    .take_while(|folder| !folder.exists())
+                    .collect();
+                for folder in missing.into_iter().rev() {
+                    let make = crate::resources::ResourceOp::CreateFolder {
+                        path: folder.to_path_buf(),
+                    };
+                    if !resources.contains(&make) {
+                        resources.push(make);
+                    }
+                }
+                files.push(FileChange {
+                    target: ChangeTarget::NewFile { path: c.path },
+                    edits: vec![TextChange::chars(0..0, after)],
+                })
+            }
             (Some(_), None) => resources.push(crate::resources::ResourceOp::Delete {
                 path: c.path,
                 discard_unsaved: false,
@@ -442,7 +464,7 @@ fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposa
         kind: Default::default(),
         title: label.to_owned(),
         source: ProposalSource::User,
-        explanation: "The package manager made this change in a temporary copy of the project; nothing in the project has changed yet. The copy isolated the change, but it was not a sandbox.".into(),
+        explanation: explanation.to_owned(),
         evidence: notes.to_vec(),
         changes: files,
         resources,
@@ -893,7 +915,7 @@ impl OperationJob {
         let changes = self.request.changes_project();
         let copy = if changes {
             let dir = self.folder.join("project");
-            let copied = copy_project(root, &dir, &self.cancel)?;
+            let copied = copy_project(root, &dir, SKIPPED, &self.cancel)?;
             Some((dir, copied))
         } else {
             None
@@ -997,7 +1019,7 @@ impl OperationJob {
             last = Some((stdout, report.success));
         }
         if let Some((dir, copied)) = &copy {
-            let changes = compare(root, dir, copied)?;
+            let changes = compare(root, dir, copied, SKIPPED, &|_| true)?;
             let summary = if changes.is_empty() {
                 ChangeSummary::default()
             } else {
@@ -1124,7 +1146,12 @@ fn summary_lines(summary: &ChangeSummary) -> Vec<String> {
 /// Copy `root` into `to` for a preview, skipping build output, installed
 /// packages and version control, without following links. Returns the
 /// relative paths copied.
-fn copy_project(root: &Path, to: &Path, cancel: &CancelToken) -> Result<BTreeSet<PathBuf>, String> {
+pub(crate) fn copy_project(
+    root: &Path,
+    to: &Path,
+    skipped: &[&str],
+    cancel: &CancelToken,
+) -> Result<BTreeSet<PathBuf>, String> {
     let mut copied = BTreeSet::new();
     let mut bytes = 0u64;
     let mut stack = vec![PathBuf::new()];
@@ -1146,7 +1173,7 @@ fn copy_project(root: &Path, to: &Path, cancel: &CancelToken) -> Result<BTreeSet
             }
             if kind.is_dir() {
                 let text = child.to_string_lossy().replace('\\', "/");
-                if SKIPPED
+                if skipped
                     .iter()
                     .any(|s| *s == name.to_string_lossy() || *s == text)
                 {
@@ -1172,7 +1199,14 @@ fn copy_project(root: &Path, to: &Path, cancel: &CancelToken) -> Result<BTreeSet
 }
 
 /// The files the operation changed in the copy, against the project.
-fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<Changed>, String> {
+/// Only files that `wanted` takes are looked at.
+pub(crate) fn compare(
+    root: &Path,
+    copy: &Path,
+    copied: &BTreeSet<PathBuf>,
+    skipped: &[&str],
+    wanted: &dyn Fn(&Path) -> bool,
+) -> Result<Vec<Changed>, String> {
     let mut now = BTreeSet::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -1187,7 +1221,7 @@ fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<C
             };
             if kind.is_dir() {
                 let text = child.to_string_lossy().replace('\\', "/");
-                if !SKIPPED
+                if !skipped
                     .iter()
                     .any(|s| *s == name.to_string_lossy() || *s == text)
                 {
@@ -1199,7 +1233,7 @@ fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<C
         }
     }
     let mut changes = Vec::new();
-    for rel in copied.union(&now) {
+    for rel in copied.union(&now).filter(|rel| wanted(rel)) {
         let original = root.join(rel);
         let after_path = copy.join(rel);
         let after = if now.contains(rel) {

@@ -65,6 +65,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::code_health::VIEW,
     // And this one while Sorite Documentation is on (P4E-008).
     ide_core::documentation_checks::VIEW,
+    // And this one while Sorite EF Core is on (P4E-015).
+    ide_core::migrations::VIEW,
     // And this one while Crash Lab is on (P4E-055).
     ide_core::crash_lab::VIEW,
     // And this one while Test Lab is on (P4E-014).
@@ -717,6 +719,7 @@ impl SoriteApp {
             ide_core::crash_lab::VIEW => self.crash_lab_view(ui),
             ide_core::code_health::VIEW => self.code_health_view(ui),
             ide_core::documentation_checks::VIEW => self.documentation_checks_view(ui),
+            ide_core::migrations::VIEW => self.migrations_view(ui),
             ide_core::test_lab::VIEW => self.test_lab_view(ui),
             ide_core::data_tools::VIEW => self.data_tools_view(ui),
             ide_core::regex_play::VIEW => self.regex_play_view(ui),

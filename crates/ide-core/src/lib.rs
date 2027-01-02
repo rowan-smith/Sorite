@@ -120,7 +120,7 @@ pub use session::{
     extension_suggestions, extension_surfaces, feature_owners, file_templates, fileops, font_files,
     frameworks, generated_code, guidance, hex_view, history, history_context, hosting, http_client,
     ignore_files, image_files, injection, inspection_registry, json_schema, markers, memory_layout,
-    package_ops, pictures, prediction, prediction_insight, profiling, project_model,
+    migrations, package_ops, pictures, prediction, prediction_insight, profiling, project_model,
     project_requirements, project_setup, project_templates, queries, recent_projects, recovery,
     refactoring, regex_play, replica, requirements, resource_monitor, resources, roots, schedules,
     scratchpads, search, search_targets, semantics, services, settings_catalogue,

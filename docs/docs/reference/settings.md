@@ -980,6 +980,17 @@ Test files are left out otherwise.
 - **Scopes:** user, workspace
 - **Note:** from the extension `sorite.documentation`, which is off by default
 
+### Environment
+
+`extensions."sorite.dotnet.efcore".environment`
+
+The name of the environment that the program is told when the tool starts it. Empty means what the tool takes by itself, which is Development.
+
+- **Type:** string
+- **Default:** (empty)
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.dotnet.efcore`, which is off by default
+
 ### Longest message
 
 `extensions."sorite.error-lens".length`

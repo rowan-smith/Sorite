@@ -40,6 +40,7 @@ module.exports = {
         'guides/memory-layout',
         'guides/code-health',
         'guides/documentation-checks',
+        'guides/entity-framework',
         'guides/crash-lab',
         'guides/hex-editor',
         'guides/version-control',

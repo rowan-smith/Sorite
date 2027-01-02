@@ -34,6 +34,7 @@ pub use ide_language_api::embedded;
 pub use ide_language_api::frameworks;
 pub use ide_language_api::injection;
 pub use ide_language_api::inspections;
+pub use ide_language_api::migrations;
 pub use ide_language_api::packages;
 /// The provider contract and its models live in `ide-language-api`
 /// (ADR 0042) and are re-exported here.

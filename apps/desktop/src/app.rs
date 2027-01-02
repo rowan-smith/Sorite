@@ -82,6 +82,8 @@ enum Dialog {
     KeepTemplate(Box<file_templates_ui::Keep>),
     /// A decision record (P4E-008).
     NewRecord(Box<ide_workbench::model::documentation_checks::NewRecord>),
+    /// What the migrations' tool will run (P4E-015).
+    AskMigration(Box<ide_workbench::model::migrations::Ask>),
     OwnTemplates,
     /// Paste Special: the ways to paste what the clipboard holds.
     Paste(std::sync::Arc<ide_core::smart_paste::Ways>, Picker),
@@ -522,6 +524,8 @@ pub struct SoriteApp {
     pub(crate) code_health: ide_workbench::model::code_health::CodeHealthModel,
     /// Sorite Documentation (P4E-008).
     pub(crate) documentation_checks: ide_workbench::model::documentation_checks::DocumentationModel,
+    /// Sorite EF Core (P4E-015).
+    pub(crate) migrations: ide_workbench::model::migrations::MigrationsModel,
     /// Crash Lab (P4E-055).
     pub(crate) crash_lab: ide_workbench::model::crash_lab::CrashLabModel,
     /// Memory Layout (P4E-056).
@@ -746,6 +750,7 @@ impl SoriteApp {
             binary_explorer: Default::default(),
             code_health: Default::default(),
             documentation_checks: Default::default(),
+            migrations: Default::default(),
             crash_lab: Default::default(),
             memory_layout: Default::default(),
             hex: Default::default(),
@@ -1156,9 +1161,12 @@ impl SoriteApp {
     }
 
     /// Show a proposal for review, or say why it cannot apply. A
-    /// refactoring opens the Refactoring Preview tool window (P4-013).
+    /// refactoring opens the Refactoring Preview tool window (P4-013), and
+    /// so does what the person had made when it adds folders or takes files
+    /// away: the dialog shows edits only, and those need a review too.
     fn review(&mut self, proposal: ide_core::transaction::EditProposal) {
-        if proposal.kind.is_refactoring() {
+        let own = proposal.source == ide_core::transaction::ProposalSource::User;
+        if proposal.kind.is_refactoring() || (own && !proposal.resources.is_empty()) {
             self.preview_refactoring(proposal);
             return;
         }
@@ -1608,6 +1616,7 @@ impl SoriteApp {
             || self.run_crash_lab_command(id, ctx)
             || self.run_code_health_command(id)
             || self.run_documentation_checks_command(id)
+            || self.run_migrations_command(id)
             || self.run_hex_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
@@ -2324,6 +2333,7 @@ impl SoriteApp {
         self.follow_crash_lab();
         self.follow_code_health();
         self.follow_documentation_checks();
+        self.follow_migrations();
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -4771,6 +4781,7 @@ impl SoriteApp {
                 next = self.new_from_template_dialog(ctx, modal, form);
             }
             Dialog::NewRecord(form) => next = self.new_record_dialog(ctx, modal, form),
+            Dialog::AskMigration(ask) => next = self.ask_migration_dialog(ctx, modal, ask),
             Dialog::KeepTemplate(keep) => {
                 next = self.keep_template_dialog(ctx, modal, keep);
             }
@@ -5610,6 +5621,8 @@ mod json_schema_ui;
 mod markers_ui;
 #[path = "memory_layout_ui.rs"]
 mod memory_layout_ui;
+#[path = "migrations_ui.rs"]
+mod migrations_ui;
 #[path = "regex_play_ui.rs"]
 mod regex_play_ui;
 #[path = "run_files_ui.rs"]

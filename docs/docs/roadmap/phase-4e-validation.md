@@ -2708,7 +2708,7 @@ The four on Windows, all of new extensions, and what was done:
 The seven on macOS are all core tests of Snapshot Testing. None of them had run there before. The first look at the folder found no snapshot at all.
 
 - **Likely cause:** the tests wrote their files into a folder that was already open. When the index of the folder is ready by then, the list of files comes from it, and it learns of new files only from the system, which on macOS tells of them late. With the system's messages held back and the index ready, one of the seven failed in the same way on Linux. They now open the folder after the files are there. No limit was changed.
-- **That this is the cause on macOS is not shown.** The next extended run decides. Until then Snapshot Testing counts as unverified on macOS.
+- **With that change they passed on macOS**, in [the next extended run](#p4e-004-ci).
 
 ## P4E-056: Memory Layout Explorer {#p4e-056}
 
@@ -2958,6 +2958,17 @@ It helped: it showed that unused declarations are already a command whose result
 - The window was not looked at by eye on Windows or macOS, and no screen reader was used.
 - The frozen WebView shows none of the window.
 
+### CI {#p4e-004-ci}
+
+| Run | On | Result |
+|---|---|---|
+| [53297618783](https://github.com/rowan-smith/Sorite/actions/runs/53297618783), push | `94205465` | passed on all three systems |
+| [53297762501](https://github.com/rowan-smith/Sorite/actions/runs/53297762501), extended | the same | one window test failed on Windows. Everything else that had ended by 13:50Z on 2027-01-02 passed. The job of the preview host on macOS was still running and is **not verified**. |
+
+- **Snapshot Testing is verified on macOS in its core**: the tests that failed there [before](#p4e-057-ci) passed.
+- **Generated Code and Build Detective passed on Windows.** So the slow build was only slow.
+- **The failure** was in the window test of Snapshot Testing. It read the file before **Undo** had ended, the same mistake as before in the other direction. It now waits for the undo itself. No limit and no assertion changed. The next extended run decides.
+
 ## P4E-008: Sorite Documentation {#p4e-008}
 
 2027-01-02. New bundled extension `sorite.documentation`, off until switched on. Built in part.
@@ -3017,3 +3028,73 @@ It helped: it showed that the Markdown reader already finds broken links and mis
 1. On or off by default? The package proposes on. Recommended: on. It does nothing until it is asked.
 2. Is the Markdown preview to become part of it? Recommended: no. It is on for everybody and works without this.
 3. How is AsciiDoc to be drawn? Recommended: decide it when somebody needs it.
+
+## P4E-015: Sorite EF Core {#p4e-015}
+
+2027-01-02. New bundled extension `sorite.dotnet.efcore`, off until switched on. Everything that needs no database is built. **This is an owner stop.**
+
+### In short {#p4e-015-summary}
+
+- **It shows migrations and what each step can do to stored data**, and the model with its keys, indexes and relations, from the source alone. [Guide](../guides/entity-framework.md).
+- **The framework's tool does the rest**: add, compare, SQL, remove, a program with the migrations, and what the context connects to. The commands are shown before they run.
+- **Source changes are reviewed.** The tool writes in a copy. Nothing comes into the folder that was not accepted.
+- **No database is changed**, and there is no operation for it. Which migrations a database has is said to be unknown.
+- **The diagram is the one of Sorite Architecture.** No second graph engine.
+- The contract for migration tools is provisional, 0.1: [ADR 0127](../adr/0127-migration-providers.md), proposed.
+
+### What was asked and what shows it {#p4e-015-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Contexts, separate migration projects, startup projects, factories, versions, local and global tool | `migrations.rs` in the core and in the .NET module |
+| Migrations, steps and risks, also hand-written SQL | `migrations.rs` of the .NET module, on files that the real tool wrote |
+| The whole model: keys, owned types, inheritance, indexes, relations | the same, for SQLite, SQL Server and PostgreSQL |
+| Add, remove, compare, SQL, program, describe with the real tool | `the_real_tool_does_all_of_it`, a test that needs the SDK and nuget.org. CI runs it with the .NET 10 SDK |
+| An untrusted folder runs nothing; unsaved files are refused; stop; off means gone | the core suite, with a script in the place of the tool |
+| Passwords are taken out | the core suite and the real tool, whose context has one |
+| What runs is said again when the question changes | `migrations.rs` in the workbench |
+| Dialog, review, file that goes, statements as a document | the window test |
+
+Not shown, of the tests that the package asks for: everything about applying, going back and comparing with a database, because none of it is built.
+
+### Faults that were found on the way {#p4e-015-found}
+
+- **The first migration could not be kept.** Its folder did not exist, and a proposal refused the files in it. Found with the real tool. A proposal made from a copy now brings the folders that it needs. Package changes use the same function.
+- **A reviewed change that takes files away could not be applied from the ordinary review**, which shows edits only. It was refused, so nothing was lost. Such a change now opens in the Refactoring Preview, which shows file operations too.
+- Reading waited for ever when the projects changed at the wrong moment, and the copy was still there when the end of a run was told. Both were in new code.
+
+### Costs {#p4e-015-costs}
+
+Linux virtual machine with four cores, unoptimised build:
+
+| | |
+|---|---|
+| Reading 500 migrations (200 MB of source, most of it copies of the model), a model of 300 entities and 5,000 other files | 1.0 s the first time, 0.6 s again |
+| Longest time that it held up the owner thread | 3.7 ms |
+| Add, with the copy, a restore and a build, real tool, two small projects | 11 s |
+| Another question to the tool, in place | 5 to 12 s. The tool alone, without the restore and the build, takes 1.4 to 2.1 s |
+| A program with the migrations | 24 s |
+| Switched off, or on and not asked | nothing is read, watched, run or kept |
+
+The source of that first line was made for the measurement. Memory and an optimised build were not measured.
+
+### Sorite's own CLI {#p4e-015-cli}
+
+Session 87, on what there is to build on. 11 calls, one refused (a search that named a file as its folder), 2.1 s, 16 KiB, no language server. Six searches took 276 ms at the median and 690 ms at most, five outlines 65 and 71 ms. Ready after 1.2 s with 3,974 files.
+
+It helped: it led to the functions that copy a project, compare it and make a proposal of it, and to the consent of the project generators.
+
+### Left {#p4e-015-left}
+
+- Applying, going back, which migrations a database has, comparing with a database, and making classes from one. They wait for the decision on databases.
+- The model of the source as it is now, by running the context. Today the last migration's model is shown.
+- Properties inside the boxes of the diagram. From an entity of the list to its class.
+- Commands in the menu of a project or a context. Reading again by itself when files change.
+- EF Core 6 to 9 and 11, MySQL, and the real tool on Windows and macOS.
+
+### Questions for the owner {#p4e-015-owner}
+
+1. Is the package accepted without its database parts, and is it on or off by default? The package says on. Recommended: accept, and on. It reads only when asked.
+2. May applying and going back use the connection of the project itself, under the rules of ADR 0127, before Sorite has database services? Recommended: yes, as a package of its own with a human review of its safety.
+3. Is ADR 0127 accepted for what is built?
+4. The module id `sorite.efcore` of older plans becomes `sorite.dotnet.efcore`, and the category is the existing `frameworks` and not a new one. Is that right? Recommended: yes.

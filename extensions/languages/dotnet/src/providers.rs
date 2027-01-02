@@ -618,6 +618,11 @@ impl LanguageProvider for DotnetProjects {
     ) -> Vec<std::sync::Arc<dyn ide_language_api::frameworks::FrameworkModule>> {
         crate::frameworks::modules()
     }
+    fn migrations(
+        &self,
+    ) -> Vec<std::sync::Arc<dyn ide_language_api::migrations::MigrationProvider>> {
+        vec![std::sync::Arc::new(crate::migrations::EfMigrations)]
+    }
     fn queries(&self) -> Option<&dyn ide_language_api::queries::QuerySupport> {
         Some(&crate::queries::Linq)
     }

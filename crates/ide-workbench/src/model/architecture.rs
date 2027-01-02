@@ -317,6 +317,7 @@ pub fn name(drawn: &Drawn, n: usize) -> String {
 fn plural(n: usize, what: &str) -> String {
     match n {
         1 => format!("1 {what}"),
+        _ if what.ends_with('y') => format!("{n} {}ies", &what[..what.len() - 1]),
         _ => format!("{n} {what}s"),
     }
 }
@@ -328,6 +329,7 @@ pub fn summary(drawn: &Drawn, report: &BoundaryReport) -> String {
         Scope::Workspace { .. } => ("unit", "reference"),
         Scope::Project(_) => ("package", "relation"),
         Scope::Hierarchy | Scope::Injection => ("item", "relation"),
+        Scope::Entities(_) => ("entity", "relation"),
     };
     let mut parts = vec![
         plural(source.graph.nodes.len(), node),

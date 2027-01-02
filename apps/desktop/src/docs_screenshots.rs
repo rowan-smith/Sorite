@@ -6021,6 +6021,96 @@ Prices are made in [prices.py](shop/prices.py). See [how to order](docs/order.md
 From nine to six.
 ";
 
+/// Sorite EF Core (P4E-015): a migration is added with the real tool, which
+/// has to be restorable (nuget.org or its cache).
+fn entity_framework(theme: &str) {
+    use ide_core::migrations::{EXTENSION, SHOW};
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/languages/dotnet/tests/fixtures/migrations");
+    let text = |name: &str| std::fs::read_to_string(fixtures.join(name)).unwrap();
+    let shop = text("Shop.cs")
+        .replace(" public decimal Price { get; set; }", "")
+        .replace(
+            "public int Grams { get; set; }",
+            "public int Grams { get; set; } public string? Note { get; set; }",
+        );
+    let ws = themed(theme)
+        .file(".config/dotnet-tools.json", r#"{"version":1,"isRoot":true,"tools":{"dotnet-ef":{"version":"10.0.0","commands":["dotnet-ef"]}}}"#)
+        .file("Shop.slnx", "<Solution>\n  <Project Path=\"App/App.csproj\" />\n  <Project Path=\"Data/Data.csproj\" />\n</Solution>\n")
+        .file("App/App.csproj", MIGRATIONS_APP)
+        .file("App/Program.cs", "System.Console.WriteLine(\"Tea?\");\n")
+        .file("Data/Data.csproj", MIGRATIONS_DATA)
+        .file("Data/Shop.cs", &shop)
+        .file("Data/Migrations/20270102123513_Initial.cs", &text("Initial.cs"))
+        .file("Data/Migrations/20270102123513_Initial.Designer.cs", &text("Initial.Designer.cs"))
+        .file("Data/Migrations/ShopContextModelSnapshot.cs", &text("ShopContextModelSnapshot.cs"));
+    for args in [&["tool", "restore"][..], &["restore", "Shop.slnx"]] {
+        let restored = std::process::Command::new("dotnet")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .expect("the .NET SDK");
+        assert!(restored.status.success(), "{restored:?}");
+    }
+    let mut h = launch_trusted_sized(&ws, TALL);
+    for id in [EXTENSION, ide_core::architecture_graphs::EXTENSION] {
+        h.state_mut().ide.set_extension_enabled(id, true).unwrap();
+    }
+    let read = |h: &mut Harness<'static, SoriteApp>| {
+        command(h, SHOW);
+        wait_long(h, "the migrations", |app| {
+            app.ide.migrations().is_some() && !app.ide.reading_migrations()
+        });
+        settle(h);
+    };
+    open_file(&mut h, &ws.path("Data/Shop.cs"));
+    read(&mut h);
+    h.get_by_label("Add…").click();
+    settle(&mut h);
+    h.get_by_label("Name").focus();
+    settle(&mut h);
+    h.get_by_label("Name").type_text("NotesInsteadOfPrices");
+    settle(&mut h);
+    shoot(&mut h, "guides/entity-framework/add", theme);
+    h.get_by_label("Run the Tool").click_accesskit();
+    frames(&mut h, 2);
+    wait_long(&mut h, "the tool", |app| app.ide.migration_ran().is_some());
+    settle(&mut h);
+    shoot(&mut h, "guides/entity-framework/review", theme);
+    h.get_by_label("Apply selected").click();
+    settle(&mut h);
+    assert!(h.state_mut().ide.save_all().is_empty());
+    read(&mut h);
+    h.get_by_label_contains("_NotesInsteadOfPrices, ").click();
+    settle(&mut h);
+    h.get_by_label_contains("Remove column Teas.Price").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/entity-framework/migrations", theme);
+    h.get_by_label("Model").click();
+    settle(&mut h);
+    h.get_by_label_contains("Shop.Tea, table Teas").click();
+    settle(&mut h);
+    h.get_by_label("Diagram").click();
+    wait_long(&mut h, "the diagram", |app| {
+        app.ide.drawn_architecture().is_some()
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/entity-framework/model", theme);
+}
+
+const MIGRATIONS_APP: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Data/Data.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" PrivateAssets="all" /></ItemGroup>
+</Project>
+"#;
+
+const MIGRATIONS_DATA: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" /></ItemGroup>
+</Project>
+"#;
+
 /// Sorite Documentation (P4E-008): a tea shop whose documentation is older
 /// than its code.
 fn documentation_checks(theme: &str) {
@@ -8199,6 +8289,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         documentation_checks,
         BOTH,
     ),
+    ("guides/entity-framework/add", entity_framework, BOTH),
     ("guides/crash-lab/stack", crash_stack, BOTH),
     ("guides/crash-lab/panic", crash_panic, BOTH),
     ("guides/crash-lab/rebuilt", crash_rebuilt, BOTH),

@@ -70,6 +70,9 @@ fn relation(r: Relation) -> &'static str {
         Relation::Calls => "calls",
         Relation::Extends => "extends",
         Relation::Implements => "implements",
+        Relation::ManyToOne => "manyToOne",
+        Relation::OneToOne => "oneToOne",
+        Relation::PartOf => "partOf",
     }
 }
 

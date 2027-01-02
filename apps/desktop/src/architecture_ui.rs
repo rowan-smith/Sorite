@@ -118,7 +118,10 @@ impl SoriteApp {
     ) {
         let c = style::colors(ui.ctx());
         let Self {
-            ide, architecture, ..
+            ide,
+            architecture,
+            migrations,
+            ..
         } = self;
         let view = &mut architecture.view;
         ui.horizontal_wrapped(|ui| {
@@ -127,6 +130,7 @@ impl SoriteApp {
                 Scope::Workspace { .. } => "Workspace".to_owned(),
                 Scope::Hierarchy => "Hierarchy".to_owned(),
                 Scope::Injection => "Dependency Injection".to_owned(),
+                Scope::Entities(_) => "Model of the Database".to_owned(),
                 Scope::Project(id) => projects
                     .iter()
                     .find(|p| p.id == *id)
@@ -154,6 +158,14 @@ impl SoriteApp {
                             .clicked()
                     {
                         chosen = Some(Scope::Injection);
+                    }
+                    let stored = Scope::Entities(migrations.set);
+                    if !migrations.lines().is_empty()
+                        && ui
+                            .selectable_label(*now == stored, "Model of the Database")
+                            .clicked()
+                    {
+                        chosen = Some(stored);
                     }
                     for p in &projects {
                         let scope = Scope::Project(p.id.clone());

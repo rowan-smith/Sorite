@@ -11,7 +11,9 @@
 //! runs nothing.
 
 /// The version of this contract.
-pub const VERSION: &str = "1.0";
+/// - 1.1: what is stored (P4E-015): [`NodeKind::Entity`],
+///   [`Relation::ManyToOne`], [`Relation::OneToOne`], [`Relation::PartOf`].
+pub const VERSION: &str = "1.1";
 
 /// What a node stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -24,6 +26,8 @@ pub enum NodeKind {
     Package,
     Type,
     Function,
+    /// Something that is stored, with its own identity or as a part.
+    Entity,
     /// Several nodes that are shown as one.
     Group,
 }
@@ -36,6 +40,7 @@ impl NodeKind {
             Self::Package => "package",
             Self::Type => "type",
             Self::Function => "function",
+            Self::Entity => "entity",
             Self::Group => "group",
         }
     }
@@ -56,6 +61,11 @@ pub enum Relation {
     Calls,
     Extends,
     Implements,
+    /// Each of the second can have many of the first.
+    ManyToOne,
+    OneToOne,
+    /// It is stored with the other and goes with it.
+    PartOf,
 }
 
 impl Relation {
@@ -69,6 +79,9 @@ impl Relation {
             Self::Calls => "calls",
             Self::Extends => "extends",
             Self::Implements => "implements",
+            Self::ManyToOne => "many to one",
+            Self::OneToOne => "one to one",
+            Self::PartOf => "part of",
         }
     }
 }
