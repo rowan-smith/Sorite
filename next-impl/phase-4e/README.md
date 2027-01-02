@@ -134,7 +134,6 @@ The programme protocol in /next-impl/README.md applies. In addition, at each che
 - 052: Sorite Rainbow CSV, `sorite.rainbow-csv` (`052-rainbow-csv.md`; P2; depends: P4E-001; P4-023; ADR 0073; P4E-007 CSV parsing contract)
 - 053: Sorite Network Detective, `sorite.network-detective` (`053-network-detective.md`; P1; depends: P4E-001; DS Stage A; P4E-042; ADR 0091; existing HTTP client and process supervision)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
-- 054: Sorite Build Detective, `sorite.build-detective` (`054-build-detective.md`; P1; depends: P4E-001; P4-007–009/025/037; P4E-021 optional; existing task/toolchain and artifact services)
 - 055: Sorite Crash Lab, `sorite.crash-lab` (`055-crash-lab.md`; P1; depends: P4E-001; P4-012/026; P4E-012; existing debugger/artifact/toolchain services; AG gates unchanged)
   - **Proposed checkpoint: stop for owner review** (confirm at P4E-001).
 - 056: Sorite Memory Layout Explorer, `sorite.memory-layout` (`056-memory-layout.md`; P2; depends: P4E-001; P4-002/012/022/025/026; P4E-012 optional; AG-014 evidence)

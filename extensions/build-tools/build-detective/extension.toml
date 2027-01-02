@@ -1,0 +1,23 @@
+# Bundled. Build Detective shows what a build spent its time on. The reports
+# are read in ide-build-reports, when somebody opens one or asks for a build
+# with a report; such a build is an ordinary task of Sorite, with the same
+# permission. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.build-detective"
+name = "Build Detective"
+version = "0.1.0"
+publisher = "sorite"
+description = "See what a build spent its time on, what was built again and the reason that the build tool recorded, and what changed between two builds. Reads Cargo's timings and MSBuild's binary logs."
+categories = ["build-tools"]
+tags = ["build", "timings", "incremental", "binlog", "msbuild", "cargo"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

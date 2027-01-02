@@ -252,6 +252,10 @@ injection
 # Whether Test Lab is on (P4E-014). The results belong to the test explorer.
 test_lab
 
+# Own state of Build Detective (P4E-054): the reports that were read, and
+# the build that was asked for one. Emptied when the extension goes off.
+build_reports
+
 # Own state of Snapshot Testing (P4E-065): what its window shows of the
 # snapshot files, and which change of it can be taken back. Emptied when the
 # window closes, and when the extension goes off.

@@ -930,7 +930,13 @@ class CartTest {{
         )
         .unwrap();
     let suite = finish(&mut ide, run, 300);
-    assert_eq!((suite.passed, suite.failed), (1, 0), "{suite:?}");
+    // It gave no results once in CI, and nothing said why.
+    assert_eq!(
+        (suite.passed, suite.failed),
+        (1, 0),
+        "{}",
+        explain(&ide, &suite)
+    );
     let refused = ide
         .debug_tests(&project, TestSelection::Items(vec![TestRef::test(&adds)]))
         .unwrap_err();

@@ -101,6 +101,8 @@ pub mod workspace_analysis;
 pub mod architecture;
 #[path = "architecture_graphs.rs"]
 pub mod architecture_graphs;
+#[path = "build_reports.rs"]
+pub mod build_reports;
 #[path = "change_impact.rs"]
 pub mod change_impact;
 #[path = "frameworks.rs"]
@@ -316,6 +318,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/editor/hex-editor/extension.toml"),
     include_str!("../../../extensions/languages/json-schema/extension.toml"),
     include_str!("../../../extensions/testing/snapshot-testing/extension.toml"),
+    include_str!("../../../extensions/build-tools/build-detective/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -693,6 +696,8 @@ enum PendingJob {
     Regex,
     /// A file that Binary Explorer reads (P4E-012).
     Binary,
+    /// A build report that is read (P4E-054).
+    BuildReport,
     /// Snapshot files that are read (P4E-065).
     Snapshots,
     /// Bytes of a file that is shown as bytes (P4E-058).
@@ -737,6 +742,7 @@ impl PendingJob {
             | PendingJob::Regex
             | PendingJob::Binary
             | PendingJob::Snapshots
+            | PendingJob::BuildReport
             | PendingJob::Bytes
             | PendingJob::Paste
             | PendingJob::IgnoreRules
@@ -892,6 +898,8 @@ pub struct Ide {
     regex_play: regex_play::RegexPlay,
     /// Binary Explorer (P4E-012).
     binary_explorer: binary_explorer::Exploring,
+    /// Build Detective (P4E-054).
+    build_reports: build_reports::Detective,
     /// Snapshot Testing (P4E-065).
     snapshots: snapshots::Snapshots,
     /// Files that are shown as bytes (P4E-058).
@@ -1291,6 +1299,7 @@ impl Ide {
             injection: injection::Injecting::default(),
             test_lab: false,
             snapshots: snapshots::Snapshots::default(),
+            build_reports: build_reports::Detective::default(),
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1400,6 +1409,7 @@ impl Ide {
         ide.injection_sync();
         ide.test_lab_sync();
         ide.snapshots_sync();
+        ide.build_detective_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.binary_explorer_sync();
@@ -3842,6 +3852,7 @@ impl Ide {
         self.scratchpads_tick(now);
         self.tests_tick(now);
         self.coverage_tick();
+        self.build_reports_tick();
         self.profiling_tick();
         self.index_store_tick();
         self.indexing_tick();
@@ -4154,6 +4165,10 @@ impl Ide {
                 }
                 (PendingJob::Binary, outcome) => {
                     self.finish_binary(outcome);
+                    events.push(IdeEvent::Changed);
+                }
+                (PendingJob::BuildReport, outcome) => {
+                    self.finish_build_report(outcome);
                     events.push(IdeEvent::Changed);
                 }
                 (PendingJob::Snapshots, outcome) => {
@@ -6415,6 +6430,7 @@ impl Ide {
         self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
         self.recheck_binary();
         self.recheck_bytes();
+        self.recheck_build_reports();
     }
 
     /// The set of open folders changed (added, removed, closed).
@@ -6423,6 +6439,7 @@ impl Ide {
         self.bookmarks_roots_changed();
         self.recheck_binary();
         self.recheck_bytes();
+        self.recheck_build_reports();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

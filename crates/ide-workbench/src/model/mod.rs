@@ -21,6 +21,7 @@ pub mod binary_explorer;
 pub mod bookmarks;
 pub mod brackets;
 pub mod breadcrumbs;
+pub mod build_reports;
 pub mod change_impact;
 pub mod change_requests;
 pub mod changes;

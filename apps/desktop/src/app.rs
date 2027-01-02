@@ -99,6 +99,10 @@ enum Dialog {
         input: String,
         compare: bool,
     },
+    /// Build Detective: the report to read.
+    OpenBuildReport {
+        input: String,
+    },
     /// Hex Editor: the file to show, or the one to compare a shown one with.
     OpenBytes {
         input: String,
@@ -497,6 +501,7 @@ pub struct SoriteApp {
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     /// JSON Schema Studio (P4E-059).
     pub(crate) json_schema: ide_workbench::model::json_schema::JsonSchemaModel,
+    pub(crate) build_reports: ide_workbench::model::build_reports::BuildReportsModel,
     pub(crate) snapshots: ide_workbench::model::snapshots::SnapshotsModel,
     /// Binary Explorer (P4E-012).
     pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
@@ -713,6 +718,7 @@ impl SoriteApp {
             api: Default::default(),
             json_schema: Default::default(),
             snapshots: Default::default(),
+            build_reports: Default::default(),
             binary_explorer: Default::default(),
             hex: Default::default(),
             injection: Default::default(),
@@ -1566,6 +1572,7 @@ impl SoriteApp {
             || self.run_api_command(id)
             || self.run_json_schema_command(id)
             || self.run_snapshots_command(id)
+            || self.run_build_reports_command(id)
             || self.run_injection_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_hex_command(id)
@@ -2275,6 +2282,10 @@ impl SoriteApp {
         self.rest_api_explorer();
         self.rest_json_schema();
         self.follow_snapshots(ctx);
+        if self.ide.build_reports().is_empty() && !self.build_reports.rows().is_empty() {
+            // Also when its view is not there to do so: it was switched off.
+            self.build_reports.clear();
+        }
         self.follow_injection();
         self.rest_architecture();
         self.rest_bytes();
@@ -3809,6 +3820,9 @@ impl SoriteApp {
             }
             Dialog::ExploreBinary { input, compare } => {
                 next = self.explore_binary_dialog(ctx, modal, input, compare);
+            }
+            Dialog::OpenBuildReport { input } => {
+                next = self.build_report_dialog(ctx, modal, input);
             }
             Dialog::Snapshots(change) => {
                 next = self.snapshots_dialog(ctx, modal, change);
@@ -5509,6 +5523,8 @@ mod api_ui;
 mod binary_explorer_ui;
 #[path = "bookmarks_ui.rs"]
 mod bookmarks_ui;
+#[path = "build_reports_ui.rs"]
+mod build_reports_ui;
 #[path = "clipboard_history_ui.rs"]
 mod clipboard_history_ui;
 #[path = "cron_studio_ui.rs"]

@@ -126,6 +126,7 @@ pub(crate) enum Job {
     /// Read what a program spends its bytes on.
     Binary(Box<crate::binary_explorer::Work>),
     Snapshots(Box<crate::snapshots::Work>),
+    BuildReport(Box<crate::build_reports::Work>),
     /// Read, search or compare the bytes of a file (P4E-058).
     Bytes(Box<crate::hex_view::Work>),
     /// Work out the ways to paste a text (P4E-051).
@@ -234,6 +235,7 @@ pub(crate) enum Outcome {
     Regex(Box<crate::regex_play::Done>),
     Binary(Box<crate::binary_explorer::Done>),
     Snapshots(Box<crate::snapshots::Done>),
+    BuildReport(Box<crate::build_reports::Done>),
     Bytes(Box<crate::hex_view::Done>),
     Paste(Box<crate::smart_paste::Ways>),
     IgnoreRules(Box<crate::ignore_files::Effect>),
@@ -578,6 +580,7 @@ fn run(job: Job) -> Outcome {
         }
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
         Job::Binary(work) => Outcome::Binary(Box::new(work.run())),
+        Job::BuildReport(work) => Outcome::BuildReport(Box::new(work.run())),
         Job::Snapshots(work) => Outcome::Snapshots(Box::new(work.run())),
         Job::Bytes(work) => Outcome::Bytes(Box::new(work.run())),
         Job::Table(job) => Outcome::Table(job.run()),

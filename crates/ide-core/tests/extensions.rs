@@ -298,6 +298,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
         [
             "sorite.binary-explorer",
             "sorite.bookmarks-plus",
+            "sorite.build-detective",
             "sorite.clipboard-history",
             "sorite.colour-preview",
             "sorite.coverage-lens",

@@ -523,6 +523,48 @@ fn dotnet_tasks_build_run_and_test_with_structured_results() {
     );
 }
 
+/// P4E-054: the log of the SDK on this machine is read, also by the oldest
+/// SDK that is supported, and it says why the second build did its work.
+#[test]
+#[ignore = "requires the .NET SDK on PATH and nuget.org"]
+fn a_build_with_a_report_says_why_it_was_built_again() {
+    use ide_core::build_reports::EXTENSION;
+    use ide_core::build_reports::tools::{Tool, Why};
+    let f = fixture(true);
+    let mut ide = ide(&f, true);
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    discover(&mut ide);
+    let build = task(&ide, "build");
+    for round in 0..2 {
+        if round == 1 {
+            f.write(
+                "src/Shop.Core/Pricing.cs",
+                &PRICING.replace("1.2m", "1.20m"),
+            );
+        }
+        ide.build_with_report(&build).unwrap();
+        let limit = Duration::from_secs(600);
+        wait(&mut ide, "the report", limit, |ide| {
+            ide.build_report_run().is_none() && !ide.reading_build_report()
+        });
+        assert_eq!(ide.build_report_failure(), None);
+    }
+    let report = &ide.build_reports()[0].report;
+    assert_eq!((report.tool, report.ok), (Tool::MsBuild, Some(true)));
+    let reasons = report.reasons.as_deref().unwrap();
+    let compiled: Vec<_> = (reasons.iter())
+        .filter(|r| r.step == "CoreCompile")
+        .filter(|r| matches!(&r.why, Why::Newer { .. }))
+        .filter_map(|r| r.file.as_deref())
+        .collect();
+    assert!(
+        compiled.iter().any(|file| file.ends_with("Pricing.cs")),
+        "{reasons:?}"
+    );
+    let logs = ide_core::workspace::canonicalize(&f.root).unwrap();
+    assert!(!logs.join("build.binlog").exists(), "none is left behind");
+}
+
 #[test]
 #[ignore = "requires the .NET SDK on PATH"]
 fn sdk_mismatch_missing_sdk_and_untrusted_folders_never_run() {

@@ -5772,6 +5772,73 @@ fn coverage_lens(theme: &str) {
     shoot(&mut h, "guides/coverage-lens/lost", theme);
 }
 
+/// A tea shop with reports of its builds, and one of them open.
+fn build_reports_shop(theme: &str, open: &[&str]) -> (Workspace, Harness<'static, SoriteApp>) {
+    let ws = Workspace::new()
+        .settings(&format!(
+            "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.build-detective\"]\n"
+        ))
+        .file("Cargo.toml", "[workspace]\nmembers = [\"app\", \"one\", \"two\"]\nresolver = \"3\"\n")
+        .file("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\none = { path = \"../one\" }\ntwo = { path = \"../two\" }\n")
+        .file("app/src/main.rs", "fn main() {\n    println!(\"{}\", two::two() + one::one());\n}\n")
+        .file("one/Cargo.toml", "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        .file("one/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+        .file("two/Cargo.toml", "[package]\nname = \"two\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\none = { path = \"../one\" }\n")
+        .file("two/src/lib.rs", "pub fn two() -> u32 {\n    one::one() + 1\n}\n");
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/build-tools/build-detective/tests/real");
+    std::fs::create_dir_all(ws.path("reports")).unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &ws.path("app/src/main.rs"));
+    for (from, to) in open.iter().zip(["before", "after"]) {
+        let end = from.rsplit('.').next().unwrap();
+        let name = match open.len() {
+            1 => format!("reports/build.{end}"),
+            _ => format!("reports/{to}.{end}"),
+        };
+        std::fs::copy(real.join(from), ws.path(&name)).unwrap();
+        h.state_mut().open_build_report(&ws.path(&name));
+        wait_until(&mut h, "the report", |app| !app.ide.reading_build_report());
+    }
+    settle(&mut h);
+    (ws, h)
+}
+
+/// What set the end of a build of Cargo, and what took long.
+fn build_report_cargo(theme: &str) {
+    let (_ws, mut h) = build_reports_shop(theme, &["cargo-cold.html"]);
+    shoot(&mut h, "guides/build-reports/report", theme);
+}
+
+/// Why MSBuild built targets again.
+fn build_report_why(theme: &str) {
+    let (_ws, mut h) = build_reports_shop(theme, &["warm.binlog"]);
+    h.get_by_label("Tasks").click();
+    settle(&mut h);
+    h.get_by_label_contains("What Took Long").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/build-reports/why", theme);
+}
+
+/// Two builds beside each other.
+fn build_report_compare(theme: &str) {
+    let (_ws, mut h) = build_reports_shop(theme, &["cargo-cold.html", "cargo-warm.html"]);
+    let before = h.state().ide.build_reports()[1].id;
+    h.state_mut().build_reports.with = Some(before);
+    settle(&mut h);
+    shoot(&mut h, "guides/build-reports/compare", theme);
+}
+
+/// A build that failed: where.
+fn build_report_failed(theme: &str) {
+    let (_ws, mut h) = build_reports_shop(theme, &["broken.binlog"]);
+    h.get_by_label_contains("What Took Long").click();
+    settle(&mut h);
+    h.get_by_label_contains("Why It Was Built Again").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/build-reports/failed", theme);
+}
+
 const INSTA_MACROS: &str = "#[macro_export]
 macro_rules! assert_snapshot {
     ($made:expr $(, @$old:literal)?) => { let _ = &$made; };
@@ -7486,6 +7553,10 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/json-schema/check", schema_check, BOTH),
     ("guides/json-schema/samples", schema_samples, BOTH),
     ("guides/json-schema/changes", schema_changes, BOTH),
+    ("guides/build-reports/report", build_report_cargo, BOTH),
+    ("guides/build-reports/why", build_report_why, BOTH),
+    ("guides/build-reports/compare", build_report_compare, BOTH),
+    ("guides/build-reports/failed", build_report_failed, BOTH),
     ("guides/snapshots/review", snapshots_review, BOTH),
     ("guides/snapshots/picture", snapshots_picture, BOTH),
     ("guides/snapshots/accept", snapshots_accept, BOTH),

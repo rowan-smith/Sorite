@@ -1,0 +1,16 @@
+[package]
+name = "ide-build-reports"
+description = "Reports that build tools write about a build (P4E-054): Cargo's timings and MSBuild's binary log. What took long, what ran at once, and the recorded reasons for building again. Functions over data that is given; nothing is opened, written or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

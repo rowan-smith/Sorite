@@ -2458,6 +2458,104 @@ fn json_schema_studio_shows_checks_and_compares() {
     assert!(h.state().ide.shown_json_schema().is_none());
 }
 
+/// P4E-054: a build asked for a report shows what it did and why, and a
+/// report file is read when it is opened.
+#[test]
+fn a_build_report_says_what_took_long_and_opens_its_files() {
+    use ide_core::build_reports::{BUILD, EXTENSION, OPEN, VIEW};
+    let f = fixture();
+    let at = |name: &str| f.root.join(name);
+    fs::create_dir_all(at("src")).unwrap();
+    let manifest =
+        "[package]\nname = \"tea\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    fs::write(at("Cargo.toml"), manifest).unwrap();
+    fs::write(at("src/lib.rs"), "pub fn cups() -> u32 {\n    2\n}\n").unwrap();
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/build-tools/build-detective/tests/real");
+    for name in ["cargo-cold.html", "broken.binlog"] {
+        fs::copy(real.join(name), at(name)).unwrap();
+    }
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let ctx = h.ctx.clone();
+    frames(&mut h, 2);
+    h.state_mut().run_command(BUILD, &ctx);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW), "off until switched on");
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, true).unwrap();
+    frames(&mut h, 2);
+    h.state_mut().show_view(VIEW);
+    wait_until(&mut h, "the builds", |app| {
+        !app.ide.builds_with_report().is_empty()
+    });
+    frames(&mut h, 2);
+    let builds = h.state().ide.builds_with_report();
+    let build = |h: &mut Harness<'static, SoriteApp>, n: usize| {
+        h.get_by_label("Build and Report").click();
+        frames(h, 2);
+        if builds.len() > 1 {
+            h.get_by_label(&builds[0].1).click();
+            frames(h, 1);
+        }
+        wait_until(h, "the report", |app| app.ide.build_reports().len() == n);
+        frames(h, 2);
+    };
+    build(&mut h, 1);
+    h.get_by_label_contains("None was left out as up to date.");
+    fs::write(at("src/lib.rs"), "pub fn cups() -> u32 {\n    2 + 3\n}\n").unwrap();
+    build(&mut h, 2);
+    let why = "tea v0.1.0, lib.rs changed";
+    h.get_by_label(why).click();
+    frames(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 3);
+    let open = h.state().active().and_then(|d| h.state().ide.document(d));
+    assert_eq!(open.map(|d| d.path.clone()), Some(at("src/lib.rs")));
+
+    // The two are compared when that is asked for.
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Compare with")
+        .click();
+    frames(&mut h, 2);
+    let first = h.state().ide.build_reports()[1].id;
+    h.state_mut().build_reports.with = Some(first);
+    frames(&mut h, 2);
+    assert!(h.query_all_by_label_contains("What Changed").count() > 0);
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 2);
+
+    // A file, through the dialog. One that is none says so.
+    for (name, says) in [
+        ("Cargo.toml", "Cargo.toml is no build report"),
+        ("broken.binlog", "Failed after 0.98 s"),
+    ] {
+        h.state_mut().run_command(OPEN, &ctx);
+        frames(&mut h, 2);
+        h.event(egui::Event::Text(at(name).display().to_string()));
+        frames(&mut h, 1);
+        h.get_by_label("Open").click();
+        wait_until(&mut h, "the file", |app| !app.ide.reading_build_report());
+        frames(&mut h, 2);
+        assert!(h.query_by_label_contains(says).is_some(), "{says}");
+    }
+    let error = "Identifier expected, error CS1001, P.cs:2, failed";
+    h.get_by_label(error).click();
+    frames(&mut h, 1);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label_contains("is not in an open folder");
+    h.get_by_label("Tasks").click();
+    frames(&mut h, 2);
+    let rows = h.state().build_reports.rows();
+    assert!(rows.iter().any(|r| r.text == "Csc" && r.failed));
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().build_reports.rows().is_empty() && h.state().ide.build_reports().is_empty());
+}
+
 /// P4E-065: new values are found and shown with what differs, and change a
 /// file only after the dialog that names it.
 #[test]

@@ -2052,6 +2052,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-build-reports"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-contracts"
 version = "0.1.0"
 dependencies = [
@@ -2070,6 +2078,7 @@ dependencies = [
  "ide-architecture",
  "ide-artifacts",
  "ide-artifacts-native",
+ "ide-build-reports",
  "ide-contracts",
  "ide-coverage",
  "ide-credentials",

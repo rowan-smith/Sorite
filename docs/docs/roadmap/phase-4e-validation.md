@@ -2499,3 +2499,103 @@ Session 80, about who else relies on a deletion that cannot be undone, and which
 - Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView shows none of the window.
 - A crash in the middle of accepting: the next start offers to put written files back, but not deleted ones.
+
+### CI, also for P4E-012, 058 and 059 {#p4e-065-ci}
+
+| Run | On | Result |
+|---|---|---|
+| [53254879928](https://github.com/rowan-smith/Sorite/actions/runs/53254879928), extended | `56a0cf0e`, P4E-012 | one job failed, Windows: three tests that spelt paths as Linux does, corrected in `9bc7d901` and `a1545e14` |
+| [53258494586](https://github.com/rowan-smith/Sorite/actions/runs/53258494586), push | `8cabde81`, P4E-058 | failed on Windows: an import that only Unix tests use, corrected in `0e79eb6c` |
+| [53258741598](https://github.com/rowan-smith/Sorite/actions/runs/53258741598), extended | `8cabde81`, P4E-058 | the same import; the Windows tests **did not run** |
+| [53266497725](https://github.com/rowan-smith/Sorite/actions/runs/53266497725), push | `2fd46874`, P4E-059 | the same import, and the WebView memory below |
+| [53266904607](https://github.com/rowan-smith/Sorite/actions/runs/53266904607), extended | `0e79eb6c`, P4E-059 | still running when this was written; the Java test below failed |
+
+**Lint for Windows now runs here before each push**, as the one for macOS does.
+
+Two failures are **open**. Neither is in code that these packages changed, and no limit was changed:
+
+- **The frozen WebView on Linux kept 107 MiB after a collection** (limit 80), and 95 MiB before it. All 20 editor views were gone. This differs from [the earlier case](./phase-4h-validation.md#p4h-019-webview), where a collection brought it down to 4 MiB, so that explanation does not cover it. One run; not reproduced.
+- **`java_tests_through_maven_surefire`, one of its steps**: running only the nested class `CartTest$Empty` ended after 7 s without a result. The same Maven 3.10.2 passed it before, and three runs at the same time here passed, with Maven 3.9.11. The test did not keep what Maven printed, so the cause is not known. It now does.
+
+## P4E-054: Build Detective {#p4e-054}
+
+2027-01-02. New bundled extension `sorite.build-detective`, off until switched on.
+
+### In short {#p4e-054-summary}
+
+- **It reads what Cargo and MSBuild write about a build**, and says what took long, what set the end, why something was built again, and what failed. [Guide](../guides/build-reports.md).
+- **A build with a report is the ordinary build task** with one or two more arguments, the same permission and the same output. Nothing is cleaned, restored or repeated for it.
+- **Reasons are the tool's own words.** Where a report holds none, the window says that and gives no guess.
+- **The times were compared with MSBuild's own.** The compiler's 2,372 ms in the test log is the number of MSBuild's performance summary.
+- No new dependency (`flate2` and `serde_json` were there), process, network use, store or unsafe code.
+
+### What was asked and what shows it {#p4e-054-evidence}
+
+Recorded with .NET SDK 10.0.405 (MSBuild 18.9.25) and Cargo 1.97.0.
+
+| Asked | Shown by |
+|---|---|
+| MSBuild's log: projects, targets, tasks, times | `an_msbuild_log_says_what_took_long` |
+| Cargo's timings, parallelism, what set the end | `cargos_page_says_what_set_the_end` |
+| Waiting and work kept apart | `time_that_is_covered_twice_counts_once`, `what_ends_when_another_starts_did_not_run_with_it` |
+| Rebuild reasons only from evidence | `an_msbuild_log_says_why_it_was_built_again`, `cargo_says_why_in_its_output` |
+| Comparing, with what makes builds unlike | `two_builds_are_compared_and_what_makes_them_unlike_is_said` |
+| Damaged, older and unknown reports | `a_damaged_log_is_an_answer_and_not_a_crash`, `a_log_of_an_older_msbuild_is_refused_with_its_version`, `a_page_in_another_form_says_what_is_missing` |
+| A real build with Cargo, one again, one that fails | `a_build_of_cargo_says_what_it_did_and_why` |
+| A real build with the .NET SDK | `a_build_with_a_report_says_why_it_was_built_again`, for CI also with SDK 11 |
+| No build without trust | `a_folder_without_trust_builds_nothing` |
+| A file outside the folder is refused | `a_report_file_is_read_when_it_is_opened` |
+| Bounded, and off leaves nothing | `only_a_few_reports_are_kept`, `nothing_is_left_when_it_goes_off`, and the window test |
+
+### Cost {#p4e-054-cost}
+
+Linux virtual machine, **unoptimised** build, a solution of 60 projects: logs of 4.9 and 4.6 MB with 24,794 and 24,435 steps.
+
+| | |
+|---|---|
+| Reading one log, on a background lane | 366 and 355 ms |
+| Memory of the process for both reports | 17 MiB more |
+| The rows of a level | 2 to 4 ms, and only after something was chosen |
+| Comparing both | 8 ms |
+
+Off, there is a manifest and nothing else. On, nothing is read, watched or timed until a person opens a report or builds with one. What writing a report costs the build itself was not measured.
+
+### Found on the way {#p4e-054-found}
+
+- **The time of a project counted its waiting for other projects.** It does not any more.
+- **Rows stayed in memory when the extension went off** while its window was open. The window test found it.
+- **A comparison that could not be made showed nothing at all.** Now the report is shown by itself, with the reason.
+
+### Sorite's own CLI {#p4e-054-cli}
+
+Session 81, about how Sorite starts builds and where a report can come from. 10 calls, none refused, 2.3 s, 11 KiB, no language server. It ended at its limit of 15 minutes.
+
+- **It helped.** The outline of the Binary Explorer gave the pattern for opening a file, and a search found `run_task_config` with its `extra_args`, so no second way to start a build was written.
+- **It did not help** where I guessed a name that did not exist: several searches found nothing.
+- **Limits.** Two files over 256 KiB are left out of searches, as before.
+
+### Decided on the way {#p4e-054-decided}
+
+- **Only Cargo's reports say what set the end.** MSBuild does not record which step waited for which, and the window says so.
+- **MSBuild's log goes to a private folder** and is deleted after reading, because it can hold environment variables. Its copy of the project files is left out (`ProjectImports=None`).
+- **Its own small reader for the binary log.** Microsoft's is a .NET library and would need another process.
+- **Reports are not kept after Sorite quits.** That avoids a second history of builds.
+
+### Left {#p4e-054-left}
+
+- Gradle, CMake and Ninja.
+- Logs of MSBuild before format 18, and reasons in other languages than English.
+- Reasons for a Cargo page that was opened from a file: the page does not hold them.
+- A picture of the steps over time, exporting, and reports from CI.
+
+### Questions for the owner {#p4e-054-owner}
+
+1. On or off by default? The package proposes on. Recommended: on. It does nothing until a report is asked for.
+2. Are Cargo and MSBuild the right first two? Recommended next: Gradle.
+3. Should reports stay after Sorite quits? Recommended: no.
+
+### Limits {#p4e-054-limits}
+
+- Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView shows none of the window.
+- Cargo promises no fixed form for its page. Another form is refused with what is missing.

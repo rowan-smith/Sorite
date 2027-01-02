@@ -42,6 +42,7 @@ pub enum ExplorerAction {
     Inspect(Key),
     /// Show what makes a program or library large (P4E-012).
     ExploreBinary(Key),
+    OpenBuildReport(Key),
     /// Show a file as bytes (P4E-058).
     OpenBytes(Key),
     /// Show the version control history of a file or folder (NF-019).
@@ -235,6 +236,15 @@ fn row_menu(
         && ui.button("Explore Binary Size").clicked()
     {
         actions.push(ExplorerAction::ExploreBinary(row.key.clone()));
+        ui.close();
+    }
+    if row.kind == Kind::File
+        && !row.folder
+        && ide.build_detective_on()
+        && ide_workbench::model::build_reports::is_named_like_one(&row.name)
+        && ui.button("Open Build Report").clicked()
+    {
+        actions.push(ExplorerAction::OpenBuildReport(row.key.clone()));
         ui.close();
     }
     if row.kind == Kind::File

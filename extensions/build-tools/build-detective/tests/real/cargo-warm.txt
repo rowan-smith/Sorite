@@ -1,0 +1,19 @@
+       Fresh cfg-if v1.0.5
+       Fresh simd-adler32 v0.3.10
+       Fresh adler2 v2.0.1
+       Fresh miniz_oxide v0.9.1
+       Fresh crc32fast v1.5.6
+       Fresh zmij v1.0.23
+       Fresh serde_core v1.0.230
+       Dirty one v0.1.0 (/tmp/shop-rs/one): the file `one/src/lib.rs` has changed (1798876582.623419400s, 2s after last build at 1798876580.727313075s)
+   Compiling one v0.1.0 (/tmp/shop-rs/one)
+       Fresh itoa v1.0.19
+       Fresh memchr v2.8.4
+       Fresh flate2 v1.1.11
+       Fresh serde_json v1.0.158
+       Dirty two v0.1.0 (/tmp/shop-rs/two): the dependency `one` was rebuilt
+   Compiling two v0.1.0 (/tmp/shop-rs/two)
+       Dirty app v0.1.0 (/tmp/shop-rs/app): the dependency `two` was rebuilt
+   Compiling app v0.1.0 (/tmp/shop-rs/app)
+      Timing report saved to /tmp/shop-rs/target/cargo-timings/cargo-timing-20270102T075622651Z-4bc9911f3ab056f6.html
+    Finished `dev` profile [unoptimized] target(s) in 0.17s
