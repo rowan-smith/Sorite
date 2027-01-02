@@ -48,6 +48,7 @@ members = [
     "extensions/api/openapi",
     "extensions/code-quality/architecture",
     "extensions/frameworks/dependency-injection",
+    "extensions/testing/test-lab",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -106,6 +107,7 @@ default-members = [
     "extensions/api/openapi",
     "extensions/code-quality/architecture",
     "extensions/frameworks/dependency-injection",
+    "extensions/testing/test-lab",
     "extensions/services/docker",
     "extensions/productivity/cron-studio",
     "extensions/productivity/data-tools",
@@ -152,6 +154,7 @@ ide-images = { path = "extensions/productivity/image-inspector" }
 ide-ignore-files = { path = "extensions/version-control/gitignore" }
 ide-architecture = { path = "extensions/code-quality/architecture" }
 ide-injection = { path = "extensions/frameworks/dependency-injection" }
+ide-test-lab = { path = "extensions/testing/test-lab" }
 ide-openapi = { path = "extensions/api/openapi" }
 ide-scaffolding = { path = "extensions/productivity/scaffolding" }
 ide-services = { path = "crates/ide-services" }

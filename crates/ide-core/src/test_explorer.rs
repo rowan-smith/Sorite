@@ -34,13 +34,19 @@ use ide_languages::testing::{
 
 #[path = "test_explorer/impact.rs"]
 mod impact;
+#[path = "test_explorer/repeat.rs"]
+mod repeat;
 #[path = "test_explorer/store.rs"]
 mod store;
 pub use impact::{
     AffectedState, AffectedTest, AffectedTests, ImpactBasis, MAX_AFFECTED_CHANGES,
     MAX_AFFECTED_TESTS,
 };
-pub use store::{CoverageRecord, Flaky, MAX_COVERAGE_RECORDS, MAX_RECORDS, TestRecord, flaky_of};
+pub use repeat::{MAX_REPEATS, RepeatState, Repeated};
+pub use store::{
+    CoverageRecord, Flaky, MAX_CASE_RESULTS, MAX_CASES, MAX_COVERAGE_RECORDS, MAX_RECORDS,
+    TestCase, TestRecord, flaky_of,
+};
 
 use crate::invalidations::Invalidation;
 use crate::shared_ids::RunId;
@@ -135,6 +141,9 @@ pub struct TestNode {
     /// Recorded results with durations and code stamps, oldest first, at
     /// most [`MAX_RECORDS`], kept across sessions (P4-024).
     pub records: Vec<TestRecord>,
+    /// The cases of a parametrised test as its last run reported them, at
+    /// most [`MAX_CASES`], with their latest results.
+    pub cases: Vec<TestCase>,
     /// Passed and failed on the same code, with the evidence.
     pub flaky: Option<Flaky>,
     /// The status comes from an earlier session's result.
@@ -163,6 +172,7 @@ impl TestNode {
             from_source: false,
             from_listing: false,
             records: Vec::new(),
+            cases: Vec::new(),
             flaky: None,
             restored: false,
         }
@@ -252,6 +262,7 @@ impl ProjectTests {
             }
             node.flaky = flaky_of(&s.records);
             node.records = s.records;
+            node.cases = s.cases;
             self.nodes.insert(node.item.id.clone(), Box::new(node));
         }
         for (file, f) in stored.files {
@@ -312,6 +323,7 @@ impl ProjectTests {
             s.from_source = node.from_source;
             s.from_listing = node.from_listing;
             s.records = node.records.clone();
+            s.cases = node.cases.clone();
             if node.status.failing() {
                 s.message = node.message.clone();
             }
@@ -444,6 +456,9 @@ pub struct TestRun {
     pub failed: usize,
     pub errored: usize,
     pub skipped: usize,
+    /// The revision that was checked out as it began, when version control
+    /// knows one.
+    pub revision: Option<String>,
     /// Selected tests the tool reported nothing for.
     pub without_result: usize,
     /// Results for ids no discovery knew (added to the tree).
@@ -545,6 +560,8 @@ pub(crate) struct TestExplorer {
     /// Affected tests the person asked for (P4-024).
     affected_job: Option<impact::AffectedJob>,
     affected: Option<AffectedState>,
+    /// Tests that run several times (P4E-014).
+    repeated: Option<Repeated>,
 }
 
 impl std::fmt::Debug for TestExplorer {
@@ -578,6 +595,7 @@ impl TestExplorer {
             run_stamps: BTreeMap::new(),
             affected_job: None,
             affected: None,
+            repeated: None,
         }
     }
 
@@ -816,6 +834,7 @@ impl TestExplorer {
             failed: 0,
             errored: 0,
             skipped: 0,
+            revision: None,
             without_result: 0,
             unexpected: 0,
             problems: 0,
@@ -891,6 +910,7 @@ impl TestExplorer {
         };
         let project = self.runs[index].project.clone();
         let kind = self.runs[index].kind.clone();
+        let revision = self.runs[index].revision.clone();
         let mut counts = [0usize; 6];
         if let Some(tests) = self.projects.get_mut(&project) {
             match &kind {
@@ -903,6 +923,8 @@ impl TestExplorer {
                 TestRunKind::Run(selection) | TestRunKind::Coverage(selection) => {
                     let covered = tests.covered(selection);
                     let mut reported = BTreeSet::new();
+                    // The cases that a test had before this run.
+                    let mut before: BTreeMap<String, Vec<TestCase>> = BTreeMap::new();
                     for item in outcome.discovered {
                         tests.insert(item, true);
                     }
@@ -929,6 +951,13 @@ impl TestExplorer {
                             continue;
                         };
                         let status = TestStatus::of(r.outcome);
+                        if !reported.contains(&r.name) && !node.cases.is_empty() {
+                            before.insert(r.name.clone(), std::mem::take(&mut node.cases));
+                        }
+                        if let Some(case) = &r.case {
+                            let before = before.get_mut(&r.name);
+                            store::take_case(&mut node.cases, before, case, status, &r);
+                        }
                         // Several results for one item (parametrised cases):
                         // the worst one stands, and history gains one entry.
                         if reported.contains(&r.name) {
@@ -943,6 +972,9 @@ impl TestExplorer {
                             && last.run == Some(run.0)
                         {
                             last.status = node.status;
+                            last.message = (status.failing())
+                                .then(|| store::short(r.message.as_ref()))
+                                .flatten();
                         }
                         node.message = r.message;
                         node.details = r.details;
@@ -952,7 +984,28 @@ impl TestExplorer {
                         reported.insert(r.name);
                     }
                     // Counted per test, after several results merged.
+                    let ran = (reported.iter())
+                        .filter_map(|id| tests.nodes.get(id))
+                        .filter(|n| n.status != TestStatus::Skipped)
+                        .count();
+                    let ran = u32::try_from(ran).unwrap_or(u32::MAX);
                     for id in &reported {
+                        if let Some(node) = tests.nodes.get_mut(id) {
+                            if let Some(last) = node.records.last_mut()
+                                && last.run == Some(run.0)
+                            {
+                                last.with = Some(ran);
+                                last.revision.clone_from(&revision);
+                            }
+                            store::bound_messages(&mut node.records);
+                            // A run that was stopped did not get to all.
+                            if state == TestRunState::Cancelled
+                                && let Some(rest) = before.remove(id)
+                            {
+                                node.cases.extend(rest);
+                                node.cases.truncate(MAX_CASES);
+                            }
+                        }
                         if let Some(node) = tests.nodes.get(id) {
                             counts[match node.status {
                                 TestStatus::Passed => 0,
@@ -1250,6 +1303,13 @@ impl TestExplorer {
         out
     }
 
+    /// Every suite and test, with its project.
+    pub(crate) fn all_nodes(&self) -> impl Iterator<Item = (&str, &TestNode)> {
+        self.projects.iter().flat_map(|(project, tests)| {
+            (tests.nodes.values()).map(move |n| (project.as_str(), &**n))
+        })
+    }
+
     pub(crate) fn node(&self, project: &str, id: &str) -> Option<&TestNode> {
         self.projects.get(project)?.nodes.get(id).map(|n| &**n)
     }
@@ -1292,6 +1352,13 @@ impl TestExplorer {
     pub(crate) fn set_holder(&mut self, id: TestRunId, holder: Holder) {
         if let Some(run) = self.runs.iter_mut().find(|r| r.id == id) {
             run.holder = holder;
+        }
+    }
+
+    /// The revision that was checked out as run `id` began.
+    pub(crate) fn set_revision(&mut self, id: TestRunId, revision: Option<String>) {
+        if let Some(run) = self.runs.iter_mut().find(|r| r.id == id) {
+            run.revision = revision;
         }
     }
 
@@ -1343,6 +1410,9 @@ fn record(node: &mut TestNode, status: TestStatus, duration: Option<Duration>, r
             duration_ms: duration.map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64),
             at: store::now_secs(),
             code: None,
+            revision: None,
+            with: None,
+            message: None,
             run,
         });
         let cut = node.records.len().saturating_sub(MAX_RECORDS);
@@ -1749,6 +1819,12 @@ impl crate::Ide {
         )
     }
 
+    /// The revision that version control last read for `project`'s folder.
+    pub(crate) fn revision_of(&self, project: &str) -> Option<String> {
+        let root = self.project(project)?.root.clone();
+        self.vcs_owner(&root)?.head
+    }
+
     fn start_test_task(
         &mut self,
         project: &str,
@@ -1771,6 +1847,7 @@ impl crate::Ide {
         };
         let task = self.run_tests_task(project, label, request, holder)?;
         let now = Instant::now();
+        let revision = self.revision_of(project);
         let crate::session::Parts {
             mut cx,
             test_explorer,
@@ -1778,6 +1855,7 @@ impl crate::Ide {
         } = self.parts(now);
         let id = test_explorer.started(&mut cx, project, kind, Some(task));
         test_explorer.set_holder(id, holder);
+        test_explorer.set_revision(id, revision);
         Ok(id)
     }
 
@@ -2059,6 +2137,7 @@ impl crate::Ide {
             } = self.parts(now);
             test_explorer.finished(&mut cx, run, outcome);
         }
+        self.repeat_tick();
     }
 }
 

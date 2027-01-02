@@ -9,7 +9,9 @@ use tests_support::*;
 
 use ide_core::languages::testing::{TestRef, TestSelection};
 use ide_core::settings_catalogue::SettingScope;
-use ide_core::test_explorer::{AffectedState, ContinuousState, ImpactBasis, TestStatus};
+use ide_core::test_explorer::{
+    AffectedState, ContinuousState, ImpactBasis, RepeatState, TestStatus,
+};
 use ide_core::text::EditCommand;
 
 fn shop(
@@ -260,4 +262,150 @@ fn affected_tests_name_their_basis_and_continuous_testing_runs_them() {
         f.ide.continuous_tests().last_selection.as_deref(),
         Some("2 affected tests")
     );
+}
+
+#[test]
+fn a_parametrised_test_keeps_its_cases_with_their_earlier_results() {
+    let mut f = fixture(true);
+    results(
+        &f,
+        &[
+            "PASS cart.spect::cases[1-2]",
+            "FAIL cart.spect::cases[3-4] off by one",
+            "PASS cart.spect::cases[5-6]",
+            "PASS cart.spect::adds",
+        ],
+    );
+    run_all(&mut f);
+    let seen = |f: &Fixture| -> Vec<(String, Vec<TestStatus>, Option<String>)> {
+        let cases = f.ide.test_node(SHOP, &id("cases")).unwrap().cases;
+        (cases.into_iter())
+            .map(|c| (c.name, c.results, c.message))
+            .collect()
+    };
+    use TestStatus::{Failed, Passed};
+    assert_eq!(
+        seen(&f),
+        [
+            ("1-2".into(), vec![Passed], None),
+            ("3-4".into(), vec![Failed], Some("off by one".into())),
+            ("5-6".into(), vec![Passed], None),
+        ]
+    );
+    let node = f.ide.test_node(SHOP, &id("cases")).unwrap();
+    assert_eq!(node.status, Failed);
+    assert_eq!(node.records.len(), 1, "one result for the test");
+    assert_eq!(node.records[0].message.as_deref(), Some("off by one"));
+    assert_eq!(node.records[0].with, Some(2));
+    assert!(f.ide.test_node(SHOP, &id("adds")).unwrap().cases.is_empty());
+
+    // A case that went away is forgotten; the others keep their results.
+    results(
+        &f,
+        &["PASS cart.spect::cases[3-4]", "PASS cart.spect::cases[7-8]"],
+    );
+    run_all(&mut f);
+    let now = [
+        ("3-4".to_owned(), vec![Failed, Passed], None),
+        ("7-8".to_owned(), vec![Passed], None),
+    ];
+    assert_eq!(seen(&f), now);
+    stamped(&mut f, "cases", 2);
+    f.restart(true);
+    assert_eq!(seen(&f), now, "kept across sessions");
+}
+
+#[test]
+fn a_result_says_the_revision_and_how_many_tests_ran_with_it() {
+    let mut f = fixture(true);
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &["commit", "-q", "-m", "first"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(&f.root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &f.root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    f.restart(true);
+    f.ide.vcs_activate();
+    let shop_root = f.root.join("app/shop");
+    wait(&mut f.ide, "the revision", |ide| {
+        ide.vcs_owner(&shop_root).is_some_and(|r| r.head.is_some())
+    });
+    let head = f.ide.vcs_owner(&shop_root).unwrap().head;
+    results(&f, &["PASS cart.spect::adds", "PASS cart.spect::wrong"]);
+    run_all(&mut f);
+    let run = f
+        .ide
+        .run_tests(SHOP, TestSelection::Items(vec![TestRef::test(id("adds"))]))
+        .unwrap();
+    assert_eq!(finish(&mut f.ide, run).revision, head);
+    let adds = f.ide.test_node(SHOP, &id("adds")).unwrap();
+    let with: Vec<_> = adds.records.iter().map(|r| r.with).collect();
+    assert_eq!(with, [Some(2), Some(1)]);
+    assert!(
+        adds.records.iter().all(|r| r.revision == head),
+        "{:?}",
+        adds.records
+    );
+}
+
+#[test]
+fn tests_run_again_as_often_as_asked_and_stop_when_told() {
+    let mut f = fixture(true);
+    results(&f, &["PASS cart.spect::adds", "FAIL cart.spect::wrong"]);
+    let only = |name: &str| TestSelection::Items(vec![TestRef::test(id(name))]);
+    for times in [0, 1, 51] {
+        assert!(f.ide.repeat_tests(SHOP, only("adds"), times).is_err());
+    }
+    f.ide.repeat_tests(SHOP, only("adds"), 3).unwrap();
+    let busy = f.ide.repeat_tests(SHOP, only("wrong"), 2).unwrap_err();
+    assert!(busy.contains("already"), "{busy}");
+    let ended = |ide: &ide_core::Ide| {
+        ide.repeated_tests()
+            .is_some_and(|r| r.state != RepeatState::Running)
+    };
+    wait(&mut f.ide, "three runs", ended);
+    let r = f.ide.repeated_tests().unwrap().clone();
+    assert_eq!((r.done, r.failed, r.state), (3, 0, RepeatState::Finished));
+    let said: Vec<String> = (f.ide.notifications_since(0).changed.iter())
+        .map(|n| n.text.clone())
+        .collect();
+    assert_eq!(said, ["Ran 3 times: no failure"], "one for all runs");
+    stamped(&mut f, "adds", 3);
+    f.ide.repeat_tests(SHOP, only("wrong"), 2).unwrap();
+    wait(&mut f.ide, "two runs", ended);
+    assert_eq!(f.ide.repeated_tests().unwrap().failed, 2);
+
+    // Stopped by the person: the run that goes on ends too.
+    results(&f, &["SLEEP 20000", "PASS cart.spect::adds"]);
+    f.ide.repeat_tests(SHOP, only("adds"), 5).unwrap();
+    let run = f.ide.repeated_tests().unwrap().current.unwrap();
+    f.ide.stop_repeated_tests();
+    let run = finish(&mut f.ide, run);
+    assert_eq!(run.state, ide_core::test_explorer::TestRunState::Cancelled);
+    let r = f.ide.repeated_tests().unwrap();
+    assert_eq!(
+        (r.done, &r.state),
+        (0, &RepeatState::Stopped("stopped".into()))
+    );
+
+    // A run that gives nothing ends it, rather than going on for nothing.
+    results(&f, &[]);
+    f.ide.repeat_tests(SHOP, only("adds"), 5).unwrap();
+    wait(&mut f.ide, "the end", ended);
+    let r = f.ide.repeated_tests().unwrap();
+    assert!(
+        matches!(&r.state, RepeatState::Stopped(why) if why.contains("no result")),
+        "{r:?}"
+    );
+    f.ide.set_workspace_trust(false).unwrap();
+    assert!(f.ide.repeat_tests(SHOP, only("adds"), 5).is_err());
 }

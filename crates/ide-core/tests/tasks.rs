@@ -638,6 +638,7 @@ impl OutputParser for FakeParser {
                 None => (message, None),
             };
             out.push(ParsedItem::Test(TestResult {
+                case: None,
                 duration: None,
                 details: None,
                 name: name.into(),

@@ -1907,6 +1907,63 @@ fn the_architecture_window_and_diagram_follow_what_is_chosen() {
 /// registers, leads to its places and to the diagram, and answers at the
 /// caret; off, it is gone.
 #[test]
+fn test_lab_shows_the_test_at_the_caret_and_runs_nothing_by_itself() {
+    use ide_core::test_lab::{EXTENSION, INVESTIGATE, SHOW, VIEW};
+    let f = fixture();
+    fs::write(
+        f.root.join("pyproject.toml"),
+        "[project]\nname = \"shop\"\nversion = \"1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(f.root.join("tests")).unwrap();
+    let file = f.root.join("tests/test_shop.py");
+    fs::write(
+        &file,
+        "def test_one():\n    assert True\n\n\ndef test_two():\n    assert True\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    assert!(h.state().shell_view_shown(VIEW));
+    h.get_by_label_contains("No results are kept yet");
+
+    h.state_mut().open_file(&file);
+    wait_until(&mut h, "the tests in the source", |app| {
+        let mut projects = app.ide.test_projects().into_iter();
+        projects.any(|p| p.scanned && p.tests == 2)
+    });
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 6, None);
+    h.state_mut().run_command(INVESTIGATE, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("tests/test_shop.py::test_two");
+    h.get_by_label("No results are kept of this test yet.");
+    h.get_by_label("Run with test_shop.py");
+    assert!(h.state().ide.test_runs().is_empty());
+
+    // In a folder without trust a press runs nothing and says why.
+    h.get_by_label("Run Alone").click();
+    frames(&mut h, 3);
+    assert!(h.state().ide.test_runs().is_empty());
+    h.get_by_label_contains("trust");
+
+    // Off, the window goes.
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, false)
+        .unwrap();
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
+#[test]
 fn the_injection_window_reads_lists_and_leads_to_places() {
     use ide_core::injection::{EXTENSION, SHOW, SHOW_CONSUMERS, VIEW};
     use ide_workbench::model::shell::TabKey;

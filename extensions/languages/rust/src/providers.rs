@@ -1327,6 +1327,7 @@ impl OutputParser for CargoParser {
             };
             match result.trim() {
                 "ok" => out.push(ParsedItem::Test(TestResult {
+                    case: None,
                     duration: None,
                     details: None,
                     name,
@@ -1336,6 +1337,7 @@ impl OutputParser for CargoParser {
                 })),
                 "FAILED" => self.failed.push(name),
                 other if other.starts_with("ignored") => out.push(ParsedItem::Test(TestResult {
+                    case: None,
                     duration: None,
                     details: None,
                     name,
@@ -1389,6 +1391,7 @@ impl OutputParser for CargoParser {
             let (message, location) = self.details.remove(&name).unwrap_or_default();
             let details = self.output.remove(&name);
             out.push(ParsedItem::Test(TestResult {
+                case: None,
                 duration: None,
                 details,
                 name,

@@ -37,6 +37,8 @@ Sorite remembers the tests it found and their results between sessions. When you
 
 Select a test to see its **History**: up to 50 results with their durations and whether the code was the same. A test is marked **flaky** only when it both passed and failed on the same code, never by guessing. "Same code" means the project's source and build files had the same names, sizes and times when each run started and ended. The mark shows that evidence ("switched between passing and failing 2 times in 5 runs on the same code"). A pass followed by a failure after you changed code is a regression, not a flaky test.
 
+[Test Lab](./test-lab.md) helps you find out why a test is flaky, or since when it is slower.
+
 Coverage runs add their totals to the **Coverage History** in the Tests view, so you can see coverage over time.
 
 The history is private to you and kept in Sorite's cache folder (readable only by you on Linux and macOS). `history_days` under `[tests]` sets how long results and coverage totals are kept (30 days by default; `0` keeps none). **Clear Test History** forgets them now; the discovered tests stay.

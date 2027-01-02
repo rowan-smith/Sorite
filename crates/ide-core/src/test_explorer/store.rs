@@ -39,6 +39,14 @@ pub const MAX_COVERAGE_RECORDS: usize = 20;
 pub const MAX_STORE_BYTES: usize = 32 * 1024 * 1024;
 /// The longest failure message kept per test.
 const MAX_MESSAGE: usize = 2_048;
+/// Cases of a parametrised test kept, in the order they were reported.
+pub const MAX_CASES: usize = 200;
+/// Results kept per case, newest last.
+pub const MAX_CASE_RESULTS: usize = 10;
+/// The longest text kept with one result or case.
+const MAX_SHORT: usize = 300;
+/// Failing results per test that keep their message, the newest.
+const MAX_MESSAGES: usize = 10;
 const STORE_VERSION: u32 = 1;
 /// Files whose names and times make up a code stamp.
 const MAX_STAMP_FILES: usize = 50_000;
@@ -55,9 +63,82 @@ pub struct TestRecord {
     /// The project's code stamp for the run, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<u64>,
+    /// The revision that was checked out as the run began, as version
+    /// control says it. Files may have been changed since it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// Tests that the run covered. `1` ran alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<u32>,
+    /// The start of a failure's message, for the newest failures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     /// The run of this session that recorded it (to add the stamp).
     #[serde(skip)]
     pub run: Option<u64>,
+}
+
+/// One case of a parametrised test.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TestCase {
+    /// As the tool printed it (`2-3-5`).
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// The start of the last result's message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Its results, oldest first, at most [`MAX_CASE_RESULTS`].
+    pub results: Vec<TestStatus>,
+}
+
+/// The start of `text` that is kept with a result.
+pub(super) fn short(text: Option<&String>) -> Option<String> {
+    let mut text = text?.clone();
+    truncate(&mut text, MAX_SHORT);
+    Some(text)
+}
+
+/// Take one case's result: with its earlier ones in `before`, if it had any.
+pub(super) fn take_case(
+    cases: &mut Vec<TestCase>,
+    before: Option<&mut Vec<TestCase>>,
+    name: &str,
+    status: TestStatus,
+    result: &ide_languages::provider::TestResult,
+) {
+    let name = short(Some(&name.to_owned())).unwrap_or_default();
+    let at = match cases.iter().position(|c| c.name == name) {
+        Some(at) => at,
+        None if cases.len() >= MAX_CASES => return,
+        None => {
+            let old = before.and_then(|b| {
+                let at = b.iter().position(|c| c.name == name)?;
+                Some(b.swap_remove(at))
+            });
+            cases.push(old.unwrap_or(TestCase {
+                name,
+                duration_ms: None,
+                message: None,
+                results: Vec::new(),
+            }));
+            cases.len() - 1
+        }
+    };
+    let case = &mut cases[at];
+    case.duration_ms = (result.duration).map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    case.message = short(result.message.as_ref());
+    case.results.push(status);
+    let cut = case.results.len().saturating_sub(MAX_CASE_RESULTS);
+    case.results.drain(..cut);
+}
+
+/// Keep messages only for the newest failures.
+pub(super) fn bound_messages(records: &mut [TestRecord]) {
+    let failures = records.iter_mut().rev().filter(|r| r.message.is_some());
+    for old in failures.skip(MAX_MESSAGES) {
+        old.message = None;
+    }
 }
 
 /// Evidence for a flaky mark: the test passed and failed on the same
@@ -140,6 +221,8 @@ pub(super) struct StoredItem {
     pub(super) from_listing: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) records: Vec<TestRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) cases: Vec<TestCase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<String>,
 }
@@ -226,8 +309,61 @@ pub(super) fn read(path: &Path, project: &str, root: &Path, days: u32) -> Option
     if stored.version != STORE_VERSION || stored.project != project || stored.root != root {
         return None;
     }
+    unpack(&mut stored);
     retain(&mut stored, days, now_secs());
     Some(stored)
+}
+
+/// Stands for the revision of the result before it. Many results in a row
+/// have the same one.
+const SAME: &str = "=";
+
+fn pack(stored: &mut StoredProject) {
+    for node in &mut stored.nodes {
+        for n in (1..node.records.len()).rev() {
+            let (before, rest) = node.records.split_at_mut(n);
+            if rest[0].revision.is_some() && rest[0].revision == before[n - 1].revision {
+                rest[0].revision = Some(SAME.to_owned());
+            }
+        }
+    }
+}
+
+fn unpack(stored: &mut StoredProject) {
+    for node in &mut stored.nodes {
+        let mut last: Option<String> = None;
+        for r in &mut node.records {
+            if r.revision.as_deref() == Some(SAME) {
+                r.revision.clone_from(&last);
+            }
+            last.clone_from(&r.revision);
+        }
+    }
+}
+
+/// The file's content, at most `most` bytes where that is possible: a larger
+/// one would not be read again, and all results would be lost. Every test
+/// keeps its newest results.
+fn to_bytes(mut stored: StoredProject, most: usize) -> serde_json::Result<Vec<u8>> {
+    let mut keep = MAX_RECORDS;
+    loop {
+        // What is cut may hold the revision that later ones refer to.
+        pack(&mut stored);
+        let bytes = serde_json::to_vec(&stored)?;
+        if bytes.len() <= most || keep <= 1 {
+            return Ok(bytes);
+        }
+        unpack(&mut stored);
+        keep /= 2;
+        for node in &mut stored.nodes {
+            let cut = node.records.len().saturating_sub(keep);
+            node.records.drain(..cut);
+            for case in &mut node.cases {
+                let cut = case.results.len().saturating_sub(keep);
+                case.results.drain(..cut);
+            }
+        }
+    }
 }
 
 /// Drop results and coverage totals older than `days` (all of them for
@@ -242,6 +378,9 @@ pub(super) fn retain(stored: &mut StoredProject, days: u32, now: u64) {
         node.records.retain(|r| r.at >= oldest);
         let cut = node.records.len().saturating_sub(MAX_RECORDS);
         node.records.drain(..cut);
+        if node.records.is_empty() {
+            node.cases.clear();
+        }
         if let Some(m) = &mut node.message {
             truncate(m, MAX_MESSAGE);
         }
@@ -469,7 +608,7 @@ fn write_loop(shared: Arc<Shared>) {
         let Some((path, stored)) = job else {
             return;
         };
-        let result = serde_json::to_vec(&stored)
+        let result = to_bytes(stored, MAX_STORE_BYTES)
             .map_err(|e| e.to_string())
             .and_then(|bytes| write_private(&path, &bytes).map_err(|e| crate::fsio::describe(&e)));
         let mut m = shared.mailbox.lock().unwrap_or_else(|e| e.into_inner());
@@ -510,7 +649,49 @@ mod tests {
             at,
             code,
             run: None,
+            revision: None,
+            with: None,
+            message: None,
         }
+    }
+
+    #[test]
+    fn a_large_history_keeps_its_newest_results() {
+        use TestStatus::{Failed, Passed};
+        let node = |n: u64| {
+            let mut item = StoredItem::of(&TestItem::test(format!("t{n}"), "t", None));
+            item.records = (0..50).map(|at| rec(Passed, at, Some(n))).collect();
+            for (at, r) in item.records.iter_mut().enumerate() {
+                let revision = if at < 30 { "a" } else { "b" };
+                r.revision = Some(revision.repeat(40));
+            }
+            item.records[49].status = Failed;
+            item
+        };
+        let stored = StoredProject {
+            version: STORE_VERSION,
+            nodes: (0..20).map(node).collect(),
+            ..Default::default()
+        };
+        let whole = to_bytes(stored.clone(), usize::MAX).unwrap();
+        let mut back: StoredProject = serde_json::from_slice(&whole).unwrap();
+        unpack(&mut back);
+        for (now, before) in back.nodes.iter().zip(&stored.nodes) {
+            assert_eq!(now.records, before.records);
+        }
+
+        let most = whole.len() / 3;
+        let less = to_bytes(stored.clone(), most).unwrap();
+        assert!(less.len() <= most);
+        let mut back: StoredProject = serde_json::from_slice(&less).unwrap();
+        unpack(&mut back);
+        for (now, before) in back.nodes.iter().zip(&stored.nodes) {
+            let n = now.records.len();
+            assert!((5..25).contains(&n), "{n}");
+            assert_eq!(now.records, before.records[50 - n..]);
+        }
+        // Even what cannot be made small enough is written.
+        assert!(!to_bytes(stored, 10).unwrap().is_empty());
     }
 
     #[test]

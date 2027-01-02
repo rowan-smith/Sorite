@@ -729,6 +729,7 @@ pub(crate) fn parse_junit(text: &str, cwd: &Path) -> Result<Vec<TestResult>, Str
                 file.is_file().then_some((file, 1))
             });
         out.push(TestResult {
+            case: None,
             duration: None,
             details: None,
             name: if class.is_empty() {
@@ -764,6 +765,7 @@ pub(crate) fn parse_jest(text: &str) -> Result<Vec<TestResult>, String> {
         {
             // The file failed before any test ran (a syntax error).
             out.push(TestResult {
+                case: None,
                 duration: None,
                 details: None,
                 name: path.to_owned(),
@@ -797,6 +799,7 @@ pub(crate) fn parse_jest(text: &str) -> Result<Vec<TestResult>, String> {
                 .and_then(Value::as_u64)
                 .and_then(|l| u32::try_from(l).ok());
             out.push(TestResult {
+                case: None,
                 duration: None,
                 details: None,
                 name: a

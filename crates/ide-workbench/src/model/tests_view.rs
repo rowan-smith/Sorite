@@ -890,6 +890,7 @@ mod tests {
         };
         item.label = id.rsplit("::").next().unwrap_or(id).to_owned();
         TestNode {
+            cases: Vec::new(),
             item,
             status,
             running: false,

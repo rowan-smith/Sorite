@@ -834,6 +834,7 @@ pub(crate) fn parse_junit(
             .filter(|t| t.is_finite() && *t >= 0.0)
             .map(std::time::Duration::from_secs_f64);
         results.push(TestResult {
+            case: None,
             duration,
             details,
             name,

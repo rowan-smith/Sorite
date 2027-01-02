@@ -119,6 +119,8 @@ pub mod queries;
 pub mod structural_search;
 #[path = "structural_selection.rs"]
 pub mod structural_selection;
+#[path = "test_lab.rs"]
+pub mod test_lab;
 #[path = "unused_code.rs"]
 pub mod unused_code;
 
@@ -302,6 +304,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/api/openapi/extension.toml"),
     include_str!("../../../extensions/code-quality/architecture/extension.toml"),
     include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
+    include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
     include_str!("../../../extensions/productivity/bookmarks-plus/extension.toml"),
     include_str!("../../../extensions/productivity/clipboard-history/extension.toml"),
@@ -876,6 +879,8 @@ pub struct Ide {
     graphs: architecture_graphs::Graphs,
     /// Dependency Injection Explorer (P4E-061).
     injection: injection::Injecting,
+    /// Whether Test Lab is on (P4E-014).
+    test_lab: bool,
     data_tools: data_tools::DataTools,
     /// Gitignore Generator (P4E-029).
     ignore_files: ignore_files::IgnoreFiles,
@@ -1250,6 +1255,7 @@ impl Ide {
             api: api_contracts::ApiContracts::default(),
             graphs: architecture_graphs::Graphs::default(),
             injection: injection::Injecting::default(),
+            test_lab: false,
             data_tools: data_tools::DataTools::default(),
             ignore_files: ignore_files::IgnoreFiles::default(),
             image_files: false,
@@ -1357,6 +1363,7 @@ impl Ide {
         ide.api_contracts_sync();
         ide.architecture_sync();
         ide.injection_sync();
+        ide.test_lab_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
         ide.schedules_sync();

@@ -1135,6 +1135,19 @@
     ]
   },
   {
+    "default": 30,
+    "description": "How much longer it takes than before, in percent. A change that does not stand out from how much its times differ anyway is never named.",
+    "extension": "sorite.test-lab",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.test-lab\".slower",
+    "scopes": [
+      "user",
+      "workspace"
+    ],
+    "title": "When a test counts as slower",
+    "type": "integer"
+  },
+  {
     "default": false,
     "description": "Count `todo` as well as `TODO`.",
     "extension": "sorite.todo-highlights",

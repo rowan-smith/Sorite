@@ -2097,6 +2097,7 @@ dependencies = [
  "ide-svg",
  "ide-sys",
  "ide-terminal",
+ "ide-test-lab",
  "ide-text",
  "ide-toolchains",
  "ide-vcs",
@@ -2548,6 +2549,10 @@ dependencies = [
  "thiserror 2.0.21",
  "vt100",
 ]
+
+[[package]]
+name = "ide-test-lab"
+version = "0.1.0"
 
 [[package]]
 name = "ide-text"

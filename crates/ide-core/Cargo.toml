@@ -62,6 +62,7 @@ ide-editor-decorations = { workspace = true, optional = true }
 ide-cron.workspace = true
 ide-architecture.workspace = true
 ide-injection.workspace = true
+ide-test-lab.workspace = true
 ide-openapi.workspace = true
 ide-data-tools.workspace = true
 ide-ignore-files.workspace = true

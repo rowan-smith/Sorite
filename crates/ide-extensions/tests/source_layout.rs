@@ -85,6 +85,7 @@ const HOSTS: &[(&str, &[&str])] = &[
             "ide-openapi",
             "ide-architecture",
             "ide-injection",
+            "ide-test-lab",
             "ide-hosting-github",
             "ide-hosting-gitlab",
         ],

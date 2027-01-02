@@ -832,6 +832,13 @@ pub(crate) fn parse_trx_tests(
             .filter(|_| failing)
             .and_then(stack_location);
         let mut result = TestResult::new(name, outcome);
+        // `Shop.Tests.Adds(x: 2, y: 3)`, and MSTest's `Adds (2,3)`. A name
+        // that the author chose says nothing about cases.
+        let plain = method.rsplit('.').next().unwrap_or(method);
+        result.case = (node.attribute("testName"))
+            .and_then(|n| n.split_once('('))
+            .filter(|(n, _)| n.trim_end().rsplit('.').next() == Some(plain))
+            .map(|(_, c)| c.strip_suffix(')').unwrap_or(c).to_owned());
         result.message = message;
         result.location = location;
         result.details = trace.filter(|_| failing);
@@ -1022,7 +1029,7 @@ public class PricingTests
         let trx = r#"<?xml version="1.0" encoding="utf-8"?>
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <Results>
-    <UnitTestResult testId="a" testName="custom name" outcome="Passed" duration="00:00:01.5000000" />
+    <UnitTestResult testId="a" testName="custom name (fast)" outcome="Passed" duration="00:00:01.5000000" />
     <UnitTestResult testId="b" testName="Shop.Tests.PricingTests.Sums(a: 1, b: 2)" outcome="Failed" duration="00:00:00.0100000">
       <Output><ErrorInfo><Message>Assert.Equal() Failure</Message><StackTrace>   at Shop.Tests.PricingTests.Sums() in /nowhere/PricingTests.cs:line 14</StackTrace></ErrorInfo></Output>
     </UnitTestResult>
@@ -1060,6 +1067,8 @@ public class PricingTests
                 ),
             ]
         );
+        let cases: Vec<Option<&str>> = results.iter().map(|r| r.case.as_deref()).collect();
+        assert_eq!(cases, [None, Some("a: 1, b: 2"), None, None]);
         assert_eq!(results[0].duration, Some(Duration::from_millis(1500)));
         assert_eq!(
             results[1].message.as_deref(),

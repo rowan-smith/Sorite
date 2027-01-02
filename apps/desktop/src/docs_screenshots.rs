@@ -5268,6 +5268,141 @@ fn injection(theme: &str) {
     shoot(&mut h, "guides/dependency-injection/diagram", theme);
 }
 
+const LAB_BASKET: &str = r#"import time
+
+
+class Basket:
+    items = []
+
+    def add(self, name, price):
+        self.items.append((name, price))
+
+    def total(self):
+        return sum(price for _, price in self.items)
+
+
+def discounted(total, percent):
+    return round(total * (100 - percent) / 100, 2)
+
+
+def report(basket):
+    time.sleep(0.02)
+    return f"{len(basket.items)} items"
+"#;
+const LAB_TESTS: &str = r#"import pytest
+
+from shop.basket import Basket, discounted, report
+
+
+def test_adds_a_price():
+    basket = Basket()
+    basket.add("tea", 4)
+    assert ("tea", 4) in basket.items
+
+
+def test_new_basket_is_empty():
+    assert Basket().items == []
+
+
+@pytest.mark.parametrize(
+    ("total", "percent", "expected"),
+    [(100, 10, 90), (50, 0, 50), (19.99, 15, 16.99), (0.05, 50, 0.02)],
+)
+def test_discount(total, percent, expected):
+    assert discounted(total, percent) == expected
+
+
+def test_report():
+    assert "items" in report(Basket())
+"#;
+
+/// Test Lab over real pytest runs: a test that fails only when another ran
+/// before it, one that got slower with a commit, and one with cases.
+fn test_lab(theme: &str) {
+    use ide_core::test_explorer::{RepeatState, TestRunState};
+    use ide_core::test_lab::{EXTENSION, INVESTIGATE, VIEW};
+    let ws = themed(theme)
+        .file(
+            "pyproject.toml",
+            "[project]\nname = \"shop\"\nversion = \"1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\npythonpath = [\".\"]\n",
+        )
+        .file(".gitignore", "__pycache__/\n.pytest_cache/\n")
+        .file("shop/__init__.py", "")
+        .file("shop/basket.py", LAB_BASKET)
+        .file("tests/test_basket.py", LAB_TESTS);
+    let commit = |message: &str| {
+        git(&ws.root, &["add", "."]);
+        git(&ws.root, &["commit", "-q", "-m", message]);
+    };
+    git(&ws.root, &["init", "-q"]);
+    commit("Baskets");
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    h.state_mut().ide.vcs_activate();
+    open_file(&mut h, &ws.path("tests/test_basket.py"));
+    wait_long(&mut h, "the discovered tests", |app| {
+        let mut projects = app.ide.test_projects().into_iter();
+        projects.any(|p| p.scanned && p.tests > 0)
+    });
+    let project = h.state().ide.test_projects()[0].id.clone();
+    let head = |app: &SoriteApp| {
+        let all = app.ide.vcs_repositories();
+        all.first().and_then(|r| r.head.clone())
+    };
+    wait_long(&mut h, "the revision", |app| head(app).is_some());
+    let first = head(h.state());
+    let run = |h: &mut Harness<'static, SoriteApp>, times: usize| {
+        for _ in 0..times {
+            let all = ide_core::languages::testing::TestSelection::All;
+            h.state_mut().ide.run_tests(&project, all).unwrap();
+            wait_long(h, "the test run", |app| {
+                let runs = app.ide.test_runs();
+                runs.iter().all(|r| r.state != TestRunState::Running)
+            });
+        }
+    };
+    run(&mut h, 4);
+    std::fs::write(
+        ws.path("shop/basket.py"),
+        LAB_BASKET.replace("0.02", "0.09"),
+    )
+    .unwrap();
+    commit("Write the report");
+    wait_long(&mut h, "the next revision", |app| head(app) != first);
+    let doc = h.state().active().unwrap();
+    h.state_mut().ide.go_to_line(doc, 13, None);
+    command(&mut h, INVESTIGATE);
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    for button in ["Run Alone", "Run with test_basket.py"] {
+        h.get_by_label(button).click();
+        frames(&mut h, 2);
+        wait_long(&mut h, "the repeated runs", |app| {
+            let r = app.ide.repeated_tests();
+            r.is_some_and(|r| r.state != RepeatState::Running)
+        });
+    }
+    wait_long(&mut h, "the code stamps", |app| {
+        app.ide
+            .tests_with_results()
+            .all(|(_, n)| n.records.iter().all(|r| r.code.is_some()))
+    });
+    settle(&mut h);
+    h.get_by_label_contains("It failed only when other tests ran too");
+    shoot(&mut h, "guides/test-lab/flaky", theme);
+    h.get_by_label_contains(" ms, before ").click();
+    settle(&mut h);
+    h.get_by_label_contains("Got slower ");
+    shoot(&mut h, "guides/test-lab/slower", theme);
+    h.get_by_label_contains("test_discount, 4 cases, 1 failing")
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/test-lab/cases", theme);
+}
+
 /// The Services window over the test service: the workers with one chosen,
 /// its details beside the tree; then the question before one is removed.
 fn services(theme: &str) {
@@ -6605,6 +6740,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ),
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
+    ("guides/test-lab/flaky", test_lab, BOTH),
     (
         "guides/editor/refactoring-preview",
         refactoring_preview,

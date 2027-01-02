@@ -1962,3 +1962,84 @@ Session 74. Which languages have several framework modules that parse the same f
 - Autofac and other containers, Jakarta CDI, Guice and NestJS are not read.
 - Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView has no such window.
+
+## P4E-014: Test Lab {#p4e-014}
+
+2027-01-02. New bundled extension `sorite.test-lab`, off until switched on. The first part of the package is built. [What is left](#p4e-014-left) needs tools or data that Sorite does not have yet.
+
+### In short {#p4e-014-summary}
+
+- **Flaky tests are investigated**, not only marked: run a test again alone or with its file, and see whether the other tests are the cause. [Guide](../guides/test-lab.md).
+- **Broke or slower since when**: with the revision before and after, and the results behind it.
+- **Cases of parameterised tests** with their values, results and messages, for .NET, Java and Python.
+- **No second runner, discovery or history.** What the results say is worked out in `ide-test-lab`, which has no dependencies. The rest is the test explorer, which now keeps more with each result.
+
+### What was asked and what shows it {#p4e-014-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Each flaky mark shows its evidence; the mark and the window use one rule | `test_lab.rs` of the workbench; the code whose results count is named by the explorer's own mark |
+| Run a test again N times, alone or with others, and compare | `repeat.rs` of the test explorer with its test in `test_history.rs`; the picture in the guide is a real pytest run |
+| Slower, with a threshold and with the noise | `tests/results.rs` of `ide-test-lab`: a real step, two steps, outliers, and 1,000 series of random times |
+| Revision, company and message of each result | `test_history.rs` |
+| Cases with values | `test_history.rs`, and with real pytest and JUnit in `tests_real.rs`. The .NET test runs only in CI |
+| Nothing runs by itself; names for a screen reader | `test_lab_shows_the_test_at_the_caret_and_runs_nothing_by_itself` |
+| Off leaves the test explorer and its results | `off_nothing_of_it_is_there_and_the_results_stay` |
+
+### Found on the way {#p4e-014-found}
+
+- **Random times looked like a slow-down.** With few results, the first rule called tests slower whose times only varied. Now 90 percent of the later results have to be slower than the earlier ones, and the change has to exceed the usual spread. Of 1,000 series without a change, 6 to 12 are still named. A real doubling in the same noise is found in 789 of 1,000.
+- **A test was listed as broken** though it failed on code on which it had passed. That is flaky, and it is only there now.
+- **Ten runs gave ten notifications.** Now there is one at the end.
+- **A large history could have been lost whole.** Sorite does not read a history file over 32 MiB, and the revisions make the file larger. Now a revision is written once for results in a row, and a file that would be too large keeps the newest results of every test. `a_large_history_keeps_its_newest_results` shows it. Before, such a file was written and then not read again.
+
+### Cost {#p4e-014-cost}
+
+Linux virtual machine, optimised build, 20,000 tests with 50 results each, three times.
+
+| | Time |
+|---|---|
+| First version | 0.47 s |
+| Now | 0.05 s |
+
+This runs when the window is open and results changed. Closed or off, nothing is worked out, and there is no process, timer or index. The test explorer keeps the additional facts also when Test Lab is off: a revision, a number, and a message for at most the 10 newest failures of a test. Memory was not measured.
+
+### Sorite's own CLI {#p4e-014-cli}
+
+Session 75. Who else reads the recorded results, and who else says "flaky"? 5 calls, 1 refused, 0.5 s, 4 KiB, no language server.
+
+- **It helped.** The second search showed that the explorer has a rule for flaky of its own, and that the window used a second one beside it. Now there is one.
+- **The refusal was right**: I passed a field that the text search does not have.
+- **No AI tool sees cases or the evidence of Test Lab yet.** The list of tools has affected tests and the results of the last runs. Nothing was added.
+
+### Decided on the way {#p4e-014-decided}
+
+- **Other tests are named as the cause only below 5 percent of chance** (Fisher's exact test). Otherwise the window asks for more runs.
+- **Repeated runs are ordinary runs**, one after the other, with the same trust and permission. They stop when one is cancelled or gives no result.
+- **At most 50 runs, 200 cases of a test and 10 results of a case.**
+- **Provider contract 3.61** adds the name of a case to a test result. Providers that do not set it work as before.
+
+### Left {#p4e-014-left}
+
+- Mutation tools.
+- Coverage of each test, and with it the view of what a test depends on. No provider records it yet.
+- Coverage between branches or revisions, together with P4E-049.
+- How exact the suggestion of affected tests is over time. Change impact is an experiment and off.
+- Running one case alone, and other orders of tests.
+- Two whole runs side by side, and trends of whole suites.
+- The environment of a run.
+- Cases of GoogleTest and Catch2.
+
+### Questions for the owner {#p4e-014-owner}
+
+1. On or off by default? Recommended: on, as the package proposes. Until somebody opens it, it does nothing.
+2. Which mutation tools first? The package proposes cargo-mutants, Stryker.NET and PIT. Recommended: yes, one at a time, and never installed by Sorite itself.
+3. Results from a build server as a later package? Recommended: yes.
+
+### Limits {#p4e-014-limits}
+
+- The revision is the one that version control last read before the run. Uncommitted changes are not named.
+- A slow-down needs three results before and three after. Times also depend on what else the computer does.
+- JUnit under Maven often reports only the number of a case.
+- Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
+- The frozen WebView has no such window.

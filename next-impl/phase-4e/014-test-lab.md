@@ -2,6 +2,8 @@
 
 **Task identifier:** P4E-014. **Phase:** Phase 4E — First-party extensions. **Priority:** P1. **Owner idea:** "Sorite Test Lab", supplied by the owner on 2026-12-19 03:34 UTC in the thread "Plan first-party extensions phase". Everything marked *Proposed* is the planner's.
 
+> **State (2027-01-02):** the first part is done: flaky investigation with repeated runs, tests that broke or became slower, and cases of parameterised tests, in `extensions/testing/test-lab`. Left: mutation tools, per-test coverage with the dependency view, coverage between revisions, how exact affected tests are over time, one case alone, other orders. See the ledger, `#p4e-014-left`.
+
 ## Objective
 
 An advanced testing investigation experience built over the existing testing infrastructure.

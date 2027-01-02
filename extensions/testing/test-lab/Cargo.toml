@@ -1,0 +1,12 @@
+[package]
+name = "ide-test-lab"
+description = "What recorded test results say (P4E-014): passing and failing on the same code, alone or with others, and slower than before. Functions over results that are given; nothing is read or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

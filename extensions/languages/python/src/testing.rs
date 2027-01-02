@@ -617,6 +617,9 @@ pub(crate) fn parse_junit_tests(text: &str) -> Result<Vec<TestResult>, String> {
             })
         });
         let mut result = TestResult::new(id, outcome);
+        // `test_add[2-3-5]`
+        result.case =
+            (name.split_once('[')).map(|(_, c)| c.strip_suffix(']').unwrap_or(c).to_owned());
         result.message =
             message.or_else(|| body.clone().filter(|_| outcome == TestOutcome::Skipped));
         result.location = location;
@@ -926,6 +929,8 @@ tests/test_cart.py:13: AssertionError</failure></testcase>
                 ("tests/test_cart.py::test_fixture", TestOutcome::Errored),
             ]
         );
+        assert_eq!(results[0].case, None);
+        assert_eq!(results[1].case.as_deref(), Some("2"));
         assert_eq!(results[0].duration, Some(Duration::from_millis(10)));
         assert_eq!(
             results[1].location,

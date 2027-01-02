@@ -534,6 +534,17 @@ impl Ide {
         removed
     }
 
+    /// Say nothing of task `run`: what started it tells how it ended.
+    pub(crate) fn quiet_task(&mut self, run: crate::tasks::RunId) {
+        let all = self.notifications.running();
+        let of = |(id, o): (NotificationId, Operation)| {
+            matches!(o, Operation::Task(r) if r == run).then_some(id)
+        };
+        if let Some(id) = all.into_iter().find_map(of) {
+            self.dismiss_notification(id);
+        }
+    }
+
     /// Remove every finished entry; running operations stay listed.
     pub fn dismiss_all_notifications(&mut self) {
         let before = self.notifications.entries.len();

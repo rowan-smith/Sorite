@@ -485,6 +485,8 @@ pub struct SoriteApp {
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     /// The Dependency Injection window (P4E-061).
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
+    /// The Test Lab window (P4E-014).
+    pub(crate) test_lab: ide_workbench::model::test_lab::TestLabModel,
     pub(crate) data_tools: ide_workbench::model::data_tools::DataToolsModel,
     data_lines: data_tools_ui::Lines,
     /// The open preview of a change mark (NF-019).
@@ -690,6 +692,7 @@ impl SoriteApp {
             regex_text_id: None,
             api: Default::default(),
             injection: Default::default(),
+            test_lab: Default::default(),
             data_tools: Default::default(),
             data_lines: Default::default(),
             change_preview: None,
@@ -1537,6 +1540,7 @@ impl SoriteApp {
             || self.run_markers_command(id)
             || self.run_api_command(id)
             || self.run_injection_command(id)
+            || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
             || self.run_data_tools_command(id)
             || self.run_regex_play_command(id)
@@ -2311,9 +2315,11 @@ impl SoriteApp {
         }
         if fx.kinds.contains("tests") || fx.kinds.contains("coverage") {
             self.tests.stale();
+            self.test_lab.stale();
             ctx.request_repaint();
         }
         self.follow_tests();
+        self.follow_test_lab();
         // Package operations report through notifications.
         if fx.kinds.contains("dependencies") || fx.notifications {
             self.dependencies.stale();
@@ -5467,6 +5473,8 @@ mod run_files_ui;
 mod scratchpads_ui;
 #[path = "smart_paste_ui.rs"]
 mod smart_paste_ui;
+#[path = "test_lab_ui.rs"]
+mod test_lab_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;

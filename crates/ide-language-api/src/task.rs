@@ -99,6 +99,10 @@ pub struct TestResult {
     /// The failure's stack trace or captured output, as printed (the host
     /// bounds it).
     pub details: Option<String>,
+    /// Which case of a parametrised test it is, as printed (`2-3-5`,
+    /// `x: 1, y: 2`). Results of one name with different cases are one
+    /// test.
+    pub case: Option<String>,
 }
 
 impl TestResult {
@@ -111,6 +115,7 @@ impl TestResult {
             location: None,
             duration: None,
             details: None,
+            case: None,
         }
     }
 }

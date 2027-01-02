@@ -1169,6 +1169,7 @@ impl OutputParser for CppParser {
                     };
                     let failed = outcome == TestOutcome::Failed;
                     out.push(ParsedItem::Test(TestResult {
+                        case: None,
                         duration: None,
                         details: None,
                         name: c[2].to_owned(),
@@ -1411,6 +1412,7 @@ pub(crate) fn parse_junit(text: &str, cwd: &Path) -> Result<Vec<TestResult>, Str
             None
         };
         out.push(TestResult {
+            case: None,
             duration: case.attribute("time").and_then(crate::testing::seconds),
             details: None,
             name: name.to_owned(),

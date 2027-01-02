@@ -1180,6 +1180,17 @@ How SQL files are read: quoting, comments, parameters, batch separators and keyw
 - **Scopes:** user, workspace, language
 - **Note:** from the extension `sorite.sql`
 
+### When a test counts as slower
+
+`extensions."sorite.test-lab".slower`
+
+How much longer it takes than before, in percent. A change that does not stand out from how much its times differ anyway is never named.
+
+- **Type:** integer
+- **Default:** `30`
+- **Scopes:** user, workspace
+- **Note:** from the extension `sorite.test-lab`, which is off by default
+
 ### Ignore case
 
 `extensions."sorite.todo-highlights".anycase`

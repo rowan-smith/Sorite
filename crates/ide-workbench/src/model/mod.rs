@@ -108,6 +108,7 @@ pub mod structure;
 pub mod tabs;
 pub mod tasks;
 pub mod terminal;
+pub mod test_lab;
 pub mod tests_view;
 pub mod tokens;
 pub mod toolbar;

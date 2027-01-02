@@ -318,6 +318,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
             "sorite.scratchpad",
             "sorite.smart-paste",
             "sorite.solarized",
+            "sorite.test-lab",
             "sorite.unicode-inspector"
         ]
     );

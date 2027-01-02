@@ -659,7 +659,7 @@ fn plan_for_each_project(ide: &mut Ide, request: PackageRequest) -> Result<(), S
     Ok(())
 }
 
-fn test_at_cursor(
+pub(crate) fn test_at_cursor(
     ide: &Ide,
     doc: DocumentId,
 ) -> Result<(String, ide_languages::testing::TestRef), String> {

@@ -46,7 +46,9 @@ A test's status comes only from a result the tool reported for its id. A test th
 
 - Statuses: passed, failed, skipped, errored (the test could not run, such as a fixture failure) and unknown.
 - A result keeps its message, details (such as the stack), failure location and duration.
-- Several results for one id, such as parametrised cases, merge: the worst one stands, and history gains one entry.
+- Several results for one id, such as parametrised cases, merge: the worst one stands, and history gains one entry. A result can name its case (`TestResult::case`, provider contract 3.61). The test keeps up to 200 cases of its last run, each with its last 10 results.
+- A recorded result also has the revision that version control last read, the number of tests that ran with it, and for the newest 10 failures the start of the message.
+- `Ide::repeat_tests` runs a selection 2 to 50 times, one ordinary run after the other, with one notification at the end. It stops when a run is cancelled or gives no result.
 - Runners report the tests a filter left out as skipped (Jest, Surefire). In a run of selected tests, skipped results for known tests outside the selection are ignored.
 - A result for an id discovery did not know adds the test.
 - Each test keeps its last 10 statuses. At most 32 runs are kept, and at most 20,000 tests per project.

@@ -108,7 +108,7 @@ pub use session::extension_modules;
 pub use session::{
     Authorization, CapabilityState, CloseError, CommandOutcome, Ide, IdeEvent, IdeOptions,
     LanguageStatus, Notice, OpenRequest, OpenWorkspaceError, ProjectsState, SemanticStatus,
-    bundled_extensions,
+    bundled_extensions, test_lab,
 };
 pub use session::{ToolchainReach, ToolchainUse, tables};
 pub use session::{

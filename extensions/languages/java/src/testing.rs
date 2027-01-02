@@ -1101,6 +1101,14 @@ fn report_id(module: &str, name: &str) -> String {
     format!("{module}::{}", base.trim_end())
 }
 
+/// Which case a report's `class.method(args)[n]` is: its number, and with
+/// some versions of Surefire its values (`cases(int)[2] 5`).
+fn report_case(name: &str) -> Option<String> {
+    let (_, case) = name.split_once('[')?;
+    let (number, values) = case.split_once(']')?;
+    Some(format!("{number} {}", values.trim()).trim_end().to_owned())
+}
+
 /// Compiler problems from the build, then each module's fresh reports.
 #[derive(Debug)]
 pub(crate) struct TestsParser {
@@ -1177,6 +1185,7 @@ impl OutputParser for TestsParser {
                 };
                 match parse_junit(&text, |frame| self.inner.frame(frame)) {
                     Ok(results) => out.extend(results.into_iter().map(|mut r| {
+                        r.case = report_case(&r.name);
                         r.name = report_id(&module, &r.name);
                         ParsedItem::Test(r)
                     })),
@@ -1264,6 +1273,10 @@ class MainTest {
             report_id("app", "shop.MainTest.cases(int)[1]"),
             "app::shop.MainTest.cases"
         );
+        let case = |name| report_case(name);
+        assert_eq!(case("a.T.cases(int)[1]").as_deref(), Some("1"));
+        assert_eq!(case("a.T.cases[2] 5, x").as_deref(), Some("2 5, x"));
+        assert_eq!(case("a.T.plain"), None);
         assert_eq!(
             report_id(".", "shop.MainTest$Inner.deep"),
             ".::shop.MainTest$Inner.deep"

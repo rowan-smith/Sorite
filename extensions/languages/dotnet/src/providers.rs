@@ -1669,6 +1669,7 @@ pub(crate) fn parse_trx(text: &str) -> Result<Vec<TestResult>, String> {
         }
         let location = text_of("StackTrace").and_then(|trace| stack_location(&trace));
         results.push(TestResult {
+            case: None,
             duration: None,
             details: None,
             name,

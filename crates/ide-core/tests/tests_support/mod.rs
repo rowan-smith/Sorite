@@ -247,7 +247,13 @@ impl OutputParser for Lines {
             }
             _ => return,
         };
+        // `id[case]` is a case of a parametrised test.
+        let (id, case) = match id.strip_suffix(']').and_then(|i| i.split_once('[')) {
+            Some((id, case)) => (id, Some(case.to_owned())),
+            None => (id, None),
+        };
         let mut result = TestResult::new(id, outcome);
+        result.case = case;
         result.message = words.next().map(str::to_owned);
         out.push(ParsedItem::Test(result));
     }
@@ -366,7 +372,11 @@ pub fn finish(ide: &mut Ide, run: TestRunId) -> ide_core::test_explorer::TestRun
 /// Wait until an agent session's test run `run` and its coverage step
 /// have settled, reading core state only (no agent call is made, so no
 /// operation is counted).
-pub fn settle_agent_tests(ide: &mut Ide, session: ide_contracts::wire::AgentSessionId, run: u64) {
+pub fn settle_agent_tests(
+    ide: &mut Ide,
+    session: ide_core::contracts::wire::AgentSessionId,
+    run: u64,
+) {
     wait(ide, "the agent test run to settle", |ide| {
         ide.agent_test_settled(session, run)
     });

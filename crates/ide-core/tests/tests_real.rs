@@ -339,6 +339,16 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
     (ide, project)
 }
 
+/// The cases of a parametrised test, each with its last result.
+fn cases(ide: &Ide, project: &str, id: &str) -> Vec<(String, TestStatus)> {
+    let node = ide.test_node(project, id).unwrap();
+    let cases = node.cases.into_iter();
+    let mut all: Vec<_> = (cases.map(|c| (c.name, *c.results.last().unwrap()))).collect();
+    // xUnit runs them in an order of its own.
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
 fn have(tool: &str) -> bool {
     // Found as Sorite finds it: on Windows npm, Maven and Gradle are
     // `.cmd`/`.bat` launchers, which `Command::new("mvn")` does not try.
@@ -547,6 +557,13 @@ fn dotnet_tests_through_vstest_and_the_testing_platform() {
         seconds: 300,
         listing: false,
     });
+    assert_eq!(
+        self::cases(&ide, &project, &cases),
+        [
+            ("x: 1".to_owned(), TestStatus::Passed),
+            ("x: 2".to_owned(), TestStatus::Failed),
+        ]
+    );
     let node = ide.test_node(&project, &wrong).unwrap();
     assert_eq!(node.failure_line, Some(15), "{node:?}");
     assert!(
@@ -705,6 +722,13 @@ def test_slow():
         seconds: 120,
         listing: true,
     });
+    assert_eq!(
+        self::cases(&ide, &project, "tests/test_cart.py::test_cases"),
+        [
+            ("1".to_owned(), TestStatus::Passed),
+            ("2".to_owned(), TestStatus::Failed),
+        ]
+    );
     let node = ide
         .test_node(&project, "tests/test_cart.py::test_wrong")
         .unwrap();
@@ -884,6 +908,13 @@ class CartTest {{
         seconds: 300,
         listing: false,
     });
+    assert_eq!(
+        self::cases(&ide, &project, &cases),
+        [
+            ("1".to_owned(), TestStatus::Passed),
+            ("2".to_owned(), TestStatus::Failed),
+        ]
+    );
     let node = ide.test_node(&project, &wrong).unwrap();
     assert!(
         node.message

@@ -31,6 +31,7 @@ module.exports = {
         'guides/tasks',
         'guides/debugging',
         'guides/testing',
+        'guides/test-lab',
         'guides/version-control',
         'guides/local-history',
         'guides/terminal',

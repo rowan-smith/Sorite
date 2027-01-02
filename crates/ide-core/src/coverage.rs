@@ -758,6 +758,7 @@ impl crate::Ide {
             holder,
         )?;
         let now = std::time::Instant::now();
+        let revision = self.revision_of(project);
         let crate::session::Parts {
             mut cx,
             test_explorer,
@@ -771,6 +772,7 @@ impl crate::Ide {
             Some(task),
         );
         test_explorer.set_holder(test_run, holder);
+        test_explorer.set_revision(test_run, revision);
         let id = coverage.begin(
             &mut cx,
             CoverageSource::Run {

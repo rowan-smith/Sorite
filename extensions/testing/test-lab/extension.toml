@@ -1,0 +1,31 @@
+# Bundled. Test Lab shows what the shared test explorer already keeps: it
+# has no runner, no discovery and no store of its own. What the results say
+# is worked out in ide-test-lab. Data only: no code runs from this file, and
+# tests run only when a person asks for it in a trusted folder.
+manifest_version = 5
+id = "sorite.test-lab"
+name = "Test Lab"
+version = "0.1.0"
+publisher = "sorite"
+description = "Look into tests that pass and fail on the same code, that broke or became slower, and the cases of parameterised tests. Run a test again many times, alone or with others, to find out why."
+categories = ["testing"]
+tags = ["tests", "flaky", "performance", "parameterised"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.settings]]
+id = "slower"
+title = "When a test counts as slower"
+description = "How much longer it takes than before, in percent. A change that does not stand out from how much its times differ anyway is never named."
+order = 1
+scopes = ["workspace"]
+value = { integer = { default = 30, min = 10, max = 1000 } }

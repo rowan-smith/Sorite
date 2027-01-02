@@ -26,6 +26,8 @@ enum Act {
     Run((String, String)),
     Debug((String, String)),
     Coverage((String, String)),
+    /// Show it in Test Lab, while that is on.
+    Investigate((String, String)),
     /// A command of the test menu (a subject command, AW-003).
     Command((String, String), String),
     Open(std::path::PathBuf, Option<u32>),
@@ -93,7 +95,8 @@ impl SoriteApp {
             None,
             ide_core::commands::CommandState::default(),
         );
-        show(ui, &self.tests, &menu, &mut self.labels, &mut acts);
+        let lab = self.ide.test_lab_on();
+        show(ui, &self.tests, lab, &menu, &mut self.labels, &mut acts);
         for act in acts {
             let t = &mut self.tests;
             match act {
@@ -110,6 +113,7 @@ impl SoriteApp {
                 Act::Run(k) => t.run(&mut self.ide, &k),
                 Act::Debug(k) => t.debug(&mut self.ide, &k),
                 Act::Coverage(k) => t.run_with_coverage(&mut self.ide, &k),
+                Act::Investigate(k) => self.investigate_test(k),
                 Act::Command(k, command) => t.run_command(&mut self.ide, &k, &command),
                 Act::Open(path, line) => self.open_at(&path, line.map(|l| l as usize)),
             }
@@ -134,6 +138,7 @@ impl SoriteApp {
 fn show(
     ui: &mut egui::Ui,
     m: &TestsView,
+    lab: bool,
     menu: &[ide_core::commands::MenuItem],
     labels: &mut Labels,
     acts: &mut Vec<Act>,
@@ -266,6 +271,12 @@ fn show(
             }
             if ui.button("Run with Coverage").clicked() {
                 acts.push(Act::Coverage(key.clone()));
+            }
+            if lab
+                && n.item.kind == ide_core::languages::testing::TestKind::Test
+                && ui.button("Investigate").clicked()
+            {
+                acts.push(Act::Investigate(key.clone()));
             }
             if let Some((path, line)) = &n.location
                 && ui.button("Go to Test").clicked()
