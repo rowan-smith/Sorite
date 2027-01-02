@@ -39,7 +39,7 @@ fn name_of(colour: [u8; 4]) -> String {
 
 /// A sample of a colour, half of it on white and half on black, so that
 /// what is not opaque shows.
-fn sample(ui: &egui::Ui, rect: egui::Rect, colour: [u8; 4]) {
+pub(super) fn sample(ui: &egui::Ui, rect: egui::Rect, colour: [u8; 4]) {
     let painter = ui.painter();
     let (left, right) = rect.split_left_right_at_fraction(0.5); // not a size: a half
     painter.rect_filled(left, 0.0, Color32::WHITE);

@@ -1418,6 +1418,7 @@ pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[
     "sorite.documentation",
     "sorite.dotnet.efcore",
     "sorite.react",
+    "sorite.css-explorer",
     "sorite.test-lab",
     "sorite.coverage-lens",
     "sorite.data-tools",

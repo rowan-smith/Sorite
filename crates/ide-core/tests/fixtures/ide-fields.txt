@@ -289,3 +289,6 @@ snapshots
 # shows with what was asked about it, and the remarks of open schemas.
 # Emptied when the window closes, and when the extension goes off.
 json_schemas
+# Sorite CSS Explorer (P4E-045): what the person asked to be read of the
+# style sheets. Forgotten when its folders close and when it goes off.
+css_explorer

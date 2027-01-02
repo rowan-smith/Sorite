@@ -3173,3 +3173,78 @@ It helped: it showed that the React module knew components and routes but no use
 1. On or off by default? The package says on. Recommended: on. It reads only when asked.
 2. Is ADR 0128 accepted for what is built, so that Angular, Vue and Blazor may use the contract? Recommended: yes. Until then they come after other packages.
 3. May previews be built under decision 6 of ADR 0128, beginning with the project's own Storybook? Recommended: yes, as a package of its own with a human review of its safety.
+
+## P4E-045: Sorite CSS Explorer {#p4e-045}
+
+2027-01-02. New bundled extension `sorite.css-explorer`, off until switched on. Built but for the optional link to the computed styles of a browser.
+
+### In short {#p4e-045-summary}
+
+- **One window brings the style sheets of a folder together**: variables with their values, conditions and readers; classes with who names them; imports; layers and conditions. [Guide](../guides/css-explorer.md).
+- **A variable is renamed everywhere** in style sheets, pages and code, as a change that the person reviews first.
+- **It reads the source.** No compiler, no browser, no language server and no configuration of Tailwind is run. No dependency was added.
+- **It says what it does not know**: a name that code can put together, a value that is not found here, a sheet that cannot be read to its end.
+
+### What was asked and what shows it {#p4e-045-evidence}
+
+| Asked for | Shown by |
+|---|---|
+| Variables, scopes, layers, conditions and imports of CSS, SCSS and Less | 9 tests of `ide-languages`, 7 of the core (`stylesheets.rs`) |
+| Where variables come from, chains and what is used otherwise | core suite |
+| Classes in pages, code and CSS modules; names that code puts together | both |
+| Colour samples and groups | workbench suite, pictures |
+| Reviewed rename; refused for a taken name, an argument with this name, a changed file | core suite, window test |
+| The name at the caret | core suite, window test |
+| Variables and classes of Tailwind CSS 4 (`@theme`) | `ide-languages` and core suites |
+| Off means gone | core suite and window test |
+
+The window test opens the window, filters, goes to a place, asks for the name at the caret, is refused a taken name, and sees the changes of a rename before anything is written.
+
+**Real packages**, from npm, read and not run:
+
+| | Sheets | Values of variables | Variables | Classes | Time |
+|---|---|---|---|---|---|
+| Bootstrap 5.3.3 | 99 | 4,530 | 1,550 | 2,055 | 0.6 s |
+| daisyUI 5.0.0 | 109 | 8,866 | 160 | 3,181 | 0.4 s |
+| Primer CSS 21.5.1 | 191 | 21,461 | 1,066 | 2,872 | 0.5 s |
+| Semantic UI Less 2.5.0 | 48 | 93 | 93 | 311 | 0.4 s |
+
+All imports of the first three were found or lead to packages. Semantic UI Less has 46 imports of a `theme.config` that its user has to write, and the window says that they are missing. The three variables of Bootstrap without a value, such as `--bs-body-text-align`, are ones that Bootstrap leaves to its user. The 128 of Primer come from another package.
+
+### Faults that were found on the way {#p4e-045-found}
+
+- **A sheet in one long line took more than a minute.** Each place was counted from the beginning of its line, and daisyUI has a file of 726 kB in one line. Places now come from a table, and the same package takes 0.4 s. A test reads and renames in a line with 20,000 uses.
+- A rename said nothing in a test when a file had changed. The program was right: the test did not look at the events that the waiting itself returned. The test was corrected.
+
+### Costs {#p4e-045-costs}
+
+Linux virtual machine with four cores, unoptimised build, other work beside it:
+
+| | |
+|---|---|
+| The packages above | 0.4 to 0.7 s |
+| Longest time that it held up the owner thread | 11 ms |
+| On and not asked | nothing is read, watched, run or kept |
+| Limits | 5,000 sheets, 20,000 pages, 2 MiB for a file, 500 files for a rename |
+
+Memory and an optimised build were not measured.
+
+### Sorite's own CLI {#p4e-045-cli}
+
+Session 89, on what there is to build on. 9 calls, none refused, 2.1 s, 9 KiB, no language server. Seven searches took 298 ms at the median and 556 ms at most, two outlines up to 104 ms, while a full check ran beside it. Ready after 1.4 s with 4,022 files.
+
+It helped: it led to the way in which Sorite Documentation reads a folder in one background job, which is used here too, and it showed that nothing in Sorite read CSS beyond colouring.
+
+### Left {#p4e-045-left}
+
+- **Computed styles of a running page.** Optional in the package. They need the approved preview of a page.
+- `tailwind.config.js` of Tailwind CSS 3: it is a program, and it is not run.
+- Mixins, loops and functions of SCSS and Less are not run.
+- Renaming classes. Code can put their names together, so a rename could not be sure.
+- Reading again by itself when files change.
+- Which rule wins for an element is not said, and is not claimed.
+
+### Questions for the owner {#p4e-045-owner}
+
+1. On or off by default? The package says on. Recommended: on. It reads only when asked.
+2. Is Tailwind CSS 4 with its `@theme` enough at first? Recommended: yes. Reading a `tailwind.config.js` means running code of the project, and would be a decision of its own.

@@ -62,6 +62,14 @@ fn compare_summary(disk: &str, mine: &str) -> String {
 enum Dialog {
     /// Accept snapshots, or delete new values: the files that change.
     Snapshots(Box<ide_core::snapshots::Change>),
+    /// Another name for a variable of the style sheets.
+    RenameStyle {
+        name: String,
+        input: String,
+        problem: Option<String>,
+        /// Its place among what was read.
+        variable: usize,
+    },
     /// New Scratch: where it goes, and the filter of the languages.
     NewScratch {
         keep: ide_core::scratchpads::Keep,
@@ -535,6 +543,8 @@ pub struct SoriteApp {
     /// What each tab that shows a file as bytes shows (P4E-058).
     pub(crate) hex: hex_ui::HexTabs,
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
+    /// The Style Sheets window (P4E-045).
+    pub(crate) style_sheets: ide_workbench::model::style_sheets::StylesModel,
     pub(crate) component_tree: ide_workbench::model::component_tree::ComponentsModel,
     /// The Test Lab window (P4E-014).
     pub(crate) test_lab: ide_workbench::model::test_lab::TestLabModel,
@@ -757,6 +767,7 @@ impl SoriteApp {
             hex: Default::default(),
             injection: Default::default(),
             component_tree: Default::default(),
+            style_sheets: Default::default(),
             test_lab: Default::default(),
             data_tools: Default::default(),
             data_lines: Default::default(),
@@ -1614,6 +1625,7 @@ impl SoriteApp {
             || self.run_generated_code_command(id)
             || self.run_injection_command(id)
             || self.run_components_command(id)
+            || self.run_style_sheets_command(id)
             || self.run_binary_explorer_command(id)
             || self.run_memory_layout_command(id)
             || self.run_crash_lab_command(id, ctx)
@@ -2339,6 +2351,7 @@ impl SoriteApp {
         self.follow_migrations();
         self.follow_injection();
         self.follow_components();
+        self.follow_style_sheets();
         self.rest_architecture();
         self.rest_bytes();
         self.rest_data_tools();
@@ -3896,6 +3909,14 @@ impl SoriteApp {
             }
             Dialog::NewScratch { keep, picker } => {
                 next = self.new_scratch_dialog(ctx, modal, keep, picker);
+            }
+            Dialog::RenameStyle {
+                name,
+                input,
+                problem,
+                variable,
+            } => {
+                next = self.rename_style_dialog(ctx, modal, name, input, problem, variable);
             }
             Dialog::RenameScratch {
                 path,
@@ -5639,6 +5660,8 @@ mod scratchpads_ui;
 mod smart_paste_ui;
 #[path = "snapshots_ui.rs"]
 mod snapshots_ui;
+#[path = "style_sheets_ui.rs"]
+mod style_sheets_ui;
 #[path = "test_lab_ui.rs"]
 mod test_lab_ui;
 

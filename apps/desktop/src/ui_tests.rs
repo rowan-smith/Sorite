@@ -2739,6 +2739,92 @@ fn the_components_window_shows_who_shows_whom() {
     assert!(!h.state().shell_view_shown(VIEW));
 }
 
+/// P4E-045: the Style Sheets window lists variables and classes, leads to
+/// where they are written, answers for the caret, and shows the changes of
+/// a rename before they are made.
+#[test]
+fn the_style_sheets_window_finds_and_renames() {
+    use ide_core::stylesheets::{EXTENSION, SHOW, SHOW_THIS, VIEW};
+    let f = fixture();
+    let files = [
+        (
+            "site.css",
+            ":root { --brand: #3b82f6; --gap: 8px; }\n.card { color: var(--brand); }\n.lost { top: 0 }\n",
+        ),
+        (
+            "index.html",
+            "<p class=\"card\" style=\"color: var(--brand)\">\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(f.root.join(name), text).unwrap();
+    }
+    let mut h = launch(&f);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    wait_until(&mut h, "the style sheets", |app| {
+        app.ide.style_sheets().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label(
+        "2 variables, 2 classes in 1 sheet. Names were looked for in 1 page or code file.",
+    );
+    h.get_by_label("Classes").click();
+    frames(&mut h, 2);
+    h.get_by_label("Only What Nobody Was Found to Use").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label(".card, 1 rule, named 1 time").is_none());
+    h.get_by_label(".lost, 1 rule, no use found").click();
+    frames(&mut h, 2);
+    h.get_by_label(".lost, site.css:3").click();
+    wait_until(&mut h, "site.css", |app| {
+        let active = app.active().and_then(|d| app.ide.document(d));
+        active.is_some_and(|d| d.path.ends_with("site.css"))
+    });
+
+    let doc = h.state().active().unwrap();
+    let caret = ide_core::text::Selection::caret(":root { --br".len());
+    h.state_mut().ide.set_selection(doc, caret);
+    h.state_mut().run_command(SHOW_THIS, &ctx);
+    frames(&mut h, 3);
+    h.get_by_label("Only --brand");
+    h.get_by_label("Read By, 2");
+    h.get_by_label("--brand, #3b82f6").click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Rename…").click();
+    frames(&mut h, 2);
+    let named = |h: &mut Harness<'static, SoriteApp>, to: &str| {
+        let Some(Dialog::RenameStyle { input, .. }) = &mut h.state_mut().dialog else {
+            panic!("no dialog");
+        };
+        *input = to.into();
+        frames(h, 1);
+        h.get_by_label("Show Changes").click();
+        frames(h, 2);
+    };
+    // A name that another variable has is refused, and the dialog stays.
+    named(&mut h, "--gap");
+    h.get_by_label("--gap is there already.");
+    named(&mut h, "accent");
+    wait_until(&mut h, "the changes", |app| app.ide.refactoring().is_some());
+    assert!(h.state().dialog.is_none());
+    let session = h.state().ide.refactoring().unwrap();
+    assert_eq!(session.files.len(), 2);
+    // Nothing is written yet.
+    let now = fs::read_to_string(f.root.join("index.html")).unwrap();
+    assert!(now.contains("--brand"));
+
+    let ide = &mut h.state_mut().ide;
+    ide.set_extension_enabled(EXTENSION, false).unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+}
+
 /// P4E-017: the API Explorer shows an API description, leads to its
 /// places, writes a request without sending it, and compares versions.
 #[test]

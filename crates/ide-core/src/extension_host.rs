@@ -139,6 +139,7 @@ impl Ide {
         self.crash_lab_sync();
         self.code_health_sync();
         self.documentation_checks_sync();
+        self.css_explorer_sync();
         self.migrations_sync();
         self.snapshots_sync();
         self.build_detective_sync();

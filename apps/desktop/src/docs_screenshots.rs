@@ -5541,6 +5541,106 @@ fn react(theme: &str) {
     shoot(&mut h, "guides/react/diagram", theme);
 }
 
+const STYLE_TOKENS: &str = r#"@layer reset, base, parts;
+
+:root {
+  /* What the shop is painted with. */
+  --tea-green: #4d7c0f;
+  --tea-gold: hsl(41 92% 42%);
+  --ink: #1f2937;
+  --paper: #fffbf2;
+  --accent: var(--tea-green);
+  --link: color-mix(in srgb, var(--accent), var(--ink) 20%);
+
+  --space: 0.5rem;
+  --space-wide: calc(var(--space) * 3);
+  --radius: 10px;
+
+  --font-body: "Source Sans 3", system-ui, sans-serif;
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 20%);
+  --quick: 120ms;
+  --old-width: 960px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f3f4f6;
+    --paper: #1c1917;
+    --accent: #a3e635;
+  }
+}
+"#;
+
+const STYLE_SHOP: &str = r#"@import "./tokens.css" layer(base);
+@import "./print.css" print;
+
+@layer parts {
+  .card {
+    color: var(--ink);
+    background: var(--paper);
+    border-radius: var(--radius);
+    padding: var(--space) var(--space-wide);
+    box-shadow: var(--shadow-card);
+    transition: transform var(--quick);
+  }
+
+  .card:hover { transform: translateY(-2px); }
+
+  .price { color: var(--accent); margin-top: var(--spacing); }
+
+  .badge-new { background: var(--tea-gold); }
+
+  .ribbon { display: none; }
+}
+
+@media (width >= 48rem) {
+  .card { padding: var(--space-wide); }
+}
+"#;
+
+/// Sorite CSS Explorer (P4E-045): the variables, one of them, and the
+/// classes that nobody was found to use.
+fn css_explorer(theme: &str) {
+    use ide_core::stylesheets::{EXTENSION, SHOW, SHOW_THIS, VIEW};
+    let ws = themed(theme)
+        .file("styles/tokens.css", STYLE_TOKENS)
+        .file("styles/shop.css", STYLE_SHOP)
+        .file("styles/print.css", ".card { box-shadow: none; }\n.no-print { display: none; }\n")
+        .file("index.html", "<!doctype html>\n<link rel=\"stylesheet\" href=\"styles/shop.css\">\n<main style=\"font-family: var(--font-body)\">\n  <article class=\"card\">\n    <h2>Sencha</h2>\n    <p class=\"price\">9.00</p>\n  </article>\n  <nav class=\"no-print\"><a style=\"color: var(--link)\" href=\"/basket\">Basket</a></nav>\n</main>\n")
+        .file("shop.js", "export function mark(card, kind) {\n  card.classList.add(`badge-${kind}`);\n  card.style.setProperty(\"--accent\", kind === \"new\" ? \"#b45309\" : \"#4d7c0f\");\n}\n");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    h.state_mut()
+        .ide
+        .set_extension_enabled(EXTENSION, true)
+        .unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("styles/tokens.css"));
+    command(&mut h, SHOW);
+    wait_long(&mut h, "the style sheets", |app| {
+        app.ide.style_sheets().is_some()
+    });
+    settle(&mut h);
+    assert!(h.state().shell_view_shown(VIEW));
+    shoot(&mut h, "guides/css-explorer/variables", theme);
+
+    let doc = h.state().active().unwrap();
+    let at = STYLE_TOKENS.find("--accent").unwrap();
+    let caret = ide_core::text::Selection::caret(at + 4);
+    h.state_mut().ide.set_selection(doc, caret);
+    command(&mut h, SHOW_THIS);
+    settle(&mut h);
+    h.get_by_label("Only --accent");
+    shoot(&mut h, "guides/css-explorer/variable", theme);
+
+    h.get_by_label("Show All").click();
+    settle(&mut h);
+    h.get_by_label("Classes").click();
+    settle(&mut h);
+    open_file(&mut h, &ws.path("styles/shop.css"));
+    settle(&mut h);
+    shoot(&mut h, "guides/css-explorer/classes", theme);
+}
+
 const PARCEL_FORMAT: &str = r#"//! `parcels.dat`: a header and then one record after the other, all numbers
 //! with their smallest byte first.
 
@@ -8282,6 +8382,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
     ("guides/react/tree", react, BOTH),
+    ("guides/css-explorer/variables", css_explorer, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
     ("guides/binary-explorer/sizes", binary_explorer, BOTH),
     ("guides/hex-editor/bytes", hex_editor, BOTH),

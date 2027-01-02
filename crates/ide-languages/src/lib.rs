@@ -17,6 +17,7 @@ pub mod measures;
 pub mod provider;
 pub mod structural;
 pub mod structured;
+pub mod stylesheets;
 pub mod syntax;
 pub mod syntax_service;
 pub mod syntax_versions;

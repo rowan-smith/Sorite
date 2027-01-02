@@ -118,6 +118,7 @@ pub mod snippets;
 pub mod status;
 pub mod structural;
 pub mod structure;
+pub mod style_sheets;
 pub mod tabs;
 pub mod tasks;
 pub mod terminal;

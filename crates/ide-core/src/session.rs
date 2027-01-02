@@ -193,6 +193,8 @@ pub mod schedules;
 pub mod scratchpads;
 #[path = "smart_paste.rs"]
 pub mod smart_paste;
+#[path = "stylesheets/mod.rs"]
+pub mod stylesheets;
 #[path = "tables.rs"]
 pub mod tables;
 
@@ -340,6 +342,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/code-quality/documentation/extension.toml"),
     include_str!("../../../extensions/frameworks/efcore/extension.toml"),
     include_str!("../../../extensions/frameworks/react/extension.toml"),
+    include_str!("../../../extensions/frameworks/css-explorer/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -725,6 +728,7 @@ enum PendingJob {
     CodeHealth,
     /// Documentation that is checked (P4E-008).
     Documentation,
+    StyleSheets,
     /// Migrations that are read from the source (P4E-015).
     Migrations,
     /// A build report that is read (P4E-054).
@@ -778,6 +782,7 @@ impl PendingJob {
             | PendingJob::Crash
             | PendingJob::CodeHealth
             | PendingJob::Documentation
+            | PendingJob::StyleSheets
             | PendingJob::Migrations
             | PendingJob::Snapshots
             | PendingJob::BuildReport
@@ -945,6 +950,7 @@ pub struct Ide {
     code_health: code_health::Overview,
     /// Sorite Documentation (P4E-008).
     documentation_checks: documentation_checks::Checking,
+    css_explorer: stylesheets::Exploring,
     migrations: migrations::Migrations,
     /// Build Detective (P4E-054).
     build_reports: build_reports::Detective,
@@ -1343,6 +1349,7 @@ impl Ide {
             crash_lab: crash_lab::Lab::default(),
             code_health: code_health::Overview::default(),
             documentation_checks: documentation_checks::Checking::default(),
+            css_explorer: stylesheets::Exploring::default(),
             migrations: migrations::Migrations::at(
                 (options.toolchain_host.as_ref())
                     .map_or_else(dirs::home_dir, |host| host.home.clone()),
@@ -1480,6 +1487,7 @@ impl Ide {
         ide.crash_lab_sync();
         ide.code_health_sync();
         ide.documentation_checks_sync();
+        ide.css_explorer_sync();
         ide.migrations_sync();
         ide.hex_view_sync();
         ide.json_schema_sync();
@@ -4240,6 +4248,10 @@ impl Ide {
                     self.finish_migration_reading(outcome);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::StyleSheets, outcome) => {
+                    self.finish_style_sheets(outcome, events);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Documentation, outcome) => {
                     self.finish_documentation_check(outcome);
                     events.push(IdeEvent::Changed);
@@ -6544,6 +6556,7 @@ impl Ide {
         self.recheck_generated_code();
         self.recheck_code_health();
         self.recheck_documentation_checks();
+        self.recheck_style_sheets();
         self.recheck_migrations();
     }
 

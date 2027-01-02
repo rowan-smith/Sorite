@@ -58,6 +58,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     // And this one while the Dependency Injection Explorer is on (P4E-061).
     ide_core::injection::VIEW,
     ide_core::components::VIEW,
+    ide_core::stylesheets::VIEW,
     // And this one while Binary Explorer is on (P4E-012).
     ide_core::binary_explorer::VIEW,
     // And this one while Memory Layout is on (P4E-056).
@@ -716,6 +717,7 @@ impl SoriteApp {
             ide_core::generated_code::VIEW => self.generated_code_view(ui),
             ide_core::injection::VIEW => self.injection_view(ui),
             ide_core::components::VIEW => self.components_view(ui),
+            ide_core::stylesheets::VIEW => self.style_sheets_view(ui),
             ide_core::binary_explorer::VIEW => self.binary_explorer_view(ui),
             ide_core::memory_layout::VIEW => self.memory_layout_view(ui),
             ide_core::crash_lab::VIEW => self.crash_lab_view(ui),
