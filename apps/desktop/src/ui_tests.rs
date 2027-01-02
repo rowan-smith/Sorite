@@ -2490,6 +2490,10 @@ fn a_file_is_looked_through_as_bytes() {
         .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "7F 45 4C 46"));
     assert!(copied, "{:?}", h.output().platform_output.commands);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::End);
+    // The end is read on a worker when the view gets there.
+    wait_until(&mut h, "the last bytes", |app| {
+        app.ide.bytes(id).is_some_and(|b| b.byte(199_999).is_some())
+    });
     frames(&mut h, 2);
     h.get_by_label("Offset 0x30D3F (199999), byte 0x02 (2)");
 

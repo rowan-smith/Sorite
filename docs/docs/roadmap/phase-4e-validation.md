@@ -2963,7 +2963,7 @@ It helped: it showed that unused declarations are already a command whose result
 | Run | On | Result |
 |---|---|---|
 | [53297618783](https://github.com/rowan-smith/Sorite/actions/runs/53297618783), push | `94205465` | passed on all three systems |
-| [53297762501](https://github.com/rowan-smith/Sorite/actions/runs/53297762501), extended | the same | one window test failed on Windows. Everything else that had ended by 13:50Z on 2027-01-02 passed. The job of the preview host on macOS was still running and is **not verified**. |
+| [53297762501](https://github.com/rowan-smith/Sorite/actions/runs/53297762501), extended | the same | one window test failed on Windows. Everything else passed, also the preview host on macOS. |
 
 - **Snapshot Testing is verified on macOS in its core**: the tests that failed there [before](#p4e-057-ci) passed.
 - **Generated Code and Build Detective passed on Windows.** So the slow build was only slow.
@@ -3022,6 +3022,14 @@ It helped: it showed that the Markdown reader already finds broken links and mis
 - Findings as problems in the editor. They are in the window only, apart from the links of an open Markdown file.
 - Trying links to the web, when asked and with consent.
 - Comparing with the history for systems other than Git.
+
+### CI {#p4e-008-ci}
+
+| Run | On | Result |
+|---|---|---|
+| [53302638962](https://github.com/rowan-smith/Sorite/actions/runs/53302638962), push | `6e442cdc` | one window test failed on Linux. The preview host on macOS was still running when this was written and is **not verified** |
+
+**The failure** was in the window test of the Hex Editor, `a_file_is_looked_through_as_bytes`. It went to the end of a file and looked for the last byte after two frames. That part of the file is read on a worker, and until it is there the window shows the offset without a value, as it should. So it is a race in the test and no fault of the editor. The test now waits until the byte is there. No limit and no assertion changed.
 
 ### Questions for the owner {#p4e-008-owner}
 
