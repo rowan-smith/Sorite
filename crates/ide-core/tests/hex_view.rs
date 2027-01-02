@@ -20,7 +20,9 @@ struct Fixture {
 
 fn open(on: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = ide_core::workspace::canonicalize(dir.path()).unwrap().join("shop");
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("shop");
     fs::create_dir_all(&root).unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
     ide.open_workspace(&root).unwrap();
@@ -236,7 +238,9 @@ fn what_may_not_be_read_is_refused() {
     assert!(f.ide.open_bytes(&root.join("../shop/x")).is_err());
     assert!(f.ide.open_bytes(std::path::Path::new("x")).is_err());
     // A person may look at a file outside of the folders, as with text.
-    let outside = ide_core::workspace::canonicalize(f.dir.path()).unwrap().join("outside.bin");
+    let outside = ide_core::workspace::canonicalize(f.dir.path())
+        .unwrap()
+        .join("outside.bin");
     fs::write(&outside, b"abc").unwrap();
     let id = f.ide.open_bytes(&outside).unwrap();
     assert_eq!(f.read(id, 0, 3), b"abc");
@@ -248,7 +252,9 @@ fn what_may_not_be_read_is_refused() {
     let why = f.ide.open_bytes(&inside).unwrap_err();
     assert!(why.starts_with("At most 32 files"), "{why}");
     // With the folder, what was in it is closed.
-    let other = ide_core::workspace::canonicalize(f.dir.path()).unwrap().join("other");
+    let other = ide_core::workspace::canonicalize(f.dir.path())
+        .unwrap()
+        .join("other");
     fs::create_dir(&other).unwrap();
     f.ide.open_workspace(&other).unwrap();
     assert_eq!(f.ide.bytes_open(), 1);
@@ -258,7 +264,9 @@ fn what_may_not_be_read_is_refused() {
 #[test]
 fn a_link_out_of_the_folder_is_not_followed() {
     let mut f = open(true);
-    let outside = ide_core::workspace::canonicalize(f.dir.path()).unwrap().join("secret");
+    let outside = ide_core::workspace::canonicalize(f.dir.path())
+        .unwrap()
+        .join("secret");
     fs::write(&outside, b"abc").unwrap();
     let link = f.root.join("link");
     std::os::unix::fs::symlink(&outside, &link).unwrap();
