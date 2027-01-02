@@ -52,6 +52,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     ide_core::api_contracts::VIEW,
     // And this one while the Dependency Injection Explorer is on (P4E-061).
     ide_core::injection::VIEW,
+    // And this one while Binary Explorer is on (P4E-012).
+    ide_core::binary_explorer::VIEW,
     // And this one while Test Lab is on (P4E-014).
     ide_core::test_lab::VIEW,
     // And this one while Data Tools is on (P4E-007).
@@ -693,6 +695,7 @@ impl SoriteApp {
             ide_core::bookmarks::VIEW => self.bookmarks_view(ui),
             ide_core::api_contracts::VIEW => self.api_view(ui),
             ide_core::injection::VIEW => self.injection_view(ui),
+            ide_core::binary_explorer::VIEW => self.binary_explorer_view(ui),
             ide_core::test_lab::VIEW => self.test_lab_view(ui),
             ide_core::data_tools::VIEW => self.data_tools_view(ui),
             ide_core::regex_play::VIEW => self.regex_play_view(ui),
@@ -1029,6 +1032,10 @@ impl SoriteApp {
                 ExplorerAction::Inspect(key) => match key.to_local(&self.ide) {
                     Some(path) => self.inspect_artifact_path(&path),
                     None => self.notify(Notice::Info("Only local files can be inspected.".into())),
+                },
+                ExplorerAction::ExploreBinary(key) => match key.to_local(&self.ide) {
+                    Some(path) => self.explore_binary(&path),
+                    None => self.notify(Notice::Info("Only local files can be explored.".into())),
                 },
                 ExplorerAction::History(key, is_dir) => match key.to_local(&self.ide) {
                     Some(path) => {

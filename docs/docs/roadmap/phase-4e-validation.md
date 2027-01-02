@@ -2125,3 +2125,93 @@ Session 76. Who reads the marks and the comparison, now that their lines mean so
 - Very large differences between two versions of a file are not followed; the changed part then has no marks.
 - Only made-up projects were tried. Windows and macOS were not looked at by eye, and no screen reader was used.
 - The frozen WebView shows none of it.
+
+## P4E-012: Binary Explorer {#p4e-012}
+
+2027-01-02. New bundled extension `sorite.binary-explorer`, off until switched on. The first part of the package is built: why a program is large, and what grew. [What is left](#p4e-012-left).
+
+### In short {#p4e-012-summary}
+
+- **What makes it large**: by crate or namespace, by function and by section, for ELF, PE, COFF and Mach-O. [Guide](../guides/binary-explorer.md).
+- **What grew**: after a new build, or compared with any other file.
+- **Every figure says where it comes from**: the symbol table, an estimate, or exported names only.
+- **No second inspector.** Symbols, disassembly and source lines stay in the artifact inspector. A function leads there.
+- **Nothing is run.** No tool, no build, no network, no new dependency and no unsafe code.
+
+### What was asked and what shows it {#p4e-012-evidence}
+
+| Asked | Shown by |
+|---|---|
+| Sections, needed libraries, build id, protections | `size.rs` of `ide-artifacts-native` and its `facts.rs` |
+| Sizes agree with a reference tool | `an_added_dependency_is_what_grew`: each function of the added crate has the size that `nm -S` says, each section the one of `size -A`. By hand: cargo-bloat 0.12.1 gives the same sizes for the largest functions, and 7.7 KiB for the crate where Sorite says 7,929 bytes |
+| A build with an added dependency names it as what grew most | the same test, on a real `cargo build --release` |
+| Each figure names its method | `method` of the window's model; `every_format_is_read_and_says_how_its_sizes_were_found` |
+| Damaged files | `what_is_no_program_is_refused_and_damage_never_ends_sorite`: four files cut off at every seventh byte, and with each byte in turn changed |
+| Disassembly of a function | `binary_explorer_shows_what_makes_a_program_large_and_what_grew`, in the window |
+| Off leaves nothing | `what_is_cancelled_closed_or_off_leaves_nothing` |
+| Files outside the folders, and links that lead there, are refused | `what_cannot_be_read_says_why_and_keeps_what_was_shown` |
+
+cargo-bloat counts `core`, `alloc` and the libraries inside `std` as `std`. Sorite lists them one by one.
+
+### Found on the way {#p4e-012-found}
+
+- **Parsers of highlighting are the largest single thing in Sorite itself.** In the development build, the tables of 14 tree-sitter grammars take 16 MB. They are C, so they are under **(no crate or namespace)**.
+- **Names that compilers make up change with every build.** The same build has 28,093 constants of 4.8 MB named only by a number. Compared by name, all of them would be both new and gone. They are counted as one.
+
+### Cost {#p4e-012-cost}
+
+Linux virtual machine, optimised build.
+
+| | Time | Most memory |
+|---|---|---|
+| `librustc_driver`, 158 MB, 108,000 names | 0.27 s | 65 MB |
+| Sorite's development build, 649 MB, 478,000 names | 1.3 s | 284 MB |
+
+It keeps the names while a file is shown, 162 MB for the second. Closing the file lets go of them. A usual release build of a small program takes 3 ms.
+
+Off, there is a manifest and nothing else: no thread, timer or file is looked at. On, nothing is read before somebody asks. While the window is shown with a file, its size and time are looked at every 2 seconds. Start-up and memory of an inactive Sorite were not measured apart.
+
+### Sorite's own CLI {#p4e-012-cli}
+
+Session 77, about the correction below: who else would act on an old manifest? 5 calls, none refused, 0.7 s, 4 KiB, no language server.
+
+- **It helped.** An agent that waits for the project model always has it read again, so agents were not affected. The same search showed that one function decides which files are manifests.
+- **Nothing failed.** Two files over 256 KiB are left out of searches, and it says so.
+
+### An edit of a package that nobody noticed {#p4e-012-manifests}
+
+The full check before this package failed once in a test of P4E-002, which asked for the projects again while the first search ran. That asks for nothing. The test was wrong, and it showed two defects:
+
+- **Packages of a workspace were not watched** unless their folder was open in the Project window. After `cargo add` in a terminal, Sorite kept the old references. Folders with a manifest are now watched, at most 1,024, within the limits that watching already has.
+- **An edit during the search for projects was lost**, because their folders are watched only after it. Manifests written since the search began are now read again. On Linux, an edit in the same tick of the clock as its start, up to 10 ms, can still be missed.
+
+`a_manifest_edit_before_the_first_event_is_not_lost` and its counterpart for polled folders fail without the second correction; `a_cycle_is_reported_when_the_rules_allow_none` fails without the first.
+
+### Decided on the way {#p4e-012-decided}
+
+- **Category `build-tools`**, which exists. The package proposed a tools category.
+- **The base scope of the package was taken as it is written**, since the owner's message seems to continue an earlier one.
+- **Off at first**, like each new window.
+- **The file must be in an open folder**, as for the artifact inspector.
+- **A new build is offered, not read by itself.** A linker may still be writing it, and a large one takes a second.
+
+### Left {#p4e-012-left}
+
+- Sizes by source file and compile unit, from debug information, and linker maps.
+- WebAssembly, `.pdb` files, static libraries and Mach-O files for several processors. Reading WebAssembly needs another feature of the `object` library.
+- A treemap, and what the profiler measured beside each function.
+- Links from a call to the function that it calls.
+- Generic code by who asked for it.
+- The view of bytes belongs to the hex editor (P4E-058).
+
+### Questions for the owner {#p4e-012-owner}
+
+1. Is the scope right? The message seemed to continue an earlier description.
+2. On or off by default? The package proposes on. Recommended: on. It reads nothing until asked.
+3. Should tools such as Bloaty be offered in the catalogue? Recommended: no, until something needs them.
+
+### Limits {#p4e-012-limits}
+
+- No real Windows program and no linked macOS program was read, only object files of both. Windows and macOS were not looked at by eye, and no screen reader was used.
+- C++ was tried with a small program only.
+- The frozen WebView shows none of it.

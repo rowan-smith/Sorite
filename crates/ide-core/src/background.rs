@@ -123,6 +123,8 @@ pub(crate) enum Job {
     /// Try a pattern in the Regex Playground, and find the pattern that a
     /// text holds at a place (P4E-009).
     Regex(Box<crate::regex_play::Work>),
+    /// Read what a program spends its bytes on.
+    Binary(Box<crate::binary_explorer::Work>),
     /// Work out the ways to paste a text (P4E-051).
     Paste(Box<crate::smart_paste::Work>),
     /// What ignore rules would hide (P4E-029).
@@ -221,6 +223,7 @@ pub(crate) enum Outcome {
     Api(Box<crate::api_contracts::Done>),
     Graph(Box<crate::architecture_graphs::Done>),
     Regex(Box<crate::regex_play::Done>),
+    Binary(Box<crate::binary_explorer::Done>),
     Paste(Box<crate::smart_paste::Ways>),
     IgnoreRules(Box<crate::ignore_files::Effect>),
     Scratches(Box<crate::scratchpads::Found>),
@@ -562,6 +565,7 @@ fn run(job: Job) -> Outcome {
             Outcome::Scratches(Box::new(crate::scratchpads::look(&base, now)))
         }
         Job::Regex(work) => Outcome::Regex(Box::new(work.run())),
+        Job::Binary(work) => Outcome::Binary(Box::new(work.run())),
         Job::Table(job) => Outcome::Table(job.run()),
         Job::SaveSet(job) => Outcome::SaveSet(job.run()),
         Job::DeleteWithHistory(op, capture) => {

@@ -1,0 +1,22 @@
+# Bundled. Sizes are read by ide-artifacts-native from the sections and the
+# symbol table of a file, when somebody asks. Data only: no code runs from
+# this file, and nothing of a file that is looked at is run or loaded.
+manifest_version = 5
+id = "sorite.binary-explorer"
+name = "Binary Explorer"
+version = "0.1.0"
+publisher = "sorite"
+description = "See what makes a program or library large, by crate or namespace, by function and by section, and what grew since the build before."
+categories = ["build-tools"]
+tags = ["binary", "size", "symbols", "sections", "elf", "pe", "mach-o"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"

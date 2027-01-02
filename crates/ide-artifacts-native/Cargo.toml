@@ -20,5 +20,8 @@ rustc-demangle.workspace = true
 cpp_demangle.workspace = true
 msvc-demangler.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

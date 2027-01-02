@@ -196,3 +196,103 @@ fn compiler_listings_name_functions_and_map_lines() {
         "{changes:?}"
     );
 }
+
+/// P4E-012: a Rust program before and after a dependency was added. The
+/// comparison names that crate first, every function has the size that
+/// `nm` says, and every section the one that `size` says.
+#[test]
+#[ignore = "needs cargo and GNU binutils"]
+fn an_added_dependency_is_what_grew() {
+    use ide_artifacts_native::size::{Names, Sizes, compare, sizes};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |rel: &str, text: &str| {
+        let path = dir.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let build = || {
+        let built = Command::new("cargo")
+            .args(["build", "--release", "--offline", "--quiet"])
+            .current_dir(dir.path())
+            .env("CARGO_TARGET_DIR", dir.path().join("target"))
+            .status()
+            .expect("cargo runs");
+        assert!(built.success());
+        dir.path().join("target/release/shop")
+    };
+    let read = |path: &Path| -> Sizes { sizes(fs::File::open(path).unwrap(), &|| false).unwrap() };
+    let package =
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n";
+    write("Cargo.toml", package);
+    write("src/main.rs", "fn main() { println!(\"hello\"); }\n");
+    let before = read(&build());
+
+    write(
+        "ballast/Cargo.toml",
+        "[package]\nname = \"ballast\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let mut source = String::from("pub static TABLE: [u32; 8192] = [7; 8192];\n");
+    for n in 0..40 {
+        source.push_str(&format!(
+            "#[inline(never)] pub fn part{n}(x: u64) -> u64 {{ let mut y = x ^ {n}; for i in 0..(x % 9) {{ y = y.rotate_left({n}).wrapping_mul(i + {n}); }} y + TABLE[(y % 8192) as usize] as u64 }}\n"
+        ));
+    }
+    write("ballast/src/lib.rs", &source);
+    write(
+        "Cargo.toml",
+        &format!("{package}[dependencies]\nballast = {{ path = \"ballast\" }}\n"),
+    );
+    let calls: String = (0..40)
+        .map(|n| format!("x = ballast::part{n}(x);"))
+        .collect();
+    write(
+        "src/main.rs",
+        &format!(
+            "fn main() {{ let mut x = std::env::args().count() as u64; {calls} println!(\"hello {{x}}\"); }}\n"
+        ),
+    );
+    let app = build();
+    let after = read(&app);
+    let grew = compare(&before, &after);
+    assert!(grew.file > 0);
+    assert_eq!(grew.groups[0].name, "ballast", "{:?}", &grew.groups[..3]);
+    assert_eq!(grew.groups[0].old, None);
+    assert!(grew.groups[0].by() >= 4 * 8192);
+
+    let said = |tool: &str, args: &[&str]| -> String {
+        let out = Command::new(tool).args(args).arg(&app).output();
+        String::from_utf8(out.expect("binutils run").stdout).unwrap()
+    };
+    assert_eq!(after.names, Names::Symbols);
+    let (mut code, mut functions) = (BTreeMap::new(), 0);
+    for line in said("nm", &["-S", "--defined-only"]).lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if let [address, size, "t" | "T" | "r" | "R" | "d" | "D", _] = parts[..] {
+            let hex = |s| u64::from_str_radix(s, 16).unwrap();
+            let size = hex(size);
+            let all: &mut Vec<u64> = code.entry(hex(address)).or_default();
+            all.push(size);
+        }
+    }
+    for item in after
+        .items
+        .iter()
+        .filter(|i| i.name.starts_with("ballast::"))
+    {
+        let theirs = &code[&item.address];
+        assert!(theirs.contains(&item.size), "{item:?}: {theirs:?}");
+        functions += 1;
+    }
+    assert!(functions > 40, "{functions}");
+    for line in said("size", &["-A"]).lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let [name, size, _] = parts[..] else { continue };
+        let Some(ours) = after.sections.iter().find(|s| s.name == name) else {
+            continue;
+        };
+        let ours = ours.file.max(ours.memory);
+        assert_eq!(size.parse(), Ok(ours), "{name}");
+    }
+}

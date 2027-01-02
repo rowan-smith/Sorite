@@ -216,6 +216,18 @@ MySQL and SQLite plan formats, graphical plans and live plans from a connection 
 - **Who keeps the file.** `Ide::open_artifact_font` asks for it, checked against the content that was inspected. `Ide::release_artifact_picture` lets go of it. The native tab calls it when it is no longer in front, and its threads end.
 - **Bounds.** Texts have at most 4,000 characters, sizes at most 512 pixels, and a drawing at most 8 Mi pixels. A character table that claims more than it has is read up to a limit.
 
+## Sizes {#sizes}
+
+`sorite.binary-explorer` (module `size` of `ide-artifacts-native`, and `ide_core::binary_explorer`) says what a native file spends its bytes on. It is off until it is switched on. [Guide](../guides/binary-explorer.md).
+
+- **Not an inspection.** An inspection holds a whole file in memory, up to 64 MiB. Programs with debug information are larger, so this reads the parts it needs through 8 MiB of blocks, up to a file of 8 GiB. It opens the file by the same rules, and needs the same permission.
+- **Bytes of the file**, not of memory. Sections, and what is in none, add up to the file. Crates and namespaces, and what no symbol covers, add up to the code and data. Symbols that overlap share no byte twice.
+- **Where sizes come from** is part of the result: the symbol table, where the next symbol begins, or exported names only.
+- **Comparing** is by demangled name. Names that occur more than once count together.
+- **One file at a time**, with at most one comparison. Nothing is read by itself: a new build is noticed by its size and time while the window is shown, every 2 seconds.
+- **Bounds.** 2 million symbols, 4,096 sections, 256 MiB of names. A result that reached one says so. A reader that panics on a damaged file is a file that cannot be read.
+- **Disassembly** is a document of the inspector, by the key that `Sizes::disassembly` gives.
+
 ## Commands, progress and AI
 
 - `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection. The native workbench cancels the active tab's artifact when one is shown.

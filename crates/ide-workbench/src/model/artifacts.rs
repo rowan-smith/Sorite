@@ -26,6 +26,8 @@ pub const MAX_ROWS: usize = 2_000;
 pub struct Page {
     /// The virtual document shown, by key.
     pub document: Option<String>,
+    /// A document to show once the file is inspected, instead of the first.
+    pub wanted: Option<String>,
     /// Filters the tree and the symbols (case-insensitive substring).
     pub filter: String,
     /// A line to bring into view once the document is ready (1-based).
@@ -84,6 +86,10 @@ impl Pages {
             None => return,
         };
         let page = self.page(id);
+        if let Some(key) = page.wanted.take() {
+            open_document(ide, page, id, &key);
+            return;
+        }
         if page.document.is_some() {
             return;
         }

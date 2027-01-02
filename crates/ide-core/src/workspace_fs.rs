@@ -280,6 +280,14 @@ impl WorkspaceFs {
         Ok(String::from_utf8(bytes).map_or(Searched::OtherText, Searched::Text))
     }
 
+    /// The regular file `rel`, open, for a reader that takes parts of it.
+    pub(crate) fn open_regular(&self, rel: &RelPath) -> Result<std::fs::File, AccessError> {
+        if rel.is_root() {
+            return Err(AccessError::NotRegular("directory"));
+        }
+        imp::open_file(self, rel, &mut no_hook)
+    }
+
     /// The first `max` bytes of the regular file `rel`, and its size.
     pub(crate) fn read_head(
         &self,

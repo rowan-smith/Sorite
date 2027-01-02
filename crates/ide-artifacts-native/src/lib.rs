@@ -16,6 +16,7 @@ mod lines;
 pub mod listing;
 mod listings;
 mod names;
+pub mod size;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -74,6 +75,11 @@ fn is_native(probe: &Probe<'_>) -> bool {
                 .any(|m| head.starts_with(m)))
 }
 
+/// The key of the document that holds the function at `address` of a section.
+fn disassembly_key(section: usize, address: u64) -> String {
+    format!("asm/{section}/{address:x}")
+}
+
 /// One function (or, without symbols, one executable section).
 #[derive(Debug, Clone)]
 struct Function {
@@ -86,7 +92,7 @@ struct Function {
 
 impl Function {
     fn key(&self, member: Option<&str>) -> String {
-        let local = format!("asm/{}/{:x}", self.section, self.address);
+        let local = disassembly_key(self.section, self.address);
         match member {
             Some(m) => format!("{m}!/{local}"),
             None => local,

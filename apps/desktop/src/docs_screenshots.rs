@@ -5268,6 +5268,116 @@ fn injection(theme: &str) {
     shoot(&mut h, "guides/dependency-injection/diagram", theme);
 }
 
+const BINARY_PRICES: &str = r#"//! What a parcel costs.
+
+/// Cents for a parcel of `grams`.
+pub fn postage(grams: u32, express: bool) -> u32 {
+    let base = match grams {
+        0..=250 => 480,
+        251..=1000 => 960,
+        _ => 1480 + grams / 100,
+    };
+    if express { base * 2 } else { base }
+}
+"#;
+
+const BINARY_MAIN: &str = r#"use std::collections::BTreeMap;
+
+fn main() {
+    let mut parcels: BTreeMap<String, u32> = BTreeMap::new();
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        let Some((name, grams)) = line.split_once(',') else {
+            continue;
+        };
+        parcels.insert(name.to_owned(), grams.trim().parse().unwrap_or(0));
+    }
+    for (name, grams) in &parcels {
+        println!("{name}: {}", prices::postage(*grams, false));
+    }
+}
+"#;
+
+/// A crate with a table and its own functions, for the second build.
+const BINARY_ZONES: &str = r#"//! Delivery zones by postcode.
+
+static ZONES: [[u16; 64]; 128] = [[3; 64]; 128];
+
+/// The zone of a postcode.
+#[inline(never)]
+pub fn zone_of(postcode: u32) -> u16 {
+    ZONES[(postcode / 100 % 128) as usize][(postcode % 64) as usize]
+}
+
+/// The days that a parcel needs between two postcodes.
+#[inline(never)]
+pub fn days(from: u32, to: u32) -> Result<u16, String> {
+    let (a, b) = (zone_of(from), zone_of(to));
+    if a == 0 || b == 0 {
+        return Err(format!("nobody delivers from {from} to {to}"));
+    }
+    Ok(1 + a.abs_diff(b) + u16::from(from / 1000 != to / 1000))
+}
+"#;
+
+/// Binary Explorer (P4E-012) on a real release build, and the same program
+/// after a crate was added.
+fn binary_explorer(theme: &str) {
+    use ide_core::binary_explorer::EXTENSION;
+    let krate = |name: &str, more: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}")
+    };
+    let prices = "\n[workspace]\n\n[dependencies]\nprices = { path = \"prices\" }\n";
+    let ws = themed(theme)
+        .file("Cargo.toml", &krate("parcels", prices))
+        .file("src/main.rs", BINARY_MAIN)
+        .file("prices/Cargo.toml", &krate("prices", ""))
+        .file("prices/src/lib.rs", BINARY_PRICES)
+        .file("zones/Cargo.toml", &krate("zones", ""))
+        .file("zones/src/lib.rs", BINARY_ZONES);
+    let build = || {
+        let built = std::process::Command::new("cargo")
+            .args(["build", "--release", "--offline", "--quiet"])
+            .current_dir(&ws.root)
+            .env("CARGO_TARGET_DIR", ws.path("target"))
+            .status();
+        assert!(built.unwrap().success());
+    };
+    build();
+    let app = ws.path("target/release/parcels");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    (h.state_mut().ide.set_extension_enabled(EXTENSION, true)).unwrap();
+    frames(&mut h, 2);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    h.state_mut().explore_binary(&app);
+    wait_long(&mut h, "the program", |app| app.ide.binary().is_some());
+    settle(&mut h);
+    h.get_by_label_contains("prices, ");
+    shoot(&mut h, "guides/binary-explorer/sizes", theme);
+
+    std::fs::write(
+        ws.path("Cargo.toml"),
+        krate(
+            "parcels",
+            &format!("{prices}zones = {{ path = \"zones\" }}\n"),
+        ),
+    )
+    .unwrap();
+    let main = BINARY_MAIN.replace(
+        "prices::postage(*grams, false));",
+        "prices::postage(*grams, false));\n        println!(\"{:?} days\", zones::days(2000, *grams));",
+    );
+    std::fs::write(ws.path("src/main.rs"), main).unwrap();
+    build();
+    h.state_mut().ide.explore_binary_again().unwrap();
+    wait_long(&mut h, "the comparison", |app| {
+        app.ide.binary_comparison().is_some()
+    });
+    settle(&mut h);
+    h.get_by_label_contains("zones, +").click();
+    settle(&mut h);
+    shoot(&mut h, "guides/binary-explorer/grew", theme);
+}
+
 const LAB_BASKET: &str = r#"import time
 
 
@@ -6842,6 +6952,7 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
     ("guides/frameworks/frameworks", frameworks, BOTH),
     ("guides/dependency-injection/window", injection, BOTH),
     ("guides/coverage-lens/line", coverage_lens, BOTH),
+    ("guides/binary-explorer/sizes", binary_explorer, BOTH),
     ("guides/test-lab/flaky", test_lab, BOTH),
     (
         "guides/editor/refactoring-preview",

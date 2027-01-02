@@ -147,6 +147,8 @@ pub mod package_ops;
 
 #[path = "api_contracts.rs"]
 pub mod api_contracts;
+#[path = "binary_explorer.rs"]
+pub mod binary_explorer;
 #[path = "bookmarks.rs"]
 pub mod bookmarks;
 #[path = "clipboard_history.rs"]
@@ -304,6 +306,7 @@ const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/api/openapi/extension.toml"),
     include_str!("../../../extensions/code-quality/architecture/extension.toml"),
     include_str!("../../../extensions/frameworks/dependency-injection/extension.toml"),
+    include_str!("../../../extensions/build-tools/binary-explorer/extension.toml"),
     include_str!("../../../extensions/testing/test-lab/extension.toml"),
     include_str!("../../../extensions/testing/coverage-lens/extension.toml"),
     include_str!("../../../extensions/productivity/data-tools/extension.toml"),
@@ -678,6 +681,8 @@ enum PendingJob {
     /// A question of the Regex Playground (P4E-009): a try, or a look for
     /// the pattern at a place.
     Regex,
+    /// A file that Binary Explorer reads (P4E-012).
+    Binary,
     /// The ways to paste a text (P4E-051).
     Paste,
     /// What ignore rules would hide (P4E-029).
@@ -715,6 +720,7 @@ impl PendingJob {
             | PendingJob::Api
             | PendingJob::Graph
             | PendingJob::Regex
+            | PendingJob::Binary
             | PendingJob::Paste
             | PendingJob::IgnoreRules
             | PendingJob::Scratches
@@ -867,6 +873,8 @@ pub struct Ide {
     pictures: pictures::Pictures,
     /// The Regex Playground (P4E-009).
     regex_play: regex_play::RegexPlay,
+    /// Binary Explorer (P4E-012).
+    binary_explorer: binary_explorer::Exploring,
     /// Clipboard History (P4E-043).
     clipboard_history: clipboard_history::ClipboardHistory,
     /// Scratchpad (P4E-044).
@@ -1249,6 +1257,7 @@ impl Ide {
             icon_images: crate::icon_images::IconImages::new(Arc::clone(&waker)),
             pictures: pictures::Pictures::new(Arc::clone(&waker)),
             regex_play: regex_play::RegexPlay::default(),
+            binary_explorer: binary_explorer::Exploring::default(),
             clipboard_history: clipboard_history::ClipboardHistory::default(),
             scratchpads: scratchpads::Scratchpads::default(),
             smart_paste: smart_paste::SmartPaste::default(),
@@ -1367,6 +1376,7 @@ impl Ide {
         ide.test_lab_sync();
         ide.data_tools_sync();
         ide.regex_play_sync();
+        ide.binary_explorer_sync();
         ide.schedules_sync();
         ide.smart_paste_sync();
         ide.scratchpads_sync();
@@ -4109,6 +4119,10 @@ impl Ide {
                     self.finish_regex(outcome);
                     events.push(IdeEvent::Changed);
                 }
+                (PendingJob::Binary, outcome) => {
+                    self.finish_binary(outcome);
+                    events.push(IdeEvent::Changed);
+                }
                 (PendingJob::Recovery { key, write }, Outcome::Skipped) => {
                     self.finish_recovery_job(key, write, Err("cancelled".into()));
                 }
@@ -6358,12 +6372,14 @@ impl Ide {
     /// Trust or sharing changed: every subsystem re-checks its work.
     pub(crate) fn subsystems_permission_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.permission_changed(cx));
+        self.recheck_binary();
     }
 
     /// The set of open folders changed (added, removed, closed).
     pub(crate) fn subsystems_roots_changed(&mut self) {
         self.each_subsystem(Instant::now(), |s, cx| s.roots_changed(cx));
         self.bookmarks_roots_changed();
+        self.recheck_binary();
     }
 
     /// A target reconnected: every subsystem resynchronises once.

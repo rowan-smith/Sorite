@@ -1963,6 +1963,77 @@ fn test_lab_shows_the_test_at_the_caret_and_runs_nothing_by_itself() {
     assert!(!h.state().shell_view_shown(VIEW));
 }
 
+/// P4E-012: a program is explored from the Project window, a new build of
+/// it is noticed and compared, and nothing stays when the extension is off.
+#[test]
+fn binary_explorer_shows_what_makes_a_program_large_and_what_grew() {
+    use ide_core::artifacts::DocumentView;
+    use ide_core::binary_explorer::{EXTENSION, SHOW, VIEW};
+    use ide_workbench::model::shell::TabKey;
+    let f = fixture();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let builds = dir.join("../../crates/ide-artifacts-native/tests/fixtures");
+    let app = f.root.join("app");
+    fs::copy(builds.join("shapes-x64-debug"), &app).unwrap();
+    let mut h = launch(&f);
+    let on = h.state_mut().ide.set_extension_enabled(EXTENSION, true);
+    on.unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(SHOW, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("A program or library in an open folder:");
+    h.get_by_label("Cancel").click();
+    frames(&mut h, 2);
+    h.state_mut().explore_binary(&app);
+    wait_until(&mut h, "the program", |app| app.ide.binary().is_some());
+    assert!(h.state().shell_view_shown(VIEW));
+    frames(&mut h, 2);
+    h.get_by_label("3.3 KiB, ELF program for x86-64");
+    h.get_by_label("Sizes are from the symbol table.");
+    h.get_by_label_contains("shapes, ").click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("shapes::classify(int), ");
+
+    // Its disassembly, in the tab of the inspected file.
+    h.get_by_label_contains("shapes::classify(int), ").click();
+    frames(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    wait_until(&mut h, "the disassembly", |app| {
+        let id = app.shell.active_tab().and_then(TabKey::artifact);
+        id.is_some_and(|id| {
+            let page = app.artifact_tabs.pages.get(id).and_then(|p| p.document.clone());
+            let doc = page.and_then(|key| app.ide.artifact(id)?.document(&key).cloned());
+            matches!(doc, Some(DocumentView::Ready(d)) if d.title.starts_with("shapes::classify(int)"))
+        })
+    });
+
+    // Built again: said, and compared when the person asks.
+    fs::copy(builds.join("shapes-x64-release"), &app).unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    while h.query_by_label("Read Again and Compare").is_none() {
+        assert!(Instant::now() < end, "the new build is not noticed");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label("Read Again and Compare").click();
+    wait_until(&mut h, "the comparison", |app| {
+        app.ide.binary_comparison().is_some()
+    });
+    frames(&mut h, 2);
+    h.get_by_label("8 bytes smaller than the build before");
+    h.get_by_label_contains("What changed, by crate or namespace");
+    assert!(h.query_by_label("Read Again and Compare").is_none());
+    h.get_by_label("End Comparison").click();
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("What changed").is_none());
+
+    let off = h.state_mut().ide.set_extension_enabled(EXTENSION, false);
+    off.unwrap();
+    frames(&mut h, 3);
+    assert!(!h.state().shell_view_shown(VIEW));
+    assert!(h.state().ide.binary().is_none());
+}
+
 #[test]
 fn the_injection_window_reads_lists_and_leads_to_places() {
     use ide_core::injection::{EXTENSION, SHOW, SHOW_CONSUMERS, VIEW};

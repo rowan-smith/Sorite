@@ -133,6 +133,7 @@ impl Ide {
         self.test_lab_sync();
         self.data_tools_sync();
         self.regex_play_sync();
+        self.binary_explorer_sync();
         self.schedules_sync();
         self.smart_paste_sync();
         self.scratchpads_sync();

@@ -92,6 +92,11 @@ enum Dialog {
     InspectArtifact {
         input: String,
     },
+    /// Binary Explorer: the file to read, or the one to compare with.
+    ExploreBinary {
+        input: String,
+        compare: bool,
+    },
     /// A choice an artifact command asks for.
     ArtifactChoice(artifacts_ui::ArtifactChoice, Picker),
     ConfirmClose(DocumentId),
@@ -484,6 +489,7 @@ pub struct SoriteApp {
     /// The Data Tools window (P4E-007).
     pub(crate) api: ide_workbench::model::api_explorer::ApiModel,
     /// The Dependency Injection window (P4E-061).
+    pub(crate) binary_explorer: ide_workbench::model::binary_explorer::BinaryExplorerModel,
     pub(crate) injection: ide_workbench::model::injection::InjectionModel,
     /// The Test Lab window (P4E-014).
     pub(crate) test_lab: ide_workbench::model::test_lab::TestLabModel,
@@ -693,6 +699,7 @@ impl SoriteApp {
             regex_play: Default::default(),
             regex_text_id: None,
             api: Default::default(),
+            binary_explorer: Default::default(),
             injection: Default::default(),
             test_lab: Default::default(),
             data_tools: Default::default(),
@@ -1543,6 +1550,7 @@ impl SoriteApp {
             || self.run_markers_command(id)
             || self.run_api_command(id)
             || self.run_injection_command(id)
+            || self.run_binary_explorer_command(id)
             || self.run_test_lab_command(id)
             || self.run_architecture_command(id)
             || self.run_data_tools_command(id)
@@ -3770,6 +3778,9 @@ impl SoriteApp {
                     next = Some(Dialog::InspectArtifact { input });
                 }
             }
+            Dialog::ExploreBinary { input, compare } => {
+                next = self.explore_binary_dialog(ctx, modal, input, compare);
+            }
             Dialog::NewScratch { keep, picker } => {
                 next = self.new_scratch_dialog(ctx, modal, keep, picker);
             }
@@ -5459,6 +5470,8 @@ mod ai_ui;
 mod ai_workbench_ui;
 #[path = "api_ui.rs"]
 mod api_ui;
+#[path = "binary_explorer_ui.rs"]
+mod binary_explorer_ui;
 #[path = "bookmarks_ui.rs"]
 mod bookmarks_ui;
 #[path = "clipboard_history_ui.rs"]

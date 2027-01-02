@@ -2215,6 +2215,7 @@ dependencies = [
  "msvc-demangler",
  "object",
  "rustc-demangle",
+ "tempfile",
  "yaxpeax-arch",
  "yaxpeax-arm",
 ]

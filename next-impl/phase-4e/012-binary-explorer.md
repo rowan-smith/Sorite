@@ -2,6 +2,10 @@
 
 **Task identifier:** P4E-012. **Phase:** Phase 4E — First-party extensions. **Priority:** P2. **Owner idea:** "Sorite Binary Explorer", supplied by the owner on 2026-12-19 03:34 UTC in the thread "Plan first-party extensions phase". The owner's message reads as if it continues an earlier description ("Also provide…"); the base scope below is the planner's reading and is marked *Proposed*. Particularly useful for systems developers; given Sorite's performance focus, investigating why a binary has suddenly grown is the headline use.
 
+## State (2027-01-02)
+
+First part built: sizes by section, crate or namespace and function, comparison of two builds, and the way to the disassembly. What is there and what is left: /docs/docs/roadmap/phase-4e-validation.md#p4e-012 and `#p4e-012-left`. Category `build-tools`, off by default until the owner says otherwise.
+
 ## Objective
 
 Explore native binaries in depth: structure, symbols, size attribution, disassembly and build-to-build differences, using existing tooling where it supports them.

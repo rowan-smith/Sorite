@@ -40,6 +40,8 @@ pub enum ExplorerAction {
     ShowInFiles(Key),
     /// Inspect a file as an artifact (Phase 3 021).
     Inspect(Key),
+    /// Show what makes a program or library large (P4E-012).
+    ExploreBinary(Key),
     /// Show the version control history of a file or folder (NF-019).
     History(Key, bool),
     /// A version control ask about an entry (NF-019).
@@ -223,6 +225,14 @@ fn row_menu(
     }
     if row.kind == Kind::File && !row.folder && ui.button("Inspect Artifact").clicked() {
         actions.push(ExplorerAction::Inspect(row.key.clone()));
+        ui.close();
+    }
+    if row.kind == Kind::File
+        && !row.folder
+        && ide.binary_explorer_on()
+        && ui.button("Explore Binary Size").clicked()
+    {
+        actions.push(ExplorerAction::ExploreBinary(row.key.clone()));
         ui.close();
     }
     // The core registry's Explorer menu (Phase 3 035; extensions' entries
